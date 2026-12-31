@@ -11,6 +11,7 @@ import 'channel_notify.dart';
 import 'conversation.dart';
 import 'core.dart';
 import 'dates.dart';
+import 'direction.dart';
 import 'emoji.dart';
 import 'form.dart';
 import 'lists.dart';
@@ -173,7 +174,7 @@ class const _OpenChannelTile(
     final OpenChannel(:channel, :joined) = row;
     final about = [
       if (channel.members > 0) _people(channel.members),
-      if (channel.purpose.isNotEmpty) channel.purpose,
+      if (channel.purpose.isNotEmpty) isolated(channel.purpose),
     ].join(' · ');
     return MergeSemantics(
       child: Semantics(
@@ -192,7 +193,7 @@ class const _OpenChannelTile(
                   child: Column(
                     crossAxisAlignment: .start,
                     children: [
-                      Text(channel.name, overflow: .ellipsis, style: text.bodyLarge),
+                      Text(isolated(channel.name), overflow: .ellipsis, style: text.bodyLarge),
                       if (about.isNotEmpty)
                         Text(
                           about,
@@ -209,10 +210,14 @@ class const _OpenChannelTile(
                     child: CircularProgressIndicator.adaptive(strokeWidth: 2),
                   )
                 else if (!channel.archived)
-                  Text(
-                    joined ? 'Joined' : 'Join',
-                    style: text.labelLarge!.copyWith(
-                      color: joined ? colors.onSurfaceVariant : colors.primary,
+                  // At the largest text, the name needs room beside it.
+                  MediaQuery.withClampedTextScaling(
+                    maxScaleFactor: 2,
+                    child: Text(
+                      joined ? 'Joined' : 'Join',
+                      style: text.labelLarge!.copyWith(
+                        color: joined ? colors.onSurfaceVariant : colors.primary,
+                      ),
                     ),
                   ),
               ],
@@ -339,7 +344,7 @@ void _close(BuildContext context, ChannelRow channel) {
 Future<void> leaveChannel(BuildContext context, ChannelRow channel) async {
   final sure = await confirm(
     context,
-    title: 'Leave ${channel.realName}?',
+    title: 'Leave ${isolated(channel.realName)}?',
     text: channel.kind == .private
         ? 'Someone in it has to add you before you can come back.'
         : 'You can join again whenever you like.',
@@ -422,7 +427,7 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
   Future<void> _archive(BuildContext context) async {
     final sure = await confirm(
       context,
-      title: 'Archive ${channel.realName}?',
+      title: 'Archive ${isolated(channel.realName)}?',
       text:
           "Nobody can post in it any more and it leaves everyone's list. "
           'Its messages and files stay on the server.',
@@ -649,7 +654,7 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
             ),
           if (row.canLeave && !archived)
             SheetAction(
-              LucideIcons.logOut,
+              LucideIcons.logOutDir,
               'Leave channel',
               danger: true,
               onTap: () => leaveChannel(context, row),
@@ -799,7 +804,7 @@ class const _More({
         children: [
           if (count > 0)
             Text('$count', style: text.bodyMedium!.copyWith(color: colors.onSurfaceVariant)),
-          Icon(LucideIcons.chevronRight, size: 16, color: colors.onSurfaceVariant),
+          Icon(LucideIcons.chevronRightDir, size: 16, color: colors.onSurfaceVariant),
         ],
       ),
       onTap: onTap,
@@ -1245,7 +1250,7 @@ class _MembersScreenState extends State<MembersScreen> with Waits {
     final channel = Core.read(context).latest(widget.channel);
     final sure = await confirm(
       context,
-      title: 'Remove ${person.name}?',
+      title: 'Remove ${isolated(person.name)}?',
       text: channel.kind == .private
           ? 'Someone in ${channel.name} has to add them before they can come back.'
           : 'They can join ${channel.name} again whenever they like.',

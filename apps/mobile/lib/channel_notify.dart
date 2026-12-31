@@ -92,7 +92,7 @@ class const ChannelNotifyScreen(final ChannelRow channel, {super.key}) extends S
           // Last, so that nothing moves when it comes or goes.
           if (threads && (notify?.level ?? notify?.usual) == .mentions)
             Setting(
-              icon: LucideIcons.reply,
+              icon: LucideIcons.replyDir,
               title: 'Replies in threads I follow',
               about: 'Every reply, not only mentions.',
               value: notify!.replies,

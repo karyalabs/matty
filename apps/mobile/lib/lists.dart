@@ -10,6 +10,7 @@ import 'conversation.dart';
 import 'core.dart';
 import 'dates.dart';
 import 'details.dart';
+import 'direction.dart';
 import 'files.dart';
 import 'home.dart';
 import 'later.dart';
@@ -755,7 +756,7 @@ class const _SearchHelp({
   Widget _again(MattyCore core, String terms, {required bool pinned, bool canPin = true}) =>
       ListTile(
         minTileHeight: 52,
-        contentPadding: const .only(left: 16, right: 4),
+        contentPadding: const .directional(start: 16, end: 4),
         leading: Icon(pinned ? LucideIcons.pin : LucideIcons.history, size: 20),
         title: Text(terms, maxLines: 2, overflow: .ellipsis),
         trailing: canPin
@@ -890,7 +891,7 @@ class const _Drafts() extends StatelessWidget {
         itemBuilder: (context, index) {
           final DraftRow(:channel, :rootId, :text, :files, :at) = rows[index];
           return UnsentTile(
-            place: rootId.isEmpty ? channel.name : 'Thread in ${channel.name}',
+            place: rootId.isEmpty ? channel.name : 'Thread in ${isolated(channel.name)}',
             at: Moment(at).short(context),
             text: text,
             files: files,
@@ -1250,7 +1251,7 @@ class _NewMessageScreenState extends State<NewMessageScreen> with Waits {
             ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 44),
               child: Align(
-                alignment: .centerLeft,
+                alignment: .centerStart,
                 child: SingleChildScrollView(
                   scrollDirection: .horizontal,
                   padding: const .symmetric(horizontal: 16),

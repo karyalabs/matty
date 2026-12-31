@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'channels.dart';
 import 'core.dart';
+import 'direction.dart';
 import 'form.dart';
 import 'lists.dart';
 import 'parts.dart';
@@ -157,7 +158,7 @@ class _GroupScreenState extends State<GroupScreen> with Waits {
   Future<void> _archive(rust.GroupRow group) async {
     final sure = await confirm(
       context,
-      title: 'Archive ${group.name}?',
+      title: 'Archive ${isolated(group.name)}?',
       text: 'Then @${group.handle} no longer reaches anyone. You can restore it in User groups.',
       action: 'Archive',
     );
@@ -171,7 +172,7 @@ class _GroupScreenState extends State<GroupScreen> with Waits {
     group.name,
     [
       (
-        group.mine ? LucideIcons.logOut : LucideIcons.userPlus,
+        group.mine ? LucideIcons.logOutDir : LucideIcons.userPlus,
         group.mine ? 'Leave group' : 'Join group',
         () => rust.joinGroup(groupId: group.id, join: !group.mine),
       ),

@@ -15,7 +15,7 @@ CALL = r"\((?:[^()]|\([^()]*\))*\)"
 # found, or the part in brackets. With None nothing that is found may be there.
 RULES = [
     # 2 is half of the least space, inside one thing.
-    ("space", {0, 2, 4, 8, 12, 16, 24, 32}, rf"\.(?:all|only|symmetric|fromLTRB)(?!\([^()]*(?:[Tt]opLeft|circular|color:)){CALL}"),
+    ("space", {0, 2, 4, 8, 12, 16, 24, 32}, rf"\.(?:all|only|symmetric|directional|fromLTRB)(?!\([^()]*(?:[Tt]opLeft|circular|color:)){CALL}"),
     ("space", {0, 4, 8, 12, 16, 24, 32}, r"\b(?:spacing|runSpacing): [\d.]+"),
     ("space", {4, 8, 12, 16, 24, 32, 40}, r"SizedBox\((?:width|height): [\d.]+\)"),
     ("icon", {16, 20, 24}, r"\bIcon\((?:[^()]|\([^()]*\))*?\bsize: [\d.]+"),

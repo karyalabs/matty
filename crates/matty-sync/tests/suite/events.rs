@@ -210,6 +210,44 @@ async fn posted_stores_counts_and_publishes() {
     );
 }
 
+/// The server leaves "joined the channel" and its like out of a channel's
+/// message counts, so the channel is not unread because of one. The mention
+/// of someone who was added still counts.
+#[tokio::test]
+async fn joins_and_leaves_are_not_unread_messages() {
+    let system = |id: &str, kind: &str, at: i64| Post {
+        kind: kind.into(),
+        ..post(id, "c1", "", "u2", at)
+    };
+    let (_, store, _dir) = run(vec![
+        posted(system("j1", "system_join_channel", 20), &[]),
+        posted(system("j2", "system_leave_channel", 30), &[]),
+        posted(system("j3", "system_add_to_channel", 40), &[ME]),
+    ])
+    .await;
+    assert_eq!(unreads(&store, "c1", UnreadMode::AllPosts), (0, 1));
+    assert_eq!(unreads(&store, "c1", UnreadMode::CollapsedThreads), (0, 1));
+    // The channel still moves up a list sorted by its newest post.
+    let channel = sidebar::channel(store.conn(), "c1").unwrap().unwrap();
+    assert_eq!(channel.last_post_at, 40);
+}
+
+/// With no server to ask, a mention that the membership may already hold
+/// is still counted: one too many is put right by the next load, one lost
+/// is a mention nobody sees.
+#[tokio::test]
+async fn a_mention_is_never_dropped_while_the_server_cannot_be_asked() {
+    let (_, store, _dir) = run(vec![
+        // Read elsewhere: the server moves the membership to the newest post.
+        event(WsEvent::MultipleChannelsViewed {
+            channel_times: HashMap::from([("c1".to_owned(), 20)]),
+        }),
+        posted(post("p2", "c1", "", "u2", 20), &[ME]),
+    ])
+    .await;
+    assert_eq!(unreads(&store, "c1", UnreadMode::AllPosts), (1, 1));
+}
+
 #[tokio::test]
 async fn my_own_post_counts_as_read() {
     let (_, store, _dir) = run(vec![posted(post("mine", "c1", "", ME, 20), &[])]).await;
@@ -943,6 +981,461 @@ mod fetches {
             }))
             .await;
         server
+    }
+
+    /// The server counts a mention and only then sends the post. A
+    /// membership fetched in between has the mention, and the event adds it
+    /// again: being added to a channel showed two mentions for the one
+    /// message. The engine cannot tell, so it asks the server, once.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_mention_the_membership_may_hold_is_asked_for_again() {
+        let server = common::server().await;
+        let member = |mentions: i64, at: i64| {
+            json!({
+                "channel_id": "c1", "user_id": ME, "msg_count": 0, "msg_count_root": 0,
+                "mention_count": mentions, "mention_count_root": mentions,
+                "last_update_at": at, "notify_props": {"mark_unread": "all"}
+            })
+        };
+        // The server's answer: one mention, which it counted at 25.
+        on(&server, "GET", "channels/c1/members/me")
+            .once(member(1, 25))
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("account.sqlite");
+        let (sync, changes) = spawned_over(Store::open(&path).unwrap(), &server);
+        wait_for!(changes, ChangeSet::Connection(Connection::Loaded));
+        let mentions = || {
+            let store = Store::open(&path).unwrap();
+            let member = sidebar::channel_member(store.conn(), "c1", ME).unwrap();
+            member.map(|member| member.mention_count)
+        };
+        // The membership as fetched after the server counted the mention.
+        let fetched = serde_json::from_value(member(1, 25)).unwrap();
+        sync.send(event(WsEvent::ChannelMemberUpdated(Box::new(fetched))));
+        // Posted at 20, before that: its mention may be the one it has.
+        sync.send(posted(post("p2", "c1", "", "u2", 20), &[ME]));
+        let mut asked = false;
+        for _ in 0..100 {
+            asked = server
+                .received_requests()
+                .await
+                .unwrap()
+                .iter()
+                .any(|request| request.url.path().ends_with("channels/c1/members/me"));
+            if asked && mentions() == Some(1) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(asked, "the membership was not asked for");
+        assert_eq!(mentions(), Some(1), "the server's count");
+        // Posted after the server's last change: a new mention, counted
+        // here without asking (the answer above is given only once).
+        sync.send(posted(post("p3", "c1", "", "u2", 30), &[ME]));
+        for _ in 0..100 {
+            if mentions() == Some(2) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(mentions(), Some(2));
+        drop(sync);
+        server.verify().await;
+    }
+
+    /// The server makes a post, and sends its event only after counting it
+    /// for everyone. A view in between reads the post, and the view's event
+    /// can come first: the post then showed as unread until the next load.
+    /// The view's event does not say which posts it read, so the engine
+    /// asks for the membership, once, when a post follows a view.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_post_right_after_a_view_asks_what_the_view_read() {
+        let server = common::server().await;
+        // The server's answer: the view read the channel's one message.
+        on(&server, "GET", "channels/c1/members/me")
+            .once(json!({
+                "channel_id": "c1", "user_id": ME, "msg_count": 1, "msg_count_root": 1,
+                "mention_count": 0, "mention_count_root": 0, "last_viewed_at": 20,
+                "last_update_at": 20, "notify_props": {"mark_unread": "all"}
+            }))
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("account.sqlite");
+        let (sync, changes) = spawned_over(Store::open(&path).unwrap(), &server);
+        wait_for!(changes, ChangeSet::Connection(Connection::Loaded));
+        let unread = || {
+            let store = Store::open(&path).unwrap();
+            let channel = sidebar::channel(store.conn(), "c1").unwrap().unwrap();
+            let member = sidebar::channel_member(store.conn(), "c1", ME).unwrap();
+            member.map(|member| channel.total_msg_count - member.msg_count)
+        };
+        // The view's event carries the newest post's time from before the
+        // view, and p2 was posted in between.
+        sync.send(event(WsEvent::MultipleChannelsViewed {
+            channel_times: HashMap::from([("c1".to_owned(), 10)]),
+        }));
+        sync.send(posted(post("p2", "c1", "", "u2", 20), &[]));
+        let mut asked = false;
+        for _ in 0..100 {
+            asked = server
+                .received_requests()
+                .await
+                .unwrap()
+                .iter()
+                .any(|request| request.url.path().ends_with("channels/c1/members/me"));
+            if asked && unread() == Some(0) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(asked, "the membership was not asked for");
+        assert_eq!(unread(), Some(0), "the view read it");
+        // The next post is new, and nothing is asked (the answer above is
+        // given only once).
+        sync.send(posted(post("p3", "c1", "", "u2", 30), &[]));
+        for _ in 0..100 {
+            if unread() == Some(1) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(unread(), Some(1));
+        drop(sync);
+        server.verify().await;
+    }
+
+    /// The answer to that question can be from before the channel was read
+    /// again. The view since means it settles nothing, so the mention it
+    /// still holds does not come back: the server is asked again.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_answer_from_before_a_second_view_brings_no_mention_back() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let server = common::server().await;
+        let member = |read: i64, mentions: i64, at: i64| {
+            json!({
+                "channel_id": "c1", "user_id": ME, "msg_count": read, "msg_count_root": read,
+                "mention_count": mentions, "mention_count_root": mentions,
+                "last_viewed_at": at, "last_update_at": at,
+                "notify_props": {"mark_unread": "all"}
+            })
+        };
+        // The first answer is slow and from before what follows here; asked
+        // again, the server says how it is now.
+        let asked = std::sync::Arc::new(AtomicUsize::new(0));
+        let count = asked.clone();
+        on(&server, "GET", "channels/c1/members/me")
+            .answer(move |_: &wiremock::Request| {
+                if count.fetch_add(1, Ordering::Relaxed) == 0 {
+                    wiremock::ResponseTemplate::new(200)
+                        .set_body_json(member(1, 1, 22))
+                        .set_delay(Duration::from_millis(400))
+                } else {
+                    wiremock::ResponseTemplate::new(200).set_body_json(member(1, 0, 20))
+                }
+            })
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("account.sqlite");
+        let (sync, changes) = spawned_over(Store::open(&path).unwrap(), &server);
+        wait_for!(changes, ChangeSet::Connection(Connection::Loaded));
+        let state = || {
+            let store = Store::open(&path).unwrap();
+            let channel = sidebar::channel(store.conn(), "c1").unwrap().unwrap();
+            let member = sidebar::channel_member(store.conn(), "c1", ME)
+                .unwrap()
+                .unwrap();
+            (
+                channel.total_msg_count - member.msg_count,
+                member.mention_count,
+            )
+        };
+        sync.send(event(WsEvent::MultipleChannelsViewed {
+            channel_times: HashMap::from([("c1".to_owned(), 10)]),
+        }));
+        sync.send(posted(post("p2", "c1", "", "u2", 20), &[ME]));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        // Read again, here or elsewhere, before the answer arrives.
+        sync.send(event(WsEvent::MultipleChannelsViewed {
+            channel_times: HashMap::from([("c1".to_owned(), 20)]),
+        }));
+        tokio::time::sleep(Duration::from_millis(1600)).await;
+        assert_eq!(state(), (0, 0), "(unread messages, mentions)");
+        assert_eq!(asked.load(Ordering::Relaxed), 2, "asked again, once");
+        drop(sync);
+    }
+
+    /// Nor does the answer take a mention away: the server may have read
+    /// the membership before it counted a mention whose post is here
+    /// already. A mention counted since the question means asking again.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_answer_about_a_view_loses_no_mention_counted_since() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let server = common::server().await;
+        let member = |read: i64, mentions: i64, at: i64| {
+            json!({
+                "channel_id": "c1", "user_id": ME, "msg_count": read, "msg_count_root": read,
+                "mention_count": mentions, "mention_count_root": mentions,
+                "last_viewed_at": at, "last_update_at": at,
+                "notify_props": {"mark_unread": "all"}
+            })
+        };
+        // The first answer is slow and from before what follows here; asked
+        // again, the server says how it is now.
+        let asked = std::sync::Arc::new(AtomicUsize::new(0));
+        let count = asked.clone();
+        on(&server, "GET", "channels/c1/members/me")
+            .answer(move |_: &wiremock::Request| {
+                if count.fetch_add(1, Ordering::Relaxed) == 0 {
+                    wiremock::ResponseTemplate::new(200)
+                        .set_body_json(member(1, 1, 25))
+                        .set_delay(Duration::from_millis(400))
+                } else {
+                    wiremock::ResponseTemplate::new(200).set_body_json(member(1, 2, 27))
+                }
+            })
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("account.sqlite");
+        let (sync, changes) = spawned_over(Store::open(&path).unwrap(), &server);
+        wait_for!(changes, ChangeSet::Connection(Connection::Loaded));
+        let mentions = || {
+            let store = Store::open(&path).unwrap();
+            let member = sidebar::channel_member(store.conn(), "c1", ME).unwrap();
+            member.map(|member| member.mention_count)
+        };
+        sync.send(event(WsEvent::MultipleChannelsViewed {
+            channel_times: HashMap::from([("c1".to_owned(), 10)]),
+        }));
+        sync.send(posted(post("p2", "c1", "", "u2", 21), &[ME]));
+        sync.send(posted(post("p3", "c1", "", "u3", 22), &[ME]));
+        tokio::time::sleep(Duration::from_millis(1600)).await;
+        assert_eq!(mentions(), Some(2), "two posts mention the user");
+        assert_eq!(asked.load(Ordering::Relaxed), 2, "asked again, once");
+        drop(sync);
+    }
+
+    /// A post marked unread while that answer is on its way stays unread:
+    /// the answer is from before the mark, so the server is asked again.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_answer_about_a_view_does_not_undo_a_mark_unread() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let server = common::server().await;
+        let member = |read: i64, mentions: i64, at: i64| {
+            json!({
+                "channel_id": "c1", "user_id": ME, "msg_count": read, "msg_count_root": read,
+                "mention_count": mentions, "mention_count_root": mentions,
+                "last_viewed_at": at, "last_update_at": at,
+                "notify_props": {"mark_unread": "all"}
+            })
+        };
+        // The first answer is slow and from before what follows here; asked
+        // again, the server says how it is now.
+        let asked = std::sync::Arc::new(AtomicUsize::new(0));
+        let count = asked.clone();
+        on(&server, "GET", "channels/c1/members/me")
+            .answer(move |_: &wiremock::Request| {
+                if count.fetch_add(1, Ordering::Relaxed) == 0 {
+                    wiremock::ResponseTemplate::new(200)
+                        .set_body_json(member(1, 0, 20))
+                        .set_delay(Duration::from_millis(400))
+                } else {
+                    wiremock::ResponseTemplate::new(200).set_body_json(member(0, 0, 19))
+                }
+            })
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("account.sqlite");
+        let (sync, changes) = spawned_over(Store::open(&path).unwrap(), &server);
+        wait_for!(changes, ChangeSet::Connection(Connection::Loaded));
+        let unread = || {
+            let store = Store::open(&path).unwrap();
+            let channel = sidebar::channel(store.conn(), "c1").unwrap().unwrap();
+            let member = sidebar::channel_member(store.conn(), "c1", ME)
+                .unwrap()
+                .unwrap();
+            channel.total_msg_count - member.msg_count
+        };
+        sync.send(event(WsEvent::MultipleChannelsViewed {
+            channel_times: HashMap::from([("c1".to_owned(), 10)]),
+        }));
+        sync.send(posted(post("p2", "c1", "", "u2", 20), &[]));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        sync.send(event(WsEvent::PostUnread {
+            channel_id: "c1".into(),
+            unread: ChannelUnreadAt {
+                channel_id: "c1".into(),
+                user_id: ME.into(),
+                msg_count: 0,
+                msg_count_root: 0,
+                last_viewed_at: 19,
+                ..ChannelUnreadAt::default()
+            },
+        }));
+        tokio::time::sleep(Duration::from_millis(1300)).await;
+        assert_eq!(unread(), 1, "p2 was marked unread");
+        assert_eq!(asked.load(Ordering::Relaxed), 2, "asked again, once");
+        drop(sync);
+    }
+
+    /// The server may read the membership before it counts a mention whose
+    /// post is here by the time the answer is. That answer would take the
+    /// mention away, and nothing about it says so: a mention counted while
+    /// an answer was on its way means asking again.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_answer_a_mention_overtook_is_asked_for_again() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let server = common::server().await;
+        let member = |mentions: i64, at: i64| {
+            json!({
+                "channel_id": "c1", "user_id": ME, "msg_count": 0, "msg_count_root": 0,
+                "mention_count": mentions, "mention_count_root": mentions,
+                "last_update_at": at, "notify_props": {"mark_unread": "all"}
+            })
+        };
+        let asked = std::sync::Arc::new(AtomicUsize::new(0));
+        let count = asked.clone();
+        on(&server, "GET", "channels/c1/members/me")
+            .answer(move |_: &wiremock::Request| {
+                if count.fetch_add(1, Ordering::Relaxed) == 0 {
+                    // Read after p2 and p3 were counted (at 25), before p4
+                    // (made at 23, counted at 27).
+                    wiremock::ResponseTemplate::new(200)
+                        .set_body_json(member(2, 25))
+                        .set_delay(Duration::from_millis(400))
+                } else {
+                    wiremock::ResponseTemplate::new(200).set_body_json(member(3, 27))
+                }
+            })
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("account.sqlite");
+        let (sync, changes) = spawned_over(Store::open(&path).unwrap(), &server);
+        wait_for!(changes, ChangeSet::Connection(Connection::Loaded));
+        let mentions = || {
+            let store = Store::open(&path).unwrap();
+            let member = sidebar::channel_member(store.conn(), "c1", ME).unwrap();
+            member.map(|member| member.mention_count)
+        };
+        sync.send(posted(post("p2", "c1", "", "u2", 22), &[ME]));
+        sync.send(posted(post("p3", "c1", "", "u3", 21), &[ME]));
+        sync.send(posted(post("p4", "c1", "", "u4", 23), &[ME]));
+        tokio::time::sleep(Duration::from_millis(1600)).await;
+        assert_eq!(mentions(), Some(3), "three posts mention the user");
+        assert_eq!(asked.load(Ordering::Relaxed), 2, "asked again, once");
+        drop(sync);
+    }
+
+    /// A question the server did not answer must not keep the next one from
+    /// being asked.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_question_that_failed_does_not_block_the_next() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let server = common::server().await;
+        let asked = std::sync::Arc::new(AtomicUsize::new(0));
+        let count = asked.clone();
+        on(&server, "GET", "channels/c1/members/me")
+            .answer(move |_: &wiremock::Request| {
+                if count.fetch_add(1, Ordering::Relaxed) == 0 {
+                    wiremock::ResponseTemplate::new(500)
+                } else {
+                    // Both views read everything: two messages.
+                    wiremock::ResponseTemplate::new(200).set_body_json(json!({
+                        "channel_id": "c1", "user_id": ME, "msg_count": 2, "msg_count_root": 2,
+                        "mention_count": 0, "mention_count_root": 0, "last_viewed_at": 30,
+                        "last_update_at": 30, "notify_props": {"mark_unread": "all"}
+                    }))
+                }
+            })
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("account.sqlite");
+        let (sync, changes) = spawned_over(Store::open(&path).unwrap(), &server);
+        wait_for!(changes, ChangeSet::Connection(Connection::Loaded));
+        let unread = || {
+            let store = Store::open(&path).unwrap();
+            let channel = sidebar::channel(store.conn(), "c1").unwrap().unwrap();
+            let member = sidebar::channel_member(store.conn(), "c1", ME)
+                .unwrap()
+                .unwrap();
+            channel.total_msg_count - member.msg_count
+        };
+        sync.send(event(WsEvent::MultipleChannelsViewed {
+            channel_times: HashMap::from([("c1".to_owned(), 10)]),
+        }));
+        sync.send(posted(post("p2", "c1", "", "u2", 20), &[]));
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        sync.send(event(WsEvent::MultipleChannelsViewed {
+            channel_times: HashMap::from([("c1".to_owned(), 20)]),
+        }));
+        sync.send(posted(post("p3", "c1", "", "u2", 30), &[]));
+        for _ in 0..60 {
+            if asked.load(Ordering::Relaxed) == 2 && unread() == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(
+            asked.load(Ordering::Relaxed),
+            2,
+            "asked again after the failure"
+        );
+        assert_eq!(unread(), 0, "the second view read p3");
+        drop(sync);
+    }
+
+    /// The answer can be from before a later mention: the server read the
+    /// membership, another mention came and was counted here, and only then
+    /// did the answer arrive. It must not take the later mention back, nor
+    /// leave the doubled one: the membership is asked for once more.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_answer_from_before_a_later_mention_is_asked_for_again() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let server = common::server().await;
+        let member = |mentions: i64, at: i64| {
+            json!({
+                "channel_id": "c1", "user_id": ME, "msg_count": 0, "msg_count_root": 0,
+                "mention_count": mentions, "mention_count_root": mentions,
+                "last_update_at": at, "notify_props": {"mark_unread": "all"}
+            })
+        };
+        // The first answer is slow and from before the second mention; the
+        // server has counted both by the time it is asked again.
+        let asked = std::sync::Arc::new(AtomicUsize::new(0));
+        let count = asked.clone();
+        on(&server, "GET", "channels/c1/members/me")
+            .answer(move |_: &wiremock::Request| {
+                if count.fetch_add(1, Ordering::Relaxed) == 0 {
+                    wiremock::ResponseTemplate::new(200)
+                        .set_body_json(member(1, 25))
+                        .set_delay(Duration::from_millis(400))
+                } else {
+                    wiremock::ResponseTemplate::new(200).set_body_json(member(2, 31))
+                }
+            })
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("account.sqlite");
+        let (sync, changes) = spawned_over(Store::open(&path).unwrap(), &server);
+        wait_for!(changes, ChangeSet::Connection(Connection::Loaded));
+        let fetched = serde_json::from_value(member(1, 25)).unwrap();
+        sync.send(event(WsEvent::ChannelMemberUpdated(Box::new(fetched))));
+        sync.send(posted(post("p2", "c1", "", "u2", 20), &[ME]));
+        sync.send(posted(post("p3", "c1", "", "u2", 30), &[ME]));
+        let mentions = || {
+            let store = Store::open(&path).unwrap();
+            let member = sidebar::channel_member(store.conn(), "c1", ME).unwrap();
+            member.map(|member| member.mention_count)
+        };
+        for _ in 0..100 {
+            if asked.load(Ordering::Relaxed) >= 2 && mentions() == Some(2) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(mentions(), Some(2), "two posts mention the user");
+        assert_eq!(asked.load(Ordering::Relaxed), 2);
+        drop(sync);
     }
 
     #[tokio::test(flavor = "multi_thread")]

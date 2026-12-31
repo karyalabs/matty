@@ -11,7 +11,7 @@ silently**: a pin change is its own pull request that updates this table.
 | gpuicn | `=0.18.3` (tag `v0.18.3`), crate mode, `syntect` on native | crates.io `gpuicn` | 2026-12-30, release automation |
 | GPUI Kit | `gpui-kit =1.1.0` (`69b14e8`), features `gpui-pre` (Kit's name for "use GPUI"; it pulls the official crates), `x11` and `component` | gpuicn `release-pins.toml` `[gpui_kit]` | 2026-12-21, Claude for Arya |
 | GPUI runtime | `gpui_platform =0.3.0` (official GPUI, zed-industries/gpui tag `v0.3.0`, `531fd5d`) | gpuicn `release-pins.toml` `[gpui]` | 2026-12-16, Claude for Arya |
-| GPUI patches | Upstream v0.3.0 with Matty’s forty-three local patches | [Pinned commit, order and expected tree](../patches/gpui/series.json) | 2026-12-29, Claude for Arya |
+| GPUI patches | Upstream v0.3.0 with Matty’s forty-six local patches | [Pinned commit, order and expected tree](../patches/gpui/series.json) | 2026-12-31, Claude for Arya |
 | GPUI Kit patches | `gpui-base` 1.1.0 from crates.io with Matty's local patches (no break right after a link's `https://`, #2151; dragging text into and out of a selection; a box saying that its text may be moved; text drawn for the first time redraws the whole window to learn the selection order only while a selection runs across texts; a wrapped line's row widths read from the glyphs at its wraps; opening or closing a dialog redraws only the view it is in; a scrollbar fades without the view around it being drawn again; the pieces of a right-to-left line, such as code between words, go from right to left) | [patches/gpui-base](../patches/gpui-base) and the checksum in `scripts/prepare-gpui.py` | 2026-12-25, Claude for Arya |
 | gpui-icons | `=0.11.0` (Lucide 1.89.0) | gpuicn `release-pins.toml` `[gpui_icons]` | 2026-12-16, Claude for Arya |
 | IBM Plex Sans and Mono fonts | Google Fonts static instances (Plex Sans v23, Plex Mono v20; Mono Medium given the typographic family name "IBM Plex Mono" so it joins its family), `crates/matty-app/assets/fonts` | Google Fonts API, OFL | 2026-11-07, Claude for Arya |
@@ -191,10 +191,33 @@ come from the browser's own fonts, as emoji did; they were empty boxes.
 Joined scripts such as Arabic need a font of their own (docs/web.md).
 The forty-third lets a test compose text: `simulate_composition` and
 `simulate_commit` on `VisualTestContext`.
+The forty-fourth gives screen readers what is on screen. Plain text (a string
+drawn as an element) is in the accessibility tree now: on its own, or as the
+name of the button, heading or status that draws it, and a dialog without a
+name goes by its heading. An alert or a status is announced on every platform
+when it appears or changes. A button that opens on the mouse press says that
+it can be pressed. Focus that moves while a frame is drawn ends up where it
+moved to.
+The forty-fifth tells screen readers what the arrow keys are on. The keys of
+a menu go to an element without a role, which left the focus on nothing: the
+highlighted item has it now, and without one the dialog or window around. A
+text field with suggestions keeps the focus, and the suggestion that is
+highlighted is read out. On Linux, what goes away and comes back (a dialog
+that opens again) has a new id: screen readers there ignore an id that has
+gone away once.
 Cargo points all 19 GPUI
 packages at the same workspace because sibling crates use path dependencies.
 Mixing sources would give the same GPUI types separate identities. gpuicn
 builds against upstream GPUI independently.
+
+`46-right-to-left-rows.patch` wraps right-to-left text wherever GPUI wraps it
+itself: headings, tables, a channel's purpose. GPUI broke a line where its
+glyphs reach the edge from the left, so the first row had the end of a Hebrew
+sentence, or nothing: Cosmic Text lists the glyphs of such a line from the
+right, which GPUI does not expect. The patch puts them in order, breaks the line
+by its text and shapes each row on its own. Colors and underlines, and the link
+under the pointer, now also find the right letters. Matty's own fix, not yet
+proposed upstream.
 
 The same script also unpacks GPUI Kit's `gpui-base` crate at the version
 Cargo.lock names, checks it against the crates.io checksum kept in the
@@ -211,19 +234,19 @@ seconds a frame. A row now reads its ends from the glyphs the line wraps at,
 as painting and the selection highlight do. Unwrapped right-to-left text on
 Linux also gets its real width: it was as wide as its first letter.
 
-`08-right-to-left-pieces.patch` is Matty's own fix, not yet proposed upstream.
-A paragraph with inline code, a mention or an image is laid out in pieces, each
+`08-right-to-left-pieces.patch` is Matty's own fix, not yet proposed upstream. A
+paragraph with inline code, a mention or an image is laid out in pieces, each
 shaped on its own and put to the right of the one before. In Hebrew or Arabic
 that turned the words around: what came after a code span stood at its wrong
 side. The pieces now go in the order the Unicode bidirectional algorithm gives
 them (`unicode-bidi`, which the crate already used), and a piece is cut where
-the direction changes. Such text also measured as wide as its first letter, so
-a long message never wrapped. A drag across the pieces selects the text between
+the direction changes. Such text also measured as wide as its first letter, so a
+long message never wrapped. A drag across the pieces selects the text between
 its two ends, which need not be what is between them on the screen. Text with no
-right-to-left letter takes the same path as before. A paragraph with one is always laid
-out this way, also without code in it: GPUI's own wrapping breaks a line where
-its glyphs reach the edge from the left, and a long Hebrew message showed one
-letter on Linux and the web.
+right-to-left letter takes the same path as before. A paragraph with one is
+always laid out this way, also without code in it: GPUI's own wrapping breaks a
+line where its glyphs reach the edge from the left, and a long Hebrew message
+showed one letter on Linux and the web.
 
 It also unpacks [Karya PDF](https://github.com/karyalabs/karya-pdf), which
 shows PDF attachments, in ignored `vendor/karya-pdf`. A release there holds
@@ -246,7 +269,9 @@ same. `02-weights-without-the-files.patch` goes with the `fontdb` patch below:
 the first text in each weight opened every font file to see which ones can
 change their weight, and `fontdb` now tells. 0.19.0 is its newest release;
 offer the changes upstream before the next one, and drop each patch with the
-release that has it.
+release that has it. `04-numbers-before-right-to-left-text.patch` draws the
+number in "2024" and then Hebrew text: when the first thing on a line reads
+against the line, the library left out its last word.
 
 `fontdb` lists the fonts for it on Linux, and comes from `patches/fontdb`.
 `01-remember-font-files.patch` is about launch: fontdb opened every font file

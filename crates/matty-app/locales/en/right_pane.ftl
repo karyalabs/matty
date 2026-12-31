@@ -23,6 +23,9 @@ pane-collapse = Collapse
 pane-close = Close
 pane-message-actions = Message actions
 pane-jump = Jump
+# What a screen reader calls the Jump and Done buttons beside a message or a file.
+pane-jump-to-message = Jump to { $author }'s message
+pane-jump-to-file = Jump to { $name }
 pane-loading = Loading…
 
 ## The thread
@@ -186,6 +189,7 @@ pane-saved-empty-detail = Save a message from its hover toolbar to find it here 
 pane-saved-to-do = To do ({ $count })
 pane-saved-done = Done ({ $count })
 pane-saved-mark-done = Done
+pane-saved-mark-done-label = Done with { $author }'s message
 pane-saved-undo-done = Undo
 pane-saved-due = Do by
 pane-saved-due-on = Do by { $date }

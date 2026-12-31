@@ -1112,6 +1112,9 @@ pub struct NewPost {
     pub mentions_me: bool,
     /// It is an urgent-priority mention.
     pub urgent: bool,
+    /// The server leaves it out of the channel's message counts: someone
+    /// joined or left. Its time and its mention still count.
+    pub uncounted: bool,
 }
 
 /// Counts a new post in its channel, as the server does: the channel's
@@ -1125,36 +1128,47 @@ pub fn count_post(
     post: &NewPost,
 ) -> Result<bool> {
     let root = i64::from(post.is_root);
+    let counts = i64::from(!post.uncounted);
     let changed = conn
         .prepare_cached(
             "UPDATE channels SET
-                 total_msg_count = total_msg_count + 1,
-                 total_msg_count_root = total_msg_count_root + ?2,
+                 total_msg_count = total_msg_count + ?4,
+                 total_msg_count_root = total_msg_count_root + ?2 * ?4,
                  last_post_at = MAX(last_post_at, ?3),
                  last_root_post_at = CASE WHEN ?2 = 1 THEN MAX(last_root_post_at, ?3)
                                           ELSE last_root_post_at END
              WHERE id = ?1",
         )?
-        .execute(params![channel_id, root, post.create_at])?;
+        .execute(params![channel_id, root, post.create_at, counts])?;
     if changed == 0 {
         return Ok(false);
     }
     if post.by_me {
         conn.prepare_cached(
-            "UPDATE channel_members SET msg_count = msg_count + 1,
-                 msg_count_root = msg_count_root + ?3,
+            "UPDATE channel_members SET msg_count = msg_count + ?5,
+                 msg_count_root = msg_count_root + ?3 * ?5,
                  last_viewed_at = MAX(last_viewed_at, ?4)
              WHERE channel_id = ?1 AND user_id = ?2",
         )?
-        .execute(params![channel_id, user_id, root, post.create_at])?;
+        .execute(params![channel_id, user_id, root, post.create_at, counts])?;
     } else if post.mentions_me {
         conn.prepare_cached(
+            // The server's change of the membership for this mention is
+            // no older than the post, and a membership from before it must
+            // not take the mention back (see `upsert_channel_members`).
             "UPDATE channel_members SET mention_count = mention_count + 1,
                  mention_count_root = mention_count_root + ?3,
-                 urgent_mention_count = urgent_mention_count + ?4
+                 urgent_mention_count = urgent_mention_count + ?4,
+                 last_update_at = MAX(last_update_at, ?5)
              WHERE channel_id = ?1 AND user_id = ?2",
         )?
-        .execute(params![channel_id, user_id, root, i64::from(post.urgent)])?;
+        .execute(params![
+            channel_id,
+            user_id,
+            root,
+            i64::from(post.urgent),
+            post.create_at
+        ])?;
     }
     Ok(true)
 }
@@ -1186,6 +1200,31 @@ pub fn mark_viewed(
         user_id,
         viewed_at,
         server_at.unwrap_or(0)
+    ])?;
+    Ok(())
+}
+
+/// Sets the user's read state in a channel to the server's membership,
+/// whatever the store has: the caller knows the answer is from after every
+/// change the store has seen. [`upsert_channel_members`] would weigh it by
+/// its times, which a view moves backwards.
+pub fn set_read_state_from(conn: &Connection, member: &ChannelMember) -> Result<()> {
+    conn.prepare_cached(
+        "UPDATE channel_members SET last_viewed_at = ?3, msg_count = ?4, mention_count = ?5,
+             msg_count_root = ?6, mention_count_root = ?7, urgent_mention_count = ?8,
+             last_update_at = ?9
+         WHERE channel_id = ?1 AND user_id = ?2",
+    )?
+    .execute(params![
+        member.channel_id,
+        member.user_id,
+        member.last_viewed_at,
+        member.msg_count,
+        member.mention_count,
+        member.msg_count_root,
+        member.mention_count_root,
+        member.urgent_mention_count,
+        member.last_update_at
     ])?;
     Ok(())
 }
