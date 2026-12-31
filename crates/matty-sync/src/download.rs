@@ -7,11 +7,11 @@ use std::path::{Path, PathBuf};
 use matty_api::Client;
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::change::DownloadState;
+use crate::change::{ChangeSet, DownloadState};
 use crate::load::Loaded;
 
 /// Fetches `file_id` into `folder` as it arrives, reporting progress, then
-/// gives it a name of its own and reports where as [`Loaded::Download`].
+/// gives it a name of its own and reports where as [`ChangeSet::Download`].
 pub(crate) async fn download(
     client: Client,
     file_id: String,
@@ -22,8 +22,7 @@ pub(crate) async fn download(
     #[cfg(target_family = "wasm")]
     let state = {
         let _ = folder;
-        let _ = &results;
-        match client.file(&file_id, None).await {
+        match client.whole_file(&file_id).await {
             Ok(matty_api::Fetched::Fresh { bytes, .. }) => {
                 match crate::web::save_download(&name, &bytes) {
                     Ok(()) => DownloadState::Done(PathBuf::from(name)),
@@ -31,9 +30,9 @@ pub(crate) async fn download(
                 }
             }
             Ok(matty_api::Fetched::NotModified) => {
-                DownloadState::Failed("the server sent nothing".into())
+                DownloadState::Failed("The server sent nothing.".into())
             }
-            Err(error) => DownloadState::Failed(error.to_string()),
+            Err(error) => DownloadState::Failed(refused(error)),
         }
     };
     #[cfg(not(target_family = "wasm"))]
@@ -41,7 +40,48 @@ pub(crate) async fn download(
         Ok(path) => DownloadState::Done(path),
         Err(error) => DownloadState::Failed(error),
     };
-    let _ = results.send(Loaded::Download { file_id, state });
+    let _ = results.send(Loaded::change(ChangeSet::Download { file_id, state }));
+}
+
+/// Why a download failed, for the user; the whole error goes to the log.
+fn refused(error: matty_api::ApiError) -> String {
+    tracing::warn!(%error, "a download failed");
+    error.user_reason()
+}
+
+/// The same for a folder or file that could not be written.
+#[cfg(not(target_family = "wasm"))]
+fn on_disk(error: std::io::Error) -> String {
+    refused(matty_api::ApiError::Io(error.to_string()))
+}
+
+/// The partial files being written now. Any other was left by a run that
+/// ended in the middle of its download, and is replaced.
+#[cfg(not(target_family = "wasm"))]
+static WRITING: std::sync::Mutex<std::collections::BTreeSet<PathBuf>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+/// A partial file's place in [`WRITING`] until its download ends, however
+/// it ends.
+#[cfg(not(target_family = "wasm"))]
+struct Writing(PathBuf);
+
+#[cfg(not(target_family = "wasm"))]
+impl Writing {
+    fn start(partial: &Path) -> Option<Self> {
+        let mut writing = WRITING.lock().unwrap_or_else(|error| error.into_inner());
+        writing
+            .insert(partial.to_owned())
+            .then(|| Self(partial.to_owned()))
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl Drop for Writing {
+    fn drop(&mut self) {
+        let mut writing = WRITING.lock().unwrap_or_else(|error| error.into_inner());
+        writing.remove(&self.0);
+    }
 }
 
 /// Writes the body beside its final name and renames once it is whole, so
@@ -55,16 +95,15 @@ async fn save(
     name: &str,
     results: &UnboundedSender<Loaded>,
 ) -> Result<PathBuf, String> {
-    std::fs::create_dir_all(folder).map_err(|error| error.to_string())?;
+    std::fs::create_dir_all(folder).map_err(on_disk)?;
     let partial = folder.join(format!(".{file_id}.partial"));
+    let _writing = Writing::start(&partial).ok_or("It is already downloading.")?;
+    let _ = std::fs::remove_file(&partial);
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&partial)
-        .map_err(|error| match error.kind() {
-            std::io::ErrorKind::AlreadyExists => "it is already downloading".to_owned(),
-            _ => error.to_string(),
-        })?;
+        .map_err(on_disk)?;
     let mut reported = None;
     let fetched = client
         .download_file(file_id, |bytes, received, total| {
@@ -73,20 +112,20 @@ async fn save(
             let step = progress_step(received, total);
             if reported != Some(step) {
                 reported = Some(step);
-                let _ = results.send(Loaded::Download {
+                let _ = results.send(Loaded::change(ChangeSet::Download {
                     file_id: file_id.to_owned(),
                     state: DownloadState::Progress { received, total },
-                });
+                }));
             }
             Ok(())
         })
         .await
-        .map_err(|error| error.to_string())
-        .and_then(|_| file.sync_all().map_err(|error| error.to_string()));
+        .map_err(refused)
+        .and_then(|_| file.sync_all().map_err(on_disk));
     drop(file);
     let finished = fetched.and_then(|()| {
         let path = unique_path(folder, name);
-        std::fs::rename(&partial, &path).map_err(|error| error.to_string())?;
+        std::fs::rename(&partial, &path).map_err(on_disk)?;
         Ok(path)
     });
     if finished.is_err() {

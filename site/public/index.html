@@ -22,21 +22,26 @@
 <link rel="stylesheet" href="/matty/styles.css?v={{BUILD}}">
 <script src="/matty/main.js?v={{BUILD}}" defer></script>
 </head>
-<body>
+<body class="home">
 <a class="skip" href="#main">Skip to content</a>
 
 <header class="nav">
   <div class="wrap nav-row">
-    <a class="brand" href="/matty/" aria-label="Matty home">
-      <img src="/matty/matty-icon.svg" width="28" height="28" alt="">
-      <span>Matty</span>
-    </a>
+    <div class="brands">
+      {{MAKER}}
+      <a class="brand" href="/matty/" aria-label="Matty home">
+        <img src="/matty/matty-icon.svg" width="28" height="28" alt="">
+        <span>Matty</span>
+      </a>
+    </div>
     <nav aria-label="Main">
       <a href="#features">Features</a>
       <a href="#speed">Speed</a>
       <a href="#download">Download</a>
       <a href="/matty/guide/">Guide</a>
-      <a href="https://github.com/karyalabs/matty" class="gh">GitHub</a>
+      <!-- One of the 3D blocks: they go into it when it is pressed. main.js shows it when they can run. -->
+      <button type="button" class="motion" data-motion aria-label="Pause motion" hidden><i aria-hidden="true"><b></b><b></b><b></b></i></button>
+      <a href="https://github.com/karyalabs/matty" class="gh star" aria-label="Star on GitHub"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3.5 2.63 5.33 5.88.85-4.26 4.15 1.01 5.86L12 16.92l-5.26 2.77 1.01-5.86-4.26-4.15 5.88-.85Z"/></svg><span>Star<span class="long"> on GitHub</span></span></a>
     </nav>
   </div>
 </header>
@@ -44,128 +49,183 @@
 <main id="main">
 
 <section class="hero">
-  <div class="wrap">
-    <p class="eyebrow"><span class="dot" aria-hidden="true"></span>{{VERSION}} is out · <a href="https://github.com/karyalabs/matty/blob/master/CHANGELOG.md">What’s new</a></p>
-    <h1>Mattermost, at&nbsp;native&nbsp;speed.</h1>
-    <p class="lede">Matty is a fast, native Mattermost client for macOS, Linux, Windows and the web. One small process, no browser inside. It opens in a fraction of a second and keeps working offline.</p>
-    <div class="cta" data-cta>
+  <div class="wrap hero-copy">
+    <p class="eyebrow" data-stage-clear>{{VERSION}} is out · <a href="https://github.com/karyalabs/matty/blob/master/CHANGELOG.md">What’s new</a></p>
+    <h1 data-stage-clear>Mattermost, at native speed.</h1>
+    <p class="lede" data-stage-clear>Matty is a fast, native Mattermost client for macOS, Linux, Windows and the web. One small process, no browser inside. It opens in a fraction of a second and keeps working offline.</p>
+    <div class="cta" data-cta data-stage-clear>
       <a class="btn primary" href="#download" data-primary>
         <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>
         <span data-primary-label>Download Matty</span>
       </a>
       <a class="btn" href="https://demo.karyalabs.dev/matty/">Try the demo in your browser</a>
     </div>
-    <p class="fine" data-primary-note>Free and open source. For macOS, Linux and Windows, or <a href="/matty/app/">open it in your browser</a>.</p>
+    <p class="fine" data-primary-note data-stage-clear>Free and open source. For macOS, Linux and Windows, or <a href="/matty/app/">open it in your browser</a>.</p>
+    <a class="ph" href="https://www.producthunt.com/products/matty-2">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="/matty/badge/product-hunt-dark.svg">
+        <img src="/matty/badge/product-hunt-light.svg" width="250" height="54" alt="Matty, featured on Product Hunt">
+      </picture>
+    </a>
   </div>
+  <div class="solid hero-solid" data-stage="solid" data-stage-tilt="-12 -26 3"><svg class="art" viewBox="14 24 72 52" data-stage-own aria-hidden="true"><path d="M16 74V50a22 22 0 0 1 44 0v24z" fill="currentColor"/><path d="M40 74V50a22 22 0 0 1 44 0v24z" fill="#FF4F7B"/><path d="M40 74V50a22 22 0 0 1 10-18.44A22 22 0 0 1 60 50v24z" fill="#3D1C7A"/></svg></div>
   <div class="wrap shot-wrap">
-    <figure class="shot hero-shot">
+    <div class="held">
+    <figure class="shot hero-shot" data-stage="flat" data-stage-sticky data-stage-flight="#ff4f7b,#3d1c7a,#2238c9,#ff4f7b">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="/matty/img/channel-dark-1200.webp 1200w, /matty/img/channel-dark-2400.webp 2400w" sizes="(min-width: 1180px) 1120px, 100vw">
         <img src="/matty/img/channel-light-1200.webp" srcset="/matty/img/channel-light-1200.webp 1200w, /matty/img/channel-light-2400.webp 2400w" sizes="(min-width: 1180px) 1120px, 100vw" width="2400" height="1600" alt="Matty showing the #general channel of a sample workspace, with threads, reactions and a code block" fetchpriority="high">
       </picture>
     </figure>
+    </div>
   </div>
 </section>
 
-<section class="speed" id="speed">
+<section class="speed ch" id="speed">
   <div class="wrap">
-    <h2>Light on your machine.</h2>
-    <p class="section-lede">Matty is written in Rust on GPUI, the GPU-accelerated framework behind the Zed editor. Measured against Mattermost Desktop 6.3.2 on the same server, with Matty on the slower Mac.</p>
-    <dl class="stats">
-      <div><dt>First window</dt><dd><b>133 ms</b><span>vs 483 ms</span></dd></div>
-      <div><dt>Memory after start</dt><dd><b>181 MB</b><span>vs 832 MB</span></dd></div>
-      <div><dt>Processes</dt><dd><b>1</b><span>vs 10</span></dd></div>
-      <div><dt>CPU while idle</dt><dd><b>0.1%</b><span>vs 2.9%</span></dd></div>
-      <div><dt>Switch channel</dt><dd><b>75 ms</b><span>vs 117 ms</span></dd></div>
-      <div><dt>Open a 3,000-reply thread</dt><dd><b>100 ms</b><span>vs 300 ms</span></dd></div>
+    <h2 data-stage-clear>Light on your machine.</h2>
+    <p class="section-lede" data-stage-clear>Matty is written in Rust on GPUI, the GPU-accelerated framework behind the Zed editor. Measured against Mattermost Desktop 6.4.3 on the same Mac and the same server.</p>
+    <div class="race" data-race data-stage-clear>
+      <ul>
+        <li>
+          <h3>First window</h3>
+          <span class="lane us"><span class="who">Matty</span><svg class="track" aria-hidden="true"><rect data-ms="117" width="8.4%" height="100%" rx="3"/></svg><span class="ms"><span data-ms-label>117</span> ms</span></span>
+          <span class="lane"><span class="who">Desktop</span><svg class="track" aria-hidden="true"><rect data-ms="450" width="32.1%" height="100%" rx="3"/></svg><span class="ms"><span data-ms-label>450</span> ms</span></span>
+        </li>
+        <li>
+          <h3>Switch channel</h3>
+          <span class="lane us"><span class="who">Matty</span><svg class="track" aria-hidden="true"><rect data-ms="50" width="3.6%" height="100%" rx="3"/></svg><span class="ms"><span data-ms-label>50</span> ms</span></span>
+          <span class="lane"><span class="who">Desktop</span><svg class="track" aria-hidden="true"><rect data-ms="150" width="10.7%" height="100%" rx="3"/></svg><span class="ms"><span data-ms-label>150</span> ms</span></span>
+        </li>
+        <li>
+          <h3>Open a 3,000-reply thread</h3>
+          <span class="lane us"><span class="who">Matty</span><svg class="track" aria-hidden="true"><rect data-ms="67" width="4.8%" height="100%" rx="3"/></svg><span class="ms"><span data-ms-label>67</span> ms</span></span>
+          <span class="lane"><span class="who">Desktop</span><svg class="track" aria-hidden="true"><rect data-ms="1400" width="100.0%" height="100%" rx="3"/></svg><span class="ms"><span data-ms-label>1400</span> ms</span></span>
+        </li>
+      </ul>
+      <div class="race-go" data-race-go hidden>
+        <button type="button" class="btn primary" data-slow="1">Run it in real time</button>
+        <button type="button" class="btn" data-slow="10">10× slower</button>
+      </div>
+    </div>
+    <div class="memory">
+      <div class="memory-copy">
+        <h3 data-stage-clear>92 MB, not 540.</h3>
+        <p data-stage-clear>That is the memory each app holds once it has started. <span class="cubes">Here, every cube is one megabyte.</span></p>
+      </div>
+      <figure class="cubes-chart">
+        <div class="solid" data-stage="solid" data-stage-shape="bars:92,540" data-stage-tilt="14 -24 0" data-stage-flight="#3d5afe,#8a8a90"></div>
+        <svg class="squares" viewBox="0 0 100 45" aria-hidden="true"><rect class="us" x="16.2" y="26.4" width="18.6" height="18.6" rx="1"/><rect x="52.500" width="45" height="45" rx="1"/></svg>
+        <figcaption data-stage-clear><span><b>92 MB</b>Matty</span><span><b>540 MB</b>Mattermost Desktop</span></figcaption>
+      </figure>
+    </div>
+    <dl class="stats" data-stage-clear>
+      <div><dt>Processes</dt><dd><b>1</b><span>Desktop runs 10</span></dd></div>
+      <div><dt>CPU while idle</dt><dd><b>0.0%</b><span>Desktop uses 3.7%</span></dd></div>
     </dl>
-    <p class="fine">One run each, 480,000 posts: Matty 1.0.0-rc.7 on a Mac mini (M4), Mattermost Desktop on a MacBook Pro (M4 Max). The benchmark is in the repository, so you can <a href="https://github.com/karyalabs/matty/tree/master/bench">run it on yours</a>.</p>
+    <p class="fine" data-stage-clear>Measured on 27 December 2026 on a Mac mini (M4) with 480,000 posts. Matty was built from <a href="https://github.com/karyalabs/matty/commit/da341d2c">da341d2c</a>, after 1.4.0. The thread was measured later that day with build <a href="https://github.com/karyalabs/matty/commit/0dc65309">0dc65309</a>, until its replies showed. Matty had fetched them ahead, as it does for a channel's newest message. The benchmark is in the repository, so you can <a href="https://github.com/karyalabs/matty/tree/master/bench">run it on yours</a>.</p>
   </div>
 </section>
 
-<section class="features" id="features">
+<section class="feature ch pink" id="features">
   <div class="wrap">
-    <h2>Everything you do in Mattermost, quicker.</h2>
-
-    <article class="feature">
-      <div class="copy">
-        <h3>Peek before you switch</h3>
-        <p>Rest on an unread channel to read what is new, then mark it read or open it. Pills point at unreads above and below, and a hidden sidebar slides in from the edge.</p>
-      </div>
-      <figure class="shot">
-        <picture>
-          <source media="(prefers-color-scheme: dark)" srcset="/matty/img/peek-dark-1200.webp 1200w, /matty/img/peek-dark-2400.webp 2400w" sizes="(min-width: 900px) 720px, 100vw">
-          <img src="/matty/img/peek-light-1200.webp" srcset="/matty/img/peek-light-1200.webp 1200w, /matty/img/peek-light-2400.webp 2400w" sizes="(min-width: 900px) 720px, 100vw" width="2400" height="1600" loading="lazy" alt="A peek card over the sidebar showing unread messages in town-square">
-        </picture>
+    <div class="copy" data-stage-sticky>
+      <h2 data-stage-clear>Peek before you switch</h2>
+      <p data-stage-clear>Rest on an unread channel to read what is new, then mark it read or open it. Pills point at unreads above and below, and a hidden sidebar slides in from the edge.</p>
+    </div>
+    <div class="held">
+    <figure class="shot" data-stage="flat" data-stage-sticky data-stage-flight="#111114,#3d1c7a,#ffffff,#3d5afe">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="/matty/img/peek-dark-1200.webp 1200w, /matty/img/peek-dark-2400.webp 2400w" sizes="(min-width: 1000px) 62vw, calc(100vw - 32px)">
+        <img src="/matty/img/peek-light-1200.webp" srcset="/matty/img/peek-light-1200.webp 1200w, /matty/img/peek-light-2400.webp 2400w" sizes="(min-width: 1000px) 62vw, calc(100vw - 32px)" width="2400" height="1600" loading="lazy" alt="A peek card over the sidebar showing unread messages in town-square">
+      </picture>
       </figure>
-    </article>
+    </div>
+  </div>
+</section>
 
-    <article class="feature flip">
-      <div class="copy">
-        <h3>Threads beside the channel</h3>
-        <p>Reply and follow without losing your place. Collapsed reply threads, following, and every thread you are in, in one view with an Unread filter.</p>
-      </div>
-      <figure class="shot">
-        <picture>
-          <source media="(prefers-color-scheme: dark)" srcset="/matty/img/thread-dark-1200.webp 1200w, /matty/img/thread-dark-2400.webp 2400w" sizes="(min-width: 900px) 720px, 100vw">
-          <img src="/matty/img/thread-light-1200.webp" srcset="/matty/img/thread-light-1200.webp 1200w, /matty/img/thread-light-2400.webp 2400w" sizes="(min-width: 900px) 720px, 100vw" width="2400" height="1600" loading="lazy" alt="A thread open beside its channel">
-        </picture>
+<section class="feature ch violet">
+  <div class="wrap">
+    <div class="copy" data-stage-sticky>
+      <h2 data-stage-clear>Threads beside the channel</h2>
+      <p data-stage-clear>Reply and follow without losing your place. Collapsed reply threads, following, and every thread you are in, in one view with an Unread filter.</p>
+    </div>
+    <div class="held">
+    <figure class="shot" data-stage="flat" data-stage-sticky data-stage-flight="#ff4f7b,#3d5afe,#7a52d8,#ff4f7b">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="/matty/img/thread-dark-1200.webp 1200w, /matty/img/thread-dark-2400.webp 2400w" sizes="(min-width: 1000px) 62vw, calc(100vw - 32px)">
+        <img src="/matty/img/thread-light-1200.webp" srcset="/matty/img/thread-light-1200.webp 1200w, /matty/img/thread-light-2400.webp 2400w" sizes="(min-width: 1000px) 62vw, calc(100vw - 32px)" width="2400" height="1600" loading="lazy" alt="A thread open beside its channel">
+      </picture>
       </figure>
-    </article>
+    </div>
+  </div>
+</section>
 
-    <article class="feature">
-      <div class="copy">
-        <h3>Jump anywhere</h3>
-        <p>Press <kbd>Ctrl</kbd> <kbd>K</kbd>, or <kbd>⌘</kbd> <kbd>K</kbd> on a Mac, to find any channel or person across teams and servers, unreads first. Mattermost’s keyboard shortcuts work too.</p>
-      </div>
-      <figure class="shot">
-        <picture>
-          <source media="(prefers-color-scheme: dark)" srcset="/matty/img/switcher-dark-1200.webp 1200w, /matty/img/switcher-dark-2400.webp 2400w" sizes="(min-width: 900px) 720px, 100vw">
-          <img src="/matty/img/switcher-light-1200.webp" srcset="/matty/img/switcher-light-1200.webp 1200w, /matty/img/switcher-light-2400.webp 2400w" sizes="(min-width: 900px) 720px, 100vw" width="2400" height="1600" loading="lazy" alt="The quick switcher listing unread channels across teams">
-        </picture>
+<section class="feature ch blue">
+  <div class="wrap">
+    <div class="copy" data-stage-sticky>
+      <h2 data-stage-clear>Jump anywhere</h2>
+      <p data-stage-clear>Press <kbd>Ctrl</kbd> <kbd>K</kbd>, or <kbd>⌘</kbd> <kbd>K</kbd> on a Mac, to find any channel or person across teams and servers, unreads first. Mattermost’s keyboard shortcuts work too.</p>
+    </div>
+    <div class="held">
+    <figure class="shot" data-stage="flat" data-stage-sticky data-stage-flight="#ff4f7b,#3d1c7a,#2238c9,#ff4f7b">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="/matty/img/switcher-dark-1200.webp 1200w, /matty/img/switcher-dark-2400.webp 2400w" sizes="(min-width: 1000px) 62vw, calc(100vw - 32px)">
+        <img src="/matty/img/switcher-light-1200.webp" srcset="/matty/img/switcher-light-1200.webp 1200w, /matty/img/switcher-light-2400.webp 2400w" sizes="(min-width: 1000px) 62vw, calc(100vw - 32px)" width="2400" height="1600" loading="lazy" alt="The quick switcher listing unread channels across teams">
+      </picture>
       </figure>
-    </article>
+    </div>
+  </div>
+</section>
 
-    <article class="feature wide">
-      <div class="copy">
-        <h3>Make it yours</h3>
-        <p>Seven built-in themes, each with a light and a dark mode, or build your own from an accent color, a tint and a corner shape. Matty works every color out from contrast rules, so text stays readable. Bring your own fonts, and share a theme as a snippet.</p>
-      </div>
-      <figure class="shot">
-        <picture>
-          <source media="(prefers-color-scheme: dark)" srcset="/matty/img/themes-dark-1200.webp 1200w, /matty/img/themes-dark-2400.webp 2400w" sizes="(min-width: 1180px) 1104px, 100vw">
-          <img src="/matty/img/themes-light-1200.webp" srcset="/matty/img/themes-light-1200.webp 1200w, /matty/img/themes-light-2400.webp 2400w" sizes="(min-width: 1180px) 1104px, 100vw" width="2400" height="808" loading="lazy" alt="Eight Matty windows, one in each built-in theme and one made in the theme editor">
-        </picture>
+<section class="feature ch night">
+  <div class="wrap">
+    <div class="copy" data-stage-sticky>
+      <h2 data-stage-clear>Make it yours</h2>
+      <p data-stage-clear>Seven built-in themes, each with a light and a dark mode, or build your own from an accent color, a tint and a corner shape. Matty works every color out from contrast rules, so text stays readable. Bring your own fonts, and share a theme as a snippet.</p>
+    </div>
+    <div class="held">
+    <figure class="shot" data-stage="flat" data-stage-sticky data-stage-flight="#3d5afe,#ff4f7b,#1fa463,#e07a45">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="/matty/img/themes-dark-1200.webp 1200w, /matty/img/themes-dark-2400.webp 2400w" sizes="(min-width: 1440px) 1376px, calc(100vw - 32px)">
+        <img src="/matty/img/themes-light-1200.webp" srcset="/matty/img/themes-light-1200.webp 1200w, /matty/img/themes-light-2400.webp 2400w" sizes="(min-width: 1440px) 1376px, calc(100vw - 32px)" width="2400" height="808" loading="lazy" alt="Eight Matty windows, one in each built-in theme and one made in the theme editor">
+      </picture>
       </figure>
-    </article>
+    </div>
+  </div>
+</section>
 
-    <ul class="grid">
+<section class="more ch">
+  <div class="wrap">
+    <h2 data-stage-clear>Everything you do in Mattermost, quicker.</h2>
+    <div class="solid more-solid" data-stage="solid" data-stage-tilt="-12 -26 3" data-stage-flight="#3d5afe,#ff4f7b,#3d1c7a,#3d5afe"><svg class="art" viewBox="14 24 72 52" data-stage-own aria-hidden="true"><path d="M16 74V50a22 22 0 0 1 44 0v24z" fill="currentColor"/><path d="M40 74V50a22 22 0 0 1 44 0v24z" fill="#FF4F7B"/><path d="M40 74V50a22 22 0 0 1 10-18.44A22 22 0 0 1 60 50v24z" fill="#3D1C7A"/></svg></div>
+    <ul class="grid" data-stage-clear>
       <li><h3>Offline first</h3><p>Channels you have opened read from a local cache. Messages you send offline wait in an outbox and go out in order.</p></li>
       <li><h3>Every way to sign in</h3><p>Password, MFA or single sign-on with GitLab, Google, Office 365, OpenID or SAML. Several teams and servers at once.</p></li>
       <li><h3>Messages, fully</h3><p>Markdown with highlighted code and tables, reactions, files and images, edits, pins, saved and scheduled messages.</p></li>
       <li><h3>Find anything</h3><p>Search, recent mentions, saved and pinned messages, channel files and drafts.</p></li>
       <li><h3>Keyboard and screen readers</h3><p>One tab stop per list and an accessible name on every control.</p></li>
-      <li><h3>Updates itself</h3><p>On macOS, Matty installs signed updates on its own. {{CADENCE}}</p></li>
+      <li><h3>Updates itself</h3><p>On macOS, Matty installs signed updates on its own. Choose stable or beta updates in Settings.</p></li>
     </ul>
   </div>
 </section>
 
-<section class="download" id="download">
+<section class="download ch" id="download">
   <div class="wrap">
-    <h2>Get Matty</h2>
-    <p class="section-lede">Version {{VERSION}}, released {{DATE}}. {{STATUS}}</p>
+    <h2>Get Matty.</h2>
+    <p class="section-lede">Version {{VERSION}}, released {{DATE}}. Ready for daily use, on every platform.</p>
     <div class="platforms">
       <article class="platform" data-os="mac">
         <h3><svg class="os" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></svg>macOS</h3>
         <p>macOS 13 or later, Apple silicon and Intel. Signed and notarized, and it updates itself.</p>
         <a class="btn primary" href="/matty/download/mac">Download .dmg <small>{{SIZE_mac}}</small></a>
-        <p class="alt">{{BREW}}</p>
+        <p class="alt">Or with Homebrew: <code>brew install --cask karyalabs/tap/matty</code></p>
       </article>
       <article class="platform" data-os="windows">
         <h3><svg class="os" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h8.5v8.5H3zM12.5 3H21v8.5h-8.5zM3 12.5h8.5V21H3zM12.5 12.5H21V21h-8.5z"/></svg>Windows <span class="tag">Preview</span></h3>
         <p>x86_64. Installs for you alone, with no administrator prompt. A preview: not code signed yet, and less tested than macOS and Linux.</p>
         <a class="btn primary" href="/matty/download/windows">Download .msi <small>{{SIZE_windows}}</small></a>
-        <p class="alt">Or the <a href="/matty/download/windows-zip">portable .zip</a>. If SmartScreen warns, choose More info, then Run anyway.</p>
+        <p class="alt">Or with WinGet: <code>winget install KaryaLabs.Matty</code>, or the <a href="/matty/download/windows-zip">portable .zip</a>. If SmartScreen warns, choose More info, then Run anyway.</p>
       </article>
       <article class="platform" data-os="linux">
         <h3><svg class="os" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.504 0c-.155 0-.315.008-.48.021-4.226.333-3.105 4.807-3.17 6.298-.076 1.092-.3 1.953-1.05 3.02-.885 1.051-2.127 2.75-2.716 4.521-.278.832-.41 1.684-.287 2.489a.424.424 0 00-.11.135c-.26.268-.45.6-.663.839-.199.199-.485.267-.797.4-.313.136-.658.269-.864.68-.09.189-.136.394-.132.602 0 .199.027.4.055.536.058.399.116.728.04.97-.249.68-.28 1.145-.106 1.484.174.334.535.47.94.601.81.2 1.91.135 2.774.6.926.466 1.866.67 2.616.47.526-.116.97-.464 1.208-.946.587-.003 1.23-.269 2.26-.334.699-.058 1.574.267 2.577.2.025.134.063.198.114.333l.003.003c.391.778 1.113 1.132 1.884 1.071.771-.06 1.592-.536 2.257-1.306.631-.765 1.683-1.084 2.378-1.503.348-.199.629-.469.649-.853.023-.4-.2-.811-.714-1.376v-.097l-.003-.003c-.17-.2-.25-.535-.338-.926-.085-.401-.182-.786-.492-1.046h-.003c-.059-.054-.123-.067-.188-.135a.357.357 0 00-.19-.064c.431-1.278.264-2.55-.173-3.694-.533-1.41-1.465-2.638-2.175-3.483-.796-1.005-1.576-1.957-1.56-3.368.026-2.152.236-6.133-3.544-6.139zm.529 3.405h.013c.213 0 .396.062.584.198.19.135.33.332.438.533.105.259.158.459.166.724 0-.02.006-.04.006-.06v.105a.086.086 0 01-.004-.021l-.004-.024a1.807 1.807 0 01-.15.706.953.953 0 01-.213.335.71.71 0 00-.088-.042c-.104-.045-.198-.064-.284-.133a1.312 1.312 0 00-.22-.066c.05-.06.146-.133.183-.198.053-.128.082-.264.088-.402v-.02a1.21 1.21 0 00-.061-.4c-.045-.134-.101-.2-.183-.333-.084-.066-.167-.132-.267-.132h-.016c-.093 0-.176.03-.262.132a.8.8 0 00-.205.334 1.18 1.18 0 00-.09.4v.019c.002.089.008.179.02.267-.193-.067-.438-.135-.607-.202a1.635 1.635 0 01-.018-.2v-.02a1.772 1.772 0 01.15-.768c.082-.22.232-.406.43-.533a.985.985 0 01.594-.2zm-2.962.059h.036c.142 0 .27.048.399.135.146.129.264.288.344.465.09.199.14.4.153.667v.004c.007.134.006.2-.002.266v.08c-.03.007-.056.018-.083.024-.152.055-.274.135-.393.2.012-.09.013-.18.003-.267v-.015c-.012-.133-.04-.2-.082-.333a.613.613 0 00-.166-.267.248.248 0 00-.183-.064h-.021c-.071.006-.13.04-.186.132a.552.552 0 00-.12.27.944.944 0 00-.023.33v.015c.012.135.037.2.08.334.046.134.098.2.166.268.01.009.02.018.034.024-.07.057-.117.07-.176.136a.304.304 0 01-.131.068 2.62 2.62 0 01-.275-.402 1.772 1.772 0 01-.155-.667 1.759 1.759 0 01.08-.668 1.43 1.43 0 01.283-.535c.128-.133.26-.2.418-.2zm1.37 1.706c.332 0 .733.065 1.216.399.293.2.523.269 1.052.468h.003c.255.136.405.266.478.399v-.131a.571.571 0 01.016.47c-.123.31-.516.643-1.063.842v.002c-.268.135-.501.333-.775.465-.276.135-.588.292-1.012.267a1.139 1.139 0 01-.448-.067 3.566 3.566 0 01-.322-.198c-.195-.135-.363-.332-.612-.465v-.005h-.005c-.4-.246-.616-.512-.686-.71-.07-.268-.005-.47.193-.6.224-.135.38-.271.483-.336.104-.074.143-.102.176-.131h.002v-.003c.169-.202.436-.47.839-.601.139-.036.294-.065.466-.065zm2.8 2.142c.358 1.417 1.196 3.475 1.735 4.473.286.534.855 1.659 1.102 3.024.156-.005.33.018.513.064.646-1.671-.546-3.467-1.089-3.966-.22-.2-.232-.335-.123-.335.59.534 1.365 1.572 1.646 2.757.13.535.16 1.104.021 1.67.067.028.135.06.205.067 1.032.534 1.413.938 1.23 1.537v-.043c-.06-.003-.12 0-.18 0h-.016c.151-.467-.182-.825-1.065-1.224-.915-.4-1.646-.336-1.77.465-.008.043-.013.066-.018.135-.068.023-.139.053-.209.064-.43.268-.662.669-.793 1.187-.13.533-.17 1.156-.205 1.869v.003c-.02.334-.17.838-.319 1.35-1.5 1.072-3.58 1.538-5.348.334a2.645 2.645 0 00-.402-.533 1.45 1.45 0 00-.275-.333c.182 0 .338-.03.465-.067a.615.615 0 00.314-.334c.108-.267 0-.697-.345-1.163-.345-.467-.931-.995-1.788-1.521-.63-.4-.986-.87-1.15-1.396-.165-.534-.143-1.085-.015-1.645.245-1.07.873-2.11 1.274-2.763.107-.065.037.135-.408.974-.396.751-1.14 2.497-.122 3.854a8.123 8.123 0 01.647-2.876c.564-1.278 1.743-3.504 1.836-5.268.048.036.217.135.289.202.218.133.38.333.59.465.21.201.477.335.876.335.039.003.075.006.11.006.412 0 .73-.134.997-.268.29-.134.52-.334.74-.4h.005c.467-.135.835-.402 1.044-.7zm2.185 8.958c.037.6.343 1.245.882 1.377.588.134 1.434-.333 1.791-.765l.211-.01c.315-.007.577.01.847.268l.003.003c.208.199.305.53.391.876.085.4.154.78.409 1.066.486.527.645.906.636 1.14l.003-.007v.018l-.003-.012c-.015.262-.185.396-.498.595-.63.401-1.746.712-2.457 1.57-.618.737-1.37 1.14-2.036 1.191-.664.053-1.237-.2-1.574-.898l-.005-.003c-.21-.4-.12-1.025.056-1.69.176-.668.428-1.344.463-1.897.037-.714.076-1.335.195-1.814.12-.465.308-.797.641-.984l.045-.022zm-10.814.049h.01c.053 0 .105.005.157.014.376.055.706.333 1.023.752l.91 1.664.003.003c.243.533.754 1.064 1.189 1.637.434.598.77 1.131.729 1.57v.006c-.057.744-.48 1.148-1.125 1.294-.645.135-1.52.002-2.395-.464-.968-.536-2.118-.469-2.857-.602-.369-.066-.61-.2-.723-.4-.11-.2-.113-.602.123-1.23v-.004l.002-.003c.117-.334.03-.752-.027-1.118-.055-.401-.083-.71.043-.94.16-.334.396-.4.69-.533.294-.135.64-.202.915-.47h.002v-.002c.256-.268.445-.601.668-.838.19-.201.38-.336.663-.336zm7.159-9.074c-.435.201-.945.535-1.488.535-.542 0-.97-.267-1.28-.466-.154-.134-.28-.268-.373-.335-.164-.134-.144-.333-.074-.333.109.016.129.134.199.2.096.066.215.2.36.333.292.2.68.467 1.167.467.485 0 1.053-.267 1.398-.466.195-.135.445-.334.648-.467.156-.136.149-.267.279-.267.128.016.034.134-.147.332a8.097 8.097 0 01-.69.468zm-1.082-1.583V5.64c-.006-.02.013-.042.029-.05.074-.043.18-.027.26.004.063 0 .16.067.15.135-.006.049-.085.066-.135.066-.055 0-.092-.043-.141-.068-.052-.018-.146-.008-.163-.065zm-.551 0c-.02.058-.113.049-.166.066-.047.025-.086.068-.14.068-.05 0-.13-.02-.136-.068-.01-.066.088-.133.15-.133.08-.031.184-.047.259-.005.019.009.036.03.03.05v.02h.003z"/></svg>Linux</h3>
@@ -189,6 +249,19 @@
   </div>
 </section>
 
+<section class="faq" id="questions">
+  <div class="wrap faq-grid">
+    <h2>Before you switch</h2>
+    <div>
+      <details open><summary>Does my server need to change?</summary><p>Not for the desktop app. It works with the Mattermost server your team already uses, and your channels, messages and settings stay the same. For the web app, your admin allows its address once.</p></details>
+      <details><summary>Can I go back to the official app?</summary><p>Yes, at any time. Your messages live on your Mattermost server, so you can use both side by side.</p></details>
+      <details><summary>What does it cost?</summary><p>Nothing. Matty is free and open source under the MIT license.</p></details>
+      <details><summary>What does Matty send, and to whom?</summary><p>It talks to your Mattermost server, to GitHub to check for updates, and to GIPHY while you browse GIFs, if your server has them on. Once a day it also adds one to an anonymous count of copies in use, with no account, server address or ID. One switch turns that off, and <a href="/matty/privacy">the privacy page</a> has the details.</p></details>
+      <details><summary>Is it made by Mattermost?</summary><p>No. Matty is an unofficial client from Karya Labs, built in the open.</p></details>
+    </div>
+  </div>
+</section>
+
 <section class="oss">
   <div class="wrap oss-row">
     <div>
@@ -202,11 +275,22 @@
   </div>
 </section>
 
+<nav class="family" aria-label="More from Karya Labs">
+  <div class="wrap">
+    <h2>More from Karya Labs</h2>
+    <ul>
+      <li><a class="bonsai" href="https://karyalabs.dev/bonsai/"><b>Bonsai</b><span>A native Git client for macOS</span></a></li>
+      <li><a class="gpuicn" href="https://karyalabs.dev/gpuicn/"><b>gpuicn</b><span>The components Matty is built from</span></a></li>
+      <li><a class="icons" href="https://karyalabs.dev/gpui-icons/"><b>gpui-icons</b><span>Over 2,000 icons for GPUI apps</span></a></li>
+    </ul>
+  </div>
+</nav>
+
 </main>
 
 <footer class="foot">
   <div class="wrap foot-row">
-    <a class="karya" href="https://github.com/karyalabs" aria-label="Karya Labs">{{KARYA_LOCKUP}}</a>
+    <a class="karya" href="https://karyalabs.dev/" aria-label="Karya Labs">{{KARYA_LOCKUP}}</a>
     <nav aria-label="Footer">
       <a href="/matty/guide/">Guide</a>
       <a href="https://github.com/karyalabs/matty/blob/master/CHANGELOG.md">Changelog</a>
@@ -216,8 +300,17 @@
     </nav>
   </div>
   <div class="wrap">
-    <p class="legal">Matty is an unofficial client, not made or endorsed by Mattermost, Inc. Mattermost is a trademark of Mattermost, Inc. This site sets no cookies and runs no analytics; it only counts downloads.</p>
+    <p class="legal">Matty is an unofficial client, not made or endorsed by Mattermost, Inc. Mattermost is a trademark of Mattermost, Inc. This site sets no cookies and runs no analytics; it only counts downloads, openings of the web app and the app's daily use, all anonymously.</p>
   </div>
 </footer>
+
+<!-- main.js shows this once a download has been clicked. -->
+<div class="thanks" role="status" data-thanks>
+  <div class="thanks-card" data-thanks-card hidden>
+    <p><b>Your download is starting.</b> If you like Matty, a star on GitHub helps other people find it.</p>
+    <a class="btn" href="https://github.com/karyalabs/matty" target="_blank" rel="noopener"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3.5 2.63 5.33 5.88.85-4.26 4.15 1.01 5.86L12 16.92l-5.26 2.77 1.01-5.86-4.26-4.15 5.88-.85Z"/></svg>Star on GitHub</a>
+    <button type="button" aria-label="Dismiss" data-thanks-close><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+  </div>
+</div>
 </body>
 </html>

@@ -15,8 +15,8 @@ use std::time::Duration;
 
 use futures_lite::{StreamExt as _, future};
 use matty_notify::{Badge, Clicked, Notification, Sound, SoundStyle};
+use zbus::OwnedVariant;
 use zbus::object_server::SignalEmitter;
-use zbus::zvariant::OwnedValue;
 
 #[derive(Default)]
 struct Calls {
@@ -25,6 +25,8 @@ struct Calls {
     /// and whether it asked for `suppress-sound`.
     sounds: Vec<(Option<String>, Option<String>, bool)>,
     closed: Vec<u32>,
+    /// The connection each notification came from.
+    owners: Vec<String>,
 }
 
 /// The stand-in service: what it was asked, and the capabilities it
@@ -42,8 +44,9 @@ impl Service {
         summary: String,
         body: String,
         actions: Vec<String>,
-        hints: HashMap<String, OwnedValue>,
+        hints: HashMap<String, OwnedVariant>,
         _expire_timeout: i32,
+        #[zbus(header)] header: zbus::message::Header<'_>,
     ) -> u32 {
         let text = |name: &str| {
             hints
@@ -57,6 +60,7 @@ impl Service {
         calls
             .sounds
             .push((text("sound-file"), text("sound-name"), quiet));
+        calls.owners.push(header.sender().unwrap().to_string());
         calls.notified.push((app_name, summary, body, actions));
         u32::try_from(calls.notified.len()).unwrap()
     }
@@ -74,10 +78,6 @@ impl Service {
         self.1
             .clone()
             .ok_or_else(|| zbus::fdo::Error::Failed("no capabilities today".into()))
-    }
-
-    fn get_server_information(&self) -> (String, String, String, String) {
-        ("stand-in".into(), "matty".into(), "1".into(), "1.2".into())
     }
 
     #[zbus(signal)]
@@ -164,6 +164,29 @@ async fn eventually(what: &str, mut done: impl FnMut() -> bool) {
     panic!("{what} never happened");
 }
 
+/// What `wait` gives, or `None` after `ms` milliseconds.
+async fn within<T>(ms: u64, wait: impl Future<Output = Option<T>>) -> Option<T> {
+    future::or(wait, async {
+        async_io::Timer::after(Duration::from_millis(ms)).await;
+        None
+    })
+    .await
+}
+
+/// The stand-in service on the session bus, for as long as the connection is
+/// kept.
+async fn serve(calls: &Arc<Mutex<Calls>>, capabilities: Option<Vec<String>>) -> zbus::Connection {
+    zbus::connection::Builder::session()
+        .name("org.freedesktop.Notifications")
+        .serve_at(
+            "/org/freedesktop/Notifications",
+            Service(calls.clone(), capabilities),
+        )
+        .build()
+        .await
+        .unwrap()
+}
+
 #[test]
 fn notifications_post_open_and_close_through_the_service() {
     if !on_private_bus("notifications_post_open_and_close_through_the_service") {
@@ -171,24 +194,14 @@ fn notifications_post_open_and_close_through_the_service() {
     }
     future::block_on(async {
         let calls = Arc::new(Mutex::new(Calls::default()));
-        let service = zbus::connection::Builder::session()
-            .unwrap()
-            .name("org.freedesktop.Notifications")
-            .unwrap()
-            .serve_at(
-                "/org/freedesktop/Notifications",
-                Service(calls.clone(), Some(vec!["actions".into(), "body".into()])),
-            )
-            .unwrap()
-            .build()
-            .await
-            .unwrap();
+        let capabilities = vec!["actions".into(), "body".into(), "body-markup".into()];
+        let service = serve(&calls, Some(capabilities)).await;
         let watcher = zbus::Connection::session().await.unwrap();
         let rule = zbus::MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
             .interface("com.canonical.Unity.LauncherEntry")
-            .unwrap()
-            .build();
+            .build()
+            .unwrap();
         let mut badges = zbus::MessageStream::for_match_rule(rule, &watcher, None)
             .await
             .unwrap();
@@ -221,25 +234,17 @@ fn notifications_post_open_and_close_through_the_service() {
             .interface::<_, Service>("/org/freedesktop/Notifications")
             .await
             .unwrap();
-        // The backend starts listening for the click only after the service
-        // answers Notify, so a click sent straight away can land before it
-        // listens. Click again until it arrives, as a person would.
-        let click = async {
-            for _ in 0..40 {
-                Service::action_invoked(emitter.signal_emitter(), 1, "default")
-                    .await
-                    .unwrap();
-                async_io::Timer::after(Duration::from_millis(50)).await;
-            }
-            None
-        };
-        let opened = future::or(async { clicked_rx.recv().await.ok() }, click).await;
+        Service::action_invoked(emitter.signal_emitter(), 1, "default")
+            .await
+            .unwrap();
+        let opened = within(2000, async { clicked_rx.recv().await.ok() }).await;
         assert_eq!(
             opened,
             Some(Clicked {
                 channel_id: "c1".into(),
                 post_id: "p1".into(),
                 root_id: "r1".into(),
+                activation_token: None,
             })
         );
 
@@ -263,14 +268,11 @@ fn notifications_post_open_and_close_through_the_service() {
 
         // The badge reaches the launcher.
         notifier.set_badge(Badge::Mentions(3));
-        let message = future::or(async { badges.next().await }, async {
-            async_io::Timer::after(Duration::from_secs(2)).await;
-            None
-        })
-        .await
-        .expect("a badge signal")
-        .unwrap();
-        let (app_uri, properties): (String, HashMap<String, OwnedValue>) =
+        let message = within(2000, badges.next())
+            .await
+            .expect("a badge signal")
+            .unwrap();
+        let (app_uri, properties): (String, HashMap<String, OwnedVariant>) =
             message.body().deserialize().unwrap();
         assert_eq!(app_uri, "application://dev.karyalabs.Matty.desktop");
         assert_eq!(i64::try_from(&properties["count"]).unwrap(), 3);
@@ -286,18 +288,7 @@ async fn mattermost_ripple(
     capabilities: Option<Vec<String>>,
 ) -> ((Option<String>, Option<String>, bool), String) {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let _service = zbus::connection::Builder::session()
-        .unwrap()
-        .name("org.freedesktop.Notifications")
-        .unwrap()
-        .serve_at(
-            "/org/freedesktop/Notifications",
-            Service(calls.clone(), capabilities),
-        )
-        .unwrap()
-        .build()
-        .await
-        .unwrap();
+    let _service = serve(&calls, capabilities).await;
     let (clicked, _clicks) = async_channel::unbounded();
     let notifier = matty_notify::backend::platform(clicked);
     notifier.set_sound_style(SoundStyle::Mattermost);
@@ -374,5 +365,83 @@ fn a_failed_capability_probe_leaves_the_sound_to_the_service() {
         assert_eq!(name.as_deref(), Some("message-new-instant"));
         assert!(!quiet);
         assert_eq!(played, "", "a sound player ran beside the notification");
+    });
+}
+
+/// A service that shows text as it is gets the body as written, not as the
+/// markup others read.
+#[test]
+fn a_service_without_markup_gets_the_body_as_written() {
+    if !on_private_bus("a_service_without_markup_gets_the_body_as_written") {
+        return;
+    }
+    future::block_on(async {
+        let calls = Arc::new(Mutex::new(Calls::default()));
+        let _service = serve(&calls, Some(vec!["actions".into(), "body".into()])).await;
+        let (clicked, _clicks) = async_channel::unbounded();
+        let notifier = matty_notify::backend::platform(clicked);
+        notifier.show(&Notification {
+            title: "town-square".into(),
+            body: "Ada: a & b".into(),
+            channel_id: "c1".into(),
+            ..Notification::default()
+        });
+        eventually("the notification", || {
+            !calls.lock().unwrap().notified.is_empty()
+        })
+        .await;
+        assert_eq!(calls.lock().unwrap().notified[0].2, "Ada: a & b");
+    });
+}
+
+/// Noctalia sends a click to the notification's owner alone, as three
+/// signals in one go: the activation token, the action, and the close. Every
+/// click arrives, none lost behind the token before it.
+#[test]
+fn a_click_sent_right_behind_its_activation_token_arrives() {
+    if !on_private_bus("a_click_sent_right_behind_its_activation_token_arrives") {
+        return;
+    }
+    const CLICKS: u32 = 40;
+    future::block_on(async {
+        let calls = Arc::new(Mutex::new(Calls::default()));
+        let service = serve(&calls, Some(vec!["actions".into(), "body".into()])).await;
+        let (clicked_tx, clicked_rx) = async_channel::unbounded();
+        let notifier = matty_notify::backend::platform(clicked_tx);
+        let mut arrived = 0;
+        for id in 1..=CLICKS {
+            notifier.show(&Notification {
+                title: "town-square".into(),
+                body: "Ada: hi".into(),
+                channel_id: "c1".into(),
+                post_id: format!("p{id}"),
+                ..Notification::default()
+            });
+            eventually("the notification", || {
+                calls.lock().unwrap().notified.len() == id as usize
+            })
+            .await;
+            let owner = calls.lock().unwrap().owners[id as usize - 1].clone();
+            let signal = |member: &str| {
+                zbus::Message::signal(
+                    "/org/freedesktop/Notifications",
+                    "org.freedesktop.Notifications",
+                    member.to_owned(),
+                )
+                .destination(owner.clone())
+            };
+            let token = signal("ActivationToken").build(&(id, "token")).unwrap();
+            let action = signal("ActionInvoked").build(&(id, "default")).unwrap();
+            let closed = signal("NotificationClosed").build(&(id, 2_u32)).unwrap();
+            for message in [token, action, closed] {
+                service.send(&message).await.unwrap();
+            }
+            let click = within(500, async { clicked_rx.recv().await.ok() }).await;
+            arrived += u32::from(click.is_some_and(|click| {
+                click.post_id == format!("p{id}")
+                    && click.activation_token.as_deref() == Some("token")
+            }));
+        }
+        assert_eq!(arrived, CLICKS, "clicks were lost");
     });
 }

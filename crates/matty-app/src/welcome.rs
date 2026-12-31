@@ -1,17 +1,21 @@
-//! Welcome to Matty: five short steps shown once, after the first sign-in
-//! on this computer, and again from Help. Each step names one habit that
-//! makes the rest of the app easy to find, with this platform's keys.
+//! Welcome to Matty: one card shown once, after the first sign-in on this
+//! computer, and again from Help. It holds what is worth choosing at first
+//! (light or dark, and the browser's leave to notify) and says that Matty
+//! counts itself; everything else keeps its default and is in Settings.
 
 use gpui_kit::{
-    App, Context, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window, div,
+    App, Context, Div, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window,
+    div, prelude::FluentBuilder as _,
 };
 
 use crate::actions::shortcut_for;
-use crate::style::{self, TypeStyleExt as _};
+use crate::main_window::settings_pages::choices;
+use crate::settings::{Settings, ThemeChoice, ThemeSource};
+use crate::style::{self, TypeStyleExt as _, closes, col, outline, outline_sm, primary, row};
 use crate::t;
 use crate::ui::{
-    button::{Button, ButtonVariant},
     dialog::{DialogHandle, dialog_description, dialog_title},
+    item::{Item, ItemGroup},
     markdown::markdown,
     theme::UiTheme,
 };
@@ -19,7 +23,7 @@ use crate::ui::{
 gpui_kit::actions!(
     matty,
     [
-        /// Show the welcome steps again. (Matty)
+        /// Show the welcome again. (Matty)
         ShowWelcome,
         /// Open Matty's user guide in the browser. (Matty)
         OpenGuide,
@@ -31,67 +35,11 @@ pub const GUIDE_URL: &str = "https://karyalabs.dev/matty/guide/";
 
 /// Installs the app-wide handler of [`OpenGuide`], on every platform.
 pub fn init(cx: &mut App) {
-    cx.on_action(|_: &OpenGuide, cx| cx.open_url(GUIDE_URL));
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Step {
-    Hello,
-    Jump,
-    Threads,
-    Find,
-    Yours,
-}
-
-impl Step {
-    const ALL: [Step; 5] = [
-        Step::Hello,
-        Step::Jump,
-        Step::Threads,
-        Step::Find,
-        Step::Yours,
-    ];
-
-    fn title(self) -> SharedString {
-        match self {
-            Step::Hello => t!("welcome-hello-title"),
-            Step::Jump => t!("welcome-jump-title"),
-            Step::Threads => t!("welcome-threads-title"),
-            Step::Find => t!("welcome-find-title"),
-            Step::Yours => t!("welcome-yours-title"),
-        }
-    }
-
-    /// The step's Markdown, with the keys this platform uses.
-    fn text(self) -> SharedString {
-        let key = |label: &str| {
-            shortcut_for(label)
-                .map(|keys| keys.to_string())
-                .unwrap_or_default()
-        };
-        match self {
-            Step::Hello => t!("welcome-hello"),
-            Step::Jump => t!(
-                "welcome-jump",
-                keys = key("Quick switcher") // i18n-ignore: keymap row label
-            ),
-            Step::Threads => t!("welcome-threads"),
-            Step::Find => t!(
-                "welcome-find",
-                search = key("Search"),       // i18n-ignore: keymap row label
-                unreads = key("All unreads"), // i18n-ignore: keymap row label
-            ),
-            Step::Yours => t!(
-                "welcome-yours",
-                shortcuts = key("Keyboard shortcuts") // i18n-ignore: keymap row label
-            ),
-        }
-    }
+    cx.on_action(|_: &OpenGuide, cx| crate::browser::open(GUIDE_URL, cx));
 }
 
 pub struct WelcomeView {
-    handle: DialogHandle,
-    step: usize,
+    pub(crate) handle: DialogHandle,
 }
 
 impl Default for WelcomeView {
@@ -104,23 +52,13 @@ impl WelcomeView {
     pub fn new() -> Self {
         Self {
             handle: DialogHandle::new(false),
-            step: 0,
         }
     }
 
-    pub fn handle(&self) -> &DialogHandle {
-        &self.handle
-    }
-
-    /// Opens at the first step.
     pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.step = 0;
+        // It mentions the anonymous usage count.
+        crate::usage::told(cx);
         self.handle.open(window, cx);
-        cx.notify();
-    }
-
-    fn go(&mut self, by: isize, cx: &mut Context<Self>) {
-        self.step = self.step.saturating_add_signed(by).min(Step::ALL.len() - 1);
         cx.notify();
     }
 }
@@ -131,118 +69,101 @@ pub fn due(seen: bool) -> bool {
     !seen && crate::crash::in_app() && !crate::preview::enabled() && !crate::offline()
 }
 
+/// What the card says first, with this platform's key.
+fn hello() -> SharedString {
+    let keys = shortcut_for("Quick switcher"); // i18n-ignore: keymap row label
+    t!(
+        "welcome-hello",
+        keys = keys.map(|keys| keys.to_string()).unwrap_or_default()
+    )
+}
+
+/// Light or dark, as in Settings, unless a Mattermost theme decides it.
+fn mode_row(settings: &Settings) -> Option<Item> {
+    if settings.theme_source == ThemeSource::Mattermost
+        || crate::style::share::pasted_theme_shown(settings)
+    {
+        return None;
+    }
+    let label = t!("prefs-light-dark");
+    Some(
+        Item::new("welcome.theme.row")
+            .title(label.clone())
+            .description(t!("prefs-theme-detail"))
+            .actions(choices(
+                "welcome.theme",
+                label,
+                &[
+                    (ThemeChoice::System, "system", t!("prefs-theme-system")),
+                    (ThemeChoice::Light, "light", t!("prefs-theme-light")),
+                    (ThemeChoice::Dark, "dark", t!("prefs-theme-dark")),
+                ],
+                &settings.theme,
+                |choice, cx| crate::settings::change(cx, |s| s.theme = choice),
+            )),
+    )
+}
+
+impl WelcomeView {
+    /// In a browser that has not been asked yet, its leave to notify.
+    fn notifications_row(&self, cx: &mut Context<Self>) -> Option<Item> {
+        (matty_notify::permission() == matty_notify::Permission::NotAsked).then(|| {
+            Item::new("welcome.notifications.row")
+                .title(t!("welcome-notifications"))
+                .description(t!("welcome-notifications-detail"))
+                .actions(
+                    outline_sm("welcome.notifications", t!("prefs-browser-allow")).on_click(
+                        cx.listener(|_, _, _, cx| {
+                            cx.spawn(async move |this, cx| {
+                                matty_notify::ask_permission().await;
+                                this.update(cx, |_, cx| cx.notify()).ok();
+                            })
+                            .detach();
+                        }),
+                    ),
+                )
+        })
+    }
+}
+
 impl Render for WelcomeView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        let step = Step::ALL[self.step.min(Step::ALL.len() - 1)];
-        let last = self.step + 1 == Step::ALL.len();
-        let first = self.step == 0;
-        let mut actions = div()
-            .flex()
-            .flex_wrap()
-            .justify_end()
-            .items_center()
-            .gap(theme.space(2.));
-        if !last {
-            actions = actions.child(
-                Button::new("welcome.skip")
-                    .variant(ButtonVariant::Ghost)
-                    .label(t!("welcome-skip"))
-                    .on_click(cx.listener(|this, _, window, cx| this.handle.close(window, cx))),
-            );
-        }
-        if !first {
-            actions = actions.child(
-                Button::new("welcome.back")
-                    .variant(ButtonVariant::Outline)
-                    .label(t!("welcome-back"))
-                    .on_click(cx.listener(|this, _, _, cx| this.go(-1, cx))),
-            );
-        }
-        let extra = match step {
-            Step::Jump => Some(
-                Button::new("welcome.try")
-                    .variant(ButtonVariant::Outline)
-                    .label(t!("welcome-try"))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.handle.close(window, cx);
-                        // Once the dialog has closed and handed focus back,
-                        // so the switcher returns focus there, not to this
-                        // button.
-                        cx.spawn_in(window, async move |_, cx| {
-                            cx.background_executor()
-                                .timer(std::time::Duration::from_millis(200))
-                                .await;
-                            cx.update(|window, cx| {
-                                window.dispatch_action(Box::new(crate::actions::QuickSwitcher), cx)
-                            })
-                            .ok();
-                        })
-                        .detach();
-                    })),
-            ),
-            Step::Yours => Some(
-                Button::new("welcome.guide")
-                    .variant(ButtonVariant::Outline)
-                    .label(t!("welcome-guide"))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.handle.close(window, cx);
-                        cx.open_url(GUIDE_URL);
-                    })),
-            ),
-            _ => None,
-        };
-        let next = if last {
-            Button::new("welcome.done")
-                .variant(ButtonVariant::Default)
-                .label(t!("welcome-done"))
-                .on_click(cx.listener(|this, _, window, cx| this.handle.close(window, cx)))
-        } else {
-            Button::new("welcome.next")
-                .variant(ButtonVariant::Default)
-                .label(t!("welcome-next"))
-                .on_click(cx.listener(|this, _, _, cx| this.go(1, cx)))
-        };
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(4.))
+        let rows: Vec<Item> = mode_row(crate::settings::get(cx))
+            .into_iter()
+            .chain(self.notifications_row(cx))
+            .collect();
+        let choose: Option<ItemGroup> =
+            (!rows.is_empty()).then(|| ItemGroup::new("welcome.choices").children(rows));
+        let body: Div = col(&theme, 4.)
+            .child(dialog_title("welcome.title", cx).child(t!("welcome-title")))
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(1.))
-                    .child(
-                        div()
-                            .type_style(style::META, &theme)
-                            .text_color(theme.colors.muted_foreground)
-                            .child(t!(
-                                "welcome-step",
-                                step = (self.step + 1) as i64,
-                                count = Step::ALL.len() as i64
-                            )),
-                    )
-                    .child(dialog_title("welcome.title", cx).child(step.title()))
-                    .child(
-                        dialog_description("welcome.description", cx)
-                            .type_style(style::UI, &theme)
-                            .child(markdown(
-                                SharedString::from(format!("welcome.step.{}", self.step)),
-                                step.text(),
-                                cx,
-                            )),
-                    ),
+                dialog_description("welcome.description", cx)
+                    .type_style(style::UI, &theme)
+                    .child(markdown("welcome.hello", hello(), cx)),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .justify_between()
-                    .items_center()
-                    .gap(theme.space(2.))
-                    .children(extra)
-                    .child(actions.ml_auto().child(next)),
-            )
+            .children(choose)
+            .when(crate::site::allows_usage_count(), |body| {
+                body.child(
+                    div()
+                        .text(style::UI, theme.colors.foreground, &theme)
+                        .child(t!("welcome-usage")),
+                )
+            });
+        body.child(
+            row(&theme, 2.)
+                .flex_wrap()
+                .justify_between()
+                .child(
+                    outline("welcome.guide", t!("welcome-guide")).on_click(cx.listener(
+                        |this, _, window, cx| {
+                            this.handle.close(window, cx);
+                            crate::browser::open(GUIDE_URL, cx);
+                        },
+                    )),
+                )
+                .child(primary("welcome.done", t!("welcome-done")).on_click(closes(&self.handle))),
+        )
     }
 }
 
@@ -251,12 +172,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_step_has_text_and_keys_filled_in() {
-        for step in Step::ALL {
-            assert!(!step.title().is_empty(), "{step:?}");
-            let text = step.text();
-            assert!(!text.is_empty(), "{step:?}");
-            assert!(!text.contains('{'), "{step:?} left a placeable: {text}");
+    fn the_card_fills_in_its_key() {
+        let text = hello();
+        assert!(!text.contains('{') && !text.contains("****"), "{text}");
+    }
+
+    /// The card is the notice for the usage count (`usage::told`): what is
+    /// sent, that it is anonymous, and where to turn it off.
+    #[test]
+    fn the_card_says_matty_counts_itself_and_how_to_stop_it() {
+        let text = t!("welcome-usage");
+        for said in [
+            "anonymously",
+            "once a day",
+            "no ID",
+            "turn this off",
+            "General",
+        ] {
+            assert!(text.contains(said), "{said:?} is missing: {text}");
         }
     }
 

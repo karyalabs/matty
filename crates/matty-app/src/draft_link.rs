@@ -9,6 +9,7 @@ use gpui_kit::{
 };
 
 use crate::embeds::{LinkCard, first_link};
+use crate::style::{id, muted_icon};
 
 /// How long typing pauses before the draft's link is asked about.
 pub const PAUSE: std::time::Duration = std::time::Duration::from_millis(500);
@@ -89,7 +90,7 @@ impl DraftLink {
     /// title" while its link stands bare in the draft.
     pub fn preview(
         &self,
-        id: &'static str,
+        id: SharedString,
         cx: &App,
         on_remove: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
         on_title: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -99,15 +100,15 @@ impl DraftLink {
         let card = self.link.as_ref()?.1.as_ref()?;
         let title = self.titled().map(|_| {
             div().flex().justify_end().pt(theme.space(1.)).child(
-                Button::new(gpui_kit::ElementId::Name(format!("{id}.use-title").into()))
+                Button::new(id!("{id}.use-title"))
                     .variant(ButtonVariant::Ghost)
                     .size(ButtonSize::Sm)
                     .aria_label(crate::t!("embed-use-title-label"))
-                    .child(
-                        gpui_icons::lucide(gpui_icons::LucideIcon::Link)
-                            .size(crate::style::scaled(&theme, crate::style::metrics::ICON))
-                            .text_color(theme.colors.muted_foreground),
-                    )
+                    .child(muted_icon(
+                        gpui_icons::LucideIcon::Link,
+                        crate::style::metrics::ICON,
+                        &theme,
+                    ))
                     .child(crate::t!("embed-use-title"))
                     .on_click(on_title),
             )
@@ -142,7 +143,12 @@ pub fn bare_link(text: &str, link: &str) -> Option<std::ops::Range<usize>> {
         let in_code = matty_markdown::Fences::open_at_end(lines)
             || line.replace("```", "").matches('`').count() % 2 == 1;
         let wrapped = before.ends_with('(') || before.ends_with('<') || before.ends_with('[');
-        if !in_code && !wrapped {
+        // A longer link that starts the same is another link.
+        let whole = text[end..]
+            .chars()
+            .take_while(|c| !c.is_whitespace())
+            .all(|c| crate::embeds::AFTER_LINK.contains(&c));
+        if !in_code && !wrapped && whole {
             return Some(start..end);
         }
     }
@@ -176,6 +182,12 @@ mod tests {
             None,
             "a ``` line inside a long fence closes nothing"
         );
+        assert_eq!(
+            bare_link("[Repo](https://github.com/a) https://github.com/a/b", url),
+            None,
+            "a longer link is another one"
+        );
+        assert_eq!(bare_link("see https://github.com/a.", url), Some(4..24));
         assert_eq!(
             bare_link("[Repo](https://github.com/a) and https://github.com/a", url),
             Some(33..53)

@@ -48,12 +48,16 @@ pub struct Summary {
 }
 
 impl Tally {
-    /// Notes `held`, which pausing kept from notifying.
     /// Forgets what was held in `channel`, which the user just read.
     pub fn read(&mut self, channel: &str) {
         // A collapsed thread's replies stay unread when its channel is.
         self.held
             .retain(|held| held.in_thread || held.channel_id != channel);
+    }
+
+    /// Forgets the message `post`, deleted since.
+    pub fn gone(&mut self, post: &str) {
+        self.held.retain(|held| held.post_id != post);
     }
 
     pub fn hold(&mut self, held: Held) {
@@ -181,7 +185,6 @@ pub(crate) fn held(
     app: &matty_notify::AppState,
     server: &str,
 ) -> Option<Held> {
-    use matty_notify::ChannelKind;
     if !app.dnd || arrival.decide(app.clone()).is_some() {
         return None;
     }
@@ -189,18 +192,7 @@ pub(crate) fn held(
         dnd: false,
         ..app.clone()
     })?;
-    Some(Held {
-        direct: matches!(
-            arrival.event.channel_kind,
-            ChannelKind::Direct | ChannelKind::Group
-        ),
-        mention: would.mention,
-        server: server.to_owned(),
-        in_thread: arrival.collapsed_threads && !would.root_id.is_empty(),
-        channel_id: would.channel_id,
-        post_id: would.post_id,
-        root_id: would.root_id,
-    })
+    Some(shown(arrival, &would, server))
 }
 
 #[cfg(test)]

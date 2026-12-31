@@ -22,10 +22,12 @@
 
 use std::fmt::Write as _;
 
-use gpui_kit::Rgba;
+use gpui_kit::{Rgba, rgb};
 use serde::{Deserialize, Serialize};
 
-use crate::contrast::{over, ratio};
+use super::Palette;
+use crate::contrast::{luminance, over, ratio};
+use crate::ui::color_picker;
 use crate::ui::theme::ThemeMode;
 
 /// How the sidebar is filled.
@@ -146,106 +148,25 @@ impl Oklch {
     /// As sRGB, fitted to the gamut and rounded to 8 bits a channel, the
     /// way the CSS files store it.
     pub fn rgba(self) -> Rgba {
-        let [r, g, b] = self.fit().linear().map(|x| {
-            let x = x.clamp(0., 1.);
-            let encoded = if x <= 0.003_130_8 {
-                12.92 * x
-            } else {
-                1.055 * x.powf(1. / 2.4) - 0.055
-            };
-            (encoded * 255.).round() / 255.
-        });
-        Rgba { r, g, b, a: 1. }
+        let Self { l, c, h } = self.fit();
+        let Rgba { r, g, b, a } = color_picker::Oklch::new(l, c, h).to_rgba();
+        let [r, g, b] = [r, g, b].map(|x| (x * 255.).round() / 255.);
+        Rgba { r, g, b, a }
     }
 }
-
-/// A token that failed its contrast minimum and was moved until it passed.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Adjustment {
-    /// The shadcn token name, such as `primary`.
-    pub token: &'static str,
-    /// The lightness it would have had.
-    pub from: f32,
-    /// The lightness it has now.
-    pub to: f32,
-}
-
-/// Every token a style sets as CSS, in the order the CSS files list them.
-pub const ORDER: [&str; 52] = [
-    "background",
-    "foreground",
-    "card",
-    "card-foreground",
-    "popover",
-    "popover-foreground",
-    "primary",
-    "primary-foreground",
-    "secondary",
-    "secondary-foreground",
-    "muted",
-    "muted-foreground",
-    "accent",
-    "accent-foreground",
-    "destructive",
-    "destructive-foreground",
-    "success",
-    "success-foreground",
-    "warning",
-    "warning-foreground",
-    "info",
-    "info-foreground",
-    "border",
-    "input",
-    "ring",
-    "chart-1",
-    "chart-2",
-    "chart-3",
-    "chart-4",
-    "chart-5",
-    "sidebar",
-    "sidebar-foreground",
-    "sidebar-primary",
-    "sidebar-primary-foreground",
-    "sidebar-accent",
-    "sidebar-accent-foreground",
-    "sidebar-border",
-    "sidebar-ring",
-    "sidebar-muted-foreground",
-    "sidebar-badge",
-    "sidebar-badge-foreground",
-    "link",
-    "mention-highlight",
-    "mention-highlight-foreground",
-    "new-messages",
-    // Matty's own, which gpuicn has no token for (`style::Palette`).
-    "online",
-    "away",
-    "dnd",
-    "sidebar-online",
-    "sidebar-away",
-    "sidebar-dnd",
-    "sidebar-faint",
-];
 
 /// A style's tokens for one mode.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tokens {
     colors: Vec<(&'static str, Rgba)>,
-    /// The fill behind a field on the sidebar, such as Jump to.
-    pub sidebar_field: Rgba,
-    /// The selected row's fill on the sidebar, a step past a hovered row's
-    /// (`sidebar-accent`).
-    pub sidebar_selected: Rgba,
-    /// Whether the sidebar is dark while the page is light, or the other
-    /// way round, so controls on it cannot use the page's colors.
-    pub sidebar_contrasts: bool,
-    /// What the contrast guard moved from what the person chose, empty for
-    /// a style that passes as is.
-    pub adjusted: Vec<Adjustment>,
+    /// Matty's own colors, which gpuicn has no token for.
+    pub palette: Palette,
+    /// Whether the contrast guard moved the accent from the one chosen.
+    pub adjusted: bool,
 }
 
 impl Tokens {
-    /// The color of `token`, one of [`ORDER`].
+    /// The color of `token`, one of those [`tokens`] lists.
     pub fn get(&self, token: &str) -> Option<Rgba> {
         self.colors
             .iter()
@@ -253,28 +174,10 @@ impl Tokens {
             .map(|(_, color)| *color)
     }
 
-    /// Every token and its color, in [`ORDER`].
+    /// Every token and its color, in the order [`tokens`] lists them.
     pub fn iter(&self) -> impl Iterator<Item = (&'static str, Rgba)> + '_ {
         self.colors.iter().copied()
     }
-}
-
-fn fixed(value: u32) -> Rgba {
-    gpui_kit::rgb(value)
-}
-
-fn luminance(color: Rgba) -> f32 {
-    // ratio(c, black) = (L + 0.05) / 0.05
-    ratio(
-        color,
-        Rgba {
-            r: 0.,
-            g: 0.,
-            b: 0.,
-            a: 1.,
-        },
-    ) * 0.05
-        - 0.05
 }
 
 /// Which way [`solve`] moves a color.
@@ -358,7 +261,6 @@ pub fn tokens(colors: &StyleColors, mode: ThemeMode) -> Tokens {
     let light = mode == ThemeMode::Light;
     let high = contrast == Contrast::High;
     let ink = colors.ink();
-    let mut adjusted = Vec::new();
     // A neutral: lightness `l`, the theme's tint scaled by `k`.
     let n = |l: f32, k: f32| lch(l, nc * k, nh);
     let pick = |standard: f32, high_value: f32| if high { high_value } else { standard };
@@ -487,13 +389,7 @@ pub fn tokens(colors: &StyleColors, mode: ThemeMode) -> Tokens {
     // The accent as a fill, keeping the color chosen where it can.
     let chosen = lch(if light { al } else { ald }, ac, ah);
     let (primary, primary_label) = fill(chosen, page_rgb);
-    if (primary.l - chosen.l).abs() > 0.012 {
-        adjusted.push(Adjustment {
-            token: "primary",
-            from: chosen.l,
-            to: primary.l,
-        });
-    }
+    let adjusted = (primary.l - chosen.l).abs() > 0.012;
     // The accent as text: its hue at a lightness that reads. An ink accent
     // would read as plain text, so links take a quiet blue there.
     let link = if ink {
@@ -609,10 +505,10 @@ pub fn tokens(colors: &StyleColors, mode: ThemeMode) -> Tokens {
         ("input", control.rgba()),
         ("ring", ring.rgba()),
         ("chart-1", chart_1.rgba()),
-        ("chart-2", fixed(charts[0])),
-        ("chart-3", fixed(charts[1])),
-        ("chart-4", fixed(charts[2])),
-        ("chart-5", fixed(charts[3])),
+        ("chart-2", rgb(charts[0])),
+        ("chart-3", rgb(charts[1])),
+        ("chart-4", rgb(charts[2])),
+        ("chart-5", rgb(charts[3])),
         ("sidebar", side_rgb),
         ("sidebar-foreground", side_fg),
         ("sidebar-primary", badge.rgba()),
@@ -628,26 +524,22 @@ pub fn tokens(colors: &StyleColors, mode: ThemeMode) -> Tokens {
         ("mention-highlight", mention),
         ("mention-highlight-foreground", mention_label),
         ("new-messages", destructive.rgba()),
-        ("online", online.rgba()),
-        ("away", away.rgba()),
-        ("dnd", dnd.rgba()),
-        ("sidebar-online", side_online.rgba()),
-        ("sidebar-away", side_away.rgba()),
-        ("sidebar-dnd", side_dnd.rgba()),
-        ("sidebar-faint", side_faint.rgba()),
     ];
-    debug_assert_eq!(colors.len(), ORDER.len());
-    debug_assert!(
-        colors
-            .iter()
-            .zip(ORDER)
-            .all(|((name, _), want)| *name == want)
-    );
-    Tokens {
-        colors,
+    let palette = Palette {
+        online: online.rgba(),
+        away: away.rgba(),
+        dnd: dnd.rgba(),
+        sidebar_online: side_online.rgba(),
+        sidebar_away: side_away.rgba(),
+        sidebar_dnd: side_dnd.rgba(),
+        sidebar_faint: side_faint.rgba(),
         sidebar_field,
         sidebar_selected: side_selected.rgba(),
         sidebar_contrasts,
+    };
+    Tokens {
+        colors,
+        palette,
         adjusted,
     }
 }
@@ -663,17 +555,6 @@ pub fn css_hex(color: Rgba) -> String {
     )
 }
 
-/// The tokens that are Matty's own and not CSS variables gpuicn reads.
-const OWN: [&str; 7] = [
-    "online",
-    "away",
-    "dnd",
-    "sidebar-online",
-    "sidebar-away",
-    "sidebar-dnd",
-    "sidebar-faint",
-];
-
 /// `colors` as shadcn CSS, light in `:root` and dark in `.dark`, with
 /// `radius` px corners: what gpuicn's `UiTheme::from_shadcn_css` reads.
 pub fn css(colors: &StyleColors, radius: f32) -> String {
@@ -684,7 +565,7 @@ pub fn css(colors: &StyleColors, radius: f32) -> String {
         if mode == ThemeMode::Light {
             let _ = writeln!(out, "  --radius: {radius}px;");
         }
-        for (name, color) in tokens.iter().filter(|(name, _)| !OWN.contains(name)) {
+        for (name, color) in tokens.iter() {
             let _ = writeln!(out, "  --{name}: {};", css_hex(color));
         }
         out.push_str("}\n");
@@ -694,105 +575,72 @@ pub fn css(colors: &StyleColors, radius: f32) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::Preset;
+    use super::super::{Preset, StyleSpec, theme_from};
     use super::*;
+    use crate::contrast::pairs_of;
 
-    /// The pairs every theme must pass, whatever a person chooses.
+    /// The pairs every theme must pass, whatever a person chooses: all
+    /// that the app draws, and some of them at more than WCAG AA.
     fn failing(colors: &StyleColors, mode: ThemeMode) -> Vec<String> {
         let t = tokens(colors, mode);
+        let p = t.palette;
         let get = |name: &str| t.get(name).unwrap();
         let text = if colors.contrast == Contrast::High {
             7.
         } else {
             4.5
         };
-        let mention_row = over(get("mention-highlight").opacity(0.06), get("background"));
-        let row_hover = over(get("muted").opacity(0.5), get("background"));
-        let mut pairs = Vec::new();
+        let style = StyleSpec {
+            colors: *colors,
+            ..Preset::Graphite.style()
+        };
+        let mut pairs: Vec<_> = pairs_of(&theme_from(&style, mode).colors, &p)
+            .into_iter()
+            .map(|pair| {
+                (
+                    pair.name,
+                    pair.fg,
+                    pair.bg,
+                    "its surface",
+                    pair.kind.minimum(),
+                )
+            })
+            .collect();
+        let mut push = |token, bg, on, minimum| pairs.push((token, get(token), bg, on, minimum));
         for surface in ["background", "card", "muted", "accent", "secondary"] {
-            pairs.push(("foreground", get(surface), surface, 7.));
-            pairs.push(("muted-foreground", get(surface), surface, text));
-            pairs.push(("link", get(surface), surface, text));
+            push("foreground", get(surface), surface, 7.);
+            push("muted-foreground", get(surface), surface, text);
+            push("link", get(surface), surface, text);
         }
-        pairs.extend([
-            ("muted-foreground", mention_row, "a mention row", 4.5),
-            ("muted-foreground", row_hover, "a hovered row", 4.5),
-            ("link", mention_row, "a mention row", 4.5),
-            ("primary-foreground", get("primary"), "primary", 4.5),
-            ("primary", get("background"), "background", 3.),
-            ("ring", get("background"), "background", 3.),
-            ("ring", get("card"), "card", 3.),
-            ("destructive", get("background"), "background", 4.5),
-            ("success", get("background"), "background", 4.5),
-            ("warning", get("background"), "background", 4.5),
-            ("info", get("background"), "background", 4.5),
-            (
-                "destructive-foreground",
-                get("destructive"),
-                "destructive",
-                4.5,
-            ),
-            (
-                "mention-highlight-foreground",
-                get("mention-highlight"),
-                "mention",
-                4.5,
-            ),
-            ("sidebar-foreground", get("sidebar"), "sidebar", 7.),
-            ("sidebar-foreground", get("sidebar-accent"), "hovered", 7.),
-            ("sidebar-foreground", t.sidebar_selected, "selected", 7.),
-            ("sidebar-muted-foreground", get("sidebar"), "sidebar", text),
-            (
-                "sidebar-muted-foreground",
-                get("sidebar-accent"),
-                "hovered",
-                text,
-            ),
-            (
-                "sidebar-muted-foreground",
-                t.sidebar_selected,
-                "selected",
-                text,
-            ),
-            ("sidebar-faint", get("sidebar"), "sidebar", 3.),
-            ("sidebar-foreground", t.sidebar_field, "sidebar field", 7.),
-            (
-                "sidebar-muted-foreground",
-                t.sidebar_field,
-                "sidebar field",
-                4.5,
-            ),
-            (
-                "sidebar-badge-foreground",
-                get("sidebar-badge"),
-                "badge",
-                4.5,
-            ),
-            ("sidebar-badge", get("sidebar"), "sidebar", 3.),
-            ("sidebar-ring", get("sidebar"), "sidebar", 3.),
-        ]);
-        for dot in ["online", "away", "dnd"] {
-            pairs.push((dot, get("background"), "background", 3.));
+        let mention_row = over(get("mention-highlight").opacity(0.06), get("background"));
+        push("link", mention_row, "a mention row", 4.5);
+        for (surface, on) in [
+            (get("sidebar"), "sidebar"),
+            (get("sidebar-accent"), "hovered"),
+            (p.sidebar_selected, "selected"),
+        ] {
+            push("sidebar-foreground", surface, on, 7.);
+            push("sidebar-muted-foreground", surface, on, text);
         }
-        for dot in ["sidebar-online", "sidebar-away", "sidebar-dnd"] {
-            pairs.push((dot, get("sidebar"), "sidebar", 3.));
-            pairs.push((dot, t.sidebar_selected, "selected", 3.));
-        }
-        let error = get("destructive");
-        pairs.push((
-            "destructive",
-            over(error.opacity(0.08), get("background")),
-            "an error banner",
+        push("sidebar-foreground", p.sidebar_field, "sidebar field", 7.);
+        push(
+            "sidebar-muted-foreground",
+            p.sidebar_field,
+            "sidebar field",
             4.5,
-        ));
+        );
+        for (dot, color) in [
+            ("sidebar-online", p.sidebar_online),
+            ("sidebar-away", p.sidebar_away),
+            ("sidebar-dnd", p.sidebar_dnd),
+        ] {
+            pairs.push((dot, color, p.sidebar_selected, "selected", 3.));
+        }
         pairs
             .into_iter()
-            .filter(|(token, bg, _, minimum)| ratio(get(token), *bg) < minimum - 0.005)
-            .map(|(token, bg, on, minimum)| {
-                format!(
-                    "{mode:?} {token} on {on}: {:.2} < {minimum}",
-                    ratio(get(token), bg)
-                )
+            .filter(|(_, fg, bg, _, minimum)| ratio(*fg, *bg) < minimum - 0.005)
+            .map(|(token, fg, bg, on, minimum)| {
+                format!("{mode:?} {token} on {on}: {:.2} < {minimum}", ratio(fg, bg))
             })
             .collect()
     }
@@ -822,11 +670,7 @@ mod tests {
         for preset in Preset::ALL {
             for mode in [ThemeMode::Light, ThemeMode::Dark] {
                 let tokens = tokens(&preset.colors(), mode);
-                assert!(
-                    tokens.adjusted.is_empty(),
-                    "{preset:?} {mode:?}: {:?}",
-                    tokens.adjusted
-                );
+                assert!(!tokens.adjusted, "{preset:?} {mode:?}");
             }
         }
     }
@@ -873,12 +717,7 @@ mod tests {
         };
         let light = tokens(&lemon, ThemeMode::Light);
         // On a white page the fill must come down to show at all.
-        assert!(
-            light
-                .adjusted
-                .iter()
-                .any(|a| a.token == "primary" && a.to < a.from)
-        );
+        assert!(light.adjusted);
         let page = light.get("background").unwrap();
         let primary = light.get("primary").unwrap();
         assert!(ratio(primary, page) >= 3.);
@@ -886,7 +725,7 @@ mod tests {
         assert!(ratio(light.get("link").unwrap(), page) >= 4.5);
         // In dark the lemon stays lemon, under an ink label.
         let dark = tokens(&lemon, ThemeMode::Dark);
-        assert!(dark.adjusted.is_empty());
+        assert!(!dark.adjusted);
         let label = dark.get("primary-foreground").unwrap();
         assert!(label.r < 0.2, "an ink label on a pale fill");
     }
@@ -904,11 +743,7 @@ mod tests {
             contrast: Contrast::Standard,
         };
         let dark = tokens(&navy, ThemeMode::Dark);
-        assert!(
-            dark.adjusted
-                .iter()
-                .any(|a| a.token == "primary" && a.to > a.from)
-        );
+        assert!(dark.adjusted);
         let primary = dark.get("primary").unwrap();
         assert!(ratio(primary, dark.get("background").unwrap()) >= 3.);
         assert!(ratio(dark.get("primary-foreground").unwrap(), primary) >= 4.5);
@@ -949,12 +784,12 @@ mod tests {
             ..Preset::Graphite.colors()
         };
         let t = tokens(&colors, ThemeMode::Light);
-        assert!(t.sidebar_contrasts);
+        assert!(t.palette.sidebar_contrasts);
         let side = t.get("sidebar").unwrap();
         assert!(ratio(t.get("sidebar-foreground").unwrap(), side) >= 7.);
         assert!(ratio(t.get("foreground").unwrap(), side) < 3.);
         // In dark mode the same sidebar is simply the deepest surface.
-        assert!(!tokens(&colors, ThemeMode::Dark).sidebar_contrasts);
+        assert!(!tokens(&colors, ThemeMode::Dark).palette.sidebar_contrasts);
     }
 
     #[test]

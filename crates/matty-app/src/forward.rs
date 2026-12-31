@@ -2,15 +2,18 @@
 //! an optional comment to send above the quoted card, as the webapp asks.
 
 use gpui_kit::{
-    AppContext as _, Context, Entity, EventEmitter, Focusable as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Window, div,
+    AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render,
+    SharedString, Window,
 };
 
+pub use matty_model::forward::message;
+
+use crate::fields::{TextEntity as _, focus_once, save_on_enter};
+use crate::style::{actions_row, cancel, col, primary};
 use crate::t;
 use crate::ui::{
-    button::{Button, ButtonVariant},
     dialog::{DialogHandle, dialog_description, dialog_title},
-    input::{Input, InputEvent, InputState},
+    input::{Input, InputState},
     theme::UiTheme,
 };
 
@@ -43,7 +46,7 @@ struct Target {
 /// The forward dialog's body; the window wraps it in `dialog`.
 pub struct ForwardView {
     comment: Entity<InputState>,
-    handle: DialogHandle,
+    pub(crate) handle: DialogHandle,
     target: Option<Target>,
     focus_comment: bool,
     _subscription: gpui_kit::Subscription,
@@ -55,16 +58,7 @@ impl ForwardView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let comment =
             cx.new(|cx| InputState::new(window, cx).placeholder(t!("forward-comment-placeholder")));
-        let subscription = cx.subscribe_in(
-            &comment,
-            window,
-            |this, _, event: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { .. } = event {
-                    this.send(window, cx);
-                }
-                cx.notify();
-            },
-        );
+        let subscription = save_on_enter(&comment, Self::send, window, cx);
         Self {
             comment,
             handle: DialogHandle::new(false),
@@ -72,11 +66,6 @@ impl ForwardView {
             focus_comment: false,
             _subscription: subscription,
         }
-    }
-
-    /// The dialog's open state, for the window's `dialog` wrapper.
-    pub fn handle(&self) -> &DialogHandle {
-        &self.handle
     }
 
     /// Opens the dialog for forwarding `post` to the channel `to`, called
@@ -98,8 +87,7 @@ impl ForwardView {
             server: None,
             more: Vec::new(),
         });
-        self.comment
-            .update(cx, |comment, cx| comment.set_value("", window, cx));
+        self.comment.set_text("", window, cx);
         self.handle.open(window, cx);
         self.focus_comment = true;
         cx.notify();
@@ -163,25 +151,10 @@ impl ForwardView {
     }
 }
 
-/// The post a forward sends: the comment, then the permalink the server
-/// turns into the quoted card, as the webapp writes it.
-pub fn message(comment: &str, link: &str) -> String {
-    let comment = comment.trim();
-    if comment.is_empty() {
-        link.to_owned()
-    } else {
-        format!("{comment}\n{link}")
-    }
-}
-
 impl Render for ForwardView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        if self.focus_comment {
-            self.focus_comment = false;
-            let focus = self.comment.read(cx).focus_handle(cx);
-            window.on_next_frame(move |window, cx| window.focus(&focus, cx));
-        }
+        focus_once(&mut self.focus_comment, &self.comment, window, cx);
         let title = self.target.as_ref().map_or_else(
             || t!("forward-title-unknown"),
             |target| match target.more.len() {
@@ -193,10 +166,7 @@ impl Render for ForwardView {
                 ),
             },
         );
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(2.))
+        col(&theme, 2.)
             .child(dialog_title("forward.title", cx).child(title))
             .child(
                 dialog_description("forward.description", cx).child(
@@ -218,38 +188,12 @@ impl Render for ForwardView {
             )
             .child(Input::new(&self.comment).aria_label(t!("forward-comment")))
             .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(theme.space(2.))
-                    .pt(theme.space(2.))
+                actions_row(&theme)
+                    .child(cancel("forward.cancel", t!("forward-cancel"), &self.handle))
                     .child(
-                        // A plain button: `dialog_close` is the corner X,
-                        // which drew nothing here, so there was no Cancel.
-                        Button::new("forward.cancel")
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("forward-cancel"))
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.handle.close(window, cx)),
-                            ),
-                    )
-                    .child(
-                        Button::new("forward.send")
-                            .label(t!("forward-send"))
+                        primary("forward.send", t!("forward-send"))
                             .on_click(cx.listener(|this, _, window, cx| this.send(window, cx))),
                     ),
             )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_comment_goes_above_the_link() {
-        assert_eq!(message("", "https://x/pl/1"), "https://x/pl/1");
-        assert_eq!(message("  ", "https://x/pl/1"), "https://x/pl/1");
-        assert_eq!(message(" Look ", "https://x/pl/1"), "Look\nhttps://x/pl/1");
     }
 }

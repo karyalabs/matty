@@ -197,6 +197,75 @@ dots, so as status text (`success`, `warning`) they are moved to 4.5:1 too.
 A dark sidebar in a light Mattermost theme imports as the Accent or Dark
 sidebar choice when the theme is turned into a Matty theme.
 
+### Links
+
+Every link goes through one door, `links::route`: a page of the signed-in
+server opens in Matty, and anything else leaves for a browser through
+`browser::open`, the only call of its kind in the app. A card in a
+message and a link in a profile field use the same door as a link in the
+message body.
+
+The pages that open in Matty, in every shape the web app writes them, with
+a trailing slash, a query or a fragment ignored: `{server}/_redirect/pl/{post}`
+(the address notification emails carry), `{server}/{team}/pl/{post}`,
+`{server}/{team}/channels/{name}`, `{server}/{team}/messages/@{user}`,
+`{server}/{team}/messages/{a__b}` and `{server}/{team}/channels/{a__b}`
+(a group message by its people's usernames, sorted and joined with `__`;
+a channel's name never has `__`), `{server}/{team}/threads`,
+`{server}/{team}` (a team's home), and `{server}`, `{server}/` (the
+server's own page: the team on screen, at home). The same pages over
+`matty://` open too. A group-message link opens in the web app's order:
+the group message loaded for the team, else the server's channel of that
+name, else a new group message with those people, resolved among the
+people loaded; a name Matty cannot find earns a notice, never the browser.
+
+The server's other pages stay in the browser, and handed over by the
+system in router mode they go on to the browser chosen there:
+`/admin_console…`,
+`/{team}/boards`, `/recaps`, `/drafts`, `/integrations`, `/emoji`,
+`/plug/…`, `/login…`, `/signup…`, `/_redirect/integrations…`, `/help…`,
+`/_popout`, and `mailto:`. `links::tests::every_web_app_shape` and
+`everything_else_opens_in_the_browser` list each of them.
+
+A bundle built with `MATTY_WEB_URLS=1` (`scripts/macos-bundle --web-urls`,
+passed on by `scripts/dev-bundle` and `scripts/release-bundle`) registers
+`http` and `https`, so the system can hand Matty a web address, at launch
+or while running, and lists it as a default browser candidate. A build
+without the flag is the plain client and changes nothing. Matty never asks
+to be made the default; Settings → Links says which browser the system
+uses now, and its button opens System Settings at Desktop & Dock, where
+the default web browser is picked; the line next to it says to choose
+Matty there. While
+Matty is the default, a link to any other site goes to the browser chosen
+under Settings → Links rather than to the system default, which would hand
+it straight back; with no other browser it stays unopened, with a line in
+the log, rather than looping. A page of a server Matty is not signed into
+goes to that browser too.
+
+A link from another app is sorted before the window moves. A page of
+another site goes to the browser with the window as it was, closed or not;
+a page of Matty's opens the window if it is closed and runs in it before
+its first frame, so a closed window drops nothing and nothing is drawn
+that the link is about to replace. A link that arrives before the server's
+teams are known, as one does at a cold launch, waits
+(`MainWindow::pending_link`, with whether a message carried it) and opens
+right after the default channel. Every link leaves one line as it arrives,
+`the system opened a link`, and one more, written once the window has
+acted: `opening a link in Matty`, `opening a link in a
+browser`, `opening a link in the default browser`, `a link waits for the
+server's teams`, or `a link opened nothing` when Matty could not open it.
+
+The sign-in hand-off, `/login/desktop` with its two tokens, is read over
+`https` as well, so sign-in ends in Matty when Matty is the browser the
+server sends it to. `--associated-host HOST` goes further for a team that
+owns its server: it writes `packaging/macos/entitlements.plist` from the
+`.in` template with the Universal Links entitlement and signs with it,
+which needs a Developer ID (`MATTY_SIGN_IDENTITY`); the host serves
+`packaging/macos/apple-app-site-association.json`, with `<TEAMID>` and
+`<BUNDLE_ID>` replaced, at `/.well-known/`. The router mode above needs
+none of that. Settings → Links is listed only in a build that takes web
+links, and reads like the other pages (`Group`, `Row`, this computer only).
+
 ## 3. Type
 
 IBM Plex Sans for UI and messages, IBM Plex Mono for code, both bundled
@@ -252,7 +321,7 @@ machine falls back to Plex, and Settings says so.
   team and server; resting on it, or within 14px of the window's left edge,
   slides the sidebar in over the content (140ms, shadow `lg`) until the
   pointer leaves it for 200ms. Clicking the toggle pins it.
-- **Sidebar** (default 260px, 200 to 400) is the `sidebar` surface with a
+- **Sidebar** (default 240px, 200 to 400) is the `sidebar` surface with a
   hairline on its right, top to bottom: header, jump row, fixed rows, tree,
   footer; only the tree scrolls.
   - **Header** (46px): the New button sits alongside the server button.
@@ -269,8 +338,19 @@ machine falls back to Plex, and Settings says so.
     under "More" (with the hidden teams' count), and a + joins another team
     when nothing overflows. The current team always has a tab. Team
     shortcuts (Cmd/Ctrl+Alt+1…9) are unchanged.
-  - **Jump row**: a 30px field look-alike ("Jump to…", ⌘K) that opens the
-    quick switcher, Search and the unread filter toggle.
+  - **Jump row**: a 30px field look-alike ("Search or jump…", ⌘K) that
+    opens the quick switcher, and the unread filter toggle. There is no
+    second search button: the empty switcher has "Search messages" under
+    its list and a typed one "Search messages for …" in it. Typing a name
+    also asks the server, 200 ms after the last key: people without a
+    conversation are listed under "Other people", below the channels and
+    people that match. The switcher's top is a third of the way down the
+    window and stays there while the list grows and shrinks, so an answer
+    never moves the highlighted row. With nothing else to list, "Looking
+    for people…" holds the place for at most a second. The filter
+    carries a 6px dot while it would show a mention or an unread direct
+    message; pressed, it is `sidebar-accent`, a state and not a call to
+    act.
   - **Places**: Threads always, and Drafts while there are drafts, drawn
     like channel rows. The sidebar is a list of places: exactly one row is
     selected. Recent mentions and Saved messages are panels: toggles at the
@@ -286,7 +366,7 @@ machine falls back to Plex, and Settings says so.
     top and scrolls to the nearest one. Rows are 28px, 8px padding, 6px
     radius, icon 16px. Unread rows use `ui_strong` in
     `sidebar-foreground`; read rows use `muted-foreground`; muted channels
-    are 60% opacity; the selected row is `sidebar-accent`. Mention counts
+    use `sidebar_faint`; the selected row is `sidebar_selected`. Mention counts
     are `primary` pills. A channel with an unsent draft shows a
     `muted-foreground` pencil in its icon slot while another channel is
     open, as Mattermost does.
@@ -337,20 +417,18 @@ machine falls back to Plex, and Settings says so.
   primary button and never blocks the window.
 - **Post actions** live in the hover toolbar: add reaction, reply in
   thread, save (the bookmark fills when saved) and a More menu. Add
-  reaction opens a menu of the six quick reactions with the user's own
-  checked, until the emoji data arrives for the full picker. More holds
-  Copy text, Pin/Unpin, Save/Unsave and, on the user's own posts, Edit and
-  Delete. Reactions, saves and pins apply in the view at once and a chip
-  that drops to zero disappears. Delete asks in an alert dialog whose
+  reaction opens the emoji picker beside the button. More opens the
+  message's menu, the same one as a right-click. Reactions, saves and pins
+  apply in the view at once and a chip that drops to zero disappears. Delete asks in an alert dialog whose
   button says Delete (PLAN §4.5); nothing destructive happens from a menu
   alone.
 - **Composer feedback** (PLAN §4.3): Enter or the send button appends the
   post at once as a row by the current user at 60% opacity with "Sending…"
   for its time; the composer clears without waiting for the server. Send is
   disabled while the composer is empty or over the limit. A row the server
-  refused keeps its text, says "Message failed to send." in `destructive`
-  with an icon, and offers Retry and Delete as text links; nothing is lost
-  and nothing pops up. A `meta` counter ("189 / 200") appears next to Send
+  refused keeps its text, says "Not sent." in `destructive` with an icon,
+  offers Retry and Delete as text links and says why on the line below;
+  nothing is lost and nothing pops up. A `meta` counter ("189 / 200") appears next to Send
   only in the last tenth of the server's `MaxPostSize` and turns
   `destructive` over it. The B, I and code buttons wrap the selection in
   Markdown and leave focus in the composer; Up in an empty composer edits
@@ -400,7 +478,8 @@ machine falls back to Plex, and Settings says so.
   its end: "Loading more threads…" or "Couldn't load more threads." with
   Retry, asked for within 240px of the bottom.
 - **Threads view** (PLAN §4.4) replaces the channel when the sidebar's
-  Threads row is chosen: a 360px list on the left and the selected thread
+  Threads row is chosen: a list on the left, 360px wide until the user drags
+  its edge (at least 280px, and the width is kept), and the selected thread
   on the right, drawn by the same view as the right pane. The header holds
   "Threads", a joined All / Unread toggle (Unread carries its count) and
   Mark all as read when anything is unread. Rows are avatar, author,
@@ -415,6 +494,10 @@ machine falls back to Plex, and Settings says so.
   caption "#channel · Today" with a Jump link on the right, drawn as an
   ordinary message (author, time, body, reactions, no hover toolbar), and
   a hairline separates entries. Empty listings say how a post gets there.
+  Recent mentions opens on all of them, without a count: it can't know what
+  was answered elsewhere. Tabs, Recent, Handled (N) and Later (N), appear
+  once something is handled or put off. Mark all handled is in the ⋯ menu
+  beside the filter field.
 - **Drafts view** replaces the channel when the sidebar's Drafts row is
   chosen: a header with the unsent count, then one `card` per draft at
   most 760px wide: where it goes ("#design" or "Reply in #general" with
@@ -432,8 +515,8 @@ machine falls back to Plex, and Settings says so.
   `@username ` into the composer and focuses it. Nothing else lives on the
   card; everything about a person beyond this belongs in the right pane.
 - **Search** (PLAN §3 M1 "Search, saved and pinned") starts from the quick
-  switcher: any typed query adds a last row, "Search messages for …", and
-  Cmd+Shift+F opens the pane with an empty field (`design-21`). The right
+  switcher: "Search messages" under its list, or once something is typed a
+  last row, "Search messages for …". Cmd+Shift+F, there too, opens the pane with an empty field (`design-21`). The right
   pane shows the query in an `input` with a syntax hint before searching.
   Filters shows the active count. Results show "N results for …" and the same
   listing as Saved and Mentions (channel and day caption, Jump). While the
@@ -498,7 +581,15 @@ machine falls back to Plex, and Settings says so.
   file; clicking a thumbnail opens gpuicn's `lightbox` over the window
   with that post's images only, "1 of 2", the file name and "Author ·
   time" as the caption, zoom, arrows and ←/→, an Open (download) action
-  before Close, and Escape returning focus. The thread pane and the Saved,
+  before Close, and Escape returning focus. A PDF's card opens it over the
+  window the same way (`pdf_viewer.rs`), with a Download button of its own
+  on the card: the lightbox's bar and dark around Karya PDF's pages, which
+  open at the window's width or 125%, whichever is less, with Find, zoom
+  and a list of the pages and the outline. Its form fields can
+  be filled in, and Save a copy asks where to put the result; closing asks
+  first while something isn't saved. Print, or Cmd/Ctrl+P, asks for the
+  printer in a box of Karya PDF's (not on Windows yet). One that can't show says why and offers Download. The
+  thread pane and the Saved,
   Pinned, Mentions and Search listings show the same chips and lightbox.
 - **Editing in place** (PLAN §4.3 edit): Edit in a post's menu, or Up in
   an empty composer for the last own post, swaps the post body for an
@@ -563,7 +654,13 @@ machine falls back to Plex, and Settings says so.
   left and the open section's rows on the right, built from gpuicn `Item`
   and `ItemGroup`. Cmd/Ctrl+, opens it; Cmd/Ctrl+W, Escape, its close
   button and a click beside it close it. Groups have sentence case labels
-  and one "Synced" or "This computer only" tag. A setting the
+  and one "Synced" or "This computer only" tag; a row kept elsewhere than
+  its card says ends its description with "Only on this computer." or
+  "Synced with your account.". Rows
+  few people change fold behind the card's last row, "More options"
+  (gpuicn `Collapsible`), which says "2 changed" when some differ from
+  their defaults. The search shows folded rows, and a result's heading
+  goes to the row with its fold open. A setting the
   Mattermost account keeps is synced: message display (`display_settings/
   message_display`, `clean` or `compact`), clock (`use_military_time`),
   names (`name_format`: nickname, full name or username, falling back as
@@ -573,7 +670,10 @@ machine falls back to Plex, and Settings says so.
   apply before sync connects; a preference the account never set leaves
   the local choice alone. The clock applies to every time Matty prints:
   post headers, gutter times, "Last reply", the Threads list
-  (`design-18`); 24-hour is the default.
+  (`design-18`). A new install starts with what Mattermost shows an account
+  that never chose, a 12-hour clock and 40 direct messages, and writes dates
+  as the computer's region does. Someone with a settings file from before
+  keeps 24-hour, 20 and the month first (`Settings::before_1_1`).
   "Send messages with" picks Enter (default; Shift+Enter for a new line),
   Ctrl+Enter (Cmd+Enter on macOS; Enter then starts a new line) or "Enter,
   but not in code": inside a code block opened with ``` and not yet
@@ -582,20 +682,28 @@ machine falls back to Plex, and Settings says so.
   and in thread replies (`design-30`).
   Every change applies as it is made; there is no Save button.
 - **Channel menu** (PLAN §3 M1 channel management): the channel name in
-  the header is a gpuicn `Menu` trigger with a chevron: "Edit header…",
-  "Edit purpose…", "Rename channel…" and "Leave channel…" (`design-31`);
-  conversations with people only get the header. The three edits share
+  the header is a gpuicn `Menu` trigger with a chevron, in three groups:
+  Channel info, Add to favorites, Mute channel ▸, Notifications…, Copy
+  link | Find in here ▸, Move to ▸, View and alerts ▸ | Add members…,
+  Leave channel…. What changes the channel itself is in Channel info, for
+  those who may: a pencil beside the name, purpose and header, Manage at
+  the members, and at the end Channel banner…, New channel like this…,
+  Convert to private channel… and Archive channel…. The command palette
+  lists all of them. Conversations with people keep Edit header… and Close
+  in the menu. The three edits share
   one dialog (`channel_settings.rs`): a title and one line on where the
   text shows, a `Field` prefilled with the current value, a live
   "67 / 1024" count that turns into the field error past Mattermost's
   limit, Enter saves. Leave uses the same alert dialog as the info pane
   and lands on the first remaining public channel.
-- **Notification preferences** per channel (PLAN §3 M1): the first entry
-  of the channel menu opens a dialog with a Mute switch, "Desktop
-  notifications" and "Mobile notifications" radio groups (Use my default,
-  All new messages, Mentions and direct messages, Nothing), and switches
-  for ignoring @channel mentions and marking unread for mentions only
-  (`design-32`). Changes apply on Save as one
+- **Notifications** per channel (PLAN §3 M1): Notifications…
+  in the channel menu opens a dialog with four controls: "Notify me
+  about" (Use my default, with what that is in brackets, All new messages,
+  Mentions and direct messages, Nothing), Mute channel, Replies in threads
+  I follow, and Sound. The rest, such as the phone's own level, ignoring
+  @channel mentions and marking unread for mentions only, is behind "More
+  options", which opens by itself when something there differs from the
+  default (`design-32`). Changes apply on Save as one
   `ChannelEvent::SetNotifications`, since Mattermost stores them on the
   membership in one call; the Mute switch and the info pane's Mute chip
   stay in step through `ChannelModel.muted`.
@@ -634,10 +742,9 @@ machine falls back to Plex, and Settings says so.
 - **Toasts** (PLAN §4.5): gpuicn's `ToastState` is mounted once at the
   window root, bottom-left, three deep. A finished download shows the file
   name over "Saved to ~/Downloads" for six seconds; a failure shows one
-  sentence for eight (`design-38`). "Show in folder" and "Retry" wait on
-  gpuicn#95 (action buttons on a notice); until then the file opens on its
-  own and the error says what to do. In preview, clicking a file card shows
-  the download toast.
+  sentence for eight (`design-38`). The first has a "Show in folder" button,
+  the second "Retry" when there is something to retry. In preview,
+  clicking a file card shows the download toast.
 - **Restart to update** (PLAN §10, #180) is the same toast, persistent:
   "Update ready" over "Matty 0.2.0 has downloaded. Restart to finish
   updating.", a primary "Restart to update" and an outline "Later". It
@@ -659,20 +766,22 @@ machine falls back to Plex, and Settings says so.
   the emoji picker, P pins, S saves, U marks unread from there. Keys with a
   modifier stay with the keymap, and nothing fires while no post is
   selected, so ordinary typing is never stolen.
-- **Message context menu** (PLAN §4.2): right-clicking a message selects it
-  and opens a gpuicn `Menu` at the pointer with Reply in thread and Add
-  reaction, then the toolbar's More items (Copy text, Pin, Save) plus Mark
-  as unread, and Edit and Delete on your own posts (`design-41`). The menu
-  returns focus to the transcript when it closes, so the selection keys
-  keep working, and Escape then hands focus back to the composer.
+- **Message menu** (PLAN §4.2): one gpuicn `Menu`, built in
+  `post_menu.rs`, for the channel, the thread pane, split view's second pane
+  and pop-outs. A right-click selects the message and opens it at the
+  pointer (`design-41`); Shift+F10 and the hover toolbar's More open the
+  same one. Its own rows stay few and in this order: Reply in thread, Add
+  reaction, Forward, Save, Mark as unread, Remind me; Copy text, Copy link;
+  Edit, More, Delete. A new row goes into More, where Pin comes first. What
+  one place leaves out is in `EXCEPTIONS` there, and a test holds the menus
+  to it. The menu returns focus to the transcript when it closes, so the
+  selection keys keep working, and Escape then hands focus back to the
+  composer.
 - **Thread pane selection** (PLAN §4.3): the thread transcript takes the
   same keyboard selection as the channel. Shift+Tab from the reply composer
   selects the newest reply, Up and Down move over the root and replies and
   skip the replies divider, and Escape returns to the composer. A
-  right-click selects the row and opens a smaller menu: an Add reaction
-  submenu with the quick reactions, Copy text, and Retry and Delete on a
-  reply that never reached the server (`design-42`). Pin and Save stay on
-  the channel row until sync can act on a thread post.
+  right-click selects the row and opens the message menu.
 - **Older messages** (PLAN §4.2): the transcript's first row belongs to the
   channel's history. When it scrolls into view the channel asks sync for an
   older page (`ChannelEvent::NearTop`, once per page) and shows a spinner
@@ -737,11 +846,18 @@ machine falls back to Plex, and Settings says so.
 - **Writing**. Composers follow Mattermost's layout at every width: the
   formatting bar under the text, then Aa, the paperclip, emoji, scheduling
   and Send at its right end. Bold, italic, strikethrough and Text style,
-  link, code and quote, then the lists, then what Matty adds (code block,
-  checklist, table, date, priority, burn-on-read, Preview, saved replies,
-  mention). A 1px `input`-colored divider separates each pair of groups
-  shown, and comes before More formatting options when the bar runs short
-  and folds the rest there, keeping bold, italic and priority longest. The
+  link, code and quote, then the bulleted and numbered lists, then
+  priority. More formatting options (…) is a menu with the rest at every
+  width, each row with an icon, its name in the command palette and its
+  key: code block, checklist, table and date (and in a table, what edits
+  it), then burn-on-read (checked while on) and saved replies, then
+  Preview and help. It is built when it opens. A choice gives focus back
+  to the text and acts on what is selected there. A priority or burn-on-read that is on is a chip at the top of
+  the box, and the command palette has all of them while the bar is
+  hidden. A 1px `input`-colored divider separates each pair of groups
+  shown. A bar that runs short folds more of itself into the top of that
+  menu, in the bar's order,
+  keeping bold, italic and priority longest. The
   fold is measured, dividers included, in the frame that draws it, so
   opening a thread never shows the old layout first. Aa or
   Cmd/Ctrl+Alt+T hides the bar (kept as `hide_formatting`). The text then
@@ -755,7 +871,7 @@ machine falls back to Plex, and Settings says so.
   anywhere inside the box. The placeholder says "Write to <channel>" (or
   the person) and "Reply to this thread…", in the quietest step of the
   text color that still reads at 4.5:1.
-  Help, under the box at the right, opens the messaging help, whose pages
+  Help, last in More formatting options, opens the messaging help, whose pages
   scroll in a ScrollArea with its scrollbar. Close Preview directly in its
   header.
 - **Pop-out windows** (#222): "Open in new window" on a sidebar row, a
@@ -786,13 +902,8 @@ machine falls back to Plex, and Settings says so.
   ("Send  ↵", or ⌘↵ when the setting says so), the right pane's expand,
   close, attach, emoji and reply, the sidebar's pencil, and the message
   hover actions. The label is the aria label, so pointer and screen reader
-  users hear the same name (`design-51`).
-- **Contrast** (PLAN §8): every text token reads at 4.5:1 on each surface
-  it sits on and every presence color at 3:1, in both themes, checked by
-  the tests in `style/palette.rs`. Dark `primary` moved from `#4a6de8` (3.97:1 as a
-  link) to `#6688f2` with near-black text on buttons; light `destructive`
-  to `#d42020` so sign-in errors pass on the sidebar surface; light `away`
-  to `#cc7a00` for the presence dot and favorite star (`design-53`).
+  users hear the same name (`design-51`). The tooltip drops while a menu or
+  popover opened from its control is open (`style::tipped_when`).
 - **Motion** (DESIGN §1, PLAN §5 and §8): the connection banner slides open
   and closed over 200ms and a sidebar category's chevron turns from right to
   down over 150ms, both through gpuicn's `transition_value`, so the theme's
@@ -808,28 +919,7 @@ machine falls back to Plex, and Settings says so.
   does ("Join #design", "Message Priya Nair", "Open thread, 3 replies").
   `scripts/check-accessible-names.py` lists any Button that slipped
   (`design-55`). Nothing changes on screen.
-- **Sizes live in `style.rs`** (DESIGN §3, §5): the audit of every size
-  literal outside `style.rs` moved the ones views repeated into `metrics`
-  (`ICON_SMALL` 14, `ICON_TINY` 12, `ROW_SLOT` 20, `TYPING_LINE` 20,
-  `EMPTY_MAX_WIDTH` 420, `THREADS_LIST_WIDTH` 360, `DRAFTS_MAX_WIDTH` 760)
-  and pointed the quick switcher at `SWITCHER_MAX_WIDTH`. The right pane's
-  limits in §4 now match the code (320 to 640). Pixels are identical
-  (`design-56`).
-- **Dark sweep** (DESIGN §2): a pass over every dialog, pane, menu and
-  popover in dark mode. Dark `muted` was `#1d2027`, one step from `card`
-  and `popover` (`#1c1f26`), so avatar fallbacks and icon frames vanished
-  on the profile card, New message and Browse dialogs and the quick
-  switcher; it is now `#262a33` (1.15:1 on `popover`, `muted-foreground`
-  still 4.66:1 on it). Tooltips no longer linger over a menu or popover
-  opened from their control: `style::tipped_when` drops the tooltip while
-  the emoji picker or a post's action menu is open. Light mode only gains
-  the tooltip fix (`design-57`).
-- **Focus sweep** (DESIGN §4.4): Tab through the whole window in both
-  themes. Every control shows the `ring`, including the pane divider. Three
-  stops drew nothing: the zero-size hosts for the post, right-pane and
-  sidebar context menus; they are disabled now and out of the tab order.
-  The channel list is one tab stop with Up/Down between rows (gpuicn 0.9.1
-  roving focus), as DESIGN §4.4 asked (`design-58`).
+- **Focus**: the channel list is one tab stop, with Up/Down between rows.
 
 ## 5. Components
 

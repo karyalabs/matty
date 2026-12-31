@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{wl_registry::WlRegistry, wl_seat::WlSeat};
-use wayland_client::{Connection, Dispatch, Proxy as _, QueueHandle};
+use wayland_client::{Connection, Dispatch, Proxy as _, QueueHandle, delegate_noop};
 use wayland_protocols::ext::idle_notify::v1::client::ext_idle_notification_v1::{
     self, ExtIdleNotificationV1,
 };
@@ -105,29 +105,8 @@ impl Dispatch<WlRegistry, GlobalListContents> for Watch {
     }
 }
 
-impl Dispatch<WlSeat, ()> for Watch {
-    fn event(
-        _: &mut Self,
-        _: &WlSeat,
-        _: <WlSeat as wayland_client::Proxy>::Event,
-        _: &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-    }
-}
-
-impl Dispatch<ExtIdleNotifierV1, ()> for Watch {
-    fn event(
-        _: &mut Self,
-        _: &ExtIdleNotifierV1,
-        _: <ExtIdleNotifierV1 as wayland_client::Proxy>::Event,
-        _: &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-    }
-}
+delegate_noop!(Watch: ignore WlSeat);
+delegate_noop!(Watch: ignore ExtIdleNotifierV1);
 
 impl Dispatch<ExtIdleNotificationV1, ()> for Watch {
     fn event(

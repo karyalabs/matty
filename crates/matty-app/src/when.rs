@@ -2,19 +2,14 @@
 //! custom end of Do not disturb (#190) and the custom time of a scheduled
 //! message (#220). Times are the user's local clock.
 
-use gpui_kit::{App, AppContext as _, Entity};
+use gpui_kit::{App, Entity};
 use jiff::{Zoned, civil::Date};
 
-use crate::settings::ClockFormat;
+use crate::settings::{ClockFormat, WeekStart};
 use crate::ui::{
     calendar::CalendarDate,
     date_time_picker::{CalendarTime, DateTimeState, HourCycle},
 };
-
-/// A picker's state, to keep for the dialog's life.
-pub fn state(cx: &mut App) -> Entity<DateTimeState> {
-    cx.new(DateTimeState::new)
-}
 
 /// Readies `state` as the dialog opens: today as the calendar's today,
 /// nothing before now, the user's clock, and `at` or else the next half
@@ -34,10 +29,10 @@ pub fn reset(
     let time = calendar_time(time);
     let earliest = calendar_time(now.hour() as u16 * 60 + now.minute() as u16);
     state.update(cx, |state, cx| {
-        state
-            .calendar()
-            .clone()
-            .update(cx, |calendar, cx| calendar.set_today(today, cx));
+        state.calendar().clone().update(cx, |calendar, cx| {
+            calendar.set_today(today, cx);
+            calendar.set_first_weekday(WeekStart::current(cx).calendar_weekday(), cx);
+        });
         state.set_hour_cycle(
             match clock {
                 ClockFormat::TwelveHour => HourCycle::H12,
@@ -73,7 +68,12 @@ fn next_half_hour(now: &Zoned) -> (Date, u16) {
     }
 }
 
-fn calendar_date(date: Date) -> CalendarDate {
+/// Today where the user is.
+pub(crate) fn today() -> CalendarDate {
+    calendar_date(crate::clock::now().date())
+}
+
+pub(crate) fn calendar_date(date: Date) -> CalendarDate {
     CalendarDate::new(date.year() as i32, date.month() as u8, date.day() as u8)
         .unwrap_or_else(|| CalendarDate::from_days(0))
 }
@@ -86,6 +86,7 @@ fn calendar_time(minutes: u16) -> CalendarTime {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui_kit::AppContext as _;
 
     fn at(text: &str) -> Zoned {
         format!("{text}[UTC]").parse().unwrap()
@@ -111,7 +112,7 @@ mod tests {
     #[gpui_kit::test]
     fn only_times_still_ahead_are_picked(cx: &mut gpui_kit::TestAppContext) {
         let now = at("2026-11-05T09:10:00");
-        let state = cx.update(state);
+        let state = cx.update(|cx| cx.new(DateTimeState::new));
         cx.update(|cx| reset(&state, None, &now, ClockFormat::TwentyFourHour, cx));
         let first = cx.update(|cx| picked(&state, &now, cx));
         assert_eq!(
@@ -134,5 +135,24 @@ mod tests {
             cx.update(|cx| picked(&state, &now, cx)),
             Some(later.timestamp().as_second())
         );
+    }
+
+    #[gpui_kit::test]
+    fn the_week_starts_where_the_user_starts_it(cx: &mut gpui_kit::TestAppContext) {
+        use crate::settings::SettingsStore;
+        let state = cx.update(|cx| {
+            SettingsStore::init(None, cx);
+            crate::settings::change(cx, |settings| settings.week_start = WeekStart::Monday);
+            let state = cx.new(DateTimeState::new);
+            let now = at("2026-11-05T09:10:00");
+            reset(&state, None, &now, ClockFormat::TwentyFourHour, cx);
+            state
+        });
+        cx.update(|cx| {
+            assert_eq!(
+                state.read(cx).calendar().read(cx).first_weekday(),
+                WeekStart::Monday.calendar_weekday()
+            );
+        });
     }
 }

@@ -11,5 +11,7 @@ link-call = Call { $number }
 link-email = Email { $address }
 link-check-title = Open this link?
 link-check-description = The link reads { $shown } but goes to { $real }. Open it only if you trust where it goes.
+link-app-title = Open this in another app?
+link-app-detail = { $url } is not a web page. Open it only if you trust it.
 link-check-back = Cancel
 link-check-open = Open anyway

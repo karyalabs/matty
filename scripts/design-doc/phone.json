@@ -1,0 +1,21 @@
+[
+  {"name": "PhoneStart", "title": "Start", "about": "Adding a server, signing in and what can go wrong on the way."},
+  {"name": "PhoneTabs", "title": "Tabs", "about": "The four tabs, and what each looks like with nothing in it."},
+  {"name": "PhoneHome", "title": "Home", "about": "Teams, categories and channels, and what a long press on them opens."},
+  {"name": "PhoneSearchAndNewMessage", "title": "Search, new message and creating", "about": "Finding words, places and people, and starting a conversation. Browsing for a channel and making one.", "holds": ["PhoneFindingAndCreating"]},
+  {"name": "PhoneLists", "title": "Lists", "about": "Threads, drafts, saved, mentions and the other lists that open from a tab."},
+  {"name": "PhoneConversations", "title": "Conversations", "about": "A channel, a direct message, a group message and a thread. Each covers the tabs."},
+  {"name": "PhoneOneMessage", "title": "One message", "about": "Everything that can be done to one message, from its sheet."},
+  {"name": "PhoneWriting", "title": "Writing and sending later", "about": "The box a message is written in, its toolbar and its suggestions. Scheduled messages and drafts that wait.", "holds": ["PhoneSendingLater"]},
+  {"name": "PhoneFilesFormsAndSharing", "title": "Files, forms and sharing", "about": "Pictures, files, forms from apps, and sharing into Matty."},
+  {"name": "PhoneChannelDetails", "title": "Channel details", "about": "What a channel is, who is in it and how it behaves for you."},
+  {"name": "PhoneMembersAndLeaving", "title": "Members, leaving and a person", "about": "Managing people, and the questions asked before leaving. A profile and what can be done from it.", "holds": ["PhoneAPerson"]},
+  {"name": "PhoneLinksAndFiles", "title": "Links and files", "about": "Bookmarks, pinned messages and files of a channel."},
+  {"name": "PhoneTeam", "title": "Team and user groups", "about": "Switching team and what belongs to a team. Groups that can be mentioned by one name.", "holds": ["PhoneUserGroups"]},
+  {"name": "PhoneInvitingAndJoining", "title": "Inviting and joining", "about": "Bringing people in, and joining a team."},
+  {"name": "PhoneIntegrations", "title": "Integrations", "about": "Webhooks and slash commands that connect a team to other apps, for people who may manage them."},
+  {"name": "PhoneYou", "title": "You", "about": "Your status, your profile and the way into every setting."},
+  {"name": "PhoneSecurity", "title": "Security", "about": "Password, sign-in codes, tokens and sessions."},
+  {"name": "PhoneNotificationsAndDisplay", "title": "Notifications and display", "about": "What notifies you, and how Matty looks."},
+  {"name": "PhoneLightTheme", "title": "Light theme", "about": "The main screens in light. Every other screen starts dark and has a light side too."}
+]

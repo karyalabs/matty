@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use gpui_kit::base::v_flex;
 use gpui_kit::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div,
@@ -12,13 +13,9 @@ use gpui_kit::{
 use matty_api::models::TermsOfService;
 
 use super::MainWindow;
-use crate::style::{self, TypeStyleExt as _};
+use crate::style::{self, TypeStyleExt as _, col, outline, primary};
 use crate::t;
-use crate::ui::{
-    button::{Button, ButtonVariant},
-    markdown::markdown,
-    theme::UiTheme,
-};
+use crate::ui::{markdown::markdown, theme::UiTheme};
 
 /// The terms waiting for an answer.
 pub(super) struct PendingTerms {
@@ -50,7 +47,7 @@ impl MainWindow {
         };
         pending.busy = true;
         if let Some(live) = &self.live {
-            live.send(matty_sync::Command::AnswerTerms {
+            live.send(matty_sync::Request::AnswerTerms {
                 terms_id: pending.terms.id.clone(),
                 accepted,
             });
@@ -76,37 +73,29 @@ impl MainWindow {
         let theme = UiTheme::read(cx).clone();
         let busy = pending.busy;
         Some(
-            div()
+            v_flex()
                 .id("terms")
-                .flex_1()
-                .min_h_0()
+                .fill_h()
                 .w_full()
-                .flex()
-                .flex_col()
                 .items_center()
                 .bg(theme.colors.background)
                 .child(
                     div()
                         .id("terms.scroll")
-                        .flex_1()
-                        .min_h_0()
+                        .fill_h()
                         .w_full()
                         .overflow_y_scroll()
                         .flex()
                         .justify_center()
                         .child(
-                            div()
+                            col(&theme, 4.)
                                 .w_full()
                                 .max_w(gpui_kit::px(720.))
                                 .px(theme.space(6.))
                                 .py(theme.space(8.))
-                                .flex()
-                                .flex_col()
-                                .gap(theme.space(4.))
                                 .child(
                                     div()
-                                        .type_style(style::PAGE_TITLE, &theme)
-                                        .text_color(theme.colors.foreground)
+                                        .text(style::PAGE_TITLE, theme.colors.foreground, &theme)
                                         .child(t!("terms-title")),
                                 )
                                 .child(markdown("terms.text", pending.terms.text.clone(), cx)),
@@ -128,17 +117,14 @@ impl MainWindow {
                                 .flex()
                                 .gap(theme.space(2.))
                                 .child(
-                                    Button::new("terms.agree")
-                                        .label(t!("terms-agree"))
+                                    primary("terms.agree", t!("terms-agree"))
                                         .disabled(busy)
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.answer_terms(true, window, cx)
                                         })),
                                 )
                                 .child(
-                                    Button::new("terms.disagree")
-                                        .variant(ButtonVariant::Outline)
-                                        .label(t!("terms-disagree"))
+                                    outline("terms.disagree", t!("terms-disagree"))
                                         .disabled(busy)
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.answer_terms(false, window, cx)
@@ -157,25 +143,18 @@ impl MainWindow {
         let theme = UiTheme::read(cx).clone();
         div()
             .id("mfa-setup")
-            .flex_1()
-            .min_h_0()
+            .fill_h()
             .w_full()
-            .flex()
-            .items_center()
-            .justify_center()
+            .centered()
             .bg(theme.colors.background)
             .child(
-                div()
+                col(&theme, 4.)
                     .w_full()
                     .max_w(gpui_kit::px(440.))
                     .px(theme.space(6.))
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(4.))
                     .child(
                         div()
-                            .type_style(style::PAGE_TITLE, &theme)
-                            .text_color(theme.colors.foreground)
+                            .text(style::PAGE_TITLE, theme.colors.foreground, &theme)
                             .child(t!("mfa-setup-title")),
                     )
                     .child(
@@ -187,22 +166,19 @@ impl MainWindow {
                         div()
                             .flex()
                             .gap(theme.space(2.))
+                            .child(primary("mfa-setup.start", t!("mfa-setup-start")).on_click(
+                                cx.listener(|this, _, window, cx| {
+                                    this.security
+                                        .update(cx, |view, cx| view.open_mfa_setup(window, cx))
+                                }),
+                            ))
                             .child(
-                                Button::new("mfa-setup.start")
-                                    .label(t!("mfa-setup-start"))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.security
-                                            .update(cx, |view, cx| view.open_mfa_setup(window, cx))
-                                    })),
-                            )
-                            .child(
-                                Button::new("mfa-setup.sign-out")
-                                    .variant(ButtonVariant::Outline)
-                                    .label(t!("mfa-setup-sign-out"))
-                                    .on_click(cx.listener(|this, _, window, cx| {
+                                outline("mfa-setup.sign-out", t!("mfa-setup-sign-out")).on_click(
+                                    cx.listener(|this, _, window, cx| {
                                         this.mfa_setup = false;
                                         this.sign_out(window, cx)
-                                    })),
+                                    }),
+                                ),
                             ),
                     ),
             )

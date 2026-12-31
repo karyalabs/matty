@@ -16,7 +16,7 @@ mod web;
 mod winrt;
 
 pub use backend::{Badge, Clicked, Notifier};
-pub use mention::{KeywordList, MentionKeys};
+pub use mention::{KeywordList, MentionKeys, add_words, typed_words};
 pub use persistent::Persistent;
 pub use policy::{
     AppState, ChannelKind, ChannelPrefs, Event, Level, Notification, UserPrefs, Why, decide,

@@ -2,21 +2,24 @@
 //! at the first message of a day, as Slack's and Teams' do. The server's
 //! date search finds it (`in:<channel> on:<day>`), trying the next days
 //! when the day picked has none, so a quiet weekend lands on Monday.
+//!
+//! The command palette's Insert a date asks for its day here too.
 
 use gpui_kit::{
     AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render,
     SharedString, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 
-use super::{ChannelEvent, ChannelView};
-use crate::style::{self, TypeStyleExt as _};
+use super::{ChannelCommand, ChannelEvent, ChannelView};
+use crate::style::{self, TypeStyleExt as _, actions_row, ghost, outline};
 use crate::t;
 use crate::ui::{
-    button::{Button, ButtonVariant},
     calendar::{Calendar, CalendarDate, CalendarState},
+    composer::ComposerState,
     dialog::{DialogHandle, dialog, dialog_description, dialog_popup, dialog_title},
     theme::UiTheme,
 };
+use crate::when::today;
 
 /// How many days from the one picked a jump looks through for messages.
 pub const DAYS: i64 = 7;
@@ -38,6 +41,8 @@ pub struct JumpDateDialog {
     handle: DialogHandle,
     calendar: Entity<CalendarState>,
     status: Status,
+    /// Where the day goes when it is picked to be written, not jumped to.
+    into: Option<Entity<ComposerState>>,
 }
 
 impl EventEmitter<JumpDateEvent> for JumpDateDialog {}
@@ -48,12 +53,21 @@ impl JumpDateDialog {
             handle: DialogHandle::new(false),
             calendar: cx.new(CalendarState::new),
             status: Status::Picking,
+            into: None,
         }
     }
 
-    /// Opens on the current month, with days after today off.
-    pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Opens on the current month for a day to write into `into`, if any,
+    /// or to jump to.
+    fn show(
+        &mut self,
+        into: Option<Entity<ComposerState>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let today = today();
+        let latest = into.is_none().then_some(today);
+        self.into = into;
         self.calendar.update(cx, |calendar, cx| {
             calendar.set_today(today, cx);
             calendar.set_first_weekday(
@@ -62,18 +76,46 @@ impl JumpDateDialog {
             );
             calendar.set_selected(None, cx);
             calendar.set_cursor(today, cx);
-            calendar.set_limits(None, Some(today), cx);
+            calendar.set_limits(None, latest, cx);
         });
         self.status = Status::Picking;
         self.handle.open(window, cx);
-        self.calendar
-            .update(cx, |calendar, cx| calendar.focus(window, cx));
+        // Once the dialog has been drawn, which takes the focus as it opens:
+        // the next frame is the one that draws it.
+        let calendar = self.calendar.clone();
+        window.on_next_frame(move |window, _| {
+            window
+                .on_next_frame(move |window, cx| calendar.read(cx).focus.clone().focus(window, cx))
+        });
         cx.notify();
     }
 
-    /// Whether a pick is waiting for the server's answer.
+    pub fn is_open(&self) -> bool {
+        self.handle.is_open()
+    }
+
+    /// Whether a pick is waiting for the server's answer. Closing the
+    /// dialog calls it off.
     pub fn looking(&self) -> bool {
-        matches!(self.status, Status::Looking(_))
+        self.is_open() && matches!(self.status, Status::Looking(_))
+    }
+
+    /// Whether the pick waiting is `date`, as [`days_from`] writes it;
+    /// empty for the channel's first message.
+    fn looking_for(&self, date: &str) -> bool {
+        let Status::Looking(day) = self.status else {
+            return false;
+        };
+        self.is_open() && day.map_or(String::new(), |day| day.to_string()) == date
+    }
+
+    /// The server couldn't be asked, which a toast says: another day can
+    /// be picked.
+    fn failed(&mut self, cx: &mut Context<Self>) {
+        if self.looking() {
+            self.status = Status::Picking;
+            cx.notify();
+        }
     }
 
     /// The server's answer: found closes the dialog; nothing found says so
@@ -91,21 +133,28 @@ impl JumpDateDialog {
         cx.notify();
     }
 
-    fn pick(&mut self, day: Option<CalendarDate>, cx: &mut Context<Self>) {
+    fn pick(&mut self, day: Option<CalendarDate>, window: &mut Window, cx: &mut Context<Self>) {
         if self.looking() {
+            return;
+        }
+        if let (Some(composer), Some(day)) = (self.into.take(), day) {
+            let text = crate::ui::theme::locale::text(cx, day.long_text());
+            self.handle.close(window, cx);
+            // After the dialog hands focus back.
+            window.defer(cx, move |window, cx| {
+                composer.update(cx, |composer, cx| {
+                    composer
+                        .input()
+                        .update(cx, |input, cx| input.replace(text.to_string(), window, cx));
+                    composer.focus(window, cx);
+                });
+            });
             return;
         }
         self.status = Status::Looking(day);
         cx.emit(JumpDateEvent(day));
         cx.notify();
     }
-}
-
-/// Today where the user is.
-pub(super) fn today() -> CalendarDate {
-    let now = crate::clock::now();
-    CalendarDate::new(now.year() as i32, now.month() as u8, now.day() as u8)
-        .unwrap_or_else(CalendarDate::today_utc)
 }
 
 /// The days a jump from `day` asks about, as the search writes them, each
@@ -139,61 +188,93 @@ impl Render for JumpDateDialog {
             Status::Nothing(None) => Some((t!("chan-jump-date-empty"), true)),
         };
         let view = cx.weak_entity();
-        let popup = dialog_popup("jump-date.popup", t!("chan-jump-date-title"), cx)
-            .child(dialog_title("jump-date.title", cx).child(t!("chan-jump-date-title")))
+        let cancelled = view.clone();
+        let jumping = self.into.is_none();
+        let title = if jumping {
+            t!("chan-jump-date-title")
+        } else {
+            t!("format-date")
+        };
+        let popup = dialog_popup("jump-date.popup", title.clone(), cx)
+            .child(dialog_title("jump-date.title", cx).child(title))
+            .when(jumping, |popup| {
+                popup.child(
+                    dialog_description("jump-date.description", cx)
+                        .child(t!("chan-jump-date-description")),
+                )
+            })
             .child(
-                dialog_description("jump-date.description", cx)
-                    .child(t!("chan-jump-date-description")),
+                div().pt(theme.space(2.)).flex().justify_center().child(
+                    Calendar::new(&self.calendar)
+                        .on_select(move |day, window, cx| {
+                            let day = *day;
+                            view.update(cx, |this, cx| this.pick(Some(day), window, cx))
+                                .ok();
+                        })
+                        // The calendar keeps Escape to itself.
+                        .on_cancel(move |window, cx| {
+                            cancelled
+                                .update(cx, |this, cx| this.handle.close(window, cx))
+                                .ok();
+                        }),
+                ),
             )
-            .child(div().pt(theme.space(2.)).flex().justify_center().child(
-                Calendar::new(&self.calendar).on_select(move |day, _, cx| {
-                    let day = *day;
-                    view.update(cx, |this, cx| this.pick(Some(day), cx)).ok();
-                }),
-            ))
             .when_some(status, |popup, (text, nothing)| {
                 popup.child(
                     div()
-                        .type_style(style::META, &theme)
-                        .text_color(if nothing {
-                            theme.colors.destructive
-                        } else {
-                            theme.colors.muted_foreground
-                        })
+                        .text(
+                            style::META,
+                            if nothing {
+                                theme.colors.destructive
+                            } else {
+                                theme.colors.muted_foreground
+                            },
+                            &theme,
+                        )
                         .child(text),
                 )
             })
             .child(
-                div()
-                    .flex()
-                    .justify_between()
-                    .gap(theme.space(2.))
-                    .pt(theme.space(2.))
+                actions_row(&theme)
+                    .when(jumping, |buttons| {
+                        buttons.justify_between().child(
+                            ghost("jump-date.first", t!("chan-jump-date-first")).on_click(
+                                cx.listener(|this, _, window, cx| this.pick(None, window, cx)),
+                            ),
+                        )
+                    })
                     .child(
-                        Button::new("jump-date.first")
-                            .variant(ButtonVariant::Ghost)
-                            .label(t!("chan-jump-date-first"))
-                            .on_click(cx.listener(|this, _, _, cx| this.pick(None, cx))),
-                    )
-                    .child(
-                        Button::new("jump-date.cancel")
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("chan-jump-date-cancel"))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.status = Status::Picking;
+                        outline("jump-date.cancel", t!("chan-jump-date-cancel")).on_click(
+                            cx.listener(|this, _, window, cx| {
                                 this.handle.close(window, cx);
-                            })),
+                            }),
+                        ),
                     ),
             );
         dialog("jump-date", &self.handle, popup, window, cx)
     }
 }
 
+/// "Insert a date" on `composer`, for the command palette.
+pub(crate) fn insert_command(
+    dialog: &Entity<JumpDateDialog>,
+    composer: &Entity<ComposerState>,
+) -> ChannelCommand {
+    let (dialog, composer) = (dialog.clone(), composer.clone());
+    ChannelCommand {
+        id: "composer.format.date".into(),
+        label: t!("format-date"),
+        run: std::rc::Rc::new(move |window, cx| {
+            let composer = composer.clone();
+            dialog.update(cx, |dialog, cx| dialog.show(Some(composer), window, cx));
+        }),
+    }
+}
+
 impl ChannelView {
-    /// Opens the Jump to date calendar.
     pub(super) fn open_jump_date(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.jump_date
-            .update(cx, |dialog, cx| dialog.open(window, cx));
+            .update(cx, |dialog, cx| dialog.show(None, window, cx));
     }
 
     /// Asks the server for the first message from `day` on.
@@ -205,15 +286,26 @@ impl ChannelView {
         });
     }
 
-    /// The server's answer to Jump to date: the first message from the
-    /// day picked on, if any.
+    /// Lets the user pick again when `change` says Jump to date failed.
+    pub fn date_refused(&mut self, change: &matty_sync::ChangeSet, cx: &mut Context<Self>) {
+        let action = "jump to a date"; // i18n-ignore: an action key
+        if let matty_sync::ChangeSet::Failed(failure) = change
+            && failure.action() == Some(action)
+        {
+            self.jump_date.update(cx, |dialog, cx| dialog.failed(cx));
+        }
+    }
+
+    /// The server's answer to Jump to date: the first message from `date`
+    /// on, if any. One the user no longer waits for is dropped.
     pub fn date_found(
         &mut self,
+        date: &str,
         post: Option<SharedString>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.jump_date.read(cx).looking() {
+        if !self.jump_date.read(cx).looking_for(date) {
             return;
         }
         let found = post.is_some();
@@ -228,6 +320,99 @@ impl ChannelView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui_kit::{TestAppContext, VisualTestContext};
+
+    fn channel_view(cx: &mut TestAppContext) -> (Entity<ChannelView>, &mut VisualTestContext) {
+        cx.update(crate::init_for_tests);
+        let general = crate::preview::channel("general").unwrap();
+        cx.add_window_view(|window, cx| ChannelView::new(Some(general), "me", window, cx))
+    }
+
+    /// Opens Jump to date and picks `day`.
+    fn pick(view: &Entity<ChannelView>, day: CalendarDate, cx: &mut VisualTestContext) {
+        view.update_in(cx, |view, window, cx| view.open_jump_date(window, cx));
+        crate::surface::draw(cx);
+        let dialog = view.read_with(cx, |view, _| view.jump_date.clone());
+        dialog.update_in(cx, |dialog, window, cx| dialog.pick(Some(day), window, cx));
+        crate::surface::draw(cx);
+    }
+
+    /// The server answers that the first message from `day` on is `post`;
+    /// the post jumped to, if any.
+    fn answer(
+        view: &Entity<ChannelView>,
+        day: CalendarDate,
+        post: &str,
+        cx: &mut VisualTestContext,
+    ) -> Option<SharedString> {
+        view.update_in(cx, |view, window, cx| {
+            let post = SharedString::from(post.to_string());
+            view.date_found(&day.to_string(), Some(post), window, cx);
+            view.permalink.clone()
+        })
+    }
+
+    #[gpui_kit::test]
+    fn escape_calls_a_jump_off(cx: &mut TestAppContext) {
+        let (view, cx) = channel_view(cx);
+        let day = CalendarDate::new(2026, 12, 1).unwrap();
+        let post = view.read_with(cx, |view, _| view.model().unwrap().posts[0].id.clone());
+        pick(&view, day, cx);
+        cx.simulate_keystrokes("escape");
+        crate::surface::draw(cx);
+        assert!(!view.read_with(cx, |view, cx| view.jump_date.read(cx).is_open()));
+        assert_eq!(answer(&view, day, &post, cx), None);
+    }
+
+    /// The calendar has the focus once the dialog is up.
+    #[gpui_kit::test]
+    fn escape_in_the_calendar_closes_the_dialog(cx: &mut TestAppContext) {
+        let (view, cx) = channel_view(cx);
+        view.update_in(cx, |view, window, cx| view.open_jump_date(window, cx));
+        let dialog = view.read_with(cx, |view, _| view.jump_date.clone());
+        for _ in 0..3 {
+            crate::surface::draw(cx);
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+        }
+        assert!(dialog.update_in(cx, |dialog, window, cx| {
+            dialog.calendar.read(cx).focus.is_focused(window)
+        }));
+        cx.simulate_keystrokes("escape");
+        assert!(!dialog.read_with(cx, |dialog, _| dialog.is_open()));
+    }
+
+    #[gpui_kit::test]
+    fn only_the_answer_for_the_day_picked_last_jumps(cx: &mut TestAppContext) {
+        let (view, cx) = channel_view(cx);
+        let [first, second] = [1, 2].map(|day| CalendarDate::new(2026, 12, day).unwrap());
+        let [one, two] = view.read_with(cx, |view, _| {
+            [0, 1].map(|at| view.model().unwrap().posts[at].id.clone())
+        });
+        pick(&view, first, cx);
+        cx.simulate_keystrokes("escape");
+        pick(&view, second, cx);
+        assert_eq!(answer(&view, first, &one, cx), None);
+        assert_eq!(answer(&view, second, &two, cx), Some(two));
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_jump_lets_another_day_be_picked(cx: &mut TestAppContext) {
+        let (view, cx) = channel_view(cx);
+        pick(&view, CalendarDate::new(2026, 12, 1).unwrap(), cx);
+        let looking = |cx: &mut VisualTestContext| {
+            view.read_with(cx, |view, cx| view.jump_date.read(cx).looking())
+        };
+        assert!(looking(cx));
+        let failed =
+            |action| matty_sync::ChangeSet::Failed(matty_sync::CommandError::Offline { action });
+        view.update(cx, |view, cx| view.date_refused(&failed("edit"), cx));
+        assert!(looking(cx), "another action's failure");
+        view.update(cx, |view, cx| {
+            view.date_refused(&failed("jump to a date"), cx)
+        });
+        assert!(!looking(cx));
+        assert!(view.read_with(cx, |view, cx| view.jump_date.read(cx).is_open()));
+    }
 
     #[test]
     fn a_jump_asks_about_a_week_from_the_day_picked() {

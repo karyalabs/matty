@@ -1,0 +1,6 @@
+# What `scripts/mobile bridge` reads and writes.
+rust_input: crate::api
+rust_root: ../../crates/matty-mobile/
+dart_output: lib/src/rust
+add_mod_to_lib: false
+web: false

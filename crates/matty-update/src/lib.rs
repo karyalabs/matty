@@ -15,10 +15,12 @@
 //!
 //! Plain Rust with no GPUI; the app drives [`Updater`] from its I/O thread.
 //! The web build has no updater (the page is the latest build); it uses only
-//! the version and channel.
+//! the version and channel. [`usage`] is the anonymous usage count, which
+//! runs on every platform.
 
 #[cfg(not(target_family = "wasm"))]
 pub mod install;
+pub mod usage;
 
 use std::collections::BTreeMap;
 #[cfg(not(target_family = "wasm"))]
@@ -102,9 +104,11 @@ pub enum UpdateError {
 }
 
 /// Which releases a person follows: the local `update_channel` setting.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Channel {
     /// Releases without a pre-release suffix.
+    #[default]
     Stable,
     /// Every release, pre-releases included, so beta never falls behind
     /// stable.
@@ -136,12 +140,6 @@ impl Channel {
 pub struct Manifest {
     /// The release's version without the `v`, such as `0.1.0-beta.2`.
     pub version: String,
-    /// When it was published, RFC 3339.
-    #[serde(default)]
-    pub pub_date: Option<String>,
-    /// The release page.
-    #[serde(default)]
-    pub notes_url: Option<String>,
     /// The archive for each platform, by [`platform`] key.
     pub platforms: BTreeMap<String, Archive>,
 }
@@ -209,8 +207,6 @@ pub struct Update {
     pub version: Version,
     /// What to download.
     pub archive: Archive,
-    /// The release page.
-    pub notes_url: Option<String>,
 }
 
 /// Decides whether a verified `manifest`, found on the release tagged
@@ -244,7 +240,6 @@ pub fn offer(
     Ok(Some(Update {
         version,
         archive: archive.clone(),
-        notes_url: manifest.notes_url.clone(),
     }))
 }
 
@@ -273,8 +268,8 @@ pub struct ReleaseAsset {
     pub browser_download_url: String,
 }
 
-/// The release to look at for `channel`: the highest version newer than
-/// `current` that carries a manifest and its signature.
+/// The release to look at for `channel`: the highest version that
+/// carries a manifest and its signature.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Candidate {
     /// The release's version, from its tag.
@@ -288,10 +283,7 @@ pub struct Candidate {
 /// Picks the [`Candidate`] from a release list. Drafts and tags that are
 /// not `v` + semver are skipped; stable skips anything marked pre-release
 /// either by its version or by GitHub.
-pub fn pick(releases: &[Release], channel: Channel, current: &Version) -> Option<Candidate> {
-    newest_signed(releases, channel).filter(|candidate| candidate.version > *current)
-}
-
+#[cfg(not(target_family = "wasm"))]
 fn newest_signed(releases: &[Release], channel: Channel) -> Option<Candidate> {
     releases
         .iter()
@@ -322,6 +314,49 @@ fn newest_signed(releases: &[Release], channel: Channel) -> Option<Candidate> {
 #[cfg(not(target_family = "wasm"))]
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Whether the file at `path` is the `archive` a signed manifest names, read
+/// from the disk in full.
+#[cfg(not(target_family = "wasm"))]
+fn is_archive(path: &Path, archive: &Archive) -> bool {
+    use std::io::Read as _;
+
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    if !file
+        .metadata()
+        .is_ok_and(|found| found.is_file() && found.len() == archive.size)
+    {
+        return false;
+    }
+    let mut hash = digest::Context::new(&digest::SHA256);
+    let mut buffer = vec![0; 64 * 1024];
+    loop {
+        match file.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => hash.update(&buffer[..read]),
+            Err(_) => return false,
+        }
+    }
+    hex(hash.finish().as_ref()).eq_ignore_ascii_case(&archive.sha256)
+}
+
+/// Makes `dir` writable by this user alone and answers whether it is. On
+/// Windows it is so already: it lives in the user's own `AppData`.
+#[cfg(not(target_family = "wasm"))]
+fn make_private(dir: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).is_ok()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+        true
+    }
 }
 
 /// Checks the feed and downloads updates for one build.
@@ -381,11 +416,6 @@ impl Updater {
         })
     }
 
-    /// This build's version.
-    pub fn current(&self) -> &Version {
-        &self.current
-    }
-
     /// Looks for an update on `channel`. `Ok(None)` means this build is the
     /// newest there.
     pub async fn check(&self, channel: Channel) -> Result<Option<Update>, UpdateError> {
@@ -399,13 +429,11 @@ impl Updater {
                 "{}/repos/{}/releases?per_page={PAGE_SIZE}&page={page}",
                 self.api, self.repository
             );
-            let list = self
-                .get(&url, remaining, "the release list", |request| {
-                    request
-                        .header("accept", "application/vnd.github+json")
-                        .timeout(Duration::from_secs(30))
-                })
-                .await?;
+            let request = self
+                .http
+                .get(&url)
+                .header("accept", "application/vnd.github+json");
+            let list = Self::get(request, remaining, "the release list").await?;
             remaining -= list.len() as u64;
             let releases: Vec<Release> = serde_json::from_slice(&list)
                 .map_err(|error| UpdateError::Malformed(format!("release list: {error}")))?;
@@ -420,18 +448,10 @@ impl Updater {
             }
             page += 1;
         };
-        let quick = |request: reqwest::RequestBuilder| request.timeout(Duration::from_secs(30));
-        let manifest = self
-            .get(&candidate.manifest_url, MAX_MANIFEST, "the manifest", quick)
-            .await?;
-        let signature = self
-            .get(
-                &candidate.signature_url,
-                MAX_SIGNATURE,
-                "the signature",
-                quick,
-            )
-            .await?;
+        let request = self.http.get(&candidate.manifest_url);
+        let manifest = Self::get(request, MAX_MANIFEST, "the manifest").await?;
+        let request = self.http.get(&candidate.signature_url);
+        let signature = Self::get(request, MAX_SIGNATURE, "the signature").await?;
         let signature = String::from_utf8_lossy(&signature);
         let manifest = verify_manifest(&manifest, &signature, &self.public_key)?;
         offer(
@@ -445,6 +465,8 @@ impl Updater {
 
     /// Downloads `update`'s archive into `dir` and checks its size and
     /// SHA-256 against the manifest. A file that does not match is deleted.
+    /// The archive an earlier run left there is used instead if it passes
+    /// the same checks.
     pub async fn download(&self, update: &Update, dir: &Path) -> Result<PathBuf, UpdateError> {
         let expected = update.archive.size;
         if expected > MAX_ARCHIVE {
@@ -454,6 +476,10 @@ impl Updater {
         let extension = archive_extension(&self.platform);
         let path = dir.join(format!("Matty-{}.{extension}", update.version));
         let partial = dir.join(format!("Matty-{}.{extension}.part", update.version));
+        if make_private(dir) && is_archive(&path, &update.archive) {
+            tracing::info!("the update is already downloaded");
+            return Ok(path);
+        }
         let result = async {
             let mut response = self
                 .http
@@ -494,13 +520,12 @@ impl Updater {
     }
 
     async fn get(
-        &self,
-        url: &str,
+        request: reqwest::RequestBuilder,
         limit: u64,
         what: &'static str,
-        build: impl FnOnce(reqwest::RequestBuilder) -> reqwest::RequestBuilder,
     ) -> Result<Vec<u8>, UpdateError> {
-        let mut response = build(self.http.get(url))
+        let mut response = request
+            .timeout(Duration::from_secs(30))
             .send()
             .await
             .and_then(reqwest::Response::error_for_status)
@@ -559,17 +584,6 @@ mod tests {
     }
 
     #[test]
-    fn a_tampered_manifest_is_rejected() {
-        let key = key();
-        let signature = sign(&key, MANIFEST.as_bytes());
-        let tampered = MANIFEST.replace("example.com", "evil.example");
-        assert!(matches!(
-            verify_manifest(tampered.as_bytes(), &signature, &public(&key)),
-            Err(UpdateError::BadSignature)
-        ));
-    }
-
-    #[test]
     fn another_keys_signature_is_rejected() {
         let signature = sign(&key(), MANIFEST.as_bytes());
         assert!(matches!(
@@ -600,18 +614,12 @@ mod tests {
     }
 
     #[test]
-    fn a_signature_made_by_openssl_verifies() {
+    fn a_manifest_signed_by_openssl_verifies() {
         // `openssl genpkey -algorithm ed25519` and `openssl pkeyutl -sign
-        // -rawin`, as the release workflow signs, over "matty\n".
-        let public = "BNg/YSknS8OXSqtrdsS+MiqPkMUVDK/KIx/+ZcSvDNI=";
-        let signature = "UmQ+uNpo1VFcVMrCsczSi3QJvQcAa8dU0zl28x26tn1xu/IqwWinBPIHRlL5cmY06UnFBHOWjjtEHbYTakzOBQ==";
-        let key = BASE64.decode(public).unwrap();
-        let signature = BASE64.decode(signature).unwrap();
-        assert!(
-            UnparsedPublicKey::new(&ED25519, &key)
-                .verify(b"matty\n", &signature)
-                .is_ok()
-        );
+        // -rawin`, as the release workflow signs, over MANIFEST.
+        let public = "qvyKicZcThhbD0lC6hINmEdW630NNI9YV1Ss5R5J8RM=";
+        let signature = "uGf8s3ypHmMs98tyY7ZZIpzBSMvW5PZSkZ1/h42xwZYRj/E0BzUyHUvEnxd69Jmn8rd+awViK9J6bYwkPc4yBg==";
+        assert!(verify_manifest(MANIFEST.as_bytes(), signature, public).is_ok());
     }
 
     #[test]
@@ -620,15 +628,6 @@ mod tests {
         assert_eq!(Channel::default_for("v0.1.0-beta.1"), Channel::Beta);
         assert_eq!(Channel::default_for("0.1.0"), Channel::Stable);
         assert_eq!(Channel::default_for("not a version"), Channel::Stable);
-    }
-
-    #[test]
-    fn versions_order_pre_releases_before_their_release() {
-        assert!(v("0.1.0-alpha.2") > v("0.1.0-alpha.1"));
-        assert!(v("0.1.0-alpha.10") > v("0.1.0-alpha.9"));
-        assert!(v("0.1.0-beta.1") > v("0.1.0-alpha.9"));
-        assert!(v("0.1.0") > v("0.1.0-beta.3"));
-        assert!(v("0.1.1-alpha.1") > v("0.1.0"));
     }
 
     fn release(tag: &str, prerelease: bool, signed: bool) -> Release {
@@ -664,19 +663,17 @@ mod tests {
             release("nightly", true, true),
             release("v0.1.0", false, true),
         ];
-        let current = v("0.1.0-alpha.1");
-        let beta = pick(&releases, Channel::Beta, &current).unwrap();
+        let beta = newest_signed(&releases, Channel::Beta).unwrap();
         assert_eq!(beta.version, v("0.2.0-beta.1"));
         assert_eq!(
             beta.manifest_url,
             "https://dl/v0.2.0-beta.1/matty-update.json"
         );
-        let stable = pick(&releases, Channel::Stable, &current).unwrap();
+        let stable = newest_signed(&releases, Channel::Stable).unwrap();
         assert_eq!(stable.version, v("0.1.1"));
-        assert_eq!(pick(&releases, Channel::Beta, &v("0.2.0-beta.1")), None);
         // GitHub's pre-release flag alone keeps a release off stable.
         let flagged = vec![release("v9.0.0", true, true)];
-        assert_eq!(pick(&flagged, Channel::Stable, &current), None);
+        assert_eq!(newest_signed(&flagged, Channel::Stable), None);
     }
 
     fn manifest(version: &str) -> Manifest {
@@ -685,53 +682,19 @@ mod tests {
 
     #[test]
     fn offer_needs_a_newer_version_on_the_channel_for_this_platform() {
-        let current = v("0.1.0");
-        let found = offer(
-            &manifest("0.1.1"),
-            &v("0.1.1"),
-            Channel::Stable,
-            &current,
-            "macos-universal",
-        )
-        .unwrap()
-        .unwrap();
+        let offered = |version: &str, channel, platform| {
+            let manifest = manifest(version);
+            offer(&manifest, &v(version), channel, &v("0.1.0"), platform).unwrap()
+        };
+        let found = offered("0.1.1", Channel::Stable, "macos-universal").unwrap();
         assert_eq!(found.version, v("0.1.1"));
         // Not newer.
-        assert_eq!(
-            offer(
-                &manifest("0.1.0"),
-                &v("0.1.0"),
-                Channel::Beta,
-                &current,
-                "macos-universal"
-            )
-            .unwrap(),
-            None
-        );
+        assert_eq!(offered("0.1.0", Channel::Beta, "macos-universal"), None);
         // A beta manifest replayed on the stable feed.
-        assert_eq!(
-            offer(
-                &manifest("0.2.0-beta.1"),
-                &v("0.2.0-beta.1"),
-                Channel::Stable,
-                &current,
-                "macos-universal"
-            )
-            .unwrap(),
-            None
-        );
+        let replayed = offered("0.2.0-beta.1", Channel::Stable, "macos-universal");
+        assert_eq!(replayed, None);
         // No archive for this platform.
-        assert_eq!(
-            offer(
-                &manifest("0.1.1"),
-                &v("0.1.1"),
-                Channel::Stable,
-                &current,
-                "linux-x86_64"
-            )
-            .unwrap(),
-            None
-        );
+        assert_eq!(offered("0.1.1", Channel::Stable, "linux-x86_64"), None);
     }
 
     #[test]

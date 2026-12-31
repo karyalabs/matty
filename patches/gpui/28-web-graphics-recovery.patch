@@ -1,0 +1,420 @@
+diff --git a/crates/gpui_platform_web/Cargo.toml b/crates/gpui_platform_web/Cargo.toml
+index fc20d06f924a992da114eda6b288cb320655f616..32a2afca1f450154bf2681dfe771eaa4ffd385c0 100644
+--- a/crates/gpui_platform_web/Cargo.toml
++++ b/crates/gpui_platform_web/Cargo.toml
+@@ -91,6 +91,7 @@ web-sys = { workspace = true, features = [
+     "Storage",
+     "TextMetrics",
+     "VisualViewport",
++    "WebGl2RenderingContext",
+     "Headers",
+     "Request",
+     "RequestCredentials",
+diff --git a/crates/gpui_platform_web/src/events.rs b/crates/gpui_platform_web/src/events.rs
+index bec38cc5c596bab25e56699d2e360bdd11d32376..8f735181b0642798613fd51b027eeddf9a2cf039 100644
+--- a/crates/gpui_platform_web/src/events.rs
++++ b/crates/gpui_platform_web/src/events.rs
+@@ -168,6 +168,7 @@ impl WebWindowInner {
+             self.register_focus(),
+             self.register_blur(),
+             self.register_pointer_enter(),
++            self.register_context_lost(),
+         ];
+         handles.extend(self.register_selection_change());
+         handles.extend(self.register_visibility_change());
+@@ -196,6 +197,17 @@ impl WebWindowInner {
+             .collect()
+     }
+ 
++    /// The browser only gives a lost WebGL context back to a page that prevents
++    /// the event's default action.
++    fn register_context_lost(self: &Rc<Self>) -> EventListenerHandle {
++        let this = Rc::clone(self);
++        self.listen("webglcontextlost", move |event| {
++            event.unchecked_ref::<web_sys::Event>().prevent_default();
++            log::error!("WebGL context lost");
++            this.state.borrow().renderer.device_errors().mark_lost();
++        })
++    }
++
+     fn listen(
+         self: &Rc<Self>,
+         event_name: &'static str,
+diff --git a/crates/gpui_platform_web/src/gpui_platform_web.rs b/crates/gpui_platform_web/src/gpui_platform_web.rs
+index f74cc3d3a509f4adf9cef73a765781267068c320..0d15d24acc41914d92596b6a3f7617d9768356d6 100644
+--- a/crates/gpui_platform_web/src/gpui_platform_web.rs
++++ b/crates/gpui_platform_web/src/gpui_platform_web.rs
+@@ -18,6 +18,8 @@ mod events;
+ #[cfg(any(target_family = "wasm", test))]
+ mod glyph_cache;
+ #[cfg(target_family = "wasm")]
++mod graphics_recovery;
++#[cfg(target_family = "wasm")]
+ mod http_client;
+ #[cfg(target_family = "wasm")]
+ mod ime_mirror;
+diff --git a/crates/gpui_platform_web/src/graphics_recovery.rs b/crates/gpui_platform_web/src/graphics_recovery.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..ea0ea263e1c072d49bde89637b910828b8820324
+--- /dev/null
++++ b/crates/gpui_platform_web/src/graphics_recovery.rs
+@@ -0,0 +1,142 @@
++use crate::window::WebWindowInner;
++use anyhow::Context as _;
++use gpui_renderer_wgpu::{PreparedWebGraphics, WebBackendPreference, WgpuBackend, WgpuContext};
++use std::cell::RefCell;
++use std::rc::Rc;
++use std::sync::Arc;
++use std::time::Duration;
++use wasm_bindgen::JsCast;
++use wasm_bindgen_futures::JsFuture;
++use web_time::Instant;
++
++const RETRY_INTERVAL: Duration = Duration::from_millis(250);
++/// Browsers take about a second to restart their GPU process. After this long the
++/// page says that it can't draw, and goes on trying less often.
++const NOTICE_AFTER: Duration = Duration::from_secs(5);
++const SLOW_RETRY_INTERVAL: Duration = Duration::from_secs(2);
++/// A device lost this many times, each soon after the one before, stays lost:
++/// whatever takes it down would do so again.
++const MAX_QUICK_LOSSES: u32 = 5;
++const QUICK_LOSS: Duration = Duration::from_secs(10);
++
++/// Rebuilds the window's renderer each time the browser takes its graphics device
++/// away, as it does when the GPU process or the driver crashes.
++pub(crate) fn recover_lost_graphics(
++    inner: &Rc<WebWindowInner>,
++    shared_context: Rc<RefCell<Option<WgpuContext>>>,
++) {
++    let inner = Rc::downgrade(inner);
++    let backend = shared_context.borrow().as_ref().map(WgpuContext::backend);
++    wasm_bindgen_futures::spawn_local(async move {
++        let mut quick_losses = 0;
++        loop {
++            let Some(window) = inner.upgrade() else {
++                return;
++            };
++            let errors = Arc::clone(window.state.borrow().renderer.device_errors());
++            drop(window);
++
++            let working_since = Instant::now();
++            errors.wait_until_lost().await;
++            if working_since.elapsed() < QUICK_LOSS {
++                quick_losses += 1;
++            } else {
++                quick_losses = 1;
++            }
++
++            let lost_at = Instant::now();
++            let mut notice = None;
++            loop {
++                let Some(window) = inner.upgrade() else {
++                    return;
++                };
++                // Nothing may draw with the old device, or keep it alive.
++                window.state.borrow_mut().renderer.destroy();
++                shared_context.borrow_mut().take();
++                if quick_losses > MAX_QUICK_LOSSES {
++                    log::error!("Browser graphics were lost {quick_losses} times in a row");
++                    show_graphics_lost_notice(&window);
++                    return;
++                }
++                match rebuild(&window, backend, &shared_context).await {
++                    Ok(()) => {
++                        log::info!("Browser graphics recovered");
++                        window.render_from_scratch();
++                        break;
++                    }
++                    Err(error) => log::debug!("Browser graphics are still lost: {error:#}"),
++                }
++                if notice.is_none() && lost_at.elapsed() >= NOTICE_AFTER {
++                    notice = show_graphics_lost_notice(&window);
++                }
++                let interval = if notice.is_none() {
++                    RETRY_INTERVAL
++                } else {
++                    SLOW_RETRY_INTERVAL
++                };
++                sleep(&window.browser_window, interval).await;
++            }
++            if let Some(notice) = notice {
++                notice.remove();
++            }
++        }
++    });
++}
++
++async fn rebuild(
++    window: &WebWindowInner,
++    backend: Option<WgpuBackend>,
++    shared_context: &RefCell<Option<WgpuContext>>,
++) -> anyhow::Result<()> {
++    // A canvas keeps the kind of context it was first given.
++    let preference = if backend == Some(WgpuBackend::Gl) {
++        anyhow::ensure!(!webgl_context_lost(window), "the WebGL context is lost");
++        WebBackendPreference::WebGl
++    } else {
++        WebBackendPreference::WebGpu
++    };
++    let PreparedWebGraphics { context, surface } =
++        WgpuContext::new_web(&window.canvas, preference).await?;
++    let mut state = window.state.borrow_mut();
++    state
++        .renderer
++        .recover_from_surface(&context, surface)
++        .context("rebuilding the renderer")?;
++    state.max_texture_dimension = context.device.limits().max_texture_dimension_2d;
++    *shared_context.borrow_mut() = Some(context);
++    Ok(())
++}
++
++fn webgl_context_lost(window: &WebWindowInner) -> bool {
++    window
++        .canvas
++        .get_context("webgl2")
++        .ok()
++        .flatten()
++        .and_then(|context| context.dyn_into::<web_sys::WebGl2RenderingContext>().ok())
++        .is_none_or(|context| context.is_context_lost())
++}
++
++/// Adds the notice as a bare paragraph, which the page can restyle or replace, like the
++/// one for graphics that never started. It is removed once the window draws again.
++fn show_graphics_lost_notice(window: &WebWindowInner) -> Option<web_sys::Element> {
++    let document = window.browser_window.document()?;
++    let notice = document.create_element("p").ok()?;
++    notice.set_text_content(Some(
++        "Browser graphics were lost. Reload the page to recover.",
++    ));
++    document.body()?.append_child(&notice).ok()?;
++    Some(notice)
++}
++
++async fn sleep(browser_window: &web_sys::Window, duration: Duration) {
++    let elapsed = js_sys::Promise::new(&mut |resolve, _| {
++        browser_window
++            .set_timeout_with_callback_and_timeout_and_arguments_0(
++                &resolve,
++                duration.as_millis() as i32,
++            )
++            .ok();
++    });
++    JsFuture::from(elapsed).await.ok();
++}
+diff --git a/crates/gpui_platform_web/src/platform.rs b/crates/gpui_platform_web/src/platform.rs
+index 885358f3fca6d577575fe665f1188c3b8e1aaa11..625c897ba658f37fd2b5eeb7c5d56b874286e012 100644
+--- a/crates/gpui_platform_web/src/platform.rs
++++ b/crates/gpui_platform_web/src/platform.rs
+@@ -431,6 +431,7 @@ impl Platform for WebPlatform {
+             self.browser_window.clone(),
+             self.window_lifecycle.clone(),
+             self.active_window.clone(),
++            self.wgpu_context.clone(),
+         );
+         match window {
+             Ok(window) => {
+diff --git a/crates/gpui_platform_web/src/window.rs b/crates/gpui_platform_web/src/window.rs
+index 01b0374f5c94cdf8b232bd799dcfab87e08ca20f..fb86cfdabe1c71f8bbd81c0fb53a3ed097661e03 100644
+--- a/crates/gpui_platform_web/src/window.rs
++++ b/crates/gpui_platform_web/src/window.rs
+@@ -2,6 +2,7 @@ use crate::display::WebDisplay;
+ use crate::events::{
+     ClickState, EventListenerHandle, TouchIds, WebEventListeners, is_mac_platform,
+ };
++use crate::graphics_recovery::recover_lost_graphics;
+ use crate::ime_mirror::ImeMirror;
+ use crate::platform::WebWindowLifecycle;
+ use crate::viewport::WebViewport;
+@@ -151,6 +152,7 @@ impl WebWindow {
+         browser_window: web_sys::Window,
+         lifecycle: Rc<Cell<WebWindowLifecycle>>,
+         active_window: Rc<RefCell<Option<AnyWindowHandle>>>,
++        shared_context: Rc<RefCell<Option<WgpuContext>>>,
+     ) -> anyhow::Result<Self> {
+         let document = browser_window
+             .document()
+@@ -244,6 +246,7 @@ impl WebWindow {
+         }
+ 
+         let event_listeners = inner.register_event_listeners();
++        recover_lost_graphics(&inner, shared_context);
+         let safe_area_observer_closure = Closure::wrap(Box::new({
+             let inner = Rc::downgrade(&inner);
+             move |_: js_sys::Array| {
+@@ -383,17 +386,7 @@ impl WebWindow {
+             // Render synchronously here so the newly resized CSS canvas is
+             // never presented with its previous backing image stretched into
+             // the new viewport dimensions.
+-            inner.with_callback(
+-                |callbacks| &mut callbacks.request_frame,
+-                |callback| {
+-                    callback(RequestFrameOptions {
+-                        require_presentation: true,
+-                        force_render: true,
+-                        signal_at: None,
+-                        signal_source: FrameRequestSource::NativeCallback,
+-                    })
+-                },
+-            );
++            inner.render_from_scratch();
+         })
+     }
+ }
+@@ -476,6 +469,21 @@ impl WebWindowInner {
+         closure
+     }
+ 
++    /// Draws and presents a frame now, reusing nothing from earlier frames.
++    pub(crate) fn render_from_scratch(&self) {
++        self.with_callback(
++            |callbacks| &mut callbacks.request_frame,
++            |callback| {
++                callback(RequestFrameOptions {
++                    require_presentation: true,
++                    force_render: true,
++                    signal_at: None,
++                    signal_source: FrameRequestSource::NativeCallback,
++                })
++            },
++        );
++    }
++
+     pub(crate) fn wake_frame_loop(&self) {
+         if self.raf_id.get().is_some() {
+             return;
+diff --git a/crates/gpui_renderer_wgpu/src/wgpu_context.rs b/crates/gpui_renderer_wgpu/src/wgpu_context.rs
+index 939caadd8667f2adf9a2e505c6c647592c6b39f0..81b7e4e478f82143ef04ff7b3afe4aebb24aaa4d 100644
+--- a/crates/gpui_renderer_wgpu/src/wgpu_context.rs
++++ b/crates/gpui_renderer_wgpu/src/wgpu_context.rs
+@@ -9,6 +9,8 @@ use parking_lot::Mutex;
+ use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
+ use std::sync::Arc;
+ use std::sync::atomic::{AtomicBool, Ordering};
++#[cfg(target_family = "wasm")]
++use std::task::{Poll, Waker};
+ use wgpu::TextureFormat;
+ 
+ #[derive(Clone)]
+@@ -32,6 +34,8 @@ pub struct WgpuContext {
+ #[derive(Default)]
+ pub struct DeviceErrorState {
+     lost: AtomicBool,
++    #[cfg(target_family = "wasm")]
++    lost_waker: Mutex<Option<Waker>>,
+     last_error: Mutex<(u64, Option<String>)>,
+ }
+ 
+@@ -42,8 +46,10 @@ impl DeviceErrorState {
+             let errors = Arc::clone(&errors);
+             move |reason, message| {
+                 log::error!("wgpu device lost: reason={reason:?}, message={message}");
+-                if reason != wgpu::DeviceLostReason::Destroyed {
+-                    errors.lost.store(true, Ordering::Relaxed);
++                // GPUI never destroys a device it still draws with, but a browser that
++                // can't present a WebGPU canvas does, and reports it with this reason.
++                if cfg!(target_family = "wasm") || reason != wgpu::DeviceLostReason::Destroyed {
++                    errors.mark_lost();
+                 }
+             }
+         });
+@@ -59,6 +65,30 @@ impl DeviceErrorState {
+         self.lost.load(Ordering::Relaxed)
+     }
+ 
++    /// Records that the device is gone. wgpu doesn't notice when the browser drops a
++    /// WebGL context, so the web platform reports that here itself.
++    pub fn mark_lost(&self) {
++        self.lost.store(true, Ordering::Relaxed);
++        #[cfg(target_family = "wasm")]
++        if let Some(waker) = self.lost_waker.lock().take() {
++            waker.wake();
++        }
++    }
++
++    /// Resolves once the device is lost. Only one caller can wait at a time.
++    #[cfg(target_family = "wasm")]
++    pub async fn wait_until_lost(&self) {
++        std::future::poll_fn(|cx| {
++            *self.lost_waker.lock() = Some(cx.waker().clone());
++            if self.device_lost() {
++                Poll::Ready(())
++            } else {
++                Poll::Pending
++            }
++        })
++        .await
++    }
++
+     fn record(&self, error: String) {
+         let mut last_error = self.last_error.lock();
+         last_error.0 = last_error.0.wrapping_add(1);
+diff --git a/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs b/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs
+index f6bf7f9a757c202d59d84cb2021ab67ef0ad7845..247cd224f4482bb37cbcbccb6ed83b93cf58e6b0 100644
+--- a/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs
++++ b/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs
+@@ -1156,12 +1156,6 @@ impl WgpuRenderer {
+     pub fn draw(&mut self, scene: &Scene) -> bool {
+         #[cfg(target_family = "wasm")]
+         if self.device_lost() {
+-            if matches!(self.state, RendererState::Ready { .. }) {
+-                log::error!(
+-                    "Browser graphics context was lost; rendering has stopped. Reload the page to recover."
+-                );
+-                self.unconfigure_surface();
+-            }
+             return false;
+         }
+ 
+@@ -2312,6 +2306,12 @@ impl WgpuRenderer {
+         self.device_errors.device_lost()
+     }
+ 
++    /// The state that reports errors and the loss of the device this renderer draws with.
++    #[cfg(target_family = "wasm")]
++    pub fn device_errors(&self) -> &Arc<crate::DeviceErrorState> {
++        &self.device_errors
++    }
++
+     /// Returns true if a redraw is needed because GPU state was cleared.
+     /// Calling this method clears the flag.
+     pub fn needs_redraw(&mut self) -> bool {
+@@ -2396,6 +2396,39 @@ impl WgpuRenderer {
+         log::info!("GPU recovery complete");
+         Ok(())
+     }
++
++    /// Recovers from a lost browser graphics device by drawing with `context` and `surface`,
++    /// made anew for the same canvas. Every tile in the atlas is gone afterwards, so the
++    /// next frame must be drawn without reusing anything from an earlier one.
++    #[cfg(target_family = "wasm")]
++    pub fn recover_from_surface(
++        &mut self,
++        context: &WgpuContext,
++        surface: wgpu::Surface<'static>,
++    ) -> anyhow::Result<()> {
++        let config = WgpuSurfaceConfig {
++            size: gpui::Size {
++                width: gpui::DevicePixels(self.surface_config.width as i32),
++                height: gpui::DevicePixels(self.surface_config.height as i32),
++            },
++            transparent: self.surface_config.alpha_mode != wgpu::CompositeAlphaMode::Opaque,
++            preferred_present_mode: Some(self.surface_config.present_mode),
++        };
++        self.state = RendererState::Released;
++        self.atlas.handle_device_lost(context);
++        let is_bgr = self.is_bgr;
++        *self = Self::new_internal(
++            None,
++            context,
++            surface,
++            config,
++            false,
++            None,
++            self.atlas.clone(),
++        )?;
++        self.set_subpixel_layout(is_bgr);
++        Ok(())
++    }
+ }
+ 
+ #[cfg(all(

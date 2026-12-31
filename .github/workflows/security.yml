@@ -1,0 +1,50 @@
+name: Security
+
+# Looks up what Matty, gpuicn and gpui-icons depend on in the OSV database
+# once a day (docs/CI.md), and keeps the result in one issue, "Known security
+# flaws in dependencies". It comments there only when a flaw is new or its fix
+# came out. cargo-deny in check.yml is what blocks a pull request; this also
+# covers the other two repositories, the server's plugin, the phone app and
+# gpuicn's website, and says which flaws can be fixed.
+on:
+  schedule:
+    - cron: "41 4 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: security
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  notices:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: matty
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: karyalabs/gpuicn
+          path: gpuicn
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: karyalabs/gpui-icons
+          path: gpui-icons
+          persist-credentials: false
+      - run: >-
+          matty/scripts/ci/fetch-tool osv-scanner 2.8.1
+          https://github.com/google/osv-scanner/releases/download/v2.8.1/osv-scanner_linux_amd64
+          57f5f728d1d2e5fe74c38e9e900d3ce707316b206360cfc3a798eb997d183b1f
+      - run: matty/scripts/ci/security-notices.py matty gpuicn gpui-icons
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

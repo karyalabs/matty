@@ -4,20 +4,21 @@
 //! server advertises. The view owns the fields; the window owns what
 //! happens on submit, because reaching the server is sync's job.
 
-use gpui_icons::{LucideIcon, lucide};
+use gpui_icons::LucideIcon;
+use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 
-use crate::settings::{RecentServer, SettingsStore};
-use crate::style::{self, TypeStyleExt as _, scaled};
+use crate::fields::{FocusSoon as _, TextEntity as _};
+use crate::style::{self, TypeStyleExt as _, col, ghost, glyph, id, muted_icon, row, scaled};
 use crate::t;
 use crate::ui::{
     alert::{Alert, AlertVariant},
     button::{Button, ButtonSize, ButtonVariant, style_button},
-    field::{Field, field_title},
+    field::{Field, FieldControl, field_title},
     input::{Input, InputEvent, InputState},
     input_group::{InputGroup, InputGroupAddon, InputGroupAddonAlignment, InputGroupButton},
     otp_field::{OtpEvent, OtpField, OtpState},
@@ -127,30 +128,28 @@ impl SignInMethods {
     }
 }
 
+/// A server that answered, and how it lets people sign in.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Answered {
+    pub name: SharedString,
+    pub methods: SignInMethods,
+}
+
 /// Which step the card shows.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum LoginStep {
     /// Asking for the server URL.
+    #[default]
     Server,
     /// The server answered; asking how to sign in.
-    Methods {
-        server_name: SharedString,
-        methods: SignInMethods,
-    },
+    Methods(Answered),
     /// The password was right and the account uses multi-factor
     /// authentication: asking for the code. Back returns to `Methods`.
-    Mfa {
-        server_name: SharedString,
-        methods: SignInMethods,
-    },
-    /// The browser is open at `provider`'s sign-in; Matty waits for the
+    Mfa(Answered),
+    /// The browser is open at the provider's sign-in; Matty waits for the
     /// `mattermost://` hand-off (#75). An error here (a timeout or a
     /// failed hand-off) offers Retry.
-    Browser {
-        server_name: SharedString,
-        methods: SignInMethods,
-        provider: SsoProvider,
-    },
+    Browser(Answered, SsoProvider),
 }
 
 /// Why a sign-in did not go through, as the card needs to know it.
@@ -158,51 +157,62 @@ pub enum LoginStep {
 pub enum SignInFailure {
     /// The server wants an MFA code, or the code sent was wrong.
     MfaRequired,
-    /// One sentence to show under the form.
+    /// The login and password do not match: one sentence under the password.
+    WrongPassword(SharedString),
+    /// The server does not take the token: one sentence under it.
+    BadToken(SharedString),
+    /// Anything else, which no field can fix: one sentence under the form.
     Message(SharedString),
 }
 
 impl LoginStep {
-    /// The methods step this one came from, for Cancel.
-    pub fn back_to_methods(&self) -> LoginStep {
+    /// The server this step is about, once it has answered.
+    fn answered(&self) -> Option<&Answered> {
         match self {
-            LoginStep::Browser {
-                server_name,
-                methods,
-                ..
-            } => LoginStep::Methods {
-                server_name: server_name.clone(),
-                methods: methods.clone(),
-            },
-            other => other.clone(),
+            Self::Server => None,
+            Self::Methods(server) | Self::Mfa(server) | Self::Browser(server, _) => Some(server),
         }
+    }
+
+    /// The methods step this one came from, for Back and Cancel.
+    pub fn back_to_methods(&self) -> LoginStep {
+        self.answered().cloned().map_or(Self::Server, Self::Methods)
     }
 
     /// Waiting for `provider` in the browser, from the methods step (or
     /// from waiting already, for Retry). The server step stays put.
     pub fn to_browser(&self, provider: SsoProvider) -> LoginStep {
-        match self.back_to_methods() {
-            LoginStep::Methods {
-                server_name,
-                methods,
-            } => LoginStep::Browser {
-                server_name,
-                methods,
-                provider,
-            },
-            other => other,
-        }
+        self.answered()
+            .cloned()
+            .map_or(Self::Server, |server| Self::Browser(server, provider))
     }
 }
 
+/// Where the card shows an error: under the field to fix when the server
+/// said that field is wrong, else above the button.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ErrorAt {
+    #[default]
+    Form,
+    Password,
+    Token,
+    /// The server's authentication secret.
+    Secret,
+}
+
 /// Everything the card draws besides what the person typed.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LoginModel {
     pub step: LoginStep,
     /// A request is in flight; the primary button shows a spinner.
     pub busy: bool,
     /// One specific sentence under the form, never a dialog.
     pub error: Option<SharedString>,
+    /// Where `error` shows.
+    pub error_at: ErrorAt,
+    /// Why the card is up, over the form, when nothing is wrong with what
+    /// is in it: the session ended.
+    pub notice: Option<SharedString>,
     /// Signed in already and adding another server (#206): the card
     /// offers Cancel, back to the server shown before.
     pub adding: bool,
@@ -214,51 +224,32 @@ impl LoginModel {
     /// shown where the person is.
     pub fn sign_in_failed(&mut self, failure: SignInFailure) {
         self.busy = false;
+        self.error_at = match (&failure, &self.step) {
+            (SignInFailure::WrongPassword(_), LoginStep::Methods(_)) => ErrorAt::Password,
+            (SignInFailure::BadToken(_), LoginStep::Methods(_)) => ErrorAt::Token,
+            _ => ErrorAt::Form,
+        };
         self.error = match (failure, &self.step) {
-            (
-                SignInFailure::MfaRequired,
-                LoginStep::Methods {
-                    server_name,
-                    methods,
-                },
-            ) => {
-                self.step = LoginStep::Mfa {
-                    server_name: server_name.clone(),
-                    methods: methods.clone(),
-                };
+            (SignInFailure::MfaRequired, LoginStep::Methods(server)) => {
+                self.step = LoginStep::Mfa(server.clone());
                 None
             }
-            (SignInFailure::MfaRequired, LoginStep::Mfa { .. }) => Some(t!("login-mfa-wrong")),
-            (SignInFailure::MfaRequired, LoginStep::Server | LoginStep::Browser { .. }) => {
-                Some(t!("login-mfa-needed"))
-            }
-            (SignInFailure::Message(message), _) => Some(message),
+            (SignInFailure::MfaRequired, LoginStep::Mfa(_)) => Some(t!("login-mfa-wrong")),
+            (SignInFailure::MfaRequired, _) => Some(t!("login-mfa-needed")),
+            (
+                SignInFailure::WrongPassword(message)
+                | SignInFailure::BadToken(message)
+                | SignInFailure::Message(message),
+                _,
+            ) => Some(message),
         };
     }
 
     /// Leaves the code step for the password form, keeping what was typed.
     pub fn back_to_methods(&mut self) {
-        if let LoginStep::Mfa {
-            server_name,
-            methods,
-        } = &self.step
-        {
-            self.step = LoginStep::Methods {
-                server_name: server_name.clone(),
-                methods: methods.clone(),
-            };
+        if let LoginStep::Mfa(_) = &self.step {
+            self.step = self.step.back_to_methods();
             self.error = None;
-        }
-    }
-}
-
-impl Default for LoginModel {
-    fn default() -> Self {
-        Self {
-            step: LoginStep::Server,
-            busy: false,
-            error: None,
-            adding: false,
         }
     }
 }
@@ -320,14 +311,10 @@ pub fn normalize_server_url(input: &str) -> Result<String, SharedString> {
     if trimmed.is_empty() {
         return Err(t!("login-address-empty"));
     }
-    let with_scheme = if trimmed.contains("://") {
-        trimmed.to_string()
-    } else {
-        format!("https://{trimmed}")
-    };
-    let Some((scheme, rest)) = with_scheme.split_once("://") else {
-        return Err(t!("login-address-invalid"));
-    };
+    let typed = trimmed.split_once("://");
+    let (scheme, rest) = typed.unwrap_or(("https", trimmed));
+    let scheme = scheme.to_ascii_lowercase();
+    let with_scheme = format!("{scheme}://{rest}");
     if scheme != "https" && scheme != "http" {
         return Err(t!("login-address-scheme"));
     }
@@ -335,7 +322,11 @@ pub fn normalize_server_url(input: &str) -> Result<String, SharedString> {
     let host_only = host.rsplit_once(':').map_or(host, |(h, _)| h);
     if host_only.is_empty()
         || host_only.contains(char::is_whitespace)
-        || (!host_only.contains('.') && host_only != "localhost")
+        // One word is more likely a mistake, unless it came with a scheme.
+        || (typed.is_none()
+            && !host_only.contains('.')
+            && !host_only.starts_with('[')
+            && host_only != "localhost")
     {
         return Err(t!("login-address-invalid"));
     }
@@ -350,26 +341,19 @@ pub fn normalize_server_url(input: &str) -> Result<String, SharedString> {
     Ok(base.to_string())
 }
 
-/// `chat.example.com` from `https://chat.example.com/sub`.
-fn server_host(url: &str) -> &str {
-    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
-    rest.split(['/', '?', '#']).next().unwrap_or(rest)
-}
-
 pub struct LoginView {
     model: LoginModel,
     server: Entity<InputState>,
     login_id: Entity<InputState>,
     password: Entity<InputState>,
     token: Entity<InputState>,
+    /// What a proxy in front of the server may ask for before it lets
+    /// anything through; its field shows when asked for either way.
+    secret: Entity<InputState>,
+    show_secret: bool,
     code: Entity<OtpState>,
     /// The password shows as typed (#2172).
     show_password: bool,
-    /// The last sign-in failed on what was typed: its error sits under the
-    /// password, which is marked invalid until edited (#2172).
-    wrong_password: bool,
-    /// The request in flight is a password sign-in.
-    password_sent: bool,
     show_token: bool,
     /// Another app that opens `mattermost://` links, named while the
     /// browser step waits, so the hand-off may never reach Matty (#489).
@@ -378,8 +362,6 @@ pub struct LoginView {
     offer_token: bool,
     /// The person picked AD/LDAP where the server offers both.
     picked_ldap: bool,
-    /// Servers whose check went through before, newest first.
-    recent: Vec<RecentServer>,
     /// The URL last sent to be checked, remembered once it goes through.
     checking: Option<String>,
     focus: FocusHandle,
@@ -401,20 +383,20 @@ impl LoginView {
         let login_id = cx.new(|cx| InputState::new(window, cx).placeholder("you@example.com"));
         let password = cx.new(|cx| InputState::new(window, cx).masked(true));
         let token = cx.new(|cx| InputState::new(window, cx).masked(true));
+        let secret = cx.new(|cx| InputState::new(window, cx).masked(true));
         let code = cx.new(|cx| OtpState::new(MFA_CODE_LEN, window, cx));
         let mut subscriptions = Vec::new();
         // The last digit submits, as the code step has nothing else to fill.
-        subscriptions.push(cx.subscribe_in(
-            &code,
-            window,
-            |this, _, event: &OtpEvent, window, cx| {
+        subscriptions.push(
+            cx.subscribe_in(&code, window, |this, _, event: &OtpEvent, _, cx| {
                 if let OtpEvent::Complete = event {
-                    this.submit(Submit::Code, window, cx);
+                    this.submit(Submit::Code, cx);
                 }
-            },
-        ));
+            }),
+        );
         for (state, submit) in [
             (&server, Submit::Server),
+            (&secret, Submit::Server),
             (&login_id, Submit::Password),
             (&password, Submit::Password),
             (&token, Submit::Token),
@@ -422,26 +404,32 @@ impl LoginView {
             subscriptions.push(cx.subscribe_in(
                 state,
                 window,
-                move |this, _, event: &InputEvent, window, cx| {
+                move |this, _, event: &InputEvent, _, cx| {
                     if let InputEvent::PressEnter { .. } = event {
-                        this.submit(submit, window, cx);
+                        this.submit(submit, cx);
                     }
                 },
             ));
         }
-        // Typing a new password takes back its complaint (#2172).
-        subscriptions.push(cx.subscribe_in(
-            &password,
-            window,
-            |this, _, event: &InputEvent, _, cx| {
-                if let InputEvent::Change = event
-                    && std::mem::take(&mut this.wrong_password)
-                {
-                    this.model.error = None;
-                    cx.notify();
-                }
-            },
-        ));
+        // Typing a new password or token takes back its complaint (#2172).
+        for (field, at) in [
+            (&password, ErrorAt::Password),
+            (&token, ErrorAt::Token),
+            (&secret, ErrorAt::Secret),
+        ] {
+            subscriptions.push(cx.subscribe_in(
+                field,
+                window,
+                move |this, _, event: &InputEvent, _, cx| {
+                    if let InputEvent::Change = event
+                        && this.model.error_at == at
+                        && this.model.error.take().is_some()
+                    {
+                        cx.notify();
+                    }
+                },
+            ));
+        }
         // Typing clears a complaint about the address; leaving the field
         // says what is wrong with it before anything is sent.
         subscriptions.push(cx.subscribe_in(
@@ -453,27 +441,20 @@ impl LoginView {
                 _ => {}
             },
         ));
-        let recent = SettingsStore::try_global(cx)
-            .map(|store| store.read(cx).get().recent_servers.clone())
-            .unwrap_or_default();
-        // A card that opens on a refused sign-in marks the password.
-        let wrong_password = model.error.is_some()
-            && matches!(&model.step, LoginStep::Methods { methods, .. } if methods.password || methods.ldap);
         let view = Self {
+            show_secret: model.error_at == ErrorAt::Secret,
             model,
             server,
             login_id,
             password,
             token,
+            secret,
             code,
             show_token: false,
             show_password: false,
-            wrong_password,
-            password_sent: false,
             scheme_owner: None,
             offer_token: false,
             picked_ldap: false,
-            recent,
             checking: None,
             focus: cx.focus_handle(),
             first_provider: cx.focus_handle(),
@@ -505,32 +486,25 @@ impl LoginView {
             if normalize_server_url(&self.server_url(cx)).as_deref() != Ok(url.as_str()) {
                 model.step = LoginStep::Server;
                 model.error = None;
-            } else if let LoginStep::Methods { server_name, .. } = &model.step {
-                self.remember_server(&url, server_name, cx);
+            } else if let LoginStep::Methods(server) = &model.step {
+                crate::settings::change(cx, |s| s.remember_server(&url, &server.name));
             }
         }
         let step_changed = model.step != self.model.step;
-        // A password sign-in came back with an error, on the same form:
-        // the password is what to fix, so it is marked and selected for
-        // typing again (#2172).
-        let refused = self.password_sent
-            && !model.busy
-            && !step_changed
-            && model.error.is_some()
-            && matches!(&model.step, LoginStep::Methods { methods, .. } if methods.password || methods.ldap);
-        if !model.busy {
-            self.password_sent = false;
-        }
-        if refused {
-            self.wrong_password = true;
-        } else if model.busy || model.error.is_none() || step_changed {
-            self.wrong_password = false;
-        }
+        // The server said the password or the token is wrong: that field is
+        // what to fix, so it is selected for typing again (#2172).
+        let wrong = match model.error_at {
+            _ if model.busy || step_changed || model.error.is_none() => None,
+            ErrorAt::Form => None,
+            ErrorAt::Password => Some(self.password.clone()),
+            ErrorAt::Token => Some(self.token.clone()),
+            ErrorAt::Secret => Some(self.secret.clone()),
+        };
+        self.show_secret |= model.error_at == ErrorAt::Secret;
         self.model = model;
-        if refused {
-            let password = self.password.clone();
+        if let Some(field) = wrong {
             window.on_next_frame(move |window, cx| {
-                password.update(cx, |field, cx| {
+                field.update(cx, |field, cx| {
                     window.focus(&field.focus_handle(cx), cx);
                     field.select_all(window, cx);
                 });
@@ -539,12 +513,13 @@ impl LoginView {
         if step_changed && self.model.step == LoginStep::Server {
             // Keep credentials for MFA retries, never across server changes.
             // set_value also clears each field's undo history.
-            for field in [&self.login_id, &self.password, &self.token] {
-                field.update(cx, |input, cx| input.set_value("", window, cx));
+            for field in [&self.login_id, &self.password, &self.token, &self.secret] {
+                field.set_text("", window, cx);
             }
             self.picked_ldap = false;
+            self.show_secret = false;
         }
-        let on_code = matches!(self.model.step, LoginStep::Mfa { .. });
+        let on_code = matches!(self.model.step, LoginStep::Mfa(_));
         if on_code && (step_changed || (self.model.error.is_some() && !self.model.busy)) {
             self.code
                 .update(cx, |code, cx| code.set_value("", window, cx));
@@ -552,7 +527,8 @@ impl LoginView {
         if step_changed {
             self.show_token = false;
             self.show_password = false;
-            self.wrong_password = false;
+            self.password
+                .update(cx, |field, cx| field.set_masked(true, window, cx));
             self.scheme_owner = None;
             self.offer_token = false;
             self.focus_step(window, cx);
@@ -576,8 +552,7 @@ impl LoginView {
     /// Opens the access token field on the methods step.
     pub fn show_token(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.show_token = true;
-        let token = self.token.read(cx).focus_handle(cx);
-        window.on_next_frame(move |window, cx| window.focus(&token, cx));
+        self.token.focus_soon(window, cx);
         cx.notify();
     }
 
@@ -590,42 +565,27 @@ impl LoginView {
     fn step_focus(&self, cx: &App) -> FocusHandle {
         match &self.model.step {
             LoginStep::Server => self.server.read(cx).focus_handle(cx),
-            LoginStep::Methods { methods, .. } if methods.password || methods.ldap => {
+            LoginStep::Methods(at) if at.methods.password || at.methods.ldap => {
                 self.login_id.read(cx).focus_handle(cx)
             }
-            LoginStep::Methods { methods, .. } if !methods.sso.is_empty() && !self.model.busy => {
+            LoginStep::Methods(at) if !at.methods.sso.is_empty() && !self.model.busy => {
                 self.first_provider.clone()
             }
-            LoginStep::Mfa { .. } => self.code.read(cx).focus_handle(cx),
-            LoginStep::Methods { .. } | LoginStep::Browser { .. } => self.focus.clone(),
+            LoginStep::Mfa(_) => self.code.read(cx).focus_handle(cx),
+            LoginStep::Methods(_) | LoginStep::Browser(..) => self.focus.clone(),
         }
     }
 
     /// The password sign-in for what is typed, with `mfa_token` if given.
     fn password_sign_in(&self, mfa_token: Option<String>, cx: &App) -> PasswordSignIn {
-        let ldap_only = match &self.model.step {
-            LoginStep::Methods { methods, .. } | LoginStep::Mfa { methods, .. } => {
-                methods.ldap_only(self.picked_ldap)
-            }
-            LoginStep::Server | LoginStep::Browser { .. } => false,
-        };
+        let ldap_only = (self.model.step.answered())
+            .is_some_and(|server| server.methods.ldap_only(self.picked_ldap));
         PasswordSignIn {
-            login_id: self.login_id.read(cx).value().trim().to_string(),
+            login_id: self.login_id.typed(cx),
             password: self.password.read(cx).value().to_string(),
             ldap_only,
             mfa_token,
         }
-    }
-
-    /// Puts `url` first among the recent servers, here and in settings.
-    fn remember_server(&mut self, url: &str, name: &str, cx: &mut Context<Self>) {
-        let Some(store) = SettingsStore::try_global(cx) else {
-            return;
-        };
-        store.update(cx, |store, cx| {
-            store.update(cx, |settings| settings.remember_server(url, name))
-        });
-        self.recent = store.read(cx).get().recent_servers.clone();
     }
 
     /// The server step's address changed: a complaint about the old one
@@ -643,7 +603,7 @@ impl LoginView {
         if self.model.step != LoginStep::Server || self.model.busy {
             return;
         }
-        let typed = self.server.read(cx).value().to_string();
+        let typed = self.server_url(cx);
         if typed.trim().is_empty() {
             return;
         }
@@ -657,10 +617,14 @@ impl LoginView {
     /// saved yet (#206), for the person to check and continue.
     pub fn prefill_server(&mut self, address: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.model.step == LoginStep::Server {
-            self.server.update(cx, |field, cx| {
-                field.set_value(address.to_owned(), window, cx)
-            });
+            self.server.set_text(address.to_owned(), window, cx);
         }
+    }
+
+    /// Fills in `address` and checks it, as Continue does.
+    pub fn check_server(&mut self, address: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.prefill_server(address, window, cx);
+        self.submit(Submit::Server, cx);
     }
 
     /// The URL as typed, for the window to keep across steps.
@@ -668,30 +632,30 @@ impl LoginView {
         self.server.read(cx).value().to_string()
     }
 
-    fn submit(&mut self, submit: Submit, window: &mut Window, cx: &mut Context<Self>) {
+    /// The authentication secret as typed, if any was.
+    pub fn secret(&self, cx: &App) -> Option<String> {
+        Some(self.secret.typed(cx)).filter(|secret| !secret.is_empty())
+    }
+
+    fn submit(&mut self, submit: Submit, cx: &mut Context<Self>) {
         if self.model.busy {
             return;
         }
-        self.password_sent = false;
+        self.model.error = None;
+        self.model.error_at = ErrorAt::Form;
         match submit {
-            Submit::Server => {
-                let typed = self.server.read(cx).value().to_string();
-                match normalize_server_url(&typed) {
-                    Ok(url) => {
-                        self.model.error = None;
-                        self.checking = Some(url.clone());
-                        cx.emit(LoginEvent::CheckServer(url));
-                    }
-                    Err(message) => self.model.error = Some(message),
+            Submit::Server => match normalize_server_url(&self.server_url(cx)) {
+                Ok(url) => {
+                    self.checking = Some(url.clone());
+                    cx.emit(LoginEvent::CheckServer(url));
                 }
-            }
+                Err(message) => self.model.error = Some(message),
+            },
             Submit::Password => {
                 let sign_in = self.password_sign_in(None, cx);
                 if sign_in.login_id.is_empty() || sign_in.password.is_empty() {
                     self.model.error = Some(t!("login-password-missing"));
                 } else {
-                    self.model.error = None;
-                    self.password_sent = true;
                     cx.emit(LoginEvent::SignIn(sign_in));
                 }
             }
@@ -700,21 +664,19 @@ impl LoginView {
                 if code.len() < MFA_CODE_LEN {
                     self.model.error = Some(t!("login-code-short", digits = MFA_CODE_LEN));
                 } else {
-                    self.model.error = None;
                     cx.emit(LoginEvent::SignIn(self.password_sign_in(Some(code), cx)));
                 }
             }
             Submit::Token => {
-                let token = self.token.read(cx).value().trim().to_string();
+                let token = self.token.typed(cx);
                 if token.is_empty() {
                     self.model.error = Some(t!("login-token-missing"));
+                    self.model.error_at = ErrorAt::Token;
                 } else {
-                    self.model.error = None;
                     cx.emit(LoginEvent::Token(token));
                 }
             }
         }
-        let _ = window;
         cx.notify();
     }
 
@@ -732,15 +694,12 @@ impl LoginView {
             .size(ButtonSize::Lg)
             .w_full()
             .disabled(busy)
-            .aria_label(label.clone())
-            .on_click(cx.listener(move |this, _, window, cx| this.submit(submit, window, cx)))
+            .on_click(cx.listener(move |this, _, _, cx| this.submit(submit, cx)))
             .when(busy, |button| {
-                button.child(
-                    Spinner::new(gpui_kit::ElementId::Name(format!("{id}.spinner").into()))
-                        .color(theme.colors.primary_foreground),
-                )
+                button
+                    .child(Spinner::new(id!("{id}.spinner")).color(theme.colors.primary_foreground))
             })
-            .child(label)
+            .label(label)
     }
 
     /// The password, with Show and Hide at its end (#2172).
@@ -753,18 +712,14 @@ impl LoginView {
             (LucideIcon::Eye, t!("login-password-show"))
         };
         InputGroup::new("login.password.group", Input::new(&self.password))
-            .invalid(self.wrong_password)
+            .invalid(self.error_for(ErrorAt::Password).is_some())
             .addon(
                 InputGroupAddon::new("login.password.addon")
                     .align(InputGroupAddonAlignment::InlineEnd)
                     .button(
                         InputGroupButton::new("login.password.reveal")
                             .aria_label(label)
-                            .child(
-                                lucide(icon)
-                                    .size(scaled(&theme, 14.))
-                                    .text_color(theme.colors.muted_foreground),
-                            )
+                            .child(muted_icon(icon, 14., &theme))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.show_password = !shown;
                                 this.password
@@ -775,44 +730,117 @@ impl LoginView {
             )
     }
 
+    /// `field` with the error under it, if it shows at `at`.
+    fn with_error<C: FieldControl>(&self, field: Field<C>, at: ErrorAt) -> Field<C> {
+        match self.error_for(at) {
+            Some(error) => field.error(error),
+            None => field,
+        }
+    }
+
+    /// The error, if it shows at `at`.
+    fn error_for(&self, at: ErrorAt) -> Option<SharedString> {
+        let here = self.model.error_at == at;
+        self.model.error.clone().filter(|_| here)
+    }
+
     fn error_line(&self, cx: &App) -> Option<impl IntoElement + use<>> {
         let theme = UiTheme::read(cx).clone();
-        self.model.error.clone().map(|error| {
+        self.error_for(ErrorAt::Form).map(|error| {
             div()
                 .flex()
                 .items_start()
                 .gap(theme.space(2.))
-                .type_style(style::META, &theme)
-                .text_color(theme.colors.destructive)
+                .text(style::META, theme.colors.destructive, &theme)
                 .child(
-                    lucide(LucideIcon::CircleExclamationPoint)
-                        .size(scaled(&theme, 14.))
-                        .text_color(theme.colors.destructive)
-                        .flex_shrink_0()
-                        .mt(theme.space(0.5)),
+                    glyph(
+                        LucideIcon::CircleExclamationPoint,
+                        14.,
+                        theme.colors.destructive,
+                        &theme,
+                    )
+                    .flex_shrink_0()
+                    .mt(theme.space(0.5)),
                 )
                 // Wraps inside the card instead of running past it.
-                .child(div().flex_1().min_w_0().child(error))
+                .child(div().fill_w().child(error))
         })
+    }
+
+    /// Nothing says this person has a server: none checked before, none
+    /// that just signed them out, not adding a second, and whoever hosts
+    /// this copy named none.
+    fn may_need_demo(&self, cx: &App) -> bool {
+        crate::settings::get(cx).recent_servers.is_empty()
+            && self.model.notice.is_none()
+            && !self.model.adding
+            && crate::site::server().is_none()
     }
 
     fn server_step(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(4.))
+        col(&theme, 4.)
             .child(Field::new("login.server", &self.server).label(t!("login-address")))
             // Keep Continue and Cancel in place for a one-line URL error.
             // Longer errors still wrap and grow with the card.
-            .child(
-                div()
-                    .min_h(theme.text(style::META.line))
-                    .children(self.error_line(cx)),
-            )
+            .when(!self.show_secret, |step| {
+                step.child(
+                    div()
+                        .min_h(theme.text(style::META.line))
+                        .children(self.error_line(cx)),
+                )
+            })
+            .when(self.show_secret, |step| step.children(self.error_line(cx)))
+            .when(self.show_secret, |step| {
+                step.child(
+                    self.with_error(
+                        Field::new("login.secret", &self.secret)
+                            .label(t!("login-secret"))
+                            .description(t!("login-secret-hint")),
+                        ErrorAt::Secret,
+                    ),
+                )
+            })
             .child(self.primary("login.continue", t!("login-continue"), Submit::Server, cx))
-            .when(!self.recent.is_empty(), |step| {
-                step.child(self.recent_servers(cx))
+            // Matty asks by itself where the server says it wants one; this
+            // is for the servers that refuse without saying why.
+            .when(!self.show_secret && !cfg!(target_family = "wasm"), |step| {
+                step.child(
+                    div().flex().justify_center().child(
+                        Button::new("login.secret-toggle")
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::Sm)
+                            .text_color(theme.colors.muted_foreground)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.show_secret = true;
+                                this.secret.focus_soon(window, cx);
+                                cx.notify();
+                            }))
+                            .label(t!("login-secret-show")),
+                    ),
+                )
+            })
+            .when(
+                !crate::settings::get(cx).recent_servers.is_empty(),
+                |step| step.child(self.recent_servers(cx)),
+            )
+            // A first look, only for someone who has no server yet.
+            .when(self.may_need_demo(cx), |step| {
+                step.child(
+                    h_flex()
+                        .flex_wrap()
+                        .justify_center()
+                        .gap_x(theme.space(1.))
+                        .text(style::UI, theme.colors.muted_foreground, &theme)
+                        .child(t!("login-no-server"))
+                        .child(
+                            Button::new("login.demo")
+                                .variant(ButtonVariant::Link)
+                                .px(gpui_kit::px(0.))
+                                .label(t!("login-try-demo"))
+                                .on_click(|_, _, cx| crate::browser::open(DEMO_URL, cx)),
+                        ),
+                )
             })
     }
 
@@ -821,8 +849,9 @@ impl LoginView {
     fn recent_servers(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         let muted = theme.colors.muted_foreground;
-        let rows = self.recent.iter().enumerate().map(|(index, server)| {
-            let host = server_host(&server.url).to_string();
+        let recent = crate::settings::get(cx).recent_servers.clone();
+        let rows = recent.iter().enumerate().map(|(index, server)| {
+            let host = crate::live::url_host(&server.url).to_string();
             let url = server.url.clone();
             Button::new(gpui_kit::ElementId::NamedInteger(
                 "login.recent".into(),
@@ -835,20 +864,17 @@ impl LoginView {
             .disabled(self.model.busy)
             .aria_label(t!("login-connect-to", server = server.name.to_string()))
             .on_click(cx.listener(move |this, _, window, cx| {
-                this.server
-                    .update(cx, |field, cx| field.set_value(url.clone(), window, cx));
-                this.submit(Submit::Server, window, cx);
+                // A secret typed for another server stays off this one.
+                if normalize_server_url(&this.server_url(cx)).as_ref() != Ok(&url) {
+                    this.secret.set_text("", window, cx);
+                }
+                this.server.set_text(url.clone(), window, cx);
+                this.submit(Submit::Server, cx);
             }))
-            .child(
-                lucide(LucideIcon::Server)
-                    .size(scaled(&theme, 14.))
-                    .text_color(muted)
-                    .flex_shrink_0(),
-            )
+            .child(glyph(LucideIcon::Server, 14., muted, &theme).flex_shrink_0())
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
+                    .fill_w()
                     .truncate()
                     .text_color(theme.colors.foreground)
                     .child(server.name.clone()),
@@ -857,20 +883,15 @@ impl LoginView {
                 row.child(
                     div()
                         .flex_shrink_0()
-                        .type_style(style::META, &theme)
-                        .text_color(muted)
+                        .text(style::META, muted, &theme)
                         .child(host),
                 )
             })
         });
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(2.))
+        col(&theme, 2.)
             .child(
                 div()
-                    .type_style(style::LABEL, &theme)
-                    .text_color(muted)
+                    .text(style::LABEL, muted, &theme)
                     .child(t!("login-recent")),
             )
             .children(rows)
@@ -878,38 +899,26 @@ impl LoginView {
 
     fn methods_step(
         &self,
-        server_name: &SharedString,
-        methods: &SignInMethods,
+        Answered { name, methods }: &Answered,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         let muted = theme.colors.muted_foreground;
-        let server_row = div()
-            .flex()
-            .items_center()
+        let server_row = row(&theme, 2.)
             .justify_between()
-            .gap(theme.space(2.))
             .px(theme.space(3.))
             .h(theme.space(9.))
             .rounded(theme.radius.md)
             .bg(theme.colors.muted)
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(theme.space(2.))
+                row(&theme, 2.)
                     .min_w_0()
-                    .child(
-                        lucide(LucideIcon::Server)
-                            .size(scaled(&theme, 14.))
-                            .text_color(muted),
-                    )
+                    .child(glyph(LucideIcon::Server, 14., muted, &theme))
                     .child(
                         div()
                             .truncate()
-                            .type_style(style::UI_STRONG, &theme)
-                            .text_color(theme.colors.foreground)
-                            .child(server_name.clone()),
+                            .text(style::UI_STRONG, theme.colors.foreground, &theme)
+                            .child(name.clone()),
                     ),
             )
             .child(
@@ -925,31 +934,22 @@ impl LoginView {
             );
         let password_form = methods.password || methods.ldap;
         let login_label = methods.login_label(self.picked_ldap);
-        let mut card = div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(4.))
-            .child(server_row);
+        let mut card = style::col(&theme, 4.).child(server_row);
         if password_form {
             card = card
                 .when(methods.ldap_choice(), |card| {
                     card.child(self.method_choice(cx))
                 })
                 .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(theme.space(3.))
+                    style::col(&theme, 3.)
                         .child(Field::new("login.login-id", &self.login_id).label(login_label))
-                        .child({
-                            let field =
+                        .child(
+                            self.with_error(
                                 Field::from_control("login.password", self.password_input(cx))
-                                    .label(t!("login-password"));
-                            match self.model.error.clone().filter(|_| self.wrong_password) {
-                                Some(error) => field.error(error),
-                                None => field,
-                            }
-                        })
+                                    .label(t!("login-password")),
+                                ErrorAt::Password,
+                            ),
+                        )
                         .children(
                             methods
                                 .forgot_password
@@ -960,13 +960,15 @@ impl LoginView {
                                         Button::new("login.forgot-password")
                                             .variant(ButtonVariant::Link)
                                             .size(ButtonSize::Xs)
-                                            .on_click(move |_, _, cx| cx.open_url(&url))
-                                            .child(t!("login-forgot-password")),
+                                            .on_click(move |_, _, cx| {
+                                                crate::browser::open(&url, cx)
+                                            })
+                                            .label(t!("login-forgot-password")),
                                     )
                                 }),
                         ),
                 )
-                .children(self.error_line(cx).filter(|_| !self.wrong_password))
+                .children(self.error_line(cx))
                 .child(self.primary("login.sign-in", t!("login-sign-in"), Submit::Password, cx));
         } else {
             card = card.children(self.error_line(cx));
@@ -978,50 +980,36 @@ impl LoginView {
             let buttons = methods.sso.iter().enumerate().map(|(index, provider)| {
                 let provider = *provider;
                 let name = methods.sso_name(provider).to_string();
-                Button::new(gpui_kit::ElementId::Name(
-                    format!("login.sso.{}", provider.label()).into(),
-                ))
-                .variant(ButtonVariant::Outline)
-                .size(ButtonSize::Lg)
-                .when(index == 0 && !password_form, |button| {
-                    let focus = self.first_provider.clone();
-                    let theme = theme.clone();
-                    let busy = self.model.busy;
-                    button.style_with(move |base| {
-                        style_button(
-                            base.track_focus(&focus),
-                            busy,
-                            ButtonVariant::Outline,
-                            ButtonSize::Lg,
-                            &theme,
-                        )
+                Button::new(id!("login.sso.{}", provider.label()))
+                    .variant(ButtonVariant::Outline)
+                    .size(ButtonSize::Lg)
+                    .when(index == 0 && !password_form, |button| {
+                        let focus = self.first_provider.clone();
+                        let theme = theme.clone();
+                        let busy = self.model.busy;
+                        button.style_with(move |base| {
+                            style_button(
+                                base.track_focus(&focus),
+                                busy,
+                                ButtonVariant::Outline,
+                                ButtonSize::Lg,
+                                &theme,
+                            )
+                        })
                     })
-                })
-                .w_full()
-                .disabled(self.model.busy)
-                .aria_label(t!("login-continue-with", provider = name.clone()))
-                .on_click(cx.listener(move |_, _, _, cx| cx.emit(LoginEvent::Sso(provider))))
-                .child(
-                    lucide(LucideIcon::ExternalLink)
-                        .size(scaled(&theme, 14.))
-                        .text_color(muted),
-                )
-                .child(t!("login-continue-with", provider = name))
+                    .w_full()
+                    .disabled(self.model.busy)
+                    .aria_label(t!("login-continue-with", provider = name.clone()))
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(LoginEvent::Sso(provider))))
+                    .child(glyph(LucideIcon::ExternalLink, 14., muted, &theme))
+                    .child(t!("login-continue-with", provider = name))
             });
-            card = card.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(2.))
-                    .children(buttons),
-            );
+            card = card.child(style::col(&theme, 2.).children(buttons));
         }
         if let Some(url) = methods.sign_up.clone() {
             card = card.child(
                 div()
-                    .flex()
-                    .items_center()
-                    .justify_center()
+                    .centered()
                     .gap(theme.space(1.))
                     .text_size(theme.text(13.))
                     .text_color(muted)
@@ -1031,8 +1019,8 @@ impl LoginView {
                         Button::new("login.sign-up")
                             .variant(ButtonVariant::Link)
                             .size(ButtonSize::Xs)
-                            .on_click(move |_, _, cx| cx.open_url(&url))
-                            .child(t!("login-sign-up")),
+                            .on_click(move |_, _, cx| crate::browser::open(&url, cx))
+                            .label(t!("login-sign-up")),
                     ),
             );
         }
@@ -1044,8 +1032,7 @@ impl LoginView {
             .on_click(cx.listener(|this, _, window, cx| {
                 this.show_token = !this.show_token;
                 if this.show_token {
-                    let focus = this.token.read(cx).focus_handle(cx);
-                    window.on_next_frame(move |window, cx| window.focus(&focus, cx));
+                    this.token.focus_soon(window, cx);
                 }
                 cx.notify();
             }))
@@ -1055,24 +1042,21 @@ impl LoginView {
                 t!("login-token-show-toggle")
             });
         card = card.child(
-            div()
-                .flex()
-                .flex_col()
+            col(&theme, 3.)
                 .items_center()
-                .gap(theme.space(3.))
                 .pt(theme.space(1.))
                 .child(token_toggle)
                 .when(self.show_token, |col| {
                     col.child(
-                        div()
+                        style::col(&theme, 3.)
                             .w_full()
-                            .flex()
-                            .flex_col()
-                            .gap(theme.space(3.))
                             .child(
-                                Field::new("login.token", &self.token)
-                                    .label(t!("login-token"))
-                                    .description(t!("login-token-hint")),
+                                self.with_error(
+                                    Field::new("login.token", &self.token)
+                                        .label(t!("login-token"))
+                                        .description(t!("login-token-hint")),
+                                    ErrorAt::Token,
+                                ),
                             )
                             .child(self.primary(
                                 "login.token-sign-in",
@@ -1125,15 +1109,9 @@ impl LoginView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(4.))
+        col(&theme, 4.)
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(2.))
+                col(&theme, 2.)
                     .child(field_title(cx).child(t!(
                         "login-mfa-code-for",
                         digits = MFA_CODE_LEN,
@@ -1184,19 +1162,13 @@ impl LoginView {
         } else {
             t!("login-waiting-for", provider = name.to_string())
         };
-        let status_row = div()
-            .flex()
-            .items_center()
-            .gap(theme.space(2.))
+        let status_row = style::row(&theme, 2.)
             .px(theme.space(3.))
             .h(theme.space(9.))
             .rounded(theme.radius.md)
             .bg(theme.colors.muted)
             .child(if failed {
-                lucide(LucideIcon::Server)
-                    .size(scaled(&theme, 14.))
-                    .text_color(muted)
-                    .into_any_element()
+                glyph(LucideIcon::Server, 14., muted, &theme).into_any_element()
             } else {
                 Spinner::new("login.browser.spinner")
                     .color(muted)
@@ -1204,19 +1176,16 @@ impl LoginView {
             })
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
+                    .fill_w()
                     .truncate()
-                    .type_style(style::UI_STRONG, &theme)
-                    .text_color(theme.colors.foreground)
+                    .text(style::UI_STRONG, theme.colors.foreground, &theme)
                     .child(server_name.clone()),
             )
             .when(!failed, |row| {
                 row.child(
                     div()
                         .flex_shrink_0()
-                        .type_style(style::META, &theme)
-                        .text_color(muted)
+                        .text(style::META, muted, &theme)
                         .child(status),
                 )
             });
@@ -1244,24 +1213,19 @@ impl LoginView {
                 this.model.error = None;
                 cx.emit(LoginEvent::Sso(provider));
             }))
-            .child(
-                lucide(LucideIcon::ExternalLink)
-                    .size(scaled(&theme, 14.))
-                    .text_color(theme.colors.primary_foreground),
-            )
+            .child(glyph(
+                LucideIcon::ExternalLink,
+                14.,
+                theme.colors.primary_foreground,
+                &theme,
+            ))
             .child(t!("login-retry"));
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(4.))
+        style::col(&theme, 4.)
             .children(self.scheme_notice(cx))
             .child(status_row)
             .children(self.error_line(cx))
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(2.))
+                style::col(&theme, 2.)
                     .when(failed, |col| col.child(retry))
                     .child(cancel)
                     .when(self.offer_token, |col| {
@@ -1275,8 +1239,7 @@ impl LoginView {
                                     this.model.error = None;
                                     cx.emit(LoginEvent::UseToken);
                                 }))
-                                .aria_label(t!("login-use-token"))
-                                .child(t!("login-use-token")),
+                                .label(t!("login-use-token")),
                         )
                     }),
             )
@@ -1292,8 +1255,7 @@ impl LoginView {
             .size(ButtonSize::Sm)
             .disabled(self.model.busy)
             .on_click(cx.listener(|_, _, _, cx| cx.emit(LoginEvent::ClaimLinks)))
-            .aria_label(t!("login-claim-links"))
-            .child(t!("login-claim-links"));
+            .label(t!("login-claim-links"));
         let dismiss = Button::new("login.browser.keep-links")
             .variant(ButtonVariant::Ghost)
             .size(ButtonSize::Sm)
@@ -1301,8 +1263,7 @@ impl LoginView {
                 this.scheme_owner = None;
                 cx.notify();
             }))
-            .aria_label(t!("login-continue-anyway"))
-            .child(t!("login-continue-anyway"));
+            .label(t!("login-continue-anyway"));
         Some(
             Alert::new("login.browser.scheme")
                 .variant(AlertVariant::Info)
@@ -1319,6 +1280,16 @@ impl LoginView {
         )
     }
 
+    /// Why the card is up, on the steps where the person starts.
+    fn notice(&self) -> Option<impl IntoElement + use<>> {
+        let starting = matches!(self.model.step, LoginStep::Server | LoginStep::Methods(_));
+        self.model
+            .notice
+            .clone()
+            .filter(|_| starting)
+            .map(|notice| Alert::new("login.notice").description(notice))
+    }
+
     /// A single heading for the current step, including a server-provided title.
     fn hero_text(&self) -> (SharedString, SharedString) {
         match &self.model.step {
@@ -1326,19 +1297,18 @@ impl LoginView {
                 (t!("login-add-title"), t!("login-address-hint"))
             }
             LoginStep::Server => (t!("login-connect-title"), t!("login-address-hint")),
-            LoginStep::Methods { methods, .. } => (
-                methods
-                    .title
+            LoginStep::Methods(server) => (
+                (server.methods.title)
                     .clone()
                     .unwrap_or_else(|| t!("login-sign-in-title")),
                 SharedString::default(),
             ),
-            LoginStep::Mfa { .. } => (t!("login-mfa-title"), t!("login-mfa-hint")),
-            LoginStep::Browser { .. } if self.model.error.is_some() => (
+            LoginStep::Mfa(_) => (t!("login-mfa-title"), t!("login-mfa-hint")),
+            LoginStep::Browser(..) if self.model.error.is_some() => (
                 t!("login-browser-failed-title"),
                 t!("login-browser-failed-hint"),
             ),
-            LoginStep::Browser { .. } => (
+            LoginStep::Browser(..) => (
                 t!("login-browser-waiting-title"),
                 t!("login-browser-waiting-hint"),
             ),
@@ -1347,15 +1317,11 @@ impl LoginView {
 
     fn or_rule(theme: &UiTheme) -> impl IntoElement + use<> {
         let rule = || div().flex_1().h(style::hairline()).bg(theme.colors.border);
-        div()
-            .flex()
-            .items_center()
-            .gap(theme.space(3.))
+        row(theme, 3.)
             .child(rule())
             .child(
                 div()
-                    .type_style(style::LABEL, theme)
-                    .text_color(theme.colors.muted_foreground)
+                    .text(style::LABEL, theme.colors.muted_foreground, theme)
                     .child("OR"),
             )
             .child(rule())
@@ -1375,40 +1341,26 @@ impl Render for LoginView {
         let theme = UiTheme::read(cx).clone();
         let body = match self.model.step.clone() {
             LoginStep::Server => self.server_step(cx).into_any_element(),
-            LoginStep::Methods {
-                server_name,
-                methods,
-            } => self
-                .methods_step(&server_name, &methods, cx)
-                .into_any_element(),
-            LoginStep::Mfa { server_name, .. } => {
-                self.mfa_step(&server_name, cx).into_any_element()
+            LoginStep::Methods(server) => self.methods_step(&server, cx).into_any_element(),
+            LoginStep::Mfa(server) => self.mfa_step(&server.name, cx).into_any_element(),
+            LoginStep::Browser(server, provider) => {
+                let name = server.methods.sso_name(provider);
+                self.browser_step(&server.name, (provider, name), cx)
+                    .into_any_element()
             }
-            LoginStep::Browser {
-                server_name,
-                provider,
-                methods,
-            } => self
-                .browser_step(&server_name, (provider, methods.sso_name(provider)), cx)
-                .into_any_element(),
         };
         let narrow = window.viewport_size().width < scaled(&theme, 520.);
         let (title, hint) = self.hero_text();
         let brand = match &self.model.step {
-            LoginStep::Methods { methods, .. } | LoginStep::Mfa { methods, .. } => {
-                methods.brand.clone()
-            }
+            LoginStep::Methods(server) | LoginStep::Mfa(server) => server.methods.brand.clone(),
             _ => None,
         };
         let (image, description) = match brand {
             Some(brand) => (brand.image, brand.text.unwrap_or(hint)),
             None => (None, hint),
         };
-        let form = div()
+        let form = col(&theme, 5.)
             .w_full()
-            .flex()
-            .flex_col()
-            .gap(theme.space(5.))
             .when(!narrow, |card| {
                 card.p(theme.space(7.))
                     .rounded(theme.radius.xl)
@@ -1424,10 +1376,7 @@ impl Render for LoginView {
                     .object_fit(gpui_kit::ObjectFit::Contain)
             }))
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(2.))
+                col(&theme, 2.)
                     .child(
                         div()
                             .text_size(theme.text(if narrow { 23. } else { 26. }))
@@ -1439,51 +1388,36 @@ impl Render for LoginView {
                     .when(!description.is_empty(), |heading| {
                         heading.child(
                             div()
-                                .type_style(style::BODY, &theme)
-                                .text_color(theme.colors.muted_foreground)
+                                .text(style::BODY, theme.colors.muted_foreground, &theme)
                                 .child(description),
                         )
                     }),
             )
+            .children(self.notice())
             .child(body);
-        let card = div()
+        let card = col(&theme, 5.)
             .w_full()
             .max_w(scaled(&theme, CARD_WIDTH))
             .flex_shrink_0()
-            .flex()
-            .flex_col()
-            .gap(theme.space(5.))
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(theme.space(2.))
-                    .child(style::mark(theme.space(7.)))
-                    .child(
-                        div()
-                            .text_size(theme.text(18.))
-                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .text_color(theme.colors.foreground)
-                            .child("Matty"), // i18n-ignore: product name
-                    ),
+                row(&theme, 2.).child(style::mark(theme.space(7.))).child(
+                    div()
+                        .text_size(theme.text(18.))
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .text_color(theme.colors.foreground)
+                        .child("Matty"), // i18n-ignore: product name
+                ),
             )
             .child(form)
             .when(self.model.adding, |column| {
                 column.child(
                     div().flex().justify_center().child(
-                        Button::new("login.cancel")
-                            .variant(ButtonVariant::Ghost)
-                            .label(t!("login-cancel"))
+                        ghost("login.cancel", t!("login-cancel"))
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(LoginEvent::Cancel))),
                     ),
                 )
             })
-            .child(
-                div()
-                    .type_style(style::META, &theme)
-                    .text_color(theme.colors.muted_foreground)
-                    .child(t!("login-footer")),
-            );
+            .child(div().muted(&theme).child(t!("login-footer")));
         // Keep the brand and footer in the same scroll area as the form.
         // Short windows can then scroll all the way to the last provider.
         div()
@@ -1501,10 +1435,8 @@ impl Render for LoginView {
             .overflow_y_scroll()
             .bg(theme.colors.background)
             .child(
-                div()
+                v_flex()
                     .min_h_full()
-                    .flex()
-                    .flex_col()
                     .items_center()
                     .justify_center()
                     .p(theme.space(if narrow { 5. } else { 8. }))
@@ -1515,32 +1447,41 @@ impl Render for LoginView {
 
 const CARD_WIDTH: f32 = 460.;
 
+/// Matty on the web with made-up channels: no server, no account.
+const DEMO_URL: &str = "https://demo.karyalabs.dev/matty/";
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::RecentServer;
 
     fn methods(password: bool, ldap: bool) -> SignInMethods {
         SignInMethods {
-            sso_names: Vec::new(),
-            brand: None,
-            title: None,
             password,
             ldap,
-            sso: Vec::new(),
-            forgot_password: None,
-            sign_up: None,
+            ..SignInMethods::default()
+        }
+    }
+
+    fn server(methods: SignInMethods) -> Answered {
+        Answered {
+            name: "chat.example.com".into(),
+            methods,
+        }
+    }
+
+    fn with_sso(sso: &[SsoProvider]) -> SignInMethods {
+        SignInMethods {
+            sso: sso.to_vec(),
+            ..methods(true, false)
         }
     }
 
     fn at_methods() -> LoginModel {
         LoginModel {
-            step: LoginStep::Methods {
-                server_name: "chat.example.com".into(),
-                methods: methods(true, false),
-            },
+            step: LoginStep::Methods(server(methods(true, false))),
             busy: true,
-            error: None,
-            adding: false,
+            ..LoginModel::default()
         }
     }
 
@@ -1567,13 +1508,7 @@ mod tests {
     fn an_mfa_answer_moves_to_the_code_step_and_back_keeps_the_server() {
         let mut model = at_methods();
         model.sign_in_failed(SignInFailure::MfaRequired);
-        assert_eq!(
-            model.step,
-            LoginStep::Mfa {
-                server_name: "chat.example.com".into(),
-                methods: methods(true, false),
-            }
-        );
+        assert_eq!(model.step, LoginStep::Mfa(server(methods(true, false))));
         assert!(!model.busy);
         assert_eq!(model.error, None);
 
@@ -1593,7 +1528,7 @@ mod tests {
         model.sign_in_failed(SignInFailure::MfaRequired);
         model.busy = true;
         model.sign_in_failed(SignInFailure::MfaRequired);
-        assert!(matches!(model.step, LoginStep::Mfa { .. }));
+        assert!(matches!(model.step, LoginStep::Mfa(_)));
         assert!(!model.busy);
         assert!(
             model
@@ -1603,7 +1538,7 @@ mod tests {
         );
 
         model.sign_in_failed(SignInFailure::Message("Locked.".into()));
-        assert!(matches!(model.step, LoginStep::Mfa { .. }));
+        assert!(matches!(model.step, LoginStep::Mfa(_)));
         assert_eq!(model.error, Some("Locked.".into()));
     }
 
@@ -1611,8 +1546,65 @@ mod tests {
     fn other_failures_stay_on_the_password_form() {
         let mut model = at_methods();
         model.sign_in_failed(SignInFailure::Message("Wrong password.".into()));
-        assert!(matches!(model.step, LoginStep::Methods { .. }));
+        assert!(matches!(model.step, LoginStep::Methods(_)));
         assert_eq!(model.error, Some("Wrong password.".into()));
+    }
+
+    /// Only a refused password marks the password (#2172); a server that
+    /// could not be reached leaves it alone.
+    #[gpui_kit::test]
+    fn only_wrong_credentials_mark_their_field(cx: &mut gpui_kit::TestAppContext) {
+        let failed = |failure: SignInFailure| {
+            let mut model = at_methods();
+            model.sign_in_failed(failure);
+            model
+        };
+        let mut card = Card::open(
+            cx,
+            LoginModel {
+                busy: false,
+                ..at_methods()
+            },
+        );
+        let view = card.view.clone();
+        let marked = |card: &mut Card, at: ErrorAt| {
+            card.cx
+                .update(|_, cx| view.read(cx).error_for(at).is_some())
+        };
+        card.set_model(failed(SignInFailure::Message(
+            "Can't reach chat.example.com.".into(),
+        )));
+        assert!(marked(&mut card, ErrorAt::Form), "it still says so");
+        assert!(!marked(&mut card, ErrorAt::Password));
+        assert!(!marked(&mut card, ErrorAt::Token));
+
+        // Straight to the view: the harness's `set_model` puts focus back on
+        // the step's first field, and where it goes is the point.
+        let fail = |card: &mut Card, failure| {
+            let model = failed(failure);
+            card.cx
+                .update(|window, cx| view.update(cx, |view, cx| view.set_model(model, window, cx)));
+            // Focus moves on the next frame.
+            card.redraw();
+            card.cx.update(|window, cx| window.simulate_next_frame(cx));
+            card.redraw();
+        };
+        fail(&mut card, SignInFailure::WrongPassword("Wrong.".into()));
+        assert!(marked(&mut card, ErrorAt::Password));
+        assert!(!marked(&mut card, ErrorAt::Form), "said once");
+        // The password has focus, and typing takes the complaint back.
+        card.type_text("x");
+        assert_eq!(card.error(), None);
+
+        card.cx.update(|window, cx| {
+            view.update(cx, |view, cx| view.show_token(window, cx));
+        });
+        card.redraw();
+        fail(&mut card, SignInFailure::BadToken("Not that one.".into()));
+        assert!(marked(&mut card, ErrorAt::Token));
+        assert!(!marked(&mut card, ErrorAt::Password));
+        card.type_text("x");
+        assert_eq!(card.error(), None);
     }
 
     #[test]
@@ -1631,35 +1623,15 @@ mod tests {
 
     #[test]
     fn browser_step_goes_back_to_the_same_methods() {
-        let methods = LoginStep::Methods {
-            server_name: "chat.example.com".into(),
-            methods: SignInMethods {
-                sso_names: Vec::new(),
-                brand: None,
-                title: None,
-                password: true,
-                ldap: false,
-                sso: vec![SsoProvider::GitLab, SsoProvider::Saml],
-                forgot_password: None,
-                sign_up: None,
-            },
-        };
+        let methods =
+            LoginStep::Methods(server(with_sso(&[SsoProvider::GitLab, SsoProvider::Saml])));
         let waiting = methods.to_browser(SsoProvider::Saml);
-        assert!(matches!(
-            waiting,
-            LoginStep::Browser {
-                provider: SsoProvider::Saml,
-                ..
-            }
-        ));
+        assert!(matches!(waiting, LoginStep::Browser(_, SsoProvider::Saml)));
         assert_eq!(waiting.back_to_methods(), methods);
         // Retry keeps waiting on the provider asked for.
         assert!(matches!(
             waiting.to_browser(SsoProvider::GitLab),
-            LoginStep::Browser {
-                provider: SsoProvider::GitLab,
-                ..
-            }
+            LoginStep::Browser(_, SsoProvider::GitLab)
         ));
         assert_eq!(
             LoginStep::Server.to_browser(SsoProvider::GitLab),
@@ -1676,10 +1648,7 @@ mod tests {
 
     impl Card {
         fn open(cx: &mut gpui_kit::TestAppContext, model: LoginModel) -> Self {
-            cx.update(|cx| {
-                crate::ui::theme::init(cx);
-                crate::settings::SettingsStore::init(None, cx);
-            });
+            cx.update(crate::init_for_tests);
             let window = cx.add_window(|window, cx| {
                 window.activate_window();
                 LoginView::new(model, window, cx)
@@ -1759,10 +1728,7 @@ mod tests {
             self.redraw();
             self.cx.update(|window, _| {
                 use gpui_kit::test::TestQueryExt as _;
-                window
-                    .elements()
-                    .into_iter()
-                    .any(|element| element.label().is_some_and(|l| l == label))
+                !window.find_all_by_label(label).is_empty()
             })
         }
 
@@ -1770,13 +1736,7 @@ mod tests {
             self.redraw();
             let at = self.cx.update(|window, _| {
                 use gpui_kit::test::TestQueryExt as _;
-                window
-                    .elements()
-                    .into_iter()
-                    .find(|element| element.label().is_some_and(|l| l == label))
-                    .unwrap_or_else(|| panic!("nothing is labelled {label:?}"))
-                    .bounds()
-                    .center()
+                window.find_all_by_label(label)[0].bounds().center()
             });
             self.cx.simulate_click(at, gpui_kit::Modifiers::none());
             self.redraw();
@@ -1785,23 +1745,11 @@ mod tests {
 
     fn waiting_for_gitlab() -> LoginModel {
         LoginModel {
-            step: LoginStep::Browser {
-                server_name: "chat.example.com".into(),
-                methods: SignInMethods {
-                    sso_names: Vec::new(),
-                    brand: None,
-                    title: None,
-                    password: true,
-                    ldap: false,
-                    sso: vec![SsoProvider::GitLab],
-                    forgot_password: None,
-                    sign_up: None,
-                },
-                provider: SsoProvider::GitLab,
-            },
-            busy: false,
-            error: None,
-            adding: false,
+            step: LoginStep::Browser(
+                server(with_sso(&[SsoProvider::GitLab])),
+                SsoProvider::GitLab,
+            ),
+            ..LoginModel::default()
         }
     }
 
@@ -1878,10 +1826,7 @@ mod tests {
         let mut sso = methods(false, false);
         sso.sso = vec![SsoProvider::Google, SsoProvider::GitLab];
         card.set_model(LoginModel {
-            step: LoginStep::Methods {
-                server_name: "chat.example.com".into(),
-                methods: sso,
-            },
+            step: LoginStep::Methods(server(sso)),
             ..LoginModel::default()
         });
         card.press("enter");
@@ -1939,15 +1884,95 @@ mod tests {
             ..at_methods()
         });
         assert!(card.shows("Continue"));
-        let view = card.view.clone();
         card.cx
-            .update(|_, cx| assert!(view.read(cx).recent.is_empty()));
+            .update(|_, cx| assert!(crate::settings::get(cx).recent_servers.is_empty()));
         card.press("enter");
         assert_eq!(
             card.sent().last(),
             Some(&LoginEvent::CheckServer(
                 "https://chat.example.com/x".into()
             ))
+        );
+    }
+
+    #[gpui_kit::test]
+    fn the_password_is_hidden_again_after_the_code_step(cx: &mut gpui_kit::TestAppContext) {
+        let mut model = at_methods();
+        model.busy = false;
+        let mut card = Card::open(cx, model.clone());
+        let hidden = |card: &mut Card| {
+            let view = card.view.clone();
+            card.cx
+                .update(|_, cx| view.read(cx).password.read(cx).presentation().is_masked())
+        };
+        card.click("Show password");
+        assert!(!hidden(&mut card));
+        let LoginStep::Methods(at) = model.step.clone() else {
+            unreachable!()
+        };
+        card.set_model(LoginModel {
+            step: LoginStep::Mfa(at),
+            ..LoginModel::default()
+        });
+        card.click("Back to sign in");
+        assert!(card.shows("Show password"));
+        assert!(hidden(&mut card));
+    }
+
+    #[gpui_kit::test]
+    fn the_links_on_the_sign_in_card_are_named(cx: &mut gpui_kit::TestAppContext) {
+        let methods = SignInMethods {
+            forgot_password: Some("https://chat.example.com/reset_password".into()),
+            sign_up: Some("https://chat.example.com/signup_user_complete".into()),
+            ..methods(true, false)
+        };
+        let mut card = Card::open(
+            cx,
+            LoginModel {
+                step: LoginStep::Methods(server(methods)),
+                ..LoginModel::default()
+            },
+        );
+        assert!(card.shows(&t!("login-forgot-password")));
+        assert!(card.shows(&t!("login-sign-up")));
+    }
+
+    #[gpui_kit::test]
+    fn a_server_that_wants_a_secret_is_asked_again_with_it(cx: &mut gpui_kit::TestAppContext) {
+        let mut card = Card::open(cx, LoginModel::default());
+        card.type_text("chat.example.com");
+        assert!(!card.shows("Authentication secret"));
+        card.press("enter");
+        let check = LoginEvent::CheckServer("https://chat.example.com".into());
+        assert_eq!(card.sent(), std::slice::from_ref(&check));
+        assert_eq!(
+            card.view.read_with(&card.cx, |view, cx| view.secret(cx)),
+            None
+        );
+
+        card.set_model(LoginModel {
+            error: Some("It needs a secret.".into()),
+            error_at: ErrorAt::Secret,
+            ..LoginModel::default()
+        });
+        card.cx.update(|window, cx| window.simulate_next_frame(cx));
+        card.redraw();
+        // Its field has focus; typing takes the complaint back.
+        card.type_text("open sesame");
+        assert_eq!(card.error(), None);
+        assert_eq!(
+            card.view.read_with(&card.cx, |view, cx| view.secret(cx)),
+            Some("open sesame".into())
+        );
+        card.press("enter");
+        assert_eq!(card.sent(), [check.clone(), check]);
+
+        // Another server never gets it.
+        card.set_model(at_methods());
+        card.set_model(LoginModel::default());
+        assert_eq!(
+            card.view.read_with(&card.cx, |view, cx| view.secret(cx)),
+            None
         );
     }
 
@@ -1982,22 +2007,25 @@ mod tests {
     #[gpui_kit::test]
     fn a_server_that_answers_is_remembered_and_offered_again(cx: &mut gpui_kit::TestAppContext) {
         let mut card = Card::open(cx, LoginModel::default());
+        assert!(card.shows("Try the demo"));
+        card.set_model(LoginModel {
+            notice: Some("You were signed out.".into()),
+            ..LoginModel::default()
+        });
+        assert!(!card.shows("Try the demo"), "they have a server");
+        card.set_model(LoginModel::default());
         card.type_text("chat.example.com");
         card.press("enter");
         card.set_model(LoginModel {
-            step: LoginStep::Methods {
-                server_name: "Example Chat".into(),
+            step: LoginStep::Methods(Answered {
+                name: "Example Chat".into(),
                 methods: methods(true, false),
-            },
+            }),
             ..LoginModel::default()
         });
-        let recent = card.cx.update(|_, cx| {
-            crate::settings::SettingsStore::global(cx)
-                .read(cx)
-                .get()
-                .recent_servers
-                .clone()
-        });
+        let recent = card
+            .cx
+            .update(|_, cx| crate::settings::get(cx).recent_servers.clone());
         assert_eq!(
             recent,
             [RecentServer {
@@ -2009,20 +2037,12 @@ mod tests {
         // Back on the server step, Tab passes Continue to the recent
         // server, and Enter checks it again.
         card.set_model(LoginModel::default());
+        assert!(!card.shows("Try the demo"));
         card.press("tab tab enter");
         assert_eq!(
             card.sent().last(),
             Some(&LoginEvent::CheckServer("https://chat.example.com".into()))
         );
-    }
-
-    #[test]
-    fn a_host_drops_the_scheme_and_path() {
-        assert_eq!(
-            server_host("https://chat.example.com/sub"),
-            "chat.example.com"
-        );
-        assert_eq!(server_host("http://localhost:8065"), "localhost:8065");
     }
 
     #[test]
@@ -2039,6 +2059,18 @@ mod tests {
             normalize_server_url("https://mm.example.com/subpath/"),
             Ok("https://mm.example.com/subpath".to_string())
         );
+    }
+
+    #[test]
+    fn a_typed_scheme_takes_any_host() {
+        for (typed, url) in [
+            ("http://mattermost:8065", "http://mattermost:8065"),
+            ("HTTPS://chat.example.com", "https://chat.example.com"),
+            ("http://[::1]:8065/", "http://[::1]:8065"),
+            ("[fd00::2]", "https://[fd00::2]"),
+        ] {
+            assert_eq!(normalize_server_url(typed), Ok(url.into()), "{typed}");
+        }
     }
 
     #[test]
@@ -2069,5 +2101,7 @@ mod tests {
         assert!(normalize_server_url("ftp://files.example.com").is_err());
         assert!(normalize_server_url("not an address").is_err());
         assert!(normalize_server_url("justaword").is_err());
+        assert!(normalize_server_url("http://").is_err());
+        assert!(normalize_server_url("http://:8065").is_err());
     }
 }

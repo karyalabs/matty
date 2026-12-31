@@ -7,13 +7,14 @@
 //! composer with its send button.
 
 use gpui_icons::{LucideIcon, lucide};
+use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::{
     Div, FontWeight, ParentElement as _, Rgba, SharedString, Styled as _, div,
     prelude::FluentBuilder as _, px, relative,
 };
 
 use crate::contrast::over;
-use crate::style::{self, Palette, StyleSpec};
+use crate::style::{self, Palette, StyleSpec, TypeStyleExt as _, col};
 use crate::t;
 use crate::ui::theme::{ThemeMode, UiColors, UiTheme};
 
@@ -27,7 +28,6 @@ pub(super) struct Look {
 }
 
 impl Look {
-    /// `style` as it shows in `mode`.
     pub(super) fn of(style: &StyleSpec, mode: ThemeMode) -> Self {
         Self {
             colors: style::theme_from(style, mode).colors,
@@ -65,7 +65,7 @@ pub(super) fn thumbnail(look: &Look, height: f32) -> Div {
     let quiet = c.sidebar_muted_foreground();
     // A hovered message row, as gpuicn's Message draws it.
     let hovered_row = over(c.muted.opacity(0.5), c.background);
-    let side_row = |child: Div| div().h(px(9.)).flex().items_center().child(child);
+    let side_row = |child: Div| h_flex().h(px(9.)).child(child);
     let message = |name: f32, text: Div| {
         div()
             .flex()
@@ -78,11 +78,8 @@ pub(super) fn thumbnail(look: &Look, height: f32) -> Div {
                     .bg(c.secondary),
             )
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
+                v_flex()
+                    .fill_w()
                     .gap(px(3.5))
                     .pt(px(1.))
                     .child(bar(name, 3.5, c.foreground))
@@ -99,7 +96,7 @@ pub(super) fn thumbnail(look: &Look, height: f32) -> Div {
         .border_color(c.border)
         .bg(c.background)
         .child(
-            div()
+            v_flex()
                 .w(relative(0.34))
                 .h_full()
                 .bg(c.sidebar)
@@ -107,14 +104,10 @@ pub(super) fn thumbnail(look: &Look, height: f32) -> Div {
                 .border_color(c.sidebar_border)
                 .px(px(6.))
                 .py(px(6.))
-                .flex()
-                .flex_col()
                 .gap(px(2.))
                 .child(
-                    div()
+                    h_flex()
                         .h(px(11.))
-                        .flex()
-                        .items_center()
                         .gap(px(4.))
                         .child(
                             div()
@@ -128,21 +121,17 @@ pub(super) fn thumbnail(look: &Look, height: f32) -> Div {
                 .child(div().h(px(2.)))
                 .child(side_row(bar(0.62, 3., quiet)))
                 .child(
-                    div()
+                    h_flex()
                         .h(px(11.))
                         .mx(px(-3.))
                         .px(px(3.))
-                        .flex()
-                        .items_center()
                         .rounded(look.corner(0.35))
                         .bg(look.palette.sidebar_selected)
                         .child(bar(0.7, 3., c.sidebar_accent_foreground)),
                 )
                 .child(
-                    div()
+                    h_flex()
                         .h(px(9.))
-                        .flex()
-                        .items_center()
                         .justify_between()
                         .child(bar(0.5, 3.5, c.sidebar_foreground))
                         .child(
@@ -157,35 +146,25 @@ pub(super) fn thumbnail(look: &Look, height: f32) -> Div {
                 .child(side_row(bar(0.56, 3., quiet))),
         )
         .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
+            v_flex()
+                .fill_w()
                 .child(
-                    div()
+                    h_flex()
                         .h(px(17.))
                         .flex_none()
                         .px(px(8.))
-                        .flex()
-                        .items_center()
                         .border_b_1()
                         .border_color(c.border)
                         .child(bar(0.32, 4., c.foreground)),
                 )
                 .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .flex()
-                        .flex_col()
+                    v_flex()
+                        .fill_h()
                         .justify_end()
                         .child(
                             div().px(px(8.)).py(px(4.)).child(message(
                                 0.3,
-                                div()
-                                    .flex()
-                                    .items_center()
+                                h_flex()
                                     .gap(px(3.))
                                     .child(bar(0.45, 3., c.muted_foreground))
                                     .child(bar(0.2, 3., c.link())),
@@ -194,9 +173,7 @@ pub(super) fn thumbnail(look: &Look, height: f32) -> Div {
                         .child(
                             div().px(px(8.)).py(px(4.)).bg(hovered_row).child(message(
                                 0.36,
-                                div()
-                                    .flex()
-                                    .items_center()
+                                h_flex()
                                     .gap(px(3.))
                                     .child(
                                         div()
@@ -211,13 +188,11 @@ pub(super) fn thumbnail(look: &Look, height: f32) -> Div {
                         ),
                 )
                 .child(
-                    div()
+                    h_flex()
                         .flex_none()
                         .m(px(7.))
                         .h(px(16.))
                         .px(px(3.))
-                        .flex()
-                        .items_center()
                         .justify_between()
                         .rounded(look.corner(0.6))
                         .border_1()
@@ -252,17 +227,14 @@ pub(super) fn scene(look: &Look, caption: SharedString, theme: &UiTheme) -> Div 
             .text_color(color)
     };
     let side_row = |label: SharedString, color: Rgba, weight: FontWeight| {
-        div()
+        h_flex()
             .h(px(20.))
             .px(px(6.))
-            .flex()
-            .items_center()
             .gap(px(5.))
             .rounded(look.corner(0.6))
             .child(
                 text(10.5, color)
-                    .flex_1()
-                    .min_w_0()
+                    .fill_w()
                     .truncate()
                     .font_weight(weight)
                     .child(label),
@@ -275,9 +247,7 @@ pub(super) fn scene(look: &Look, caption: SharedString, theme: &UiTheme) -> Div 
             .h(px(13.))
             .min_w(px(13.))
             .px(px(4.))
-            .flex()
-            .items_center()
-            .justify_center()
+            .centered()
             .rounded_full()
             .bg(c.sidebar_badge())
             .child(
@@ -294,9 +264,7 @@ pub(super) fn scene(look: &Look, caption: SharedString, theme: &UiTheme) -> Div 
             .size(px(22.))
             .rounded_full()
             .bg(c.secondary)
-            .flex()
-            .items_center()
-            .justify_center()
+            .centered()
             .child(
                 text(8.5, c.secondary_foreground)
                     .line_height(px(9.))
@@ -327,7 +295,7 @@ pub(super) fn scene(look: &Look, caption: SharedString, theme: &UiTheme) -> Div 
             )
             .child(text(8.5, c.muted_foreground).child(time))
     };
-    let sidebar = div()
+    let sidebar = v_flex()
         .w(relative(0.36))
         // Wide enough for the longest channel name and its unread dot.
         .min_w(px(118.))
@@ -337,15 +305,11 @@ pub(super) fn scene(look: &Look, caption: SharedString, theme: &UiTheme) -> Div 
         .border_r_1()
         .border_color(c.sidebar_border)
         .p(px(6.))
-        .flex()
-        .flex_col()
         .gap(px(1.))
         .child(
-            div()
+            h_flex()
                 .h(px(24.))
                 .px(px(6.))
-                .flex()
-                .items_center()
                 .gap(px(6.))
                 .child(
                     div()
@@ -353,9 +317,7 @@ pub(super) fn scene(look: &Look, caption: SharedString, theme: &UiTheme) -> Div 
                         .size(px(14.))
                         .rounded(look.corner(0.45))
                         .bg(c.sidebar_primary)
-                        .flex()
-                        .items_center()
-                        .justify_center()
+                        .centered()
                         .child(
                             text(8., c.sidebar_primary_foreground)
                                 .line_height(px(8.))
@@ -443,10 +405,8 @@ pub(super) fn scene(look: &Look, caption: SharedString, theme: &UiTheme) -> Div 
             .child(label)
     };
     let status = |label: SharedString, color: Rgba| {
-        div()
+        h_flex()
             .flex_none()
-            .flex()
-            .items_center()
             .gap(px(3.))
             .child(div().flex_none().size(px(5.)).rounded_full().bg(color))
             .child(text(10., color).whitespace_nowrap().child(label))
@@ -454,13 +414,11 @@ pub(super) fn scene(look: &Look, caption: SharedString, theme: &UiTheme) -> Div 
     // The buttons and the status text are two groups: side by side when
     // there is room, and the status text on a second line when there is
     // not, as at the Settings window's default width.
-    let group = || div().flex_none().flex().items_center().gap(px(6.));
-    let controls = div()
+    let group = || h_flex().flex_none().gap(px(6.));
+    let controls = h_flex()
         .px(px(10.))
         .pt(px(8.))
-        .flex()
         .flex_wrap()
-        .items_center()
         .justify_between()
         .gap_x(px(6.))
         .gap_y(px(4.))
@@ -478,18 +436,13 @@ pub(super) fn scene(look: &Look, caption: SharedString, theme: &UiTheme) -> Div 
                 .child(status(t!("prefs-preview-saved"), c.success))
                 .child(status(t!("prefs-preview-failed"), c.destructive)),
         );
-    let messages = div()
-        .flex_1()
-        .min_h_0()
-        .flex()
-        .flex_col()
+    let messages = v_flex()
+        .fill_h()
         .justify_between()
         .pb(px(2.))
         .child(controls)
         .child(
-            div()
-                .flex()
-                .flex_col()
+            v_flex()
                 .child(
                     div()
                         .px(px(10.))
@@ -499,8 +452,7 @@ pub(super) fn scene(look: &Look, caption: SharedString, theme: &UiTheme) -> Div 
                         .child(avatar("AL", Some(p.online)))
                         .child(
                             div()
-                                .flex_1()
-                                .min_w_0()
+                                .fill_w()
                                 .child(author(t!("prefs-preview-ada"), "09:41"))
                                 .child(
                                     div()
@@ -528,14 +480,11 @@ pub(super) fn scene(look: &Look, caption: SharedString, theme: &UiTheme) -> Div 
                         .child(avatar("SO", Some(p.away)))
                         .child(
                             div()
-                                .flex_1()
-                                .min_w_0()
+                                .fill_w()
                                 .child(author(t!("prefs-preview-sam"), "09:43"))
                                 .child(
-                                    div()
-                                        .flex()
+                                    h_flex()
                                         .flex_wrap()
-                                        .items_center()
                                         .gap_x(px(3.))
                                         .child(
                                             text(10.5, c.mention_highlight_foreground())
@@ -554,7 +503,7 @@ pub(super) fn scene(look: &Look, caption: SharedString, theme: &UiTheme) -> Div 
                         ),
                 ),
         );
-    let composer = div()
+    let composer = h_flex()
         .flex_none()
         .mx(px(10.))
         .mb(px(10.))
@@ -562,8 +511,6 @@ pub(super) fn scene(look: &Look, caption: SharedString, theme: &UiTheme) -> Div 
         .h(px(28.))
         .pl(px(8.))
         .pr(px(4.))
-        .flex()
-        .items_center()
         .justify_between()
         .rounded(look.corner(1.))
         .border_1()
@@ -575,28 +522,21 @@ pub(super) fn scene(look: &Look, caption: SharedString, theme: &UiTheme) -> Div 
                 .size(px(20.))
                 .rounded(look.corner(0.7))
                 .bg(c.primary)
-                .flex()
-                .items_center()
-                .justify_center()
+                .centered()
                 .child(
                     lucide(LucideIcon::SendHorizontal)
                         .size(px(11.))
                         .text_color(c.primary_foreground),
                 ),
         );
-    let main = div()
-        .flex_1()
-        .min_w_0()
+    let main = v_flex()
+        .fill_w()
         .h_full()
-        .flex()
-        .flex_col()
         .child(
-            div()
+            h_flex()
                 .flex_none()
                 .h(px(30.))
                 .px(px(10.))
-                .flex()
-                .items_center()
                 .gap(px(6.))
                 .border_b_1()
                 .border_color(c.border)
@@ -607,20 +547,15 @@ pub(super) fn scene(look: &Look, caption: SharedString, theme: &UiTheme) -> Div 
                 )
                 .child(
                     text(9., c.muted_foreground)
-                        .flex_1()
-                        .min_w_0()
+                        .fill_w()
                         .truncate()
                         .child(t!("prefs-preview-topic")),
                 ),
         )
         .child(messages)
         .child(composer);
-    div()
-        .flex_1()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .gap(theme.space(1.5))
+    col(theme, 1.5)
+        .fill_w()
         .child(
             div()
                 .text_size(theme.text(style::META.size))

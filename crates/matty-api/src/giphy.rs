@@ -6,7 +6,7 @@
 use reqwest::Url;
 use serde::Deserialize;
 
-use crate::{ApiError, Client};
+use crate::{ApiError, Client, Result, client::decode};
 
 /// GIPHY's GIF API.
 pub const GIPHY_API: &str = "https://api.giphy.com/v1/gifs/";
@@ -146,19 +146,6 @@ impl Answer {
 impl Client {
     /// Trending GIFs for an empty `query`, else GIPHY's search for it,
     /// `limit` from `offset`, in `lang` (a two-letter code such as `en`).
-    pub async fn gifs(
-        &self,
-        key: &str,
-        query: &str,
-        offset: u32,
-        limit: u32,
-        lang: &str,
-    ) -> Result<GifPage, ApiError> {
-        self.gifs_from(GIPHY_API, key, query, offset, limit, lang)
-            .await
-    }
-
-    /// [`Client::gifs`] from another address, for tests.
     pub async fn gifs_from(
         &self,
         api: &str,
@@ -167,7 +154,7 @@ impl Client {
         offset: u32,
         limit: u32,
         lang: &str,
-    ) -> Result<GifPage, ApiError> {
+    ) -> Result<GifPage> {
         let base = Url::parse(api).map_err(|e| ApiError::InvalidUrl(e.to_string()))?;
         let query = query.trim();
         let mut url = base
@@ -192,15 +179,12 @@ impl Client {
             }
         }
         let response = self
-            .http
+            .http()
             .get(url)
             .send()
             .await
             .map_err(ApiError::from_transport)?;
-        let response = Self::checked(response).await?;
-        let bytes = response.bytes().await.map_err(ApiError::from_transport)?;
-        let answer: Answer =
-            serde_json::from_slice(&bytes).map_err(|e| ApiError::Decode(e.to_string()))?;
+        let answer: Answer = decode(Self::checked(response).await?).await?;
         Ok(answer.page())
     }
 }

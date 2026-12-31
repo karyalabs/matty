@@ -9,14 +9,9 @@ use std::rc::Rc;
 
 use gpui_kit::{App, Global};
 use matty_api::models::Preference;
+pub use matty_model::choices::{MENTION_DONE as MENTION_CATEGORY, SAVED_DONE as CATEGORY};
 
-/// The preference category that holds the marks.
-pub const CATEGORY: &str = "matty_saved_done";
-/// The category that marks mentions handled (#1638), the same way.
-pub const MENTION_CATEGORY: &str = "matty_mention_done";
-
-/// Saves marks (true) or deletes them (false).
-pub type Save = Rc<dyn Fn(Vec<Preference>, bool, &mut App)>;
+use crate::people_lists::{Save, names_in, preference};
 
 /// The saved messages marked done, and how the signed-in window saves a
 /// change.
@@ -37,45 +32,16 @@ impl SavedDone {
     /// Nothing marked yet; changes go through `save`.
     pub fn new(save: Save) -> Self {
         Self {
-            done: Rc::default(),
-            mentions: Rc::default(),
             save: Some(save),
-            loaded: false,
+            ..Self::default()
         }
-    }
-}
-
-/// The posts marked done, from the user's preferences.
-pub fn from_preferences(preferences: &[Preference]) -> HashSet<String> {
-    marked_in(preferences, CATEGORY)
-}
-
-fn marked_in(preferences: &[Preference], category: &str) -> HashSet<String> {
-    preferences
-        .iter()
-        .filter(|p| p.category == category && p.value == "true")
-        .map(|p| p.name.clone())
-        .collect()
-}
-
-/// The preference that marks `post_id` done.
-pub fn preference(post_id: &str) -> Preference {
-    preference_in(CATEGORY, post_id)
-}
-
-fn preference_in(category: &str, post_id: &str) -> Preference {
-    Preference {
-        user_id: String::new(),
-        category: category.to_string(),
-        name: post_id.to_string(),
-        value: "true".to_string(),
     }
 }
 
 /// Takes the marks from the user's preferences.
 pub fn load(preferences: &[Preference], cx: &mut App) {
-    let done = from_preferences(preferences);
-    let mentions = marked_in(preferences, MENTION_CATEGORY);
+    let done = names_in(preferences, CATEGORY);
+    let mentions = names_in(preferences, MENTION_CATEGORY);
     let mut marks = cx.try_global::<SavedDone>().cloned().unwrap_or_default();
     if *marks.done != done || *marks.mentions != mentions || !marks.loaded {
         marks.done = Rc::new(done);
@@ -92,7 +58,6 @@ pub fn loaded(cx: &App) -> bool {
         .is_some_and(|marks| marks.loaded)
 }
 
-/// Whether the saved post `post_id` is marked done.
 pub fn done(post_id: &str, cx: &App) -> bool {
     cx.try_global::<SavedDone>()
         .is_some_and(|marks| marks.done.contains(post_id))
@@ -112,24 +77,28 @@ pub fn mention_done(post_id: &str, cx: &App) -> bool {
 
 /// Marks posts done or to do, at once here and then on the server.
 pub fn set(post_ids: &[String], done: bool, cx: &mut App) {
-    set_in(CATEGORY, post_ids, done, cx);
+    set_in(|marks| &mut marks.done, CATEGORY, post_ids, done, cx);
 }
 
 /// Marks mentions handled or not (#1638), as [`set`] does saved ones.
 pub fn set_mentions(post_ids: &[String], done: bool, cx: &mut App) {
-    set_in(MENTION_CATEGORY, post_ids, done, cx);
+    set_in(
+        |marks| &mut marks.mentions,
+        MENTION_CATEGORY,
+        post_ids,
+        done,
+        cx,
+    );
 }
 
-fn set_in(category: &str, post_ids: &[String], done: bool, cx: &mut App) {
+/// Which marks a change is to.
+type Marks = fn(&mut SavedDone) -> &mut Rc<HashSet<String>>;
+
+fn set_in(kind: Marks, category: &str, post_ids: &[String], done: bool, cx: &mut App) {
     let Some(mut marks) = cx.try_global::<SavedDone>().cloned() else {
         return;
     };
-    let mentions = category == MENTION_CATEGORY;
-    let mut set = if mentions {
-        (*marks.mentions).clone()
-    } else {
-        (*marks.done).clone()
-    };
+    let set = Rc::make_mut(kind(&mut marks));
     let changed: Vec<Preference> = post_ids
         .iter()
         .filter(|id| {
@@ -139,15 +108,10 @@ fn set_in(category: &str, post_ids: &[String], done: bool, cx: &mut App) {
                 set.remove(*id)
             }
         })
-        .map(|id| preference_in(category, id))
+        .map(|id| preference(category, id, true))
         .collect();
     if changed.is_empty() {
         return;
-    }
-    if mentions {
-        marks.mentions = Rc::new(set);
-    } else {
-        marks.done = Rc::new(set);
     }
     let save = marks.save.clone();
     cx.set_global(marks);
@@ -168,24 +132,4 @@ pub fn stale(saved: &HashSet<String>, cx: &App) -> Vec<String> {
                 .cloned()
                 .collect()
         })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn marks_come_from_their_own_category() {
-        let mut other = preference("p2");
-        other.category = "flagged_post".into();
-        let mut off = preference("p3");
-        off.value = "false".into();
-        let mention = preference_in(MENTION_CATEGORY, "p4");
-        let done = from_preferences(&[preference("p1"), other, off, mention.clone()]);
-        assert_eq!(done, HashSet::from(["p1".to_string()]));
-        assert_eq!(
-            marked_in(&[preference("p1"), mention], MENTION_CATEGORY),
-            HashSet::from(["p4".to_string()])
-        );
-    }
 }

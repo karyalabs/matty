@@ -9,7 +9,7 @@
 Status: **process of record, decided by Arya on 2026-11-06** (all
 recommendations in section 6 accepted). It covers every Karya Labs
 repository as one project: `karyalabs/matty`, `karyalabs/gpuicn`,
-`karyalabs/gpui-icons`, `karyalabs/homebrew-matty` and `karyalabs/.github`.
+`karyalabs/gpui-icons`, `karyalabs/homebrew-tap` and `karyalabs/.github`.
 The repositories build on each other (gpui-icons feeds gpuicn, gpuicn feeds
 Matty, Matty feeds the Homebrew tap), so the workflows treat them as one
 pipeline (section 7). `docs/CI.md` describes only the mechanics of Matty's
@@ -289,7 +289,7 @@ One time:
    queue).
 2. A `release` environment in matty with `CLOUDFLARE_API_TOKEN` and
    `CLOUDFLARE_ACCOUNT_ID`, so CI deploys the web build (karyalabs.dev/matty/app).
-3. karya-karta installed on karyalabs/homebrew-matty, for the cask bump
+3. karya-karta installed on karyalabs/homebrew-tap, for the cask bump
    on stable releases (done).
 4. The `karyalabs/assets` repository (D6) and the cross-repository token or
    GitHub App (section 7.4).
@@ -316,7 +316,7 @@ Arya decided all of these on 2026-11-06: "go with the recommendations".
 
 ```
 zed-industries/gpui ──▶ Matty’s local patch series ──▶ matty
-gpui-icons ──▶ gpuicn ──▶ matty ──▶ homebrew-matty
+gpui-icons ──▶ gpuicn ──▶ matty ──▶ homebrew-tap
                   │
                   └──▶ ui.imajha.com (gpuicn's site)
 karyalabs/.github: shared actions used by all of them

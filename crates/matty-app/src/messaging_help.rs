@@ -3,16 +3,15 @@
 //! own keys filled in.
 
 use gpui_kit::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle,
-    SharedString, Styled as _, Window, div,
+    App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    ScrollHandle, SharedString, Styled as _, Window, div,
 };
 
 use crate::actions::{format_keys, shortcut_for};
-use crate::style::{self, TypeStyleExt as _};
+use crate::style::{self, TypeStyleExt as _, closes, col, primary};
 use crate::t;
 use crate::ui::{
-    button::{Button, ButtonVariant},
-    dialog::{DialogHandle, dialog_description, dialog_title},
+    dialog::{DialogHandle, dialog, dialog_popup},
     markdown::markdown,
     scroll_area::ScrollArea,
     theme::UiTheme,
@@ -103,7 +102,7 @@ impl Page {
 }
 
 pub struct MessagingHelpView {
-    handle: DialogHandle,
+    pub(crate) handle: DialogHandle,
     page: Page,
     /// The page's scroll position, back at the top for each page.
     scroll: ScrollHandle,
@@ -124,16 +123,25 @@ impl MessagingHelpView {
         }
     }
 
-    pub fn handle(&self) -> &DialogHandle {
-        &self.handle
-    }
-
     pub fn open(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         self.page = page;
         self.scroll = ScrollHandle::new();
         self.handle.open(window, cx);
         cx.notify();
     }
+}
+
+/// The dialog that shows `help`, for each window that has one.
+pub(crate) fn help_dialog(
+    help: &Entity<MessagingHelpView>,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement + use<> {
+    let handle = help.read(cx).handle.clone();
+    let popup = dialog_popup("messaging-help.popup", t!("help-label"), cx)
+        .max_w(UiTheme::read(cx).space(180.))
+        .child(help.clone());
+    dialog("messaging-help", &handle, popup, window, cx)
 }
 
 impl Render for MessagingHelpView {
@@ -170,21 +178,14 @@ impl Render for MessagingHelpView {
             })
             .ok();
         });
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(3.))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(1.))
-                    .child(dialog_title("messaging-help.title", cx).child(t!("help-title")))
-                    .child(
-                        dialog_description("messaging-help.description", cx)
-                            .child(t!("help-description")),
-                    ),
-            )
+        col(&theme, 3.)
+            .child(crate::style::heading(
+                &theme,
+                "messaging-help",
+                t!("help-title"),
+                t!("help-description"),
+                cx,
+            ))
             .child(pages)
             // A ScrollArea, as Settings' pages: a bare scrolling div draws
             // no scrollbar, so a long page gave no sign there was more.
@@ -205,22 +206,16 @@ impl Render for MessagingHelpView {
                             )),
                     ),
             )
-            .child(
-                div().flex().justify_end().child(
-                    Button::new("messaging-help.close")
-                        .variant(ButtonVariant::Default)
-                        .label(t!("help-close"))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.handle.close(window, cx);
-                        })),
-                ),
-            )
+            .child(div().flex().justify_end().child(
+                primary("messaging-help.close", t!("help-close")).on_click(closes(&self.handle)),
+            ))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::surface::draw;
 
     /// The pages are taller than the dialog. Scrolling one shows its
     /// scrollbar, as in every other scrolling pane, and dragging the thumb
@@ -234,10 +229,6 @@ mod tests {
             help.page = Page::Formatting;
             help
         });
-        let draw = |cx: &mut gpui_kit::VisualTestContext| {
-            cx.run_until_parked();
-            cx.update(|window, cx| window.draw(cx).clear(cx));
-        };
         draw(cx);
         let scrolled = |cx: &mut gpui_kit::VisualTestContext| {
             cx.update(|_, cx| -view.read(cx).scroll.offset().y)

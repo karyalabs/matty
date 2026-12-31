@@ -28,8 +28,10 @@ web-time.workspace = true
 reqwest = { workspace = true, features = ["rustls", "http2", "stream", "gzip"] }
 rustls.workspace = true
 rustls-platform-verifier.workspace = true
+tower-layer = "0.3"
+tower-service = "0.3"
 tokio-tungstenite.workspace = true
-tokio = { workspace = true, features = ["net"] }
+tokio = { workspace = true, features = ["fs", "io-util", "net"] }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 getrandom = { version = "0.4", features = ["wasm_js"] }
@@ -37,6 +39,7 @@ wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 gloo-net = { version = "0.6", default-features = false, features = ["websocket"] }
+web-sys = { version = "0.3", features = ["Document", "HtmlDocument", "Location", "Window"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "net", "io-util", "test-util"] }
@@ -47,3 +50,4 @@ proptest.workspace = true
 rustls-platform-verifier.workspace = true
 tokio-tungstenite.workspace = true
 futures-util.workspace = true
+tempfile.workspace = true

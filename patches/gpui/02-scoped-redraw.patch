@@ -378,7 +378,7 @@ index 8173b28fdd4f641830333013764d2547be1651f1..8c2cc42123ede9409ad7ee381bd0c88f
                              cx.detect_accessed_entities(|cx| element.paint(window, cx));
                          element_state.accessed_entities.extend(accessed_entities);
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index 1e993e6493892a51fa90956743cc259efdbeb32e..8cb4c3ed73a03956742c082853d806ca6dec54da 100644
+index 1e993e6493892a51fa90956743cc259efdbeb32e..8b7ad81f3335fb070ec0f5ba1d2c383806cb8ae2 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
 @@ -201,6 +201,15 @@ impl WindowInvalidator {
@@ -560,7 +560,7 @@ index 1e993e6493892a51fa90956743cc259efdbeb32e..8cb4c3ed73a03956742c082853d806ca
          }
 
          // Handlers may set this to false by calling `stop_propagation`.
-@@ -12268,6 +12335,199 @@ mod tests {
+@@ -12268,6 +12335,203 @@ mod tests {
              .collect::<SmallVec<[image::Frame; 1]>>();
          Arc::new(RenderImage::new(frames))
      }
@@ -629,16 +629,20 @@ index 1e993e6493892a51fa90956743cc259efdbeb32e..8cb4c3ed73a03956742c082853d806ca
 +
 +    /// The number of times the sidebar, the pane, and the view cached inside
 +    /// the pane have rendered, after drawing every frame that was requested.
++    fn draw_until_clean(window: &mut Window, cx: &mut crate::App) {
++        for _ in 0..3 {
++            if window.invalidator.is_dirty() {
++                window.draw(cx).clear(cx);
++            }
++        }
++    }
++
 +    fn redraw_scope_renders(
 +        root: &crate::Entity<RedrawScopeRoot>,
 +        cx: &mut crate::VisualTestContext,
 +    ) -> (usize, usize, usize) {
 +        cx.update(|window, cx| {
-+            for _ in 0..3 {
-+                if window.invalidator.is_dirty() {
-+                    window.draw(cx).clear(cx);
-+                }
-+            }
++            draw_until_clean(window, cx);
 +            let root = root.read(cx);
 +            let pane = root.pane.read(cx);
 +            (

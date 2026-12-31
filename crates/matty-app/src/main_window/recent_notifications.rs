@@ -6,19 +6,15 @@
 use std::collections::VecDeque;
 
 use gpui_icons::LucideIcon;
-use gpui_kit::{
-    AppContext as _, Context, Entity, EventEmitter, IntoElement, Render, Styled as _, Subscription,
-    Window,
-};
+use gpui_kit::{AppContext as _, Context, EventEmitter, IntoElement, Render, Subscription, Window};
 
 use super::MainWindow;
-use crate::style::{self, TypeStyleExt as _};
-use crate::t;
-use crate::ui::{
-    command::{CommandEvent, CommandItem, CommandState, command_dialog_popup},
-    dialog::{DialogHandle, dialog},
-    theme::UiTheme,
-};
+use crate::later::Later as _;
+use crate::palette::CommandList;
+use crate::sidebar::ChannelKind;
+use crate::ui::command::{CommandEvent, CommandItem};
+use crate::{channel, settings, t};
+use matty_notify::{Clicked, Notification};
 
 /// How many the list keeps.
 const KEPT: usize = 30;
@@ -35,15 +31,15 @@ pub struct Recent {
     pub at: i64,
 }
 
-/// Puts a message's notification first, keeping [`KEPT`]. One that names
-/// no message ("Session expired") has nowhere to go and stays out.
 /// Whether a spaced channel that last notified at `last` (Unix ms) is
 /// still quiet at `now` (#1711).
 pub fn too_soon(last: Option<i64>, now: i64) -> bool {
     last.is_some_and(|last| now - last < super::NOTIFY_SPACING_MINUTES * 60_000)
 }
 
-pub fn remember(recent: &mut VecDeque<Recent>, notification: &matty_notify::Notification, at: i64) {
+/// Puts a message's notification first, keeping [`KEPT`]. One that names
+/// no message ("Session expired") has nowhere to go and stays out.
+pub fn remember(recent: &mut VecDeque<Recent>, notification: &Notification, at: i64) {
     if notification.channel_id.is_empty() || notification.post_id.is_empty() {
         return;
     }
@@ -67,7 +63,7 @@ const CLEAR: &str = " clear";
 /// What the dialog asks of the window besides opening a message.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RecentEvent {
-    Open(matty_notify::Clicked),
+    Open(Clicked),
     /// Mark these channels read (#1689).
     MarkRead(Vec<String>),
     /// Empty the list (#1689).
@@ -104,15 +100,10 @@ pub struct Unanswered {
 const UNANSWERED_KEPT: usize = 50;
 
 /// The mentions to bring up at `now`, oldest first: once one not yet
-/// reminded nor handled is `hours` old, it and every other such mention
-/// at least half that old, so mentions that came close together come up
-/// in one reminder rather than one after another.
-pub fn due_unanswered(
-    unanswered: &[Unanswered],
-    hours: u32,
-    now: i64,
-    handled: impl Fn(&str) -> bool,
-) -> Vec<usize> {
+/// reminded is `hours` old, it and every other such mention at least half
+/// that old, so mentions that came close together come up in one reminder
+/// rather than one after another.
+pub fn due_unanswered(unanswered: &[Unanswered], hours: u32, now: i64) -> Vec<usize> {
     if hours == 0 {
         return Vec::new();
     }
@@ -120,7 +111,7 @@ pub fn due_unanswered(
     let open: Vec<usize> = unanswered
         .iter()
         .enumerate()
-        .filter(|(_, mention)| !mention.reminded && !handled(&mention.post_id))
+        .filter(|(_, mention)| !mention.reminded)
         .map(|(index, _)| index)
         .collect();
     if !open.iter().any(|index| unanswered[*index].at + wait <= now) {
@@ -135,10 +126,8 @@ pub fn due_unanswered(
 }
 
 pub struct RecentDialog {
-    handle: DialogHandle,
-    command: Entity<CommandState>,
+    list: CommandList,
     recent: Vec<Recent>,
-    focus_field: bool,
     _subscription: Subscription,
 }
 
@@ -146,20 +135,13 @@ impl EventEmitter<RecentEvent> for RecentDialog {}
 
 impl RecentDialog {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let handle = DialogHandle::new(false);
-        let command = cx.new(|cx| {
-            let mut state = CommandState::new(Vec::new(), window, cx);
-            state.set_placeholder(t!("recent-notifications-placeholder"), window, cx);
-            state
-        });
-        let close = handle.clone();
+        let list = CommandList::new(t!("recent-notifications-placeholder"), window, cx);
         let subscription = cx.subscribe_in(
-            &command,
+            &list.command,
             window,
-            move |this: &mut Self, _, event, window, cx| match event {
+            |this: &mut Self, _, event, window, cx| match event {
                 CommandEvent::Confirm(post) => {
-                    close.close(window, cx);
-                    this.reset(window, cx);
+                    this.list.close(window, cx);
                     if post.as_ref() == MARK_READ {
                         return cx.emit(RecentEvent::MarkRead(channels(&this.recent)));
                     }
@@ -169,25 +151,23 @@ impl RecentDialog {
                     if let Some(recent) =
                         this.recent.iter().find(|recent| *recent.post_id == **post)
                     {
-                        cx.emit(RecentEvent::Open(matty_notify::Clicked {
+                        cx.emit(RecentEvent::Open(Clicked {
                             channel_id: recent.channel_id.clone(),
                             post_id: recent.post_id.clone(),
                             root_id: recent.root_id.clone(),
+                            activation_token: None,
                         }));
                     }
                 }
                 CommandEvent::Cancel => {
-                    close.close(window, cx);
-                    this.reset(window, cx);
+                    this.list.close(window, cx);
                 }
                 CommandEvent::Query(_) => {}
             },
         );
         Self {
-            handle,
-            command,
+            list,
             recent: Vec::new(),
-            focus_field: false,
             _subscription: subscription,
         }
     }
@@ -238,31 +218,23 @@ impl RecentDialog {
             );
         }
         self.recent = recent;
-        self.command
+        self.list
+            .command
             .update(cx, |state, cx| state.set_items(items, cx));
-        self.handle.open(window, cx);
-        self.focus_field = true;
+        self.list.open(window, cx);
         cx.notify();
-    }
-
-    fn reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.command
-            .update(cx, |state, cx| state.set_query("", window, cx));
     }
 }
 
 impl Render for RecentDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = UiTheme::read(cx).clone();
-        let popup = command_dialog_popup("recent-notifications.popup", &self.command, cx)
-            .max_w(style::scaled(&theme, style::metrics::SWITCHER_MAX_WIDTH))
-            .type_style(style::UI, &theme);
-        let element = dialog("recent-notifications", &self.handle, popup, window, cx);
-        if std::mem::take(&mut self.focus_field) && self.handle.is_open() {
-            let field = gpui_kit::Focusable::focus_handle(self.command.read(cx), cx);
-            window.focus(&field, cx);
+        let popup = self.list.popup("recent-notifications.popup", cx);
+        let element = self.list.element("recent-notifications", popup, window, cx);
+        if self.list.handle.is_open() {
+            element.accessibility_label(t!("palette-recent-notifications"))
+        } else {
+            element
         }
-        element
     }
 }
 
@@ -293,20 +265,16 @@ impl MainWindow {
             }
         };
         let recent: Vec<Recent> = self.recent_notified.iter().cloned().collect();
-        let show_text = self.settings.read(cx).get().notification_text;
+        let show_text = settings::get(cx).notification_text;
         dialog.update(cx, |dialog, cx| dialog.open(recent, show_text, window, cx));
         cx.notify();
     }
 
     /// Keeps a mention notification for the reminder about unanswered
-    /// mentions (#1691): only mentions in a channel, since a direct
-    /// message has no To answer list to leave.
-    pub(super) fn track_mention(
-        &mut self,
-        notification: &matty_notify::Notification,
-        cx: &mut Context<Self>,
-    ) {
-        let settings = self.settings.read(cx).get();
+    /// mentions (#1691): one in a channel, and a direct or group message
+    /// too while "Remind me of direct messages too" is on (#1815).
+    pub(super) fn track_mention(&mut self, notification: &Notification, cx: &mut Context<Self>) {
+        let settings = settings::get(cx);
         if settings.mention_reminder_hours == 0 {
             return;
         }
@@ -318,16 +286,10 @@ impl MainWindow {
             .map(|row| row.kind);
         let direct = matches!(
             kind,
-            Some(
-                crate::sidebar::ChannelKind::Direct { .. }
-                    | crate::sidebar::ChannelKind::Group { .. }
-            )
+            Some(ChannelKind::Direct { .. } | ChannelKind::Group { .. })
         );
         let in_channel = notification.mention
-            && matches!(
-                kind,
-                Some(crate::sidebar::ChannelKind::Public | crate::sidebar::ChannelKind::Private)
-            );
+            && matches!(kind, Some(ChannelKind::Public | ChannelKind::Private));
         if !(in_channel || direct && with_direct)
             || self
                 .unanswered
@@ -341,12 +303,11 @@ impl MainWindow {
             post_id: notification.post_id.clone(),
             root_id: notification.root_id.clone(),
             body: notification.body.clone(),
-            at: crate::channel::now_ms(),
+            at: channel::now_ms(),
             reminded: false,
             direct,
         });
-        let over = self.unanswered.len().saturating_sub(UNANSWERED_KEPT);
-        self.unanswered.drain(..over);
+        crate::settings::keep_newest(&mut self.unanswered, UNANSWERED_KEPT);
         self.time_mentions(cx);
     }
 
@@ -354,7 +315,7 @@ impl MainWindow {
     /// least every 20 seconds, since the executor's clock stops while the
     /// computer sleeps.
     pub(super) fn time_mentions(&mut self, cx: &mut Context<Self>) {
-        let hours = self.settings.read(cx).get().mention_reminder_hours;
+        let hours = settings::get(cx).mention_reminder_hours;
         let next = self
             .unanswered
             .iter()
@@ -365,24 +326,17 @@ impl MainWindow {
             self.mention_timer = None;
             return;
         };
-        let wait = (next - crate::channel::now_ms()).clamp(0, 20_000) as u64;
-        self.mention_timer = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(wait))
-                .await;
-            this.update(cx, |this, cx| {
-                this.remind_mentions(cx);
-                this.time_mentions(cx);
-            })
-            .ok();
+        self.mention_timer = Some(cx.after(super::look_again(next), move |this, cx| {
+            this.remind_mentions(cx);
+            this.time_mentions(cx);
         }));
     }
 
     /// One notification for every mention still unanswered, pointing at
     /// the oldest. Held, not dropped, while notifications are held.
-    fn remind_mentions(&mut self, cx: &mut Context<Self>) {
-        let hours = self.settings.read(cx).get().mention_reminder_hours;
-        let now = crate::channel::now_ms();
+    pub(super) fn remind_mentions(&mut self, cx: &mut Context<Self>) {
+        let hours = settings::get(cx).mention_reminder_hours;
+        let now = channel::now_ms();
         // Handled ones need no reminder, now or later.
         for mention in &mut self.unanswered {
             // A snoozed mention comes back on its own (#1825).
@@ -392,17 +346,15 @@ impl MainWindow {
                 mention.reminded = true;
             }
         }
-        let due = due_unanswered(&self.unanswered, hours, now, |_| false);
-        if due.is_empty() || self.live.is_none() || self.holding_notifications(cx) {
+        let due = due_unanswered(&self.unanswered, hours, now);
+        if due.is_empty() || self.live.is_none() || self.holds_back(cx) {
             return;
         }
         for index in &due {
             self.unanswered[*index].reminded = true;
         }
-        let Some(oldest) = due.first().map(|index| self.unanswered[*index].clone()) else {
-            return;
-        };
-        let body = if self.settings.read(cx).get().notification_text {
+        let oldest = self.unanswered[due[0]].clone();
+        let body = if super::shows_text(cx) {
             oldest.body.clone()
         } else {
             String::new()
@@ -413,15 +365,13 @@ impl MainWindow {
         } else {
             t!("mention-reminder-title", count = due.len())
         };
-        let notification = matty_notify::Notification {
+        let notification = Notification {
             title: title.to_string(),
             body,
-            image: None,
             channel_id: oldest.channel_id,
             post_id: oldest.post_id,
             root_id: oldest.root_id,
-            mention: false,
-            sound: None,
+            ..Notification::default()
         };
         self.notifier.show(&notification);
         self.remember_notification(&notification);
@@ -488,7 +438,7 @@ mod tests {
     }
 
     #[test]
-    fn only_old_unhandled_mentions_come_up_once() {
+    fn only_old_mentions_come_up_once() {
         let mention = |post: &str, at: i64, reminded: bool| Unanswered {
             channel_id: "c".into(),
             post_id: post.into(),
@@ -503,17 +453,12 @@ mod tests {
             mention("close", 3 * hour, false),
             mention("early", 0, false),
             mention("young", 4 * hour, false),
-            mention("done", 0, false),
             mention("told", 0, true),
         ];
-        let handled = |post: &str| post == "done";
-        assert!(due_unanswered(&unanswered, 4, 3 * hour, handled).is_empty());
+        assert!(due_unanswered(&unanswered, 4, 3 * hour).is_empty());
         // "early" is due, and "close" at half the wait comes along.
-        assert_eq!(
-            due_unanswered(&unanswered, 4, 5 * hour, handled),
-            vec![1, 0]
-        );
-        assert!(due_unanswered(&unanswered, 0, 9 * hour, handled).is_empty());
+        assert_eq!(due_unanswered(&unanswered, 4, 5 * hour), vec![1, 0]);
+        assert!(due_unanswered(&unanswered, 0, 9 * hour).is_empty());
     }
 
     #[test]

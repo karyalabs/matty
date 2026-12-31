@@ -1,5 +1,5 @@
-# Template for the Matty cask in the karyalabs/homebrew-matty tap (#203).
-# scripts/homebrew-cask fills in @VERSION@ and @SHA256@ from a release's
+# Template for the Matty cask in the karyalabs/tap Homebrew tap (repository karyalabs/homebrew-tap, #203, #2214).
+# scripts/homebrew-cask fills in the version and the DMG's SHA-256 from a release's
 # SHA256SUMS; the release workflow opens the bump pull request on the tap.
 cask "matty" do
   version "@VERSION@"
@@ -18,7 +18,7 @@ cask "matty" do
   # The in-app updater is the one update path (PLAN §10), so brew leaves an
   # installed copy alone unless asked with --greedy.
   auto_updates true
-  depends_on macos: ">= :ventura"
+  depends_on macos: :ventura
 
   app "Matty.app"
 

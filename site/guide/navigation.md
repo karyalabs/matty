@@ -12,11 +12,11 @@ Press [[Ctrl+K]] and start typing. The switcher finds channels, people, teams an
 
 ## The sidebar
 
-- **Jump to…** opens the quick switcher, and the **New** button starts a message, a channel or a category.
+- **Search or jump…** opens the quick switcher, for channels, people and messages, and the **New** button starts a message, a channel or a category.
 - **Threads** is at the top. **Drafts** appears while you have unsent messages; its **Scheduled** tab lists scheduled ones.
 - **Categories** group your channels: Favorites, Channels, Direct messages, and any you make. Right-click a channel, or use its **⋯** menu, to favorite it, move it to a category, mute it, mark it read or unread, copy its link, open it in split view or a new window, or leave it. Drag channels and categories to reorder them, or select several and move them together.
 - A category's menu sorts it alphabetically, by recent activity or by hand, and renames, mutes or deletes it. Deleting a category keeps you in its channels.
-- **Unreads filter** ([[Ctrl+Shift+U]]) shows only unread channels. **Settings › Messages** can also group unread channels at the top, and sets how many direct messages show.
+- **Unreads filter** ([[Ctrl+Shift+U]]) shows only unread channels: the button beside **Search or jump…**, with a dot while a mention or a direct message is waiting. **Settings › Appearance › Sidebar** can also group unread channels at the top, and sets how many direct messages show.
 - [[Ctrl+Shift+D]], or [[Ctrl+B]] when you're not typing, hides or shows the sidebar.
 
 Muted channels fade and don't notify you. Hover an unread channel for a **peek** at its newest messages without opening it, and mark it read from there. When unread channels are scrolled out of sight, a "3 unread above" or "below" pill takes you to them.
@@ -24,7 +24,7 @@ Muted channels fade and don't notify you. Hover an unread channel for a **peek**
 ## Keys for getting around
 
 - [[Alt+Up]] and [[Alt+Down]]: previous and next channel in the sidebar.
-- [[Alt+Shift+Up]] and [[Alt+Shift+Down]]: previous and next unread channel.
+- [[Alt+Shift+Up]] and [[Alt+Shift+Down]]: previous and next unread channel. Matty finishes this team, Threads included, before it goes on to your other teams and servers.
 - [[Alt+Left]] and [[Alt+Right]] (on a Mac, [[Cmd+[]] and [[Cmd+]]]): back and forward through the channels you visited.
 - [[Ctrl+Alt+Up]] and [[Ctrl+Alt+Down]]: previous and next team. [[Ctrl+Alt+1]] to [[Ctrl+Alt+9]] go to a team by its place, and [[Ctrl+1]] to [[Ctrl+9]] to a server.
 - [[Ctrl+Tab]] and [[Ctrl+Shift+Tab]]: next and previous server (Ctrl on a Mac too).

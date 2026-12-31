@@ -42,6 +42,48 @@ use gpui_kit::{
     ParentElement as _, Render, ScrollEvent, Styled as _, Subscription, Window, canvas, div,
 };
 
+/// What [`drew`] counts: a view rendered, or one row of its list built.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Drawn {
+    Window,
+    Sidebar,
+    SidebarRow,
+    Channel,
+    Transcript,
+    Message,
+    RightPane,
+    Thread,
+    Reply,
+    Threads,
+    Above,
+    Below,
+}
+
+#[cfg(test)]
+thread_local! {
+    static DRAWN: std::cell::Cell<[usize; 12]> = const { std::cell::Cell::new([0; 12]) };
+}
+
+/// Counts one drawing of `what`, for the tests that say what a server event
+/// may redraw (`main_window::redraw_tests`). Outside tests it does nothing.
+#[inline(always)]
+pub(crate) fn drew(what: Drawn) {
+    #[cfg(test)]
+    DRAWN.with(|drawn| {
+        let mut counts = drawn.get();
+        counts[what as usize] += 1;
+        drawn.set(counts);
+    });
+    #[cfg(not(test))]
+    let _ = what;
+}
+
+/// The counts since the last call, in [`Drawn`]'s order.
+#[cfg(test)]
+pub(crate) fn take_drawn() -> [usize; 12] {
+    DRAWN.take()
+}
+
 /// The variable that turns the log on: the path of the file to write.
 pub const ENV: &str = "MATTY_PERF_LOG";
 
@@ -146,9 +188,7 @@ impl<W: Write> State<W> {
 
     fn input(&mut self, kind: Input, now: Instant) {
         self.last_input = Some((kind, now));
-        if kind == Input::Key {
-            self.key = Some(now);
-        }
+        self.key = (kind == Input::Key).then_some(now);
     }
 
     fn composer_changed(&mut self) {
@@ -163,10 +203,10 @@ impl<W: Write> State<W> {
             self.switch = None;
             return;
         };
+        if self.ready == Ready::Waiting && !loading && posts > 0 {
+            self.ready = Ready::Next;
+        }
         if self.channel.as_deref() == Some(channel) {
-            if self.ready == Ready::Waiting && !loading && posts > 0 {
-                self.ready = Ready::Next;
-            }
             if let Some(switch) = self.switch.as_mut()
                 && switch.channel == channel
                 && !loading
@@ -175,9 +215,6 @@ impl<W: Write> State<W> {
                 switch.ready = true;
             }
             return;
-        }
-        if self.ready == Ready::Waiting && !loading && posts > 0 {
-            self.ready = Ready::Next;
         }
         let first = self.channel.is_none();
         let seen = !self.seen.insert(channel.to_owned());
@@ -461,6 +498,18 @@ mod tests {
         let glyphs = events(&lines, "key_to_glyph");
         assert_eq!(glyphs.len(), 1);
         assert_eq!(glyphs[0]["ms"].as_f64().unwrap().round(), 14.);
+    }
+
+    #[test]
+    fn text_put_in_with_the_mouse_is_no_key_sample() {
+        let t0 = Instant::now();
+        let mut state = State::new(Vec::new(), t0);
+        state.input(Input::Key, t0);
+        frame(&mut state, t0 + Duration::from_millis(5));
+        state.input(Input::Pointer, t0 + Duration::from_secs(4));
+        state.composer_changed();
+        frame(&mut state, t0 + Duration::from_millis(4010));
+        assert!(events(&lines(&state), "key_to_glyph").is_empty());
     }
 
     #[test]

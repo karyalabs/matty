@@ -2,14 +2,16 @@
 """Lists gpuicn Buttons in crates/matty-app/src that set neither `label` nor
 `aria_label` (PLAN §8: every control has an accessible name). gpuicn's
 `Button::child` adds content without naming the button; use `label` for
-plain text and `aria_label` for icons or mixed content. Exits non-zero when
-any are found."""
+plain text and `aria_label` for icons or mixed content. The unstyled
+`base::Button` calls it `accessibility_label`. Exits non-zero when any are
+found."""
 import glob
 import re
 import sys
 from pathlib import Path
 
 SRC = Path(__file__).resolve().parent.parent / "crates/matty-app/src"
+NAMES = (".aria_label(", ".label(", ".accessibility_label(")
 
 
 def chains(lines, start):
@@ -39,7 +41,15 @@ def main():
             if "Button::new(" not in line:
                 continue
             chain = chains(lines, index)
-            if ".aria_label(" in chain or ".label(" in chain:
+            # `let mut button = Button::new(..)` may be named further down.
+            if held := re.search(r"let mut (\w+) = Button::new\(", line):
+                uses = re.compile(rf"= {held[1]}\b")
+                chain += "".join(
+                    chains(lines, later)
+                    for later in range(index + 1, min(index + 60, len(lines)))
+                    if uses.search(lines[later])
+                )
+            if any(name in chain for name in NAMES):
                 continue
             # A helper that returns the Button for the caller to name.
             if re.search(r"\|.*\|\s*\{?\s*$", lines[index - 1] if index else ""):

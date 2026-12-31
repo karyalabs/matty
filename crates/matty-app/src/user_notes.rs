@@ -15,24 +15,28 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, Focusable as _, Global, IntoElement, ParentElement as _,
-    Render, SharedString, Styled as _, Window, div,
+    App, AppContext as _, Context, Entity, Global, IntoElement, ParentElement as _, Render,
+    SharedString, Styled as _, Window, div,
 };
 use matty_api::models::Preference;
-
-use crate::t;
-use crate::ui::{
-    button::{Button, ButtonVariant},
-    dialog::{DialogHandle, dialog_description, dialog_title},
-    input::{Input, InputEvent, InputState},
-    theme::UiTheme,
+use matty_model::choices;
+pub use matty_model::choices::{
+    CHANNEL_LINKS as LINKS_CATEGORY, CHANNEL_NOTES as CHANNEL_CATEGORY, HIDDEN,
+    HIDDEN_CHANNELS as HIDDEN_CATEGORY, HIDDEN_UNTIL_NEW, NOTE_MAX, OWN_NAME_MAX as ALIAS_MAX,
+    OWN_NAMES as ALIAS_CATEGORY, PERSON_NOTES as CATEGORY, SAVED_DUE as DUE_CATEGORY,
+    SAVED_NOTES as SAVED_CATEGORY, TAGS as TAG_CATEGORY, one_line as clean,
 };
 
-/// The preference category that holds the notes.
-pub const CATEGORY: &str = "matty_user_notes";
-
-/// The preference category that holds the notes on channels.
-pub const CHANNEL_CATEGORY: &str = "matty_channel_notes";
+use crate::fields::{focus_once, save_on_enter};
+use crate::people_lists::Save;
+use crate::sidebar::TagLook as _;
+use crate::style::{cancel, col, primary, row};
+use crate::t;
+use crate::ui::{
+    dialog::{DialogHandle, dialog_description, dialog_title},
+    input::{Input, InputState},
+    theme::UiTheme,
+};
 
 /// How a channel's note is keyed among the notes, apart from people's.
 const CHANNEL_PREFIX: &str = "channel:";
@@ -42,20 +46,12 @@ pub fn channel_key(channel_id: &str) -> String {
     format!("{CHANNEL_PREFIX}{channel_id}")
 }
 
-/// The preference category that holds the notes on saved messages.
-pub const SAVED_CATEGORY: &str = "matty_saved_notes";
-
 /// How a saved message's note is keyed among the notes.
 const SAVED_PREFIX: &str = "saved:";
 
-/// The key of the note on the saved message `post_id`.
 pub fn saved_key(post_id: &str) -> String {
     format!("{SAVED_PREFIX}{post_id}")
 }
-
-/// The preference category that holds the user's own names for
-/// sidebar rows, by channel id.
-pub const ALIAS_CATEGORY: &str = "matty_channel_aliases";
 
 /// How a row's own name is keyed among the notes.
 const ALIAS_PREFIX: &str = "alias:";
@@ -65,12 +61,17 @@ pub fn alias_key(channel_id: &str) -> String {
     format!("{ALIAS_PREFIX}{channel_id}")
 }
 
-/// At most this many characters in a row's own name.
-pub const ALIAS_MAX: usize = 64;
-
 /// The name the user gave `channel_id` for themselves, if any.
 pub fn alias(channel_id: &str, cx: &App) -> Option<SharedString> {
     note(&alias_key(channel_id), cx).map(SharedString::from)
+}
+
+/// The notes kept under `prefix`, each by the rest of its key.
+fn under<'a>(prefix: &'static str, cx: &'a App) -> impl Iterator<Item = (&'a str, &'a str)> {
+    let notes = cx.try_global::<UserNotes>().into_iter();
+    notes
+        .flat_map(|notes| notes.notes.iter())
+        .filter_map(move |(key, value)| Some((key.strip_prefix(prefix)?, value.as_str())))
 }
 
 /// Every row's own name, by channel id.
@@ -78,17 +79,9 @@ pub fn aliases(cx: &App) -> HashMap<String, SharedString> {
     if sharing(cx) {
         return HashMap::new();
     }
-    cx.try_global::<UserNotes>()
-        .map_or_else(HashMap::new, |notes| {
-            notes
-                .notes
-                .iter()
-                .filter_map(|(key, name)| {
-                    key.strip_prefix(ALIAS_PREFIX)
-                        .map(|id| (id.to_string(), SharedString::from(name.clone())))
-                })
-                .collect()
-        })
+    under(ALIAS_PREFIX, cx)
+        .map(|(id, name)| (id.to_string(), SharedString::from(name.to_string())))
+        .collect()
 }
 
 /// The user's notes on people, by user id (#1765); none while sharing
@@ -108,31 +101,18 @@ pub fn person_notes(cx: &App) -> HashMap<String, SharedString> {
         })
 }
 
-/// The preference category that holds the color tags on sidebar rows,
-/// by channel id.
-pub const TAG_CATEGORY: &str = "matty_channel_tags";
-
 /// How a row's color tag is keyed among the notes.
 const TAG_PREFIX: &str = "tag:";
 
-/// The key of the color tag on the channel `channel_id`.
 pub fn tag_key(channel_id: &str) -> String {
     format!("{TAG_PREFIX}{channel_id}")
 }
 
 /// Every row's color tag name, by channel id.
 pub fn tags(cx: &App) -> HashMap<String, String> {
-    cx.try_global::<UserNotes>()
-        .map_or_else(HashMap::new, |notes| {
-            notes
-                .notes
-                .iter()
-                .filter_map(|(key, tag)| {
-                    key.strip_prefix(TAG_PREFIX)
-                        .map(|id| (id.to_string(), tag.clone()))
-                })
-                .collect()
-        })
+    under(TAG_PREFIX, cx)
+        .map(|(id, tag)| (id.to_string(), tag.to_string()))
+        .collect()
 }
 
 /// The color tag on `channel_id`, as a short upright bar for a line
@@ -163,10 +143,6 @@ pub fn own_name(channel_id: &str, name: SharedString, cx: &App) -> SharedString 
     alias(channel_id, cx).unwrap_or(name)
 }
 
-/// The preference category that holds the channels hidden from the
-/// sidebar (#1676), by channel id.
-pub const HIDDEN_CATEGORY: &str = "matty_hidden_channels";
-
 /// How a hidden row is keyed among the notes.
 const HIDDEN_PREFIX: &str = "hidden:";
 
@@ -176,42 +152,21 @@ pub fn hidden_key(channel_id: &str) -> String {
     format!("{HIDDEN_PREFIX}{channel_id}")
 }
 
-/// The value a hidden row's key holds.
-pub const HIDDEN: &str = "1";
-
-/// The value that hides a row only until something new is posted in it
-/// (#1863), not until the user is mentioned.
-pub const HIDDEN_UNTIL_NEW: &str = "new";
-
 /// The channels hidden from the sidebar until something new is posted
 /// in them (#1863), by id.
 pub fn hidden_until_new(cx: &App) -> std::collections::HashSet<String> {
-    cx.try_global::<UserNotes>()
-        .map_or_else(Default::default, |notes| {
-            notes
-                .notes
-                .iter()
-                .filter(|(_, value)| value.as_str() == HIDDEN_UNTIL_NEW)
-                .filter_map(|(key, _)| key.strip_prefix(HIDDEN_PREFIX).map(str::to_string))
-                .collect()
-        })
+    under(HIDDEN_PREFIX, cx)
+        .filter(|(_, value)| *value == HIDDEN_UNTIL_NEW)
+        .map(|(id, _)| id.to_string())
+        .collect()
 }
 
 /// The channels hidden from the sidebar, by id.
 pub fn hidden(cx: &App) -> std::collections::HashSet<String> {
-    cx.try_global::<UserNotes>()
-        .map_or_else(Default::default, |notes| {
-            notes
-                .notes
-                .keys()
-                .filter_map(|key| key.strip_prefix(HIDDEN_PREFIX).map(str::to_string))
-                .collect()
-        })
+    under(HIDDEN_PREFIX, cx)
+        .map(|(id, _)| id.to_string())
+        .collect()
 }
-
-/// The preference category that holds the user's own links for a
-/// channel (#1685), by channel id.
-pub const LINKS_CATEGORY: &str = "matty_channel_links";
 
 /// How a channel's own links are keyed among the notes.
 const LINKS_PREFIX: &str = "links:";
@@ -221,29 +176,19 @@ pub fn links_key(channel_id: &str) -> String {
     format!("{LINKS_PREFIX}{channel_id}")
 }
 
-/// At most this many links on a channel.
-pub const LINKS_MAX: usize = 10;
-
-/// At most this many characters in a link's name.
-pub const LINK_LABEL_MAX: usize = 40;
-
 /// The user's own links for `channel_id`, as (name, address), oldest
 /// first.
 pub fn my_links(channel_id: &str, cx: &App) -> Vec<(String, String)> {
     note(&links_key(channel_id), cx)
-        .and_then(|value| serde_json::from_str(&value).ok())
+        .map(|value| choices::parse_links(&value))
         .unwrap_or_default()
 }
 
 /// Adds `url` named `label` to the user's links for `channel_id`, or
-/// renames it there; the oldest goes when there are [`LINKS_MAX`].
+/// renames it there; the oldest goes when there are too many.
 pub fn add_link(channel_id: &str, label: &str, url: &str, cx: &mut App) {
     let mut links = my_links(channel_id, cx);
-    links.retain(|(_, kept)| kept != url);
-    let label: String = clean(label).chars().take(LINK_LABEL_MAX).collect();
-    links.push((label, url.to_string()));
-    let over = links.len().saturating_sub(LINKS_MAX);
-    links.drain(..over);
+    choices::add_link(&mut links, label, url);
     write_links(channel_id, &links, cx);
 }
 
@@ -267,17 +212,7 @@ pub fn remove_link(channel_id: &str, url: &str, cx: &mut App) {
 }
 
 fn write_links(channel_id: &str, links: &[(String, String)], cx: &mut App) {
-    // The oldest go until the list fits in one preference.
-    let mut links = links;
-    let mut value = serde_json::to_string(links).unwrap_or_default();
-    while value.chars().count() > Kind::Links.max() && !links.is_empty() {
-        links = &links[1..];
-        value = serde_json::to_string(links).unwrap_or_default();
-    }
-    if links.is_empty() {
-        value.clear();
-    }
-    set(&links_key(channel_id), &value, cx);
+    set(&links_key(channel_id), &choices::links_value(links), cx);
 }
 
 /// What a note is about, from its key.
@@ -298,15 +233,11 @@ impl Kind {
         match self {
             Kind::Alias => ALIAS_MAX,
             Kind::Tag | Kind::Hidden | Kind::Due => 16,
-            Kind::Links => 2000,
+            Kind::Links => choices::VALUE_MAX,
             _ => NOTE_MAX,
         }
     }
 }
-
-/// The preference category that holds saved messages' do-by dates
-/// (#1742), by post id, as `YYYY-MM-DD`.
-pub const DUE_CATEGORY: &str = "matty_saved_due";
 
 /// How a saved message's do-by date is keyed among the notes.
 const DUE_PREFIX: &str = "due:";
@@ -327,32 +258,17 @@ pub fn due(post_id: &str, cx: &App) -> Option<jiff::civil::Date> {
 
 /// The saved messages whose do-by date is `on`, by post id (#1744).
 pub fn due_on(on: jiff::civil::Date, cx: &App) -> Vec<String> {
-    cx.try_global::<UserNotes>().map_or_else(Vec::new, |notes| {
-        notes
-            .notes
-            .iter()
-            .filter_map(|(key, value)| {
-                let post = key.strip_prefix(DUE_PREFIX)?;
-                (value.parse::<jiff::civil::Date>().ok()? == on).then(|| post.to_string())
-            })
-            .collect()
-    })
+    let due = due_dates(cx).into_iter();
+    due.filter(|(_, date)| *date == on)
+        .map(|(post, _)| post)
+        .collect()
 }
 
 /// Every saved message's do-by date, by post id (#1747).
 pub fn due_dates(cx: &App) -> Vec<(String, jiff::civil::Date)> {
-    cx.try_global::<UserNotes>().map_or_else(Vec::new, |notes| {
-        notes
-            .notes
-            .iter()
-            .filter_map(|(key, value)| {
-                Some((
-                    key.strip_prefix(DUE_PREFIX)?.to_string(),
-                    value.parse().ok()?,
-                ))
-            })
-            .collect()
-    })
+    under(DUE_PREFIX, cx)
+        .filter_map(|(post, value)| Some((post.to_string(), value.parse().ok()?)))
+        .collect()
 }
 
 /// Sets the saved message `post_id`'s do-by date, or clears it.
@@ -383,12 +299,6 @@ fn split(key: &str) -> (Kind, &'static str, &str) {
         })
         .unwrap_or((Kind::Person, CATEGORY, key))
 }
-
-/// At most this many characters in a note.
-pub const NOTE_MAX: usize = 300;
-
-/// Saves one note: true keeps it, false deletes it.
-pub type Save = Rc<dyn Fn(Preference, bool, &mut App)>;
 
 /// Opens the note editor for a person, given their id and name.
 pub type Edit = Rc<dyn Fn(SharedString, SharedString, &mut Window, &mut App)>;
@@ -433,21 +343,9 @@ pub fn from_preferences(preferences: &[Preference]) -> HashMap<String, String> {
 /// [`channel_key`] or a [`saved_key`].
 pub fn preference(key: &str, note: &str) -> Preference {
     let (_, category, name) = split(key);
-    Preference {
-        user_id: String::new(),
-        category: category.to_string(),
-        name: name.to_string(),
-        value: note.to_string(),
-    }
+    crate::people_lists::preference(category, name, note)
 }
 
-/// One line, trimmed, at most [`NOTE_MAX`] characters.
-pub fn clean(note: &str) -> String {
-    let line = note.split_whitespace().collect::<Vec<_>>().join(" ");
-    line.chars().take(NOTE_MAX).collect()
-}
-
-/// Takes the notes from the user's preferences.
 pub fn load(preferences: &[Preference], cx: &mut App) {
     let notes = from_preferences(preferences);
     let mut current = cx.try_global::<UserNotes>().cloned().unwrap_or_default();
@@ -457,12 +355,18 @@ pub fn load(preferences: &[Preference], cx: &mut App) {
     }
 }
 
-/// The note about `user_id`, if there is one.
+/// The note about `user_id` to show, if there is one.
 pub fn note(user_id: &str, cx: &App) -> Option<String> {
     // While sharing the screen, notes and own names stay out of sight.
     if sharing(cx) && private(user_id) {
         return None;
     }
+    stored(user_id, cx)
+}
+
+/// The note about `user_id` even while [`note`] keeps it out of sight, to
+/// put it back after an undo.
+pub fn stored(user_id: &str, cx: &App) -> Option<String> {
     cx.try_global::<UserNotes>()?.notes.get(user_id).cloned()
 }
 
@@ -502,8 +406,17 @@ pub fn editable(cx: &App) -> bool {
         .is_some_and(|notes| notes.save.is_some())
 }
 
+/// Whether to offer writing notes and own names. Not while sharing the
+/// screen: the editor would show the one there is, or write over it.
+pub fn offered(cx: &App) -> bool {
+    editable(cx) && !sharing(cx)
+}
+
 /// Opens the editor for the note about `user_id`, called `name`.
 pub fn edit(user_id: SharedString, name: SharedString, window: &mut Window, cx: &mut App) {
+    if !offered(cx) {
+        return;
+    }
     if let Some(edit) = cx.try_global::<UserNotes>().and_then(|n| n.edit.clone()) {
         edit(user_id, name, window, cx);
     }
@@ -555,14 +468,14 @@ pub fn set(user_id: &str, note: &str, cx: &mut App) {
     cx.set_global(current);
     if let Some(save) = save {
         let keep = !note.is_empty();
-        save(preference(user_id, &note), keep, cx);
+        save(vec![preference(user_id, &note)], keep, cx);
     }
 }
 
 /// The note editor's body; the window wraps it in `dialog`.
 pub struct NoteEditor {
     input: Entity<InputState>,
-    handle: DialogHandle,
+    pub(crate) handle: DialogHandle,
     person: Option<(SharedString, SharedString)>,
     focus_input: bool,
     _subscription: gpui_kit::Subscription,
@@ -571,13 +484,7 @@ pub struct NoteEditor {
 impl NoteEditor {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(t!("note-placeholder")));
-        let subscription =
-            cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { .. } = event {
-                    this.save(window, cx);
-                }
-                cx.notify();
-            });
+        let subscription = save_on_enter(&input, Self::save, window, cx);
         Self {
             input,
             handle: DialogHandle::new(false),
@@ -585,11 +492,6 @@ impl NoteEditor {
             focus_input: false,
             _subscription: subscription,
         }
-    }
-
-    /// The dialog's open state, for the window's `dialog` wrapper.
-    pub fn handle(&self) -> &DialogHandle {
-        &self.handle
     }
 
     /// Opens the editor on the note about `user_id`, called `name`.
@@ -619,6 +521,20 @@ impl NoteEditor {
         cx.notify();
     }
 
+    /// Types `text` over what the field holds and saves it.
+    #[cfg(test)]
+    pub(crate) fn type_for_tests(
+        &mut self,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let text = SharedString::from(text.to_owned());
+        self.input
+            .update(cx, |input, cx| input.set_value(text, window, cx));
+        self.save(window, cx);
+    }
+
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let typed = self.input.read(cx).value().to_string();
         let Some((user_id, _)) = self.person.clone() else {
@@ -635,11 +551,7 @@ impl NoteEditor {
 impl Render for NoteEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        if self.focus_input {
-            self.focus_input = false;
-            let focus = self.input.read(cx).focus_handle(cx);
-            window.on_next_frame(move |window, cx| window.focus(&focus, cx));
-        }
+        focus_once(&mut self.focus_input, &self.input, window, cx);
         let name = self
             .person
             .as_ref()
@@ -651,10 +563,7 @@ impl Render for NoteEditor {
             .map_or(Kind::Person, |(key, _)| split(key).0);
         let length = self.input.read(cx).value().chars().count();
         let max = kind.max();
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(2.))
+        col(&theme, 2.)
             .child(dialog_title("note.title", cx).child(match kind {
                 Kind::Channel => t!("note-title-channel", name = name),
                 Kind::Saved => t!("note-title-saved", name = name),
@@ -676,10 +585,7 @@ impl Render for NoteEditor {
                 t!("note-label")
             }))
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(theme.space(2.))
+                row(&theme, 2.)
                     .pt(theme.space(2.))
                     .child(
                         div()
@@ -692,17 +598,9 @@ impl Render for NoteEditor {
                             })
                             .child(format!("{length} / {max}")),
                     )
+                    .child(cancel("note.cancel", t!("note-cancel"), &self.handle))
                     .child(
-                        Button::new("note.cancel")
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("note-cancel"))
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.handle.close(window, cx)),
-                            ),
-                    )
-                    .child(
-                        Button::new("note.save")
-                            .label(t!("note-save"))
+                        primary("note.save", t!("note-save"))
                             .disabled(length > max)
                             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                     ),

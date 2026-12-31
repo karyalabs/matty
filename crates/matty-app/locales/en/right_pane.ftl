@@ -21,7 +21,6 @@ pane-open-in-window = Open in new window
 pane-expand = Expand
 pane-collapse = Collapse
 pane-close = Close
-pane-download = Download
 pane-message-actions = Message actions
 pane-jump = Jump
 pane-loading = Loading…
@@ -32,8 +31,6 @@ pane-reply-placeholder = Reply to this thread…
 pane-reply = Reply
 # Sends the reply into the thread and the same text to its channel (#2029).
 pane-reply-to-channel = Reply and send to the channel
-pane-attach = Attach files
-pane-emoji = Emoji
 pane-drop = Files go into your reply.
 pane-replies = { $count ->
         [one] { $count } reply
@@ -58,16 +55,12 @@ pane-older-loading = Loading older replies
 pane-older-loading-text = Loading older replies…
 pane-no-thread = No thread open
 pane-no-thread-detail = Hover a message and choose Reply in thread, or select it and press R, to follow it here.
+pane-thread-failed = Couldn't load this thread
+pane-thread-failed-detail = Something went wrong while loading its replies.
 pane-discard-place = the channel
 
 ## A message's menu and hover toolbar
 
-pane-add-reaction-menu = Add reaction…
-pane-copy-text = Copy text
-pane-copy-markdown = Copy as Markdown
-pane-copy-plain = Copy as plain text
-pane-copy-table = Copy table
-pane-copy-quote = Copy as quote
 pane-local-times = Local time
 pane-local-time = { $time } · { $count ->
     [one] 1 person
@@ -76,18 +69,9 @@ pane-local-time = { $time } · { $count ->
 pane-work-hours = All at work { $start }–{ $end } your time
 pane-work-hours-none = No hour finds everyone at work
 pane-local-times-partial = Time zones known for { $known } of { $count } members.
-pane-dismiss = Dismiss message
-pane-forward = Forward…
-pane-mark-unread = Mark as unread
-pane-remind = Remind me
-pane-save = Save
-pane-unsave = Unsave
-pane-pin = Pin to channel
-pane-unpin = Unpin from channel
 pane-copy-link = Copy link
-pane-retry = Retry
-pane-edit = Edit
-pane-delete = Delete…
+# A submenu: Copy thread, Links in this thread and the like.
+pane-this-thread = This thread
 
 ## Search
 
@@ -110,6 +94,10 @@ pane-search-count = { $count ->
     }
 pane-search-nothing = Nothing matched
 pane-search-nothing-detail = Try fewer words or remove a filter.
+# The server did not answer, or there is none to ask.
+pane-search-this-computer = Only messages on this computer. The server may have more.
+pane-search-nothing-here = Nothing on this computer matched
+pane-search-nothing-here-detail = The server couldn't be searched. It may have more messages.
 pane-search-all-channels = All { $count }
 pane-search-in-channel = { $channel } { $count }
 pane-search-leave-out = Leave { $channel } out
@@ -283,11 +271,6 @@ pane-member = Member
 pane-manage = Manage
 pane-manage-done = Done
 pane-leave-this-channel = this channel
-pane-leave-title = Leave { $name }?
-pane-leave-description = You stop receiving its messages and it leaves your sidebar. You can join again later.
-pane-leave-description-private = You stop receiving its messages and it leaves your sidebar. This channel is private: to come back, someone in it has to add you again.
-pane-leave-mute-instead = Mute instead
-pane-leave-cancel = Cancel
 # Your private note on a channel (#1526).
 pane-note-add = Add a private note
 pane-mine-title = Only for me
@@ -309,6 +292,13 @@ pane-mine-activity = Join and leave messages hidden
 pane-mine-changes = Header and purpose changes hidden
 pane-mine-previews = Link previews start collapsed
 pane-mine-note = Your note shows above the message box
+pane-mine-opens-newest = Opens at the newest message
+pane-mine-opens-left-off = Opens where you left off
+pane-mine-display-standard = Shows messages in Standard
+pane-mine-display-compact = Shows messages in Compact
+pane-mine-own-keywords = Your keywords for this channel: { $words }
+pane-mine-header-watch = Header changes notify you
+pane-mine-join-watch = Someone joining notifies you
 pane-mine-replies = { $count ->
     [one] 1 saved reply pinned here
    *[other] { $count } saved replies pinned here
@@ -324,6 +314,7 @@ pane-note-composer-hide = Hide from the message box
 ## Edit history (#963)
 
 pane-edit-history = Edit history
+pane-edit-history-failed = Couldn't load the edit history.
 pane-current-version = Current version
 pane-earlier-version = Earlier version
 pane-restore = Restore
@@ -352,7 +343,7 @@ pane-copy-thread-unloaded = { $count ->
     [one] (1 earlier reply not loaded)
    *[other] ({ $count } earlier replies not loaded)
 }
-pane-mentions-to-do = To answer ({ $count })
+pane-mentions-recent = Recent
 pane-mentions-done = Handled ({ $count })
 pane-mentions-later-tab = Later ({ $count })
 pane-mentions-later = Later
@@ -369,13 +360,16 @@ pane-mentions-handled-all = { $count ->
     [one] 1 mention marked handled
    *[other] { $count } mentions marked handled
 }
-pane-mentions-mark-done = Handled
+pane-mentions-mark-done = Mark handled
+# The tooltips of Mark handled and, on the Handled tab, Undo.
+pane-mentions-mark-done-tip = Move to Handled
+pane-mentions-undo-done-tip = Move back to Recent
+# The button after the filter, whose menu marks all of them.
+pane-mentions-more = More options
 pane-mentions-mark-done-label = Mark { $author }'s mention as handled
-pane-mentions-undo-done-label = Move { $author }'s mention back to To answer
-pane-mentions-to-do-empty = All caught up
-pane-mentions-to-do-empty-detail = Every mention here is marked handled.
-pane-mentions-done-empty = Nothing handled yet
-pane-mentions-done-empty-detail = Mark a mention as handled and it moves here.
+pane-mentions-undo-done-label = Move { $author }'s mention back to Recent
+pane-mentions-recent-empty = No recent mentions left here
+pane-mentions-recent-empty-detail = The others are under Handled or Later.
 pane-thread-files = Files in this thread
 pane-thread-files-download = Download all
 pane-thread-files-count = { $count ->

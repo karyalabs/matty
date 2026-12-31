@@ -1,0 +1,65 @@
+diff --git a/src/parsing/parser.rs b/src/parsing/parser.rs
+index 7560ee4..9a63b7c 100644
+--- a/src/parsing/parser.rs
++++ b/src/parsing/parser.rs
+@@ -35,6 +35,10 @@ pub enum ParsingError {
+     UnresolvedContextReference(ContextReference),
+ }
+ 
++/// How many contexts may be entered at one position of a line without reading
++/// any of it: Sublime Text's limit.
++const MAX_NON_CONSUMING_ENTRIES: usize = 33;
++
+ /// Keeps the current parser state (the internal syntax interpreter stack) between lines of parsing.
+ ///
+ /// If you are parsing an entire file you create one of these at the start and use it
+@@ -234,6 +238,9 @@ impl ParseState {
+         let mut search_cache: SearchCache = HashMap::with_capacity_and_hasher(128, fnv);
+         // Used for detecting loops with push/pop, see long comment above.
+         let mut non_consuming_push_at = (0, 0);
++        // Where the parser last entered a context without moving, and how
++        // often it has done so there.
++        let mut stuck_at = (0, 0);
+ 
+         while self.parse_next_token(
+             line,
+@@ -242,6 +249,7 @@ impl ParseState {
+             &mut search_cache,
+             &mut regions,
+             &mut non_consuming_push_at,
++            &mut stuck_at,
+             &mut res,
+         )? {}
+ 
+@@ -257,6 +265,7 @@ impl ParseState {
+         search_cache: &mut SearchCache,
+         regions: &mut Region,
+         non_consuming_push_at: &mut (usize, usize),
++        stuck_at: &mut (usize, usize),
+         ops: &mut Vec<(usize, ScopeStackOp)>,
+     ) -> Result<bool, ParsingError> {
+         let check_pop_loop = {
+@@ -321,6 +330,23 @@ impl ParseState {
+                 if let MatchOperation::Push(_) = match_pattern.operation {
+                     *non_consuming_push_at = (match_end, self.stack.len() + 1);
+                 }
++                // That check misses longer cycles, such as two pushes and two
++                // pops, which never ended. Every cycle enters contexts again
++                // and again without moving, so past Sublime Text's own limit
++                // step over a character here too.
++                if let MatchOperation::Push(_) | MatchOperation::Set(_) = match_pattern.operation {
++                    if stuck_at.0 != match_end {
++                        *stuck_at = (match_end, 0);
++                    }
++                    stuck_at.1 += 1;
++                    if stuck_at.1 > MAX_NON_CONSUMING_ENTRIES {
++                        let Some((i, _)) = line[*start..].char_indices().nth(1) else {
++                            return Ok(false);
++                        };
++                        *start += i;
++                        return Ok(true);
++                    }
++                }
+             }
+ 
+             *start = match_end;

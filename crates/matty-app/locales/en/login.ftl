@@ -4,6 +4,21 @@ login-ldap-username = AD/LDAP username
 login-email-or-username = Email or username
 login-mfa-wrong = That code is not right. Enter the current code from your authenticator app.
 login-mfa-needed = This account needs a multi-factor code. Sign in again.
+login-wrong-password = Wrong email, username or password.
+login-wrong-password-ldap = Wrong AD/LDAP username or password.
+login-token-refused = The server didn't accept that token. Check that you copied all of it and that it is still active.
+login-browser-refused = The server didn't accept the browser sign-in. Try again.
+login-server-trouble = { $server } is having trouble right now. Try again in a minute.
+login-refused = { $server } didn't accept the sign-in. Check the address and try again.
+login-unreachable = Can't reach { $server }. Check your connection and try again.
+# In a browser: { $origin } is the address of the page Matty runs on.
+login-unreachable-web = Can't reach { $server } from this page. Check the address and your connection. If both are fine, the server's admin has to allow { $origin }.
+# In a browser, on an https page, for a server address that starts with http://.
+login-http-from-https = A browser won't let this page talk to { $server } over http. Enter the server's https:// address.
+# The server accepted the name and password but the answer had no session.
+login-session-hidden = { $server } accepted the sign-in but sent no session. Try again, or ask the server's admin.
+# In a browser: "Token" and "CORS exposed headers" are the setting's names in Mattermost's System Console.
+login-session-hidden-web = { $server } accepted the sign-in, but this page isn't allowed to read the session. The server's admin has to add Token to the CORS exposed headers (System Console › Integrations › CORS) and restart the server.
 login-address-empty = Enter your server's address, like chat.example.com.
 login-address-invalid = That does not look like a server address.
 login-address-scheme = The address has to start with https://.
@@ -13,8 +28,20 @@ login-token-missing = Paste a personal access token.
 login-add-title = Add a Mattermost server
 login-connect-title = Connect to Mattermost
 login-address-hint = Enter your server address or paste a Mattermost channel or message link.
+# The session on { $server } ended; the card goes straight to its sign-in.
+login-signed-out = You were signed out of { $server }. Sign in to continue.
 login-address = Server address
 login-continue = Continue
+# A shared secret some companies ask for in front of their server, before anyone signs in.
+login-secret = Authentication secret
+login-secret-hint = Your server's administrator gives it out.
+login-secret-show = Use an authentication secret
+login-secret-needed = This server needs an authentication secret.
+login-secret-refused = The server didn't accept this authentication secret. Check it with your server's administrator.
+# In a browser, which can't send the secret.
+login-secret-web = This server needs an authentication secret, which a browser can't send. Use the Matty desktop app instead.
+login-no-server = No server yet?
+login-try-demo = Try the demo
 login-connect-to = Connect to { $server }
 login-recent = RECENT SERVERS
 login-change-server = Change server
@@ -70,3 +97,5 @@ terms-rejected = You must agree to the terms of use before accessing { $site }. 
 # A desktop notification when the server ends the session while Matty is in the background.
 session-expired-title = Session expired
 session-expired-body = Sign in to keep getting notifications.
+# After signing in on a Linux desktop without a password store: the session can't be kept.
+login-not-kept = Matty can't stay signed in on this computer, so it asks again at the next launch. To stay signed in, install a password store such as GNOME Keyring or KWallet.

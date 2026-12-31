@@ -18,13 +18,6 @@ pub(crate) struct TypingThrottle {
 
 impl TypingThrottle {
     /// Whether to send a notice for typing in `channel_id` (and the thread
-    /// `parent_id`, or empty) at `now`; records it when so.
-    #[cfg(test)]
-    pub(crate) fn allow(&mut self, channel_id: &str, parent_id: &str, now: Instant) -> bool {
-        self.allow_every(channel_id, parent_id, now, TYPING_INTERVAL)
-    }
-
-    /// Whether to send a notice for typing in `channel_id` (and the thread
     /// `parent_id`, or empty) at `now`, at most once per `interval`;
     /// records it when so.
     pub(crate) fn allow_every(
@@ -54,16 +47,17 @@ mod tests {
     fn one_notice_per_interval_for_each_place() {
         let start = Instant::now();
         let at = |ms: u64| start + Duration::from_millis(ms);
+        let interval = Duration::from_secs(1);
         let mut throttle = TypingThrottle::default();
-        assert!(throttle.allow("c1", "", at(0)));
-        assert!(!throttle.allow("c1", "", at(1)));
-        assert!(!throttle.allow("c1", "", at(4_999)));
+        assert!(throttle.allow_every("c1", "", at(0), interval));
+        assert!(!throttle.allow_every("c1", "", at(1), interval));
+        assert!(!throttle.allow_every("c1", "", at(999), interval));
         // Another channel, or a thread in the same one, has its own clock.
-        assert!(throttle.allow("c2", "", at(10)));
-        assert!(throttle.allow("c1", "r1", at(20)));
-        assert!(throttle.allow("c1", "", at(5_000)));
-        assert!(!throttle.allow("c1", "", at(9_999)));
-        assert!(throttle.allow("c1", "", at(10_000)));
+        assert!(throttle.allow_every("c2", "", at(10), interval));
+        assert!(throttle.allow_every("c1", "r1", at(20), interval));
+        assert!(throttle.allow_every("c1", "", at(1_000), interval));
+        assert!(!throttle.allow_every("c1", "", at(1_999), interval));
+        assert!(throttle.allow_every("c1", "", at(2_000), interval));
     }
 
     #[test]
@@ -71,20 +65,9 @@ mod tests {
         let start = Instant::now();
         let mut throttle = TypingThrottle::default();
         for n in 0..100 {
-            assert!(throttle.allow(&format!("c{n}"), "", start));
+            assert!(throttle.allow_every(&format!("c{n}"), "", start, TYPING_INTERVAL));
         }
-        assert!(throttle.allow("c0", "", start + TYPING_INTERVAL));
+        assert!(throttle.allow_every("c0", "", start + TYPING_INTERVAL, TYPING_INTERVAL));
         assert_eq!(throttle.last.len(), 1);
-    }
-
-    #[test]
-    fn the_servers_interval_replaces_the_default() {
-        let start = Instant::now();
-        let at = |ms: u64| start + Duration::from_millis(ms);
-        let mut throttle = TypingThrottle::default();
-        let interval = Duration::from_millis(1000);
-        assert!(throttle.allow_every("c1", "", at(0), interval));
-        assert!(!throttle.allow_every("c1", "", at(999), interval));
-        assert!(throttle.allow_every("c1", "", at(1000), interval));
     }
 }

@@ -14,6 +14,7 @@ use matty_api::models::DialogElement;
 use serde_json::Value;
 
 use super::{Control, InteractiveDialogEvent, InteractiveDialogView};
+use crate::later::Later as _;
 use crate::ui::input::InputEvent;
 use crate::ui::select::{SelectItem, SelectState};
 
@@ -23,6 +24,8 @@ pub(super) const PAUSE: Duration = Duration::from_millis(250);
 /// What the dialog asks sync to look up.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DialogLookup {
+    /// Which form asks, echoed in the answer.
+    pub number: u64,
     pub callback_id: String,
     pub state: String,
     pub field: String,
@@ -38,6 +41,7 @@ impl DialogLookup {
     pub fn command(&self, channel_id: String, team_id: String) -> matty_sync::Command {
         matty_sync::Command::App(match &self.url {
             Some(url) => matty_sync::AppCommand::DialogLookup {
+                number: self.number,
                 url: url.clone(),
                 callback_id: self.callback_id.clone(),
                 state: self.state.clone(),
@@ -48,6 +52,7 @@ impl DialogLookup {
                 team_id,
             },
             None => matty_sync::AppCommand::Lookup {
+                number: self.number,
                 callback_id: self.callback_id.clone(),
                 state: self.state.clone(),
                 field: self.field.clone(),
@@ -92,8 +97,30 @@ impl Lookup {
     ) -> Self {
         let default: SharedString = element.default.clone().into();
         let chosen = (!default.is_empty()).then_some(default);
-        let items = chosen.iter().map(|value| (value.clone(), value.clone()));
-        let (state, typing) = combobox(&element.name, items.collect(), chosen, window, cx);
+        let items: Vec<SelectItem> = chosen
+            .iter()
+            .map(|value| SelectItem::new(value.clone(), value.clone()))
+            .collect();
+        let state = cx.new(|cx| {
+            let mut state = SelectState::new(items, window, cx);
+            if chosen.is_some() {
+                state.set_value(chosen, window, cx);
+            }
+            state
+        });
+        cx.observe(&state, |_, _, cx| cx.notify()).detach();
+        let input = state.read(cx).input().clone();
+        let field = element.name.clone();
+        let typing = cx.subscribe_in(
+            &input,
+            window,
+            move |this, input, event: &InputEvent, _, cx| {
+                if let InputEvent::Change = event {
+                    let query = input.read(cx).value().to_string();
+                    this.type_lookup(&field, query, cx);
+                }
+            },
+        );
         Self {
             state,
             asked: None,
@@ -119,42 +146,6 @@ impl Lookup {
     }
 }
 
-/// A combobox over `items`, `(value, label)`, with `chosen` picked, that
-/// asks for options as its text changes.
-fn combobox(
-    field: &str,
-    items: Vec<(SharedString, SharedString)>,
-    chosen: Option<SharedString>,
-    window: &mut Window,
-    cx: &mut Context<InteractiveDialogView>,
-) -> (Entity<SelectState>, gpui_kit::Subscription) {
-    let items: Vec<SelectItem> = items
-        .into_iter()
-        .map(|(value, label)| SelectItem::new(value, label))
-        .collect();
-    let state = cx.new(|cx| {
-        let mut state = SelectState::new(items, window, cx);
-        if chosen.is_some() {
-            state.set_value(chosen, window, cx);
-        }
-        state
-    });
-    cx.observe(&state, |_, _, cx| cx.notify()).detach();
-    let input = state.read(cx).input().clone();
-    let field = field.to_owned();
-    let typing = cx.subscribe_in(
-        &input,
-        window,
-        move |this, input, event: &InputEvent, _, cx| {
-            if let InputEvent::Change = event {
-                let query = input.read(cx).value().to_string();
-                this.type_lookup(&field, query, cx);
-            }
-        },
-    );
-    (state, typing)
-}
-
 impl InteractiveDialogView {
     fn lookup_mut(&mut self, field: &str) -> Option<&mut Lookup> {
         match &mut self.field_named(field)?.control {
@@ -174,11 +165,7 @@ impl InteractiveDialogView {
             return;
         }
         let field = field.to_owned();
-        lookup._ask = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(PAUSE).await;
-            this.update(cx, |this, cx| this.ask_lookup(&field, query, cx))
-                .ok();
-        }));
+        lookup._ask = Some(cx.after(PAUSE, move |this, cx| this.ask_lookup(&field, query, cx)));
     }
 
     /// Asks sync for `field`'s options for `query`.
@@ -188,6 +175,7 @@ impl InteractiveDialogView {
             return;
         };
         let dialog = &shown.request.dialog;
+        let number = shown.number;
         let (callback_id, state) = (dialog.callback_id.clone(), dialog.state.clone());
         let Some(lookup) = self.lookup_mut(field) else {
             return;
@@ -199,6 +187,7 @@ impl InteractiveDialogView {
             .state
             .update(cx, |state, cx| state.set_loading(true, cx));
         cx.emit(InteractiveDialogEvent::Lookup(DialogLookup {
+            number,
             callback_id,
             state,
             field: field.to_owned(),
@@ -225,7 +214,7 @@ impl InteractiveDialogView {
     /// stay as they are.
     pub(super) fn lookup_options(
         &mut self,
-        callback_id: &str,
+        number: u64,
         field: &str,
         query: &str,
         options: Vec<(SharedString, SharedString)>,
@@ -234,7 +223,7 @@ impl InteractiveDialogView {
         if self
             .shown
             .as_ref()
-            .is_none_or(|shown| shown.request.dialog.callback_id != callback_id)
+            .is_none_or(|shown| shown.number != number)
         {
             return;
         }
@@ -259,20 +248,10 @@ impl InteractiveDialogView {
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::Host;
     use super::super::*;
     use super::*;
     use std::{cell::RefCell, rc::Rc};
-
-    struct Host {
-        dialog: Entity<InteractiveDialogView>,
-    }
-
-    impl gpui_kit::Render for Host {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl gpui_kit::IntoElement {
-            use gpui_kit::{ParentElement as _, Styled as _};
-            gpui_kit::div().size_full().child(self.dialog.clone())
-        }
-    }
 
     fn request() -> Arc<OpenDialogRequest> {
         Arc::new(OpenDialogRequest {
@@ -320,6 +299,7 @@ mod tests {
             ..element.clone()
         }));
         let lookup = DialogLookup {
+            number: 1,
             callback_id: "plan".into(),
             state: "s".into(),
             field: "region".into(),
@@ -347,12 +327,9 @@ mod tests {
     /// goes to the App with its label.
     #[gpui_kit::test]
     fn a_dynamic_select_asks_as_the_user_types(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
-        });
+        cx.update(crate::init_for_tests);
         let events = Rc::new(RefCell::new(Vec::new()));
-        let window = cx.add_window({
+        let (host, cx) = cx.add_window_view({
             let events = events.clone();
             move |window, cx| {
                 let dialog = cx.new(|_| InteractiveDialogView::new());
@@ -366,10 +343,7 @@ mod tests {
                 Host { dialog }
             }
         });
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
-        let dialog = window
-            .read_with(&cx, |host, _| host.dialog.clone())
-            .unwrap();
+        let dialog = host.read_with(cx, |host, _| host.dialog.clone());
         cx.update(|window, cx| window.draw(cx).clear(cx));
         let lookups = |events: &Rc<RefCell<Vec<InteractiveDialogEvent>>>| -> Vec<DialogLookup> {
             events
@@ -407,7 +381,7 @@ mod tests {
                 lookup.state.clone()
             })
         };
-        let input = state(&mut cx).read_with(&cx, |state, _| state.input().clone());
+        let input = state(cx).read_with(cx, |state, _| state.input().clone());
         cx.update(|window, cx| {
             input.update(cx, |input, cx| {
                 input.focus(window, cx);
@@ -428,6 +402,7 @@ mod tests {
         ];
         let change = |query: &str, options: Vec<(SharedString, SharedString)>| {
             DialogChange::from_change(&matty_sync::ChangeSet::AppLookup {
+                number: asked[1].number,
                 callback_id: "9".into(),
                 field: "issue".into(),
                 query: query.into(),
@@ -441,9 +416,9 @@ mod tests {
             })
             .unwrap()
         };
-        let before = state(&mut cx);
+        let before = state(cx);
         assert!(
-            before.read_with(&cx, |state, _| state.is_loading()),
+            before.read_with(cx, |state, _| state.is_loading()),
             "the list says it is loading while the App is asked"
         );
         cx.update(|window, cx| {
@@ -458,7 +433,7 @@ mod tests {
             })
         });
         assert!(
-            before.read_with(&cx, |state, _| state.items().is_empty()),
+            before.read_with(cx, |state, _| state.items().is_empty()),
             "a stale answer changes nothing"
         );
         cx.update(|window, cx| {
@@ -467,9 +442,9 @@ mod tests {
             })
         });
         cx.run_until_parked();
-        let after = state(&mut cx);
+        let after = state(cx);
         assert_eq!(after, before, "the options replace the list in place");
-        after.read_with(&cx, |state, _| {
+        after.read_with(cx, |state, _| {
             assert_eq!(state.items().len(), 2, "the options came");
             assert!(!state.is_loading());
         });

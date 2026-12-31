@@ -21,8 +21,10 @@ green master, plus a hotfix release when a release-blocking fix lands.
    commit, verifies push CI for that commit, then creates the
    tag `v<version>` and the GitHub release with the changelog entry on top,
    signs the update manifest, bumps and merges the Homebrew cask on
-   karyalabs/homebrew-matty (stable versions only), opens a self-merging pull request that points the Nix flake at
-   the release ([nix.md](nix.md)) and deploys the web build to karyalabs.dev/matty/app and
+   karyalabs/homebrew-tap (stable versions only), opens a self-merging pull request that points the Nix flake at
+   the release ([nix.md](nix.md)), pushes the web app's Docker image to
+   `ghcr.io/karyalabs/matty-web` ([self-hosting.md](self-hosting.md)) and
+   deploys the web build to karyalabs.dev/matty/app and
    demo.karyalabs.dev/matty.
 3. Nothing else is pushed by hand: no tags.
 
@@ -31,6 +33,13 @@ few minutes. The
 Release workflow builds macOS, Linux, Windows and the web bundle side by
 side; the deploy after publishing only uploads the web bundle. Windows, on
 GitHub's runners, is the longest build; it restores CI's nightly cache.
+
+The Linux app is tuned to how it is used (profile-guided optimization).
+`scripts/linux-tuned-build` builds it with counters, switches channels,
+scrolls and types in the preview, then builds it again with what it counted.
+On the journey it is trained on, that takes 7 to 12% less CPU per frame, and it
+makes the Linux build about 7 minutes longer. If any step of it fails, the
+release gets the plain build and the run shows a warning.
 
 ## Signing and recovery
 
@@ -48,13 +57,32 @@ once on GitHub's macos-15 runner with the same commit and signing steps.
 Linux, Windows and web keep their original builds. Other errors stop
 the Mac job. No retry switches a signed build to ad hoc signing.
 
+A version is published only from its own release commit, the one that
+set the version in `Cargo.toml` (`scripts/ci/release-plan`). While a release
+is still building, or after its run failed, a later push to master that
+touches `Cargo.toml` releases nothing, and it can't cancel the release's run:
+runs that may publish wait only for runs of the same commit. To finish a
+release whose run failed, use **Re-run failed jobs** on that run. A manual
+run with "Publish the release" is refused on any other commit; if the
+release commit can no longer be published, bump the version in a new
+release PR.
+
 Before publishing, Release checks the latest `after-merge.yml` run on
 master for the exact release SHA and the `check` job in its current
 attempt. Both must have completed successfully. If After merge is still
 running, use **Re-run failed jobs** in Release once it passes. This keeps the built packages.
-If code needs fixing, merge the fix and run **Release** on master with
-**Publish the release** checked. The manual hosted desktop option still
-routes both Mac and Windows builds to GitHub.
+If After merge was cancelled, re-run it first.
+A commit that only changes `site/`, `docs/` or Markdown has no After merge
+run ([CI.md](CI.md)), so publish a commit that changed more; a release
+train's own commit always does, since it bumps `Cargo.toml`.
+
+A web-only run of a master commit deploys the browser build After merge
+made of that commit, waiting for it if it is still building, and builds
+its own only when there is none.
+If code needs fixing, merge the fix and bump the version in a new release
+PR: a manual run with **Publish the release** checked works only while the
+release commit is still master's newest. The manual hosted desktop option
+still routes both Mac and Windows builds to GitHub.
 
 Release checks the exact filenames, nonzero sizes and checksums for each
 successful desktop build. Pre-releases may omit a failed Linux or Windows
@@ -120,5 +148,10 @@ a beta before 1.0 stay on the beta channel until they switch.
   ([org-settings.md](org-settings.md) steps 4 and 5).
 - `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` in the `release`
   environment, for the web deploy (karyalabs.dev, [web.md](web.md)).
-- karya-karta must be installed on karyalabs/homebrew-matty too: it
+- karya-karta must be installed on karyalabs/homebrew-tap too: it
   bumps the cask with the same app secrets.
+- `ghcr.io/karyalabs/matty-web` must be public. GitHub makes a new package
+  private, so after the first release that pushes it: the organization's
+  **Packages** tab → **matty-web** → **Package settings** → **Change
+  visibility** → **Public**. If that is greyed out, allow public packages in
+  the organization's **Settings → Packages** first.

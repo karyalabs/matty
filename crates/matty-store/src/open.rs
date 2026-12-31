@@ -1,12 +1,17 @@
 //! Opening a database: where it lives, connection settings and migration.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use matty_model::sidebar::{TeamWithUnreads, UnreadMode};
+use rusqlite::config::DbConfig;
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 use crate::Result;
 use crate::migrations::{LATEST_VERSION, migrate_to};
+use crate::sidebar::{MutedMentions, SidebarAndClosed};
+use crate::sidebar_cache::SidebarCache;
 
 /// How long a connection waits for another's write lock before failing.
 pub const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -16,6 +21,7 @@ pub const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 #[derive(Debug)]
 pub struct Store {
     conn: Connection,
+    sidebars: RefCell<SidebarCache>,
 }
 
 impl Store {
@@ -25,7 +31,10 @@ impl Store {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        Self::setup(Connection::open(path)?, LATEST_VERSION)
+        let store = Self::setup(Connection::open(path)?, LATEST_VERSION)?;
+        // Tidying up only: the store opens whatever comes of it.
+        crate::outbox::drop_stray_copies(&store.conn, path, crate::outbox::STRAY_AFTER).ok();
+        Ok(store)
     }
 
     /// A private database in memory, for tests.
@@ -59,17 +68,29 @@ impl Store {
     fn setup(mut conn: Connection, version: i64) -> Result<Self> {
         // Set first, so a connection that finds the file locked waits.
         conn.busy_timeout(BUSY_TIMEOUT)?;
+        // SQLite otherwise plans some statements around the values bound to
+        // them, and compiles those again each time they leave the cache: about
+        // thirty of ours, which come out the same either way. It has to be on
+        // before the first is prepared.
+        conn.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_QPSG, true)?;
         // WAL lets readers proceed while the sync engine writes. In-memory
         // databases answer "memory", which is fine.
         retry_busy(|| conn.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(())))?;
+        // Four megabytes of pages for each signed-in server. A page that is not
+        // among them comes from the system's own file cache, so a larger one
+        // mostly keeps a second copy.
         conn.execute_batch(
             "PRAGMA foreign_keys = ON;
              PRAGMA synchronous = NORMAL;
              PRAGMA temp_store = MEMORY;
-             PRAGMA cache_size = -16000;",
+             PRAGMA cache_size = -4000;",
         )?;
         migrate_to(&mut conn, version)?;
-        Ok(Self { conn })
+        // rusqlite keeps 16, and one new post runs more than that: each was
+        // compiled again for the next post.
+        conn.set_prepared_statement_cache_capacity(128);
+        let sidebars = RefCell::new(SidebarCache::new(&mut conn)?);
+        Ok(Self { conn, sidebars })
     }
 
     /// The underlying connection.
@@ -80,6 +101,36 @@ impl Store {
     /// The underlying connection, for transactions.
     pub fn conn_mut(&mut self) -> &mut Connection {
         &mut self.conn
+    }
+
+    /// What [`sidebar_and_closed`](crate::sidebar::sidebar_and_closed)
+    /// answers, reading only the channels that changed since the last call.
+    pub fn sidebar_and_closed(
+        &self,
+        team_id: &str,
+        user_id: &str,
+        mode: UnreadMode,
+    ) -> Result<SidebarAndClosed> {
+        let mut sidebars = self.sidebars.borrow_mut();
+        sidebars.sidebar_and_closed(&self.conn, team_id, user_id, mode)
+    }
+
+    /// What [`teams_with_unreads`](crate::sidebar::teams_with_unreads)
+    /// answers, read as [`Store::sidebar_and_closed`] is.
+    pub fn teams_with_unreads(
+        &self,
+        user_id: &str,
+        mode: UnreadMode,
+    ) -> Result<Vec<TeamWithUnreads>> {
+        let mut sidebars = self.sidebars.borrow_mut();
+        sidebars.teams_with_unreads(&self.conn, user_id, mode)
+    }
+
+    /// The channels the user muted, by their membership or their category,
+    /// that have unread mentions, read as [`Store::sidebar_and_closed`] is.
+    pub fn muted_mentions(&self, user_id: &str, mode: UnreadMode) -> Result<Vec<MutedMentions>> {
+        let mut sidebars = self.sidebars.borrow_mut();
+        sidebars.muted_mentions(&self.conn, user_id, mode)
     }
 
     /// A transaction that takes the write lock as it begins, waiting up to
@@ -116,10 +167,11 @@ fn retry_busy<T>(mut step: impl FnMut() -> rusqlite::Result<T>) -> rusqlite::Res
     }
 }
 
-/// The file name for one account: the server's host, port and path made safe
-/// for a file name, then the user id. `https://Chat.Example.com:8065/team/`
-/// and user `abc` give `chat.example.com_8065_team-abc.sqlite`.
-pub fn database_file_name(server: &url::Url, user_id: &str) -> String {
+/// The name that keys one account's files: its database, media folder and
+/// saved server entry (#206). It is the server's host, port and path made safe
+/// for a file name, then the user id: `https://Chat.Example.com:8065/team/`
+/// and user `abc` give `chat.example.com_8065_team-abc`.
+pub fn account_key(server: &url::Url, user_id: &str) -> String {
     let mut place = server.host_str().unwrap_or("server").to_ascii_lowercase();
     if let Some(port) = server.port() {
         place.push('_');
@@ -143,11 +195,7 @@ pub fn database_file_name(server: &url::Url, user_id: &str) -> String {
             .collect()
     };
     let place = place.replace("..", "_");
-    format!(
-        "{}-{}.sqlite",
-        safe(&place, &['.', '-']),
-        safe(user_id, &[])
-    )
+    format!("{}-{}", safe(&place, &['.', '-']), safe(user_id, &[]))
 }
 
 /// Deletes an account's cache after sign out (#160): the database with its
@@ -173,19 +221,6 @@ pub fn forget(database: &Path, media: Option<&Path>) -> std::io::Result<()> {
     first.map_or(Ok(()), Err)
 }
 
-/// Where an account's database lives: `<app data>/Matty/accounts/<file>`.
-pub fn default_path(server: &url::Url, user_id: &str) -> Option<PathBuf> {
-    path_for_key(&account_key(server, user_id))
-}
-
-/// The name that keys one account's files: its database, media folder and
-/// saved server entry (#206). It is [`database_file_name`] without the
-/// extension.
-pub fn account_key(server: &url::Url, user_id: &str) -> String {
-    let file = database_file_name(server, user_id);
-    file.strip_suffix(".sqlite").unwrap_or(&file).to_owned()
-}
-
 /// Whether `key` could have come from [`account_key`]: letters, digits,
 /// `.`, `-` and `_`, and never `..`. A key read back from a settings file
 /// is checked before it names a file Matty may delete.
@@ -197,8 +232,8 @@ pub fn is_account_key(key: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
 }
 
-/// Where the database for the account `key` lives, as [`default_path`]
-/// puts it; `None` for a key [`account_key`] could not have made.
+/// Where the database for the account `key` lives:
+/// `<app data>/Matty/accounts/<key>.sqlite`; `None` for a key [`account_key`] could not have made.
 pub fn path_for_key(key: &str) -> Option<PathBuf> {
     if !is_account_key(key) {
         return None;

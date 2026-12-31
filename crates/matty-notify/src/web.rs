@@ -3,10 +3,12 @@
 //! notification and plays its sound itself (`notifyMe`, `ding`).
 //!
 //! Browsers allow both only after the person interacts with the page:
-//! Firefox and Safari ask for notification permission only from a click or
-//! a key press, and audio stays suspended until one. So the first click or
-//! key press after Matty starts asks for permission, once, and wakes the
-//! audio.
+//! audio stays suspended until a click or a key press, so the first one
+//! wakes it. Permission to notify is asked only where the person chose to
+//! be asked, on the welcome card and in Settings (`ask_permission`): a
+//! prompt on the first click anywhere met people on the demo and at the
+//! sign-in card, before there was anything to be notified of, and a browser
+//! that is refused once does not ask again.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -62,8 +64,8 @@ pub struct Browser {
 }
 
 impl Browser {
-    /// Waits for the person's first click or key press to ask for
-    /// permission and wake the audio. Clicks arrive on `clicked`.
+    /// Waits for the person's first click or key press to wake the audio.
+    /// Clicks arrive on `clicked`.
     pub fn new(clicked: Sender<Clicked>) -> Self {
         listen_for_first_gesture();
         Self {
@@ -94,11 +96,7 @@ impl Notifier for Browser {
                 return;
             }
         };
-        let target = Clicked {
-            channel_id: notification.channel_id.clone(),
-            post_id: notification.post_id.clone(),
-            root_id: notification.root_id.clone(),
-        };
+        let target = Clicked::from(notification);
         let clicked = self.clicked.clone();
         let this = shown.clone();
         let on_click = Closure::once_into_js(move || {
@@ -131,13 +129,26 @@ impl Notifier for Browser {
         }
     }
 
+    fn withdraw_post(&self, post_id: &str) {
+        self.shown.borrow_mut().retain(|_, shown| {
+            shown.retain(|one| {
+                let stays = one.tag().as_deref() != Some(post_id);
+                if !stays {
+                    one.close();
+                }
+                stays
+            });
+            !shown.is_empty()
+        });
+    }
+
     fn set_badge(&self, badge: Badge) {
         tracing::debug!(?badge, "no badge in the browser");
     }
 }
 
-/// Asks for permission and wakes the audio on the first click or key
-/// press. The listener stays for the page's life and does nothing after.
+/// Wakes the audio on the first click or key press. The listener stays for
+/// the page's life and does nothing after.
 fn listen_for_first_gesture() {
     let Some(window) = web_sys::window() else {
         return;
@@ -146,11 +157,6 @@ fn listen_for_first_gesture() {
     let listener = Closure::<dyn FnMut()>::new(move || {
         if done.replace(true) {
             return;
-        }
-        if web_sys::Notification::permission() == NotificationPermission::Default
-            && let Err(error) = web_sys::Notification::request_permission()
-        {
-            tracing::debug!(?error, "asking for notification permission");
         }
         wake_audio();
     });
@@ -206,13 +212,17 @@ pub(crate) fn play(sound: Sound) {
     });
 }
 
-fn play_tone(context: &AudioContext, start: f64, tone: &Tone) -> Result<(), wasm_bindgen::JsValue> {
+fn play_tone(
+    context: &AudioContext,
+    start: f64,
+    &Tone(frequency, at, length): &Tone,
+) -> Result<(), wasm_bindgen::JsValue> {
     let oscillator = context.create_oscillator()?;
     oscillator.set_type(OscillatorType::Sine);
-    oscillator.frequency().set_value(tone.frequency);
+    oscillator.frequency().set_value(frequency);
     let gain = context.create_gain()?;
-    let begin = start + tone.at;
-    let end = begin + tone.length;
+    let begin = start + at;
+    let end = begin + length;
     // A quick rise and a fading tail, so the tone does not click.
     gain.gain().set_value_at_time(0.0, begin)?;
     gain.gain()

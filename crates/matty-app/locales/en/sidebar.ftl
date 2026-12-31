@@ -46,14 +46,10 @@ sidebar-sort = Sort
 sidebar-sort-alpha = Alphabetically
 sidebar-sort-recent = Recent activity
 sidebar-sort-manual = Manually
-sidebar-team-menu = Team menu
 sidebar-new = New
 sidebar-new-label = New…
 # Close on the sidebar when it slides in as a narrow window's drawer.
 sidebar-close-drawer = Close sidebar
-sidebar-unreads-filter = Unreads filter
-sidebar-show-all = Show all channels
-sidebar-show-unreads = Show unreads only
 sidebar-row-options = Options for { $name }
 sidebar-threads = Threads
 sidebar-drafts = Drafts
@@ -62,20 +58,23 @@ sidebar-caught-up-hint = Nothing unread. Turn the filter off to see every channe
 sidebar-channel-options = Channel options
 sidebar-categories = Categories
 # The jump row: a field look-alike that opens the quick switcher.
-sidebar-jump = Jump…
+sidebar-jump = Search or jump…
+sidebar-jump-tip = Jump to a channel or person, or search messages
 sidebar-jump-label = Jump to a channel or person, or search messages, { $keys }
 # The rows above the tree.
 sidebar-unreads = Unreads
 sidebar-important = Mentions and messages
 sidebar-muted-mentions = Mentions in muted channels
 taskbar-unread-messages = Unread messages
-sidebar-mentions = Mentions
-sidebar-saved = Saved
 # Section headers: the count a collapsed section shows, and its buttons.
 sidebar-section-unread = · { $count } unread
+# The same for a screen reader: a folded category's name, then its unread channels.
+sidebar-section-label = { $name }, { $count } unread
 sidebar-section-options = { $name } options
 sidebar-section-add = { $action } in { $name }
 sidebar-show-unread-only = Show unread only
+# The same button while its dot shows: a mention or a direct message is unread.
+sidebar-show-unread-waiting = Show unread only. A mention or direct message is waiting.
 # The chip that says the unreads filter is on.
 sidebar-unread-only = Unread only
 sidebar-filter-off = Unread only filter is on. Turn it off
@@ -84,7 +83,6 @@ sidebar-unread-above = { $count } unread above
 sidebar-unread-below = { $count } unread below
 # The footer.
 sidebar-dnd = Do not disturb
-sidebar-help = Help
 sidebar-settings = Settings
 # The peek card on an unread row (spec sidebar-and-full-height-window §2.5).
 # The tooltip on a channel's red mention count: a mention is in an urgent message.

@@ -4,18 +4,9 @@
 use objc2_app_kit::NSSpellChecker;
 use objc2_foundation::{NSRange, NSString};
 
-pub(crate) struct Checker {
-    /// A document tag of Matty's own, so words ignored here stay here.
-    tag: isize,
-}
+pub(crate) struct Checker;
 
 impl Checker {
-    pub(crate) fn new() -> Self {
-        Self {
-            tag: NSSpellChecker::uniqueSpellDocumentTag(),
-        }
-    }
-
     pub(crate) fn check(&self, word: &str) -> bool {
         let checker = NSSpellChecker::sharedSpellChecker();
         let word = NSString::from_str(word);
@@ -74,9 +65,7 @@ impl Checker {
         let string = NSString::from_str(word);
         let range = NSRange::new(0, string.length());
         checker
-            .guessesForWordRange_inString_language_inSpellDocumentWithTag(
-                range, &string, None, self.tag,
-            )
+            .guessesForWordRange_inString_language_inSpellDocumentWithTag(range, &string, None, 0)
             .map(|guesses| guesses.iter().map(|guess| guess.to_string()).collect())
             .unwrap_or_default()
     }

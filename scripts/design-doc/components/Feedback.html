@@ -1,0 +1,13 @@
+<!-- Feedback | Banners for the connection, toasts for the rest
+
+Tells people what Matty is doing without stopping them.
+
+- A **banner** is a 32px strip across the top of the window for something that lasts: offline, reconnecting, a session about to end. The app stays usable under it.
+- A **toast** is for something that just happened and can be undone or acted on. It has at most one action.
+- What went wrong with one message or one field is said there, not in a toast.
+- Say what is true and what happens next: "You're offline. Matty shows what it has and sends when you're back."
+-->
+<div class="banner err">{{icon:wifi-off}}You're offline. Matty shows what it has and sends when you're back.<b>Retry now</b></div>
+<div class="banner">{{icon:loader-circle}}Reconnecting…</div>
+<div class="row top"><div class="toast"><b class="ui_strong">Update ready</b><span class="ui quiet">Restart to use the new version.</span><button class="btn sm">Restart</button></div>
+<div class="toast"><b class="ui_strong">Focus mode</b><span class="ui quiet">Ctrl+Shift+H brings everything back.</span></div></div>

@@ -5,13 +5,16 @@
 // karyalabs.dev/matty/ itself is Matty's website (site/wrangler.jsonc).
 // Deploy with `scripts/web deploy`, which builds into ./dist first. Files are
 // served straight from ./dist (the app is in dist/matty/app, and a copy for
-// the demo in dist/matty); only requests no file matches reach worker.js.
+// the demo in dist/matty), except the app's own large files, which worker.js
+// serves from their Brotli copies. Requests no file matches reach it too.
 {
   "name": "matty-web",
   "main": "worker.js",
   "compatibility_date": "2026-11-01",
   "assets": {
-    "directory": "./dist"
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": ["/matty/matty-web*", "/matty/app/matty-web*"]
   },
   "routes": [
     // Routes, not custom domains, so the rest of karyalabs.dev stays free.

@@ -16,12 +16,13 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use matty_api::Client;
 use matty_api::models::{
     AppBinding, AppCall, AppCallRequest, AppCallResponse, AppContext, AppField, AppForm,
     AppResponseKind, AppSelectOption, Dialog, DialogElement, OpenDialogRequest, Post,
     PostActionOption, SubmitDialogRequest, SubmitDialogResponse,
 };
-use matty_api::{ApiError, Client};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
 use web_time::{Duration, Instant};
@@ -70,6 +71,9 @@ pub enum AppCommand {
     /// A dynamic select on an App's form wants options for what the user
     /// typed; [`ChangeSet::AppLookup`] answers.
     Lookup {
+        /// The app's own number for the form, echoed in the answer: two forms
+        /// can share a callback id.
+        number: u64,
         /// The form's dialog callback id, echoed in the answer.
         callback_id: String,
         /// The form's dialog state, which carries its call and context.
@@ -85,6 +89,9 @@ pub enum AppCommand {
     /// user typed; the server asks the integration at `url`, and
     /// [`ChangeSet::AppLookup`] answers as for an App.
     DialogLookup {
+        /// The app's own number for the form, echoed in the answer: two forms
+        /// can share a callback id.
+        number: u64,
         /// The field's `data_source_url`.
         url: String,
         /// The dialog's callback id, echoed in the answer.
@@ -125,6 +132,20 @@ pub enum AppAnswer {
 /// Whether `url` is a dialog showing an App's form.
 pub fn is_app_dialog(url: &str) -> bool {
     url.starts_with(DIALOG_URL)
+}
+
+/// Takes what only an App's form may have out of an integration's `dialog`.
+/// Matty makes the dialogs of App forms itself, with the call to make in their
+/// state. An integration that wrote one could make the user call any App.
+pub(crate) fn keep_out(dialog: &mut Dialog) {
+    if is_app_dialog(&dialog.source_url) {
+        dialog.source_url.clear();
+    }
+    for element in &mut dialog.elements {
+        if element.data_source == DYNAMIC {
+            element.data_source.clear();
+        }
+    }
 }
 
 fn server_key(client: &Client) -> String {
@@ -185,6 +206,7 @@ pub(crate) fn command(
             }),
         },
         AppCommand::Lookup {
+            number,
             callback_id,
             state,
             field,
@@ -194,22 +216,11 @@ pub(crate) fn command(
             let request = lookup_call(&state, &field, &query, &values);
             matty_api::rt::spawn(async move {
                 let options = match request {
-                    Some(request) => match client.app_call(&request).await {
-                        Ok(response) if response.kind == AppResponseKind::Ok => {
-                            response.lookup_items()
-                        }
-                        Ok(response) => {
-                            tracing::warn!(text = %response.text, "an App lookup was refused");
-                            Vec::new()
-                        }
-                        Err(error) => {
-                            tracing::warn!(%error, "an App lookup failed");
-                            Vec::new()
-                        }
-                    },
+                    Some(request) => app_options(&client, &request).await,
                     None => Vec::new(),
                 };
                 let _ = results.send(Loaded::Changes(vec![ChangeSet::AppLookup {
+                    number,
                     callback_id,
                     field,
                     query,
@@ -218,6 +229,7 @@ pub(crate) fn command(
             });
         }
         AppCommand::DialogLookup {
+            number,
             url,
             callback_id,
             state,
@@ -227,31 +239,33 @@ pub(crate) fn command(
             channel_id,
             team_id,
         } => {
-            let request = dialog_lookup(
+            let request = SubmitDialogRequest {
                 url,
-                callback_id.clone(),
+                callback_id: callback_id.clone(),
                 state,
-                &field,
-                &query,
-                values,
                 channel_id,
                 team_id,
-            );
+                submission: lookup_values(values, &field, &query),
+                ..SubmitDialogRequest::default()
+            };
             matty_api::rt::spawn(async move {
-                let options = match client.lookup_dialog(&request).await {
-                    Ok(items) => items
-                        .into_iter()
-                        .map(|item| AppSelectOption {
-                            label: item.text,
-                            value: item.value,
-                        })
-                        .collect(),
-                    Err(error) => {
+                let options = client.lookup_dialog(&request).await.map_or_else(
+                    |error| {
                         tracing::warn!(%error, "a dialog lookup failed");
                         Vec::new()
-                    }
-                };
+                    },
+                    |items| {
+                        items
+                            .into_iter()
+                            .map(|PostActionOption { text, value }| AppSelectOption {
+                                label: text,
+                                value,
+                            })
+                            .collect()
+                    },
+                );
                 let _ = results.send(Loaded::Changes(vec![ChangeSet::AppLookup {
+                    number,
                     callback_id,
                     field,
                     query,
@@ -262,33 +276,52 @@ pub(crate) fn command(
     }
 }
 
-/// The `actions/dialogs/lookup` body for a dialog's dynamic select, with
-/// the query and the field among the values as the web app sends them.
-#[allow(clippy::too_many_arguments)]
-fn dialog_lookup(
-    url: String,
-    callback_id: String,
-    state: String,
+/// What an App offers for a dynamic select; nothing when it refuses.
+async fn app_options(client: &Client, request: &AppCallRequest) -> Vec<AppSelectOption> {
+    match client.app_call(request).await {
+        Ok(response) if response.kind == AppResponseKind::Ok => return response.lookup_items(),
+        Ok(response) => tracing::warn!(text = ?response.text, "an App lookup was refused"),
+        Err(error) => tracing::warn!(%error, "an App lookup failed"),
+    }
+    Vec::new()
+}
+
+/// A dialog's `values` for the lookup of its dynamic select `field`, with
+/// the query and the field among them as the web app sends them.
+fn lookup_values(
+    mut values: HashMap<String, Value>,
     field: &str,
     query: &str,
-    mut values: HashMap<String, Value>,
-    channel_id: String,
-    team_id: String,
-) -> SubmitDialogRequest {
+) -> HashMap<String, Value> {
     values.retain(|_, value| !value.is_null());
     if !query.is_empty() {
-        values.insert("query".to_owned(), Value::String(query.to_owned()));
+        values.insert("query".to_owned(), query.into());
     }
-    values.insert("selected_field".to_owned(), Value::String(field.to_owned()));
-    SubmitDialogRequest {
-        url,
-        callback_id,
-        state,
-        channel_id,
-        team_id,
-        submission: values,
-        ..SubmitDialogRequest::default()
-    }
+    values.insert("selected_field".to_owned(), field.into());
+    values
+}
+
+/// What the dialog of an App's form keeps in its state, so a submission
+/// can be sent back to the App as it expects.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct FormState {
+    call_id: String,
+    call: AppCall,
+    context: AppContext,
+    fields: Vec<FieldState>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct FieldState {
+    name: String,
+    #[serde(rename = "type")]
+    kind: String,
+    options: Vec<AppSelectOption>,
+    readonly: bool,
+    value: Value,
+    lookup: Option<AppCall>,
 }
 
 /// The lookup call for `field` of the form whose dialog state is `state`:
@@ -301,22 +334,13 @@ fn lookup_call(
     query: &str,
     values: &HashMap<String, Value>,
 ) -> Option<AppCallRequest> {
-    let state: Value = serde_json::from_str(state).ok()?;
-    let context: AppContext = serde_json::from_value(state.get("context")?.clone()).ok()?;
-    let spec = state
-        .get("fields")?
-        .as_array()?
-        .iter()
-        .find(|spec| spec.get("name").and_then(Value::as_str) == Some(field))?;
-    let call = match spec.get("lookup").filter(|lookup| !lookup.is_null()) {
-        Some(lookup) => serde_json::from_value::<AppCall>(lookup.clone()).ok()?,
-        None => {
-            let mut call: AppCall = serde_json::from_value(state.get("call")?.clone()).ok()?;
-            call.path = format!("{}/lookup", call.path.trim_end_matches('/'));
-            call
-        }
-    };
-    let mut request = AppCallRequest::new(&call, context);
+    let state: FormState = serde_json::from_str(state).ok()?;
+    let spec = state.fields.into_iter().find(|spec| spec.name == field)?;
+    let call = spec.lookup.unwrap_or_else(|| AppCall {
+        path: format!("{}/lookup", state.call.path.trim_end_matches('/')),
+        ..state.call
+    });
+    let mut request = AppCallRequest::new(&call, state.context);
     request.values = values
         .iter()
         .filter(|(_, value)| !value.is_null())
@@ -373,41 +397,31 @@ async fn call_app(client: &Client, mut request: AppCallRequest, call_id: &str) -
     for _ in 0..MAX_HOPS {
         let response = match client.app_call(&request).await {
             Ok(response) => response,
-            Err(error) => return vec![failed(call_id, &error)],
+            Err(error) => {
+                tracing::warn!(%error, "an App call failed");
+                return vec![failed(call_id, error.user_reason())];
+            }
         };
         match response.kind {
             AppResponseKind::Call => match &response.call {
-                Some(next) => {
-                    request = AppCallRequest::new(next, request.context.clone());
-                    continue;
-                }
-                None => return vec![done(call_id)],
+                Some(next) => request = AppCallRequest::new(next, request.context),
+                None => return vec![answered(call_id, AppAnswer::Done)],
             },
             _ => return answer(&request, response, call_id),
         }
     }
-    vec![ChangeSet::AppAnswered {
-        call_id: call_id.to_owned(),
-        answer: AppAnswer::Failed("The App kept asking for more calls.".into()),
-    }]
+    vec![failed(call_id, "The App kept asking for more calls.")]
 }
 
-fn failed(call_id: &str, error: &ApiError) -> ChangeSet {
-    let text = match error {
-        ApiError::Server { message, .. } => message.clone(),
-        other => other.to_string(),
-    };
+fn answered(call_id: &str, answer: AppAnswer) -> ChangeSet {
     ChangeSet::AppAnswered {
         call_id: call_id.to_owned(),
-        answer: AppAnswer::Failed(text),
+        answer,
     }
 }
 
-fn done(call_id: &str) -> ChangeSet {
-    ChangeSet::AppAnswered {
-        call_id: call_id.to_owned(),
-        answer: AppAnswer::Done,
-    }
+fn failed(call_id: &str, reason: impl Into<String>) -> ChangeSet {
+    answered(call_id, AppAnswer::Failed(reason.into()))
 }
 
 /// The change sets for an App's answer other than `call`.
@@ -422,48 +436,33 @@ fn answer(request: &AppCallRequest, response: AppCallResponse, call_id: &str) ->
                     call_id,
                 ))));
             }
-            changes.push(done(call_id));
+            changes.push(answered(call_id, AppAnswer::Done));
             changes
         }
-        AppResponseKind::Error => vec![ChangeSet::AppAnswered {
-            call_id: call_id.to_owned(),
-            answer: AppAnswer::Failed(if response.text.trim().is_empty() {
-                "The App could not do that.".into()
-            } else {
-                response.text
-            }),
-        }],
-        AppResponseKind::Form => match response.form {
-            Some(form) => {
-                let Some(submit) = form.submit.clone() else {
-                    return vec![ChangeSet::AppAnswered {
-                        call_id: call_id.to_owned(),
-                        answer: AppAnswer::Failed("The App's form cannot be sent.".into()),
-                    }];
-                };
-                vec![
-                    ChangeSet::OpenDialog(Arc::new(form_dialog(
-                        &form,
-                        &submit,
-                        &request.context,
-                        call_id,
-                        "",
-                    ))),
-                    ChangeSet::AppAnswered {
-                        call_id: call_id.to_owned(),
-                        answer: AppAnswer::Form,
-                    },
-                ]
-            }
-            None => vec![done(call_id)],
-        },
-        AppResponseKind::Navigate => vec![ChangeSet::AppAnswered {
-            call_id: call_id.to_owned(),
-            answer: AppAnswer::Navigate {
+        AppResponseKind::Error if response.text.trim().is_empty() => {
+            vec![failed(call_id, "The App could not do that.")]
+        }
+        AppResponseKind::Error => vec![failed(call_id, response.text)],
+        AppResponseKind::Form => {
+            let Some(form) = response.form else {
+                return vec![answered(call_id, AppAnswer::Done)];
+            };
+            let Some(submit) = &form.submit else {
+                return vec![failed(call_id, "The App's form cannot be sent.")];
+            };
+            let dialog = form_dialog(&form, submit, &request.context, call_id, "");
+            vec![
+                ChangeSet::OpenDialog(Arc::new(dialog)),
+                answered(call_id, AppAnswer::Form),
+            ]
+        }
+        AppResponseKind::Navigate => {
+            let link = AppAnswer::Navigate {
                 url: response.navigate_to_url,
                 external: response.use_external_browser,
-            },
-        }],
+            };
+            vec![answered(call_id, link)]
+        }
     }
 }
 
@@ -499,48 +498,36 @@ pub fn form_dialog(
     call_id: &str,
     fallback_title: &str,
 ) -> OpenDialogRequest {
-    let mut introduction = form.header.trim().to_owned();
-    let mut elements = Vec::new();
-    for field in &form.fields {
-        if field.kind == "markdown" {
-            if !field.description.trim().is_empty() {
-                if !introduction.is_empty() {
-                    introduction.push_str("\n\n");
-                }
-                introduction.push_str(field.description.trim());
-            }
-            continue;
-        }
-        if field.readonly {
-            continue;
-        }
-        elements.push(element(field));
-    }
-    if !form.footer.trim().is_empty() {
-        if !introduction.is_empty() {
-            introduction.push_str("\n\n");
-        }
-        introduction.push_str(form.footer.trim());
-    }
-    let fields: Vec<Value> = form
+    let markdown = |field: &&AppField| field.kind == "markdown";
+    let introduction = std::iter::once(&form.header)
+        .chain(form.fields.iter().filter(markdown).map(|f| &f.description))
+        .chain([&form.footer])
+        .map(|text| text.trim())
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let elements = form
         .fields
         .iter()
-        .map(|field| {
-            json!({
-                "name": field.name,
-                "type": field.kind,
-                "options": field.options,
-                "readonly": field.readonly,
-                "value": field.value,
-                "lookup": field.lookup,
-            })
-        })
+        .filter(|field| !markdown(field) && !field.readonly)
+        .map(element)
         .collect();
-    let state = json!({
-        "call_id": call_id,
-        "call": submit,
-        "context": context,
-        "fields": fields,
+    let state = json!(FormState {
+        call_id: call_id.to_owned(),
+        call: submit.clone(),
+        context: context.clone(),
+        fields: form
+            .fields
+            .iter()
+            .map(|field| FieldState {
+                name: field.name.clone(),
+                kind: field.kind.clone(),
+                options: field.options.clone(),
+                readonly: field.readonly,
+                value: field.value.clone(),
+                lookup: field.lookup.clone(),
+            })
+            .collect(),
     });
     let title = if form.title.trim().is_empty() {
         fallback_title.to_owned()
@@ -554,12 +541,9 @@ pub fn form_dialog(
             callback_id: call_id.to_owned(),
             title,
             introduction_text: introduction,
-            icon_url: form.icon.clone(),
             elements,
-            submit_label: String::new(),
-            notify_on_cancel: false,
             state: state.to_string(),
-            source_url: String::new(),
+            ..Dialog::default()
         },
     }
 }
@@ -588,15 +572,10 @@ fn value_text(value: &Value) -> String {
 /// A dialog field for an App field. A dynamic select is a select whose
 /// options come from [`AppCommand::Lookup`] as the user types.
 fn element(field: &AppField) -> DialogElement {
-    let label = if field.modal_label.is_empty() {
-        if field.label.is_empty() {
-            field.name.clone()
-        } else {
-            field.label.clone()
-        }
-    } else {
-        field.modal_label.clone()
-    };
+    let label = [&field.modal_label, &field.label]
+        .into_iter()
+        .find(|label| !label.is_empty())
+        .unwrap_or(&field.name);
     let options: Vec<PostActionOption> = field
         .options
         .iter()
@@ -621,7 +600,7 @@ fn element(field: &AppField) -> DialogElement {
         },
     };
     DialogElement {
-        display_name: label,
+        display_name: label.clone(),
         name: field.name.clone(),
         kind: kind.to_owned(),
         subtype: subtype.to_owned(),
@@ -632,12 +611,11 @@ fn element(field: &AppField) -> DialogElement {
         min_length: field.min_length,
         max_length: field.max_length,
         data_source: data_source.to_owned(),
-        data_source_url: String::new(),
-        refresh: false,
         options,
         min_date: field.min_date.clone(),
         max_date: field.max_date.clone(),
         multiselect: field.multiselect && kind == "select" && data_source != DYNAMIC,
+        ..DialogElement::default()
     }
 }
 
@@ -678,100 +656,71 @@ fn app_value(kind: &str, options: &[AppSelectOption], value: &Value) -> Option<V
 
 /// The call a submitted App form makes, from its dialog's state.
 fn submission_call(submit: &SubmitDialogRequest) -> Option<(String, AppCallRequest)> {
-    let state: Value = serde_json::from_str(&submit.state).ok()?;
-    let call_id = state.get("call_id")?.as_str()?.to_owned();
-    let call: AppCall = serde_json::from_value(state.get("call")?.clone()).ok()?;
-    let context: AppContext = serde_json::from_value(state.get("context")?.clone()).ok()?;
-    let mut request = AppCallRequest::new(&call, context);
-    for field in state.get("fields")?.as_array()? {
-        let name = field
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let kind = field
-            .get("type")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let options: Vec<AppSelectOption> = field
-            .get("options")
-            .cloned()
-            .and_then(|options| serde_json::from_value(options).ok())
-            .unwrap_or_default();
-        let readonly = field.get("readonly").and_then(Value::as_bool) == Some(true);
-        let value = if readonly {
-            field.get("value").cloned().filter(|value| !value.is_null())
+    let state: FormState = serde_json::from_str(&submit.state).ok()?;
+    let mut request = AppCallRequest::new(&state.call, state.context);
+    for field in state.fields {
+        let value = if field.readonly {
+            Some(field.value).filter(|value| !value.is_null())
         } else {
-            submit
-                .submission
-                .get(name)
-                .and_then(|value| app_value(kind, &options, value))
+            let given = submit.submission.get(&field.name);
+            given.and_then(|value| app_value(&field.kind, &field.options, value))
         };
         if let Some(value) = value {
-            request.values.insert(name.to_owned(), value);
+            request.values.insert(field.name, value);
         }
     }
-    Some((call_id, request))
+    Some((state.call_id, request))
 }
 
 /// Sends a submitted App form to the App. Its field errors come back to
 /// the form; anything else closes it and answers like a call.
-pub(crate) async fn submit(
-    client: Client,
-    submit: SubmitDialogRequest,
-    results: UnboundedSender<Loaded>,
-) {
-    let closed = |answer: SubmitDialogResponse| ChangeSet::DialogSubmitted {
+pub(crate) async fn submitted(
+    client: &Client,
+    number: u64,
+    submit: &SubmitDialogRequest,
+) -> Vec<ChangeSet> {
+    let closed = |error: String, errors| ChangeSet::DialogSubmitted {
+        number,
         callback_id: submit.callback_id.clone(),
         cancelled: submit.cancelled,
-        answer,
+        answer: SubmitDialogResponse {
+            error,
+            errors,
+            ..SubmitDialogResponse::default()
+        },
     };
     if submit.cancelled {
-        let _ = results.send(Loaded::Changes(vec![closed(
-            SubmitDialogResponse::default(),
-        )]));
-        return;
+        return vec![closed(String::new(), HashMap::new())];
     }
-    let Some((call_id, request)) = submission_call(&submit) else {
-        let _ = results.send(Loaded::Changes(vec![closed(SubmitDialogResponse {
-            error: "Matty could not read this form.".into(),
-            errors: HashMap::new(),
-            ..SubmitDialogResponse::default()
-        })]));
-        return;
+    let Some((call_id, request)) = submission_call(submit) else {
+        let unreadable = "Matty could not read this form.".into();
+        return vec![closed(unreadable, HashMap::new())];
     };
     let response = match client.app_call(&request).await {
         Ok(response) => response,
         Err(error) => {
-            let _ = results.send(Loaded::Changes(vec![closed(SubmitDialogResponse {
-                error: error.to_string(),
-                errors: HashMap::new(),
-                ..SubmitDialogResponse::default()
-            })]));
-            return;
+            tracing::warn!(%error, "an App form failed");
+            return vec![closed(error.user_reason(), HashMap::new())];
         }
     };
-    let changes = if response.kind == AppResponseKind::Error {
+    if response.kind == AppResponseKind::Error {
         let errors = response.field_errors();
         let error = if response.text.trim().is_empty() && errors.is_empty() {
             "The App could not take that.".to_owned()
         } else {
             response.text
         };
-        vec![closed(SubmitDialogResponse {
-            error,
-            errors,
-            ..SubmitDialogResponse::default()
-        })]
-    } else {
-        let mut changes = vec![closed(SubmitDialogResponse::default())];
-        if response.kind == AppResponseKind::Call {
-            changes.extend(call_app(&client, request, &call_id).await);
-        } else {
-            changes.extend(answer(&request, response, &call_id));
+        return vec![closed(error, errors)];
+    }
+    let mut changes = vec![closed(String::new(), HashMap::new())];
+    changes.extend(match (response.kind, &response.call) {
+        (AppResponseKind::Call, Some(next)) => {
+            let next = AppCallRequest::new(next, request.context);
+            call_app(client, next, &call_id).await
         }
-        changes
-    };
-    let _ = results.send(Loaded::Changes(changes));
+        _ => answer(&request, response, &call_id),
+    });
+    changes
 }
 
 #[cfg(test)]
@@ -873,23 +822,16 @@ mod tests {
     /// field, as the web app does, and drops empty values.
     #[test]
     fn a_dialog_lookup_sends_the_query_and_the_field() {
-        let request = dialog_lookup(
-            "https://hook.example.com/regions".into(),
-            "plan".into(),
-            "s".into(),
-            "region",
-            "eu",
+        let submission = lookup_values(
             HashMap::from([
                 ("build".to_owned(), json!("1482")),
                 ("notes".to_owned(), Value::Null),
             ]),
-            "c1".into(),
-            "t1".into(),
+            "region",
+            "eu",
         );
-        assert_eq!(request.url, "https://hook.example.com/regions");
-        assert_eq!(request.channel_id, "c1");
         assert_eq!(
-            request.submission,
+            submission,
             HashMap::from([
                 ("build".to_owned(), json!("1482")),
                 ("query".to_owned(), json!("eu")),
@@ -1032,7 +974,7 @@ mod tests {
         assert_eq!(post.message, "Sent!");
         assert_eq!(post.user_id, "bot");
         assert_eq!(post.channel_id, "c");
-        assert_eq!(changes[1], done("7"));
+        assert_eq!(changes[1], answered("7", AppAnswer::Done));
 
         let error: AppCallResponse =
             serde_json::from_value(json!({"type": "error", "text": "Nope"})).unwrap();
@@ -1057,5 +999,28 @@ mod tests {
                 }
             }]
         );
+    }
+
+    /// Only Matty makes the dialogs of App forms.
+    #[test]
+    fn an_integration_cannot_pass_for_an_app() {
+        let mut dialog = Dialog {
+            source_url: format!("{DIALOG_URL}call"),
+            elements: vec![
+                DialogElement {
+                    data_source: DYNAMIC.into(),
+                    ..DialogElement::default()
+                },
+                DialogElement {
+                    data_source: "users".into(),
+                    ..DialogElement::default()
+                },
+            ],
+            ..Dialog::default()
+        };
+        keep_out(&mut dialog);
+        assert!(dialog.source_url.is_empty());
+        assert!(dialog.elements[0].data_source.is_empty());
+        assert_eq!(dialog.elements[1].data_source, "users");
     }
 }

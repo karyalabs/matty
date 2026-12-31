@@ -1,278 +1,79 @@
 //! The loop on the sync thread: apply what arrives to the store in batches,
 //! then publish what changed.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 use web_time::Instant;
 
+use bytes::Bytes;
 use matty_api::capabilities::CollapsedThreads;
-use matty_api::models::{ChannelStats, Draft, PostChange, Preference, Reaction};
+use matty_api::models::{
+    Channel, ChannelStats, Draft, Post, PostChange, Preference, Reaction, SidebarCategory, User,
+};
 use matty_api::ws::{ConnectionState, WsClient, WsEvent, WsSignal};
-use matty_api::{Client, ServerCapabilities};
+use matty_api::{Client, Fetched, PostsQuery, ServerCapabilities, ThreadQuery, ThreadsQuery};
+use matty_model::acknowledgements::acknowledged;
+use matty_model::search_terms;
+use matty_model::sidebar::UnreadMode;
+use matty_store::evict::{KEEP_POSTS_PER_CHANNEL, evict_to};
 use matty_store::posts::{self, Window};
-use matty_store::sidebar::{self, UnreadMode};
+use matty_store::sidebar;
 use matty_store::{Store, StoreError};
 use rusqlite::Connection as Db;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
+use crate::catch_up::CatchUps;
 use crate::change::{
-    ChangeSet, CommandError, Connection, DownloadState, ImageSize, POSTS_WINDOW, Picture,
+    Answered, ChangeSet, CommandError, Connection, DownloadState, ImageSize, POSTS_WINDOW, Picture,
     UploadState,
 };
 use crate::commands::{self, Write};
 use crate::events::{self, Fetch};
+use crate::images::ImageQueue;
 use crate::load::{self, Loaded};
-use crate::muted;
 use crate::outbox;
 use crate::presence::StatusBatcher;
+use crate::priority::{Scheduled, ScheduledChange};
+use crate::request::Request;
 use crate::typing::TypingThrottle;
+use crate::{Listing, bookmarks, muted, priority};
 use matty_store::outbox::{self as queue, Outgoing};
 
 /// Followed threads in a team's Threads list snapshot.
 const THREAD_LIST: usize = 200;
-/// A `since` response bigger than this reloads the channel instead (#37).
-const MAX_SINCE_BYTES: usize = 2 * 1024 * 1024;
 
 /// Most messages applied in one transaction, so a flood still publishes.
 const BATCH: usize = 512;
+
+/// How long nothing must happen before SQLite's memory is given back.
+const QUIET: Duration = Duration::from_secs(5);
+/// How long a send may take before Matty checks that the server answers at all,
+/// and how long that answer may take. Slow networks take seconds.
+const SLOW_SEND: Duration = Duration::from_secs(4);
+const ANSWERS_WITHIN: Duration = Duration::from_secs(6);
+/// The same while a channel loads, which holds up the answer on a slow network.
+const ANSWERS_WHILE_LOADING: Duration = Duration::from_secs(10);
+/// How long an upload may stand still before the same check. Longer, as the
+/// system takes much of a file before the network does.
+const STILL_FOR: Duration = Duration::from_secs(10);
+/// The same once the whole file was handed to the connection. A slow line is
+/// still sending what the system took, and the server may be making previews,
+/// so a reconnect in that time must not fail a file that is getting there.
+const STILL_FOR_SENT: Duration = Duration::from_secs(60);
+/// How long commands wait when the database could not take them.
+const STORE_AGAIN: Duration = Duration::from_secs(1);
+/// How long after lost events caused a full sync more of them cause another.
+const EVENTS_AGAIN: Duration = Duration::from_secs(30);
 
 /// Where the signed-in user's id is kept, to publish from cache at launch.
 const ME_KEY: &str = "me";
 /// Whether Collapsed Reply Threads was on at the last load.
 const CRT_KEY: &str = "collapsed_threads";
 
-/// A change to a custom user group (#1068).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum GroupChange {
-    /// A new group `@name` mentions, with its first people.
-    Create {
-        /// The `@name`.
-        name: String,
-        /// What it is called.
-        display_name: String,
-        /// Its people.
-        user_ids: Vec<String>,
-    },
-    /// A new name or `@name`.
-    Rename {
-        /// The group.
-        group_id: String,
-        /// The `@name`.
-        name: String,
-        /// What it is called.
-        display_name: String,
-    },
-    /// People join the group.
-    AddMembers {
-        /// The group.
-        group_id: String,
-        /// Who joins.
-        user_ids: Vec<String>,
-    },
-    /// People leave the group.
-    RemoveMembers {
-        /// The group.
-        group_id: String,
-        /// Who leaves.
-        user_ids: Vec<String>,
-    },
-    /// The group is archived: `@name` no longer mentions it.
-    Archive {
-        /// The group.
-        group_id: String,
-    },
-    /// An archived group comes back (#1279).
-    Restore {
-        /// The group.
-        group_id: String,
-    },
-}
-
-/// A change to a team's integrations (#1071).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum IntegrationChange {
-    /// A new incoming webhook that posts to a channel.
-    CreateWebhook {
-        /// The team.
-        team_id: String,
-        /// The channel its posts land in.
-        channel_id: String,
-        /// What it is called.
-        display_name: String,
-        /// What it is for.
-        description: String,
-    },
-    /// An incoming webhook goes away; its URL stops working.
-    DeleteWebhook {
-        /// The team.
-        team_id: String,
-        /// The webhook.
-        hook_id: String,
-    },
-    /// An incoming webhook's new name, description or channel (#1073).
-    UpdateWebhook(Box<matty_api::models::IncomingWebhook>),
-    /// A new custom slash command; its `team_id` says where.
-    CreateCommand(Box<matty_api::models::CustomCommand>),
-    /// A custom slash command as changed (#1073).
-    UpdateCommand(Box<matty_api::models::CustomCommand>),
-    /// A new outgoing webhook (#1073).
-    CreateOutgoing(Box<matty_api::models::OutgoingWebhook>),
-    /// An outgoing webhook as changed (#1073).
-    UpdateOutgoing(Box<matty_api::models::OutgoingWebhook>),
-    /// A new bot account (#1075).
-    CreateBot {
-        /// The team whose lists come back.
-        team_id: String,
-        /// Its `@name`.
-        username: String,
-        /// What it is called.
-        display_name: String,
-        /// What it is for.
-        description: String,
-    },
-    /// A bot's new `@name`, name or description (#1075).
-    UpdateBot {
-        /// The team whose lists come back.
-        team_id: String,
-        /// The bot as changed.
-        bot: Box<matty_api::models::Bot>,
-    },
-    /// Turns a bot on or off (#1075).
-    SetBotActive {
-        /// The team whose lists come back.
-        team_id: String,
-        /// The bot's user id.
-        user_id: String,
-        /// On or off.
-        active: bool,
-    },
-    /// A new access token for a bot, shown once (#1075).
-    BotToken {
-        /// The team whose lists come back.
-        team_id: String,
-        /// The bot's user id.
-        user_id: String,
-        /// What the token is for.
-        description: String,
-    },
-    /// An outgoing webhook goes away (#1073).
-    DeleteOutgoing {
-        /// The team.
-        team_id: String,
-        /// The webhook.
-        hook_id: String,
-    },
-    /// A custom slash command goes away.
-    DeleteCommand {
-        /// The team.
-        team_id: String,
-        /// The command.
-        command_id: String,
-    },
-    /// A new OAuth 2.0 application; its secret shows once.
-    CreateApp {
-        /// The team whose lists come back.
-        team_id: String,
-        /// The app as typed.
-        app: Box<matty_api::models::OAuthApp>,
-    },
-    /// An OAuth 2.0 application as changed.
-    UpdateApp {
-        /// The team whose lists come back.
-        team_id: String,
-        /// The app as changed.
-        app: Box<matty_api::models::OAuthApp>,
-    },
-    /// An OAuth 2.0 application goes away; apps signed in with it stop
-    /// working.
-    DeleteApp {
-        /// The team whose lists come back.
-        team_id: String,
-        /// The app.
-        app_id: String,
-    },
-    /// A new secret for an OAuth 2.0 application, shown once.
-    RegenerateAppSecret {
-        /// The team whose lists come back.
-        team_id: String,
-        /// The app.
-        app_id: String,
-    },
-    /// A new outgoing OAuth connection.
-    CreateConnection {
-        /// The team it belongs to.
-        team_id: String,
-        /// The connection as typed.
-        connection: Box<matty_api::models::OutgoingOAuthConnection>,
-    },
-    /// An outgoing OAuth connection as changed.
-    UpdateConnection {
-        /// The team it belongs to.
-        team_id: String,
-        /// The connection as changed.
-        connection: Box<matty_api::models::OutgoingOAuthConnection>,
-    },
-    /// Asks the token service for a token with these credentials, to
-    /// check them; nothing is saved.
-    ValidateConnection {
-        /// The team it belongs to.
-        team_id: String,
-        /// The connection as typed.
-        connection: Box<matty_api::models::OutgoingOAuthConnection>,
-    },
-    /// An outgoing OAuth connection goes away; webhooks and commands
-    /// calling its audiences go without a token.
-    DeleteConnection {
-        /// The team whose lists come back.
-        team_id: String,
-        /// The connection.
-        connection_id: String,
-    },
-}
-
-impl IntegrationChange {
-    /// The team whose integrations it changes.
-    pub fn team_id(&self) -> &str {
-        match self {
-            Self::CreateWebhook { team_id, .. }
-            | Self::DeleteWebhook { team_id, .. }
-            | Self::DeleteCommand { team_id, .. }
-            | Self::DeleteOutgoing { team_id, .. }
-            | Self::CreateBot { team_id, .. }
-            | Self::UpdateBot { team_id, .. }
-            | Self::SetBotActive { team_id, .. }
-            | Self::BotToken { team_id, .. }
-            | Self::CreateApp { team_id, .. }
-            | Self::UpdateApp { team_id, .. }
-            | Self::DeleteApp { team_id, .. }
-            | Self::RegenerateAppSecret { team_id, .. }
-            | Self::CreateConnection { team_id, .. }
-            | Self::UpdateConnection { team_id, .. }
-            | Self::ValidateConnection { team_id, .. }
-            | Self::DeleteConnection { team_id, .. } => team_id,
-            Self::UpdateWebhook(hook) => &hook.team_id,
-            Self::CreateCommand(command) | Self::UpdateCommand(command) => &command.team_id,
-            Self::CreateOutgoing(hook) | Self::UpdateOutgoing(hook) => &hook.team_id,
-        }
-    }
-}
-
-impl GroupChange {
-    /// The existing group it changes; `None` for a new one.
-    pub fn group_id(&self) -> Option<&str> {
-        match self {
-            Self::Create { .. } => None,
-            Self::Rename { group_id, .. }
-            | Self::AddMembers { group_id, .. }
-            | Self::RemoveMembers { group_id, .. }
-            | Self::Archive { group_id }
-            | Self::Restore { group_id } => Some(group_id),
-        }
-    }
-}
-
-/// What the app asks of the engine.
+/// What the app asks of the engine. [`Request`]s turn into one.
 #[derive(Clone)]
 #[non_exhaustive]
 pub enum Command {
@@ -285,6 +86,10 @@ pub enum Command {
     /// Publishes what the cache has without touching the network, as
     /// `matty --offline` and the launch before a session is restored do.
     ShowCache,
+    /// Sends [`ChangeSet::Previews`](crate::ChangeSet::Previews) with every
+    /// sidebar from now on, for an app that shows the last message under
+    /// each direct message.
+    ShowPreviews,
     /// The channel the app will likely open once the sidebar is in: its
     /// posts are fetched as soon as the account has loaded, side by side
     /// with the teams, instead of a round trip after them. Send it after
@@ -292,6 +97,14 @@ pub enum Command {
     /// more. With no cache (the web), this is what the first screen waits
     /// on.
     Prefetch {
+        /// The channel.
+        channel_id: String,
+    },
+    /// A conversation in a list that shows its last message, of which the
+    /// cache has none: its posts are fetched as when it opens, and
+    /// [`ChangeSet::Previews`](crate::ChangeSet::Previews) brings the last.
+    /// Nothing happens before the account has loaded.
+    LoadPreview {
         /// The channel.
         channel_id: String,
     },
@@ -319,7 +132,8 @@ pub enum Command {
     /// Signs out: the session ends here at once, then on the server.
     /// [`Connection::SignedOut`](crate::Connection::SignedOut) follows.
     SignOut,
-    /// A decoded server event to apply, from the WebSocket.
+    /// A decoded server event to apply. The WebSocket's own events reach
+    /// the engine without it; tests send this.
     Event(Box<WsEvent>),
     /// A channel is on screen: publish its posts now and whenever they
     /// change, and fetch them once per connection.
@@ -363,6 +177,14 @@ pub enum Command {
     },
     /// A thread is on screen: publish it now and whenever it changes.
     OpenThread {
+        /// The root post's id.
+        root_id: String,
+    },
+    /// The user is about to open this thread, as when the pointer rests on
+    /// its replies: its newest page is fetched, and
+    /// [`ChangeSet::ThreadReady`](crate::ChangeSet::ThreadReady) brings it.
+    /// Offline, or when the server doesn't answer, nothing comes.
+    PrepareThread {
         /// The root post's id.
         root_id: String,
     },
@@ -425,12 +247,17 @@ pub enum Command {
         /// True to follow, false to stop.
         follow: bool,
     },
-    /// Catch up with the server now, as after a reconnect: memberships,
-    /// each cached channel since its cursor, and thread lists.
+    /// Catch up with the server now, as after a reconnect: memberships, the
+    /// channels on screen or with new posts, and thread lists.
     Resync,
-    /// Reconnects the socket at once, skipping the backoff wait: the
-    /// offline banner's Retry now (#162).
+    /// Reconnects the socket at once, skipping the backoff wait, and sends
+    /// requests on new connections: the offline banner's Retry now (#162),
+    /// a network change and a wake.
     Reconnect,
+    /// Finds out soon whether the connection still works, and keeps it if it
+    /// does: the network may have changed, but often has not. Without a
+    /// connection it is the same as [`Command::Reconnect`].
+    CheckConnection,
     /// Sends a post: an optimistic row shows at once, the outbox keeps the
     /// send until the server has it, and a failure keeps the text for
     /// [`Command::Retry`] (#38).
@@ -448,10 +275,10 @@ pub enum Command {
         file_ids: Vec<String>,
         /// Files attached while offline, by local path: kept in the outbox
         /// and uploaded before the post goes (#194).
-        local_files: Vec<std::path::PathBuf>,
+        local_files: Vec<PathBuf>,
         /// Post properties, such as `remove_link_preview` when the user
         /// removed the link preview while composing (#188).
-        props: std::collections::HashMap<String, serde_json::Value>,
+        props: HashMap<String, serde_json::Value>,
         /// Message priority, for a root post on a server that has it
         /// (#220); `None` for a standard post. Boxed: few posts have one.
         priority: Option<Box<matty_api::models::PostPriority>>,
@@ -493,12 +320,6 @@ pub enum Command {
         /// The files it keeps, when the edit removed some; None leaves
         /// them alone. Ignored for a post still in the outbox.
         file_ids: Option<Vec<String>>,
-    },
-    /// Takes the link preview off the user's own sent post, as the
-    /// webapp's Remove link preview: the post's `remove_link_preview` prop.
-    RemoveLinkPreview {
-        /// The post.
-        post_id: String,
     },
     /// Deletes a sent post. A post waiting in the outbox is discarded, and
     /// one on its way is refused like [`Command::EditPost`].
@@ -582,26 +403,6 @@ pub enum Command {
         /// False once the computer has been idle a while.
         active: bool,
     },
-    /// Sets the user's status: `online`, `away`, `dnd` or `offline`.
-    SetStatus {
-        /// The status.
-        status: String,
-        /// For `dnd` with a duration: when it ends, in seconds since the epoch.
-        dnd_end_time: Option<i64>,
-    },
-    /// Sets the user's custom status, or with `None` clears it;
-    /// [`ChangeSet::Users`](crate::ChangeSet::Users) follows.
-    SetCustomStatus {
-        /// The emoji, text and expiry.
-        status: Option<matty_api::models::CustomStatus>,
-    },
-    /// Replaces the user's notification preferences, such as
-    /// `mention_keys`, with this whole map;
-    /// [`ChangeSet::Users`](crate::ChangeSet::Users) follows.
-    SetNotifyProps {
-        /// Every key, changed or not: the server replaces the map.
-        notify_props: std::collections::HashMap<String, String>,
-    },
     /// Moves a category one place up or down in its team's sidebar;
     /// [`ChangeSet::Sidebar`](crate::ChangeSet::Sidebar) follows.
     MoveCategory {
@@ -639,6 +440,14 @@ pub enum Command {
         /// Muted or not.
         muted: bool,
     },
+    /// Closes or opens a category, as clicking its header does in the web app;
+    /// [`ChangeSet::Sidebar`](crate::ChangeSet::Sidebar) follows.
+    CollapseCategory {
+        /// The category.
+        category_id: String,
+        /// Closed or open.
+        collapsed: bool,
+    },
     /// Puts a category at `index` in its team's sidebar, as dragging its
     /// header does; [`ChangeSet::Sidebar`](crate::ChangeSet::Sidebar)
     /// follows.
@@ -652,6 +461,8 @@ pub enum Command {
     /// dragging its row does. The category then sorts by hand;
     /// [`ChangeSet::Sidebar`](crate::ChangeSet::Sidebar) follows.
     PlaceChannel {
+        /// The category the row was dragged from.
+        source_id: String,
         /// The channel.
         channel_id: String,
         /// The category it ends up in.
@@ -659,151 +470,21 @@ pub enum Command {
         /// Its place there once moved, counted from the top.
         index: usize,
     },
-    /// Changes the user's own names, nickname, position or username;
-    /// [`ChangeSet::Users`](crate::ChangeSet::Users) follows.
-    UpdateProfile {
-        /// The fields to change.
-        patch: matty_api::ProfilePatch,
-    },
-    /// Sets one of the user's own `props`, such as `show_last_active`,
-    /// keeping the others as the server has them;
-    /// [`ChangeSet::Users`](crate::ChangeSet::Users) follows.
-    SetUserProp {
-        /// The prop.
-        key: String,
-        /// Its new value.
-        value: String,
-    },
-    /// Sets the user's profile picture from an image file's bytes and
-    /// name, or with `None` goes back to the generated one.
-    SetPicture {
-        /// The image's bytes and file name, or `None` to remove it.
-        picture: Option<(Vec<u8>, String)>,
-    },
-    /// Adds a custom emoji called `name` from an image file's bytes and
-    /// name (#209). [`ChangeSet::CustomEmoji`](crate::ChangeSet::CustomEmoji)
-    /// follows.
-    AddEmoji {
-        /// The shortcode, without colons.
-        name: String,
-        /// The image's bytes and file name.
-        image: (Vec<u8>, String),
-    },
-    /// Removes a custom emoji. [`ChangeSet::CustomEmoji`](crate::ChangeSet::CustomEmoji)
-    /// follows.
-    DeleteEmoji {
-        /// The emoji's id.
-        emoji_id: String,
-    },
-    /// Opens the direct message with one user, or the group message with
-    /// several (3 to 8 people counting the user), creating it if needed.
-    /// [`ChangeSet::ChannelReady`](crate::ChangeSet::ChannelReady) follows.
-    OpenDirect {
-        /// The other people.
-        user_ids: Vec<String>,
-    },
-    /// Joins a public channel;
-    /// [`ChangeSet::ChannelReady`](crate::ChangeSet::ChannelReady) follows.
-    JoinChannel {
-        /// The channel.
-        channel_id: String,
-    },
     /// Finds what a link names, from the cache or else the server;
     /// [`ChangeSet::LinkResolved`](crate::ChangeSet::LinkResolved) answers.
     ResolveLink {
         /// What the link names.
         query: crate::LinkQuery,
     },
-    /// Asks the server who matches a typed `@name`, channel members first;
-    /// [`ChangeSet::Suggested`](crate::ChangeSet::Suggested) answers.
-    SuggestPeople {
-        /// What follows the `@`.
-        term: String,
-        /// The team to look in.
-        team_id: Option<String>,
-        /// The channel whose members come first.
-        channel_id: Option<String>,
-    },
-    /// Leaves a channel; it drops out of the sidebar once the server agrees.
-    LeaveChannel {
-        /// The channel.
-        channel_id: String,
-    },
-    /// Archives a channel (#208); it leaves the sidebar as a left channel
-    /// does.
-    ArchiveChannel {
-        /// The channel.
-        channel_id: String,
-    },
-    /// Unarchives a channel (#965); it comes back as the server's
-    /// `channel_restored` event says.
-    UnarchiveChannel {
-        /// The channel.
-        channel_id: String,
-    },
-    /// Makes a public channel private (#208); the channel comes back in
-    /// [`ChangeSet::Channel`](crate::ChangeSet::Channel).
-    ConvertToPrivate {
-        /// The channel.
-        channel_id: String,
-    },
-    /// Makes a private channel public; the channel comes back in
-    /// [`ChangeSet::Channel`](crate::ChangeSet::Channel).
-    ConvertToPublic {
-        /// The channel.
-        channel_id: String,
-    },
-    /// Turns a group message into a private channel in `team_id`; the
-    /// channel comes back in [`ChangeSet::Channel`](crate::ChangeSet::Channel)
-    /// and the server moves it to the team's sidebar.
-    ConvertGroup {
-        /// The group message.
-        channel_id: String,
-        /// The team it joins.
-        team_id: String,
-        /// The URL handle.
-        name: String,
-        /// The name people see.
-        display_name: String,
-    },
-    /// Lists the team's public channels with their member counts, for
-    /// Browse channels; [`ChangeSet::Directory`](crate::ChangeSet::Directory)
-    /// answers.
+    /// Lists the team's public channels, archived ones too, and the private
+    /// ones the user is in, with their member counts, for Browse channels;
+    /// [`ChangeSet::Directory`](crate::ChangeSet::Directory) answers.
     Browse {
         /// The team.
         team_id: String,
     },
-    /// Lists the server's teams open to join that the user is not in
-    /// (#745); [`ChangeSet::JoinableTeams`](crate::ChangeSet::JoinableTeams)
-    /// answers.
-    BrowseTeams,
-    /// Joins an open team; once its channels are in,
-    /// [`ChangeSet::TeamJoined`](crate::ChangeSet::TeamJoined) follows.
-    JoinTeam {
-        /// The team.
-        team_id: String,
-    },
-    /// Joins the team an invite link names (its `?id=`), open or not;
-    /// [`ChangeSet::TeamJoined`](crate::ChangeSet::TeamJoined) follows.
-    JoinTeamByInvite {
-        /// The link's invite id.
-        invite_id: String,
-    },
-    /// Creates an open team and joins it (#971);
-    /// [`ChangeSet::TeamJoined`](crate::ChangeSet::TeamJoined) follows.
-    CreateTeam {
-        /// The name people see.
-        display_name: String,
-        /// The URL name.
-        name: String,
-    },
-    /// Leaves a team; it drops out of the team list once the server
-    /// agrees.
-    LeaveTeam {
-        /// The team.
-        team_id: String,
-    },
-    /// Lists the team's active people, for starting a direct message;
+    /// Lists the active people a direct message may go to: everyone on the
+    /// server, or the team's where the server keeps those within a team.
     /// [`ChangeSet::People`](crate::ChangeSet::People) answers.
     FindPeople {
         /// The team.
@@ -841,8 +522,10 @@ pub enum Command {
         /// Category and name of each; the user id is filled in.
         preferences: Vec<Preference>,
     },
-    /// Moves a channel into or out of the team's Favorites, by the
-    /// `favorite_channel` preference the server turns into the move.
+    /// Moves a channel into or out of the team's Favorites, as the web
+    /// app does: by writing the categories. A `favorite_channel`
+    /// preference only makes the server add the channel to Favorites
+    /// beside the folder it is in (#2463).
     SetFavorite {
         /// The channel.
         channel_id: String,
@@ -866,7 +549,7 @@ pub enum Command {
         /// The file name the server stores.
         file_name: String,
         /// The contents.
-        bytes: Vec<u8>,
+        contents: matty_api::Contents,
     },
     /// Fetches one of a file's images, from the media cache or the server;
     /// [`ChangeSet::Image`](crate::ChangeSet::Image) answers. A file
@@ -876,6 +559,13 @@ pub enum Command {
         file_id: String,
         /// Which rendition.
         size: ImageSize,
+    },
+    /// The same for the pictures of a page of posts, each file with its
+    /// rendition, the one to show first at the front. They come a few at a
+    /// time, before those of a page asked for earlier.
+    LoadImages {
+        /// The files.
+        files: Vec<(String, ImageSize)>,
     },
     /// Asks the server for a link's Open Graph data, for the preview while
     /// composing (#188); [`ChangeSet::LinkPreview`] answers, at once when
@@ -888,11 +578,19 @@ pub enum Command {
     },
     /// Fetches an image from outside the server, such as a link preview's:
     /// through the server's image proxy when it has one, else directly and
-    /// without the session (#159). [`ChangeSet::RemoteImage`] answers; a URL
-    /// that gives no image gets no answer.
+    /// without the session (#159). [`ChangeSet::RemoteImage`] answers, or
+    /// [`ChangeSet::RemoteImageMissing`] for a URL that gives no image.
     ///
     /// [`ChangeSet::RemoteImage`]: crate::ChangeSet::RemoteImage
+    /// [`ChangeSet::RemoteImageMissing`]: crate::ChangeSet::RemoteImageMissing
     LoadRemoteImage {
+        /// The image's URL.
+        url: String,
+    },
+    /// The same for an image that shows without being asked for, from an
+    /// address whoever posts chooses, such as a webhook's icon: without the
+    /// proxy, never from this device or its own network.
+    LoadPublicImage {
         /// The image's URL.
         url: String,
     },
@@ -932,7 +630,7 @@ pub enum Command {
         /// The file.
         file_id: String,
         /// The folder to save into.
-        folder: std::path::PathBuf,
+        folder: PathBuf,
         /// The name it was posted with.
         name: String,
     },
@@ -972,368 +670,14 @@ pub enum Command {
         /// Where it goes.
         category_id: String,
     },
-    /// Renames a channel or changes its header, purpose or banner; a
-    /// `None` in `patch` leaves that field alone. The channel comes back
-    /// in [`ChangeSet::Channel`](crate::ChangeSet::Channel).
-    PatchChannel {
-        /// The channel.
-        channel_id: String,
-        /// What changes.
-        patch: matty_api::ChannelPatch,
-    },
-    /// Changes these of the user's notification properties for a channel
-    /// (`desktop`, `push`, `mark_unread`, `ignore_channel_mentions`).
-    SetChannelNotifications {
-        /// The channel.
-        channel_id: String,
-        /// The properties to change.
-        props: std::collections::HashMap<String, String>,
-    },
-    /// Finds the server's people who are not on a team, for Invite people
-    /// (#962); [`ChangeSet::TeamNonMembers`](crate::ChangeSet::TeamNonMembers)
-    /// answers.
-    TeamNonMembers {
-        /// The team.
-        team_id: String,
-        /// Its membership follows linked groups: only their people.
-        group_constrained: bool,
-    },
-    /// A team's settings, for a team admin (#987);
-    /// [`ChangeSet::TeamSettings`](crate::ChangeSet::TeamSettings) answers.
-    TeamSettings {
-        /// The team.
-        team_id: String,
-    },
-    /// The ids of a team's admins, for the Team Admin tag on profile
-    /// cards; [`ChangeSet::TeamAdmins`](crate::ChangeSet::TeamAdmins)
-    /// answers.
-    TeamAdmins {
-        /// The team.
-        team_id: String,
-    },
-    /// A team's people and admins (#988);
-    /// [`ChangeSet::TeamPeople`](crate::ChangeSet::TeamPeople) answers.
-    TeamPeople {
-        /// The team.
-        team_id: String,
-    },
-    /// Makes someone a team admin or takes it away (#988); the people come
-    /// back in [`ChangeSet::TeamPeople`](crate::ChangeSet::TeamPeople).
-    TeamAdmin {
-        /// The team.
-        team_id: String,
-        /// The person.
-        user_id: String,
-        /// Admin or not.
-        admin: bool,
-    },
-    /// Removes someone from a team (#988); the people come back in
-    /// [`ChangeSet::TeamPeople`](crate::ChangeSet::TeamPeople).
-    RemoveFromTeam {
-        /// The team.
-        team_id: String,
-        /// The person.
-        user_id: String,
-    },
-    /// Changes a team's name, description or openness (#987); the team
-    /// comes back in [`ChangeSet::TeamSettings`](crate::ChangeSet::TeamSettings).
-    PatchTeam {
-        /// The team.
-        team_id: String,
-        /// What to change.
-        patch: matty_api::TeamPatch,
-    },
-    /// Moves `post_id`'s thread to `channel_id`; the server's post
-    /// events move it here.
-    MoveThread {
-        /// The thread's root, or one of its replies.
-        post_id: String,
-        /// Where it goes.
-        channel_id: String,
-    },
-    /// Replaces a team's invite link (#987); the team comes back in
-    /// [`ChangeSet::TeamSettings`](crate::ChangeSet::TeamSettings).
-    RegenerateInvite {
-        /// The team.
-        team_id: String,
-    },
-    /// Sets a team's icon from an image file's bytes and name, or with
-    /// `None` removes it; the team comes back in
-    /// [`ChangeSet::TeamSettings`](crate::ChangeSet::TeamSettings).
-    SetTeamIcon {
-        /// The team.
-        team_id: String,
-        /// The image's bytes and file name, or `None` to remove it.
-        icon: Option<(Vec<u8>, String)>,
-    },
-    /// The user's signed-in sessions (#964);
-    /// [`ChangeSet::Sessions`](crate::ChangeSet::Sessions) answers.
-    Sessions,
-    /// Whether the user still has to accept the server's custom terms of
-    /// service, which an acceptance older than `re_acceptance_days` (0:
-    /// never too old) needs again; [`ChangeSet::Terms`](crate::ChangeSet::Terms)
-    /// answers.
-    CheckTerms {
-        /// Days an acceptance lasts, from the server's config.
-        re_acceptance_days: u64,
-    },
-    /// Accepts or declines the terms `terms_id`;
-    /// [`ChangeSet::Terms`](crate::ChangeSet::Terms) answers `None`.
-    AnswerTerms {
-        /// The terms shown.
-        terms_id: String,
-        /// I Agree, or I Disagree.
-        accepted: bool,
-    },
-    /// Signs one of the user's sessions out (#964); the sessions come back
-    /// in [`ChangeSet::Sessions`](crate::ChangeSet::Sessions).
-    RevokeSession {
-        /// The session.
-        session_id: String,
-    },
-    /// The OAuth 2.0 apps the user let act for them (#958);
-    /// [`ChangeSet::AuthorizedApps`](crate::ChangeSet::AuthorizedApps)
-    /// answers.
-    AuthorizedApps,
-    /// Takes back the user's permission for an OAuth 2.0 app; the apps
-    /// come back in [`ChangeSet::AuthorizedApps`](crate::ChangeSet::AuthorizedApps).
-    DeauthorizeApp {
-        /// The app's client ID.
-        client_id: String,
-    },
-    /// Changes the user's password (#964);
-    /// [`ChangeSet::PasswordChanged`](crate::ChangeSet::PasswordChanged)
-    /// answers, or a failure.
-    ChangePassword {
-        /// The password now.
-        current: String,
-        /// The password to use from now on.
-        new: String,
-    },
-    /// Deactivates the user's own account, where the server allows it
-    /// (`EnableUserDeactivation`);
-    /// [`ChangeSet::Deactivated`](crate::ChangeSet::Deactivated) answers,
-    /// or a failure.
-    DeactivateAccount,
-    /// A new multi-factor secret to set up an authenticator app with
-    /// (#1049); [`ChangeSet::MfaSecret`](crate::ChangeSet::MfaSecret)
-    /// answers.
-    MfaSecret,
-    /// Turns multi-factor authentication on with a `code` from the app, or
-    /// off (#1049); [`ChangeSet::Mfa`](crate::ChangeSet::Mfa) answers, or
-    /// a failure.
-    SetMfa {
-        /// On or off.
-        activate: bool,
-        /// A code from the app; empty to turn it off.
-        code: String,
-    },
-    /// A user group's people (#1057);
-    /// [`ChangeSet::GroupMembers`](crate::ChangeSet::GroupMembers) answers.
-    GroupMembers {
-        /// The group.
-        group_id: String,
-    },
-    /// Makes, renames, archives or changes the people of a custom user
-    /// group (#1068). [`ChangeSet::Groups`](crate::ChangeSet::Groups) and,
-    /// for an existing group,
-    /// [`ChangeSet::GroupMembers`](crate::ChangeSet::GroupMembers) answer.
-    ChangeGroup(GroupChange),
-    /// A team's incoming webhooks and custom slash commands (#1071);
-    /// [`ChangeSet::Integrations`](crate::ChangeSet::Integrations) answers.
-    Integrations {
-        /// The team.
-        team_id: String,
-    },
-    /// A public link to a file, when the server allows them;
-    /// [`ChangeSet::FileLink`](crate::ChangeSet::FileLink) answers.
-    FileLink {
-        /// The file.
-        file_id: String,
-    },
-    /// Makes or deletes an incoming webhook or a custom slash command
-    /// (#1071); the team's lists come back in
-    /// [`ChangeSet::Integrations`](crate::ChangeSet::Integrations).
-    ChangeIntegration(IntegrationChange),
-    /// The user's personal access tokens;
-    /// [`ChangeSet::AccessTokens`](crate::ChangeSet::AccessTokens) answers.
-    AccessTokens,
-    /// Makes a personal access token; its secret comes back once in
-    /// [`ChangeSet::AccessTokens`](crate::ChangeSet::AccessTokens).
-    CreateAccessToken {
-        /// What it is for.
-        description: String,
-    },
-    /// Turns a personal access token on or off.
-    SetAccessTokenActive {
-        /// The token's id, not its secret.
-        token_id: String,
-        /// On or off.
-        active: bool,
-    },
-    /// Deletes a personal access token.
-    RevokeAccessToken {
-        /// The token's id, not its secret.
-        token_id: String,
-    },
-    /// Adds people already on the server to a team (#962).
-    AddTeamMembers {
-        /// The team.
-        team_id: String,
-        /// The people.
-        user_ids: Vec<String>,
-    },
-    /// Emails invites to a team (#962).
-    InviteByEmail {
-        /// The team.
-        team_id: String,
-        /// The addresses.
-        emails: Vec<String>,
-        /// Invite them as guests of these channels (#1275); empty invites
-        /// them as members.
-        guest_channels: Vec<String>,
-        /// A guest invite's own words, sent in its email; may be empty.
-        message: String,
-    },
-    /// Adds people to a channel; the counts come back in
-    /// [`ChangeSet::Stats`](crate::ChangeSet::Stats).
-    AddMembers {
-        /// The channel.
-        channel_id: String,
-        /// The people.
-        user_ids: Vec<String>,
-    },
-    /// Removes someone from a channel (#208); the new counts come back in
-    /// [`ChangeSet::Stats`](crate::ChangeSet::Stats).
-    RemoveMember {
-        /// The channel.
-        channel_id: String,
-        /// The person.
-        user_id: String,
-    },
-    /// Loads the named roles' permissions (#208);
-    /// [`ChangeSet::Roles`](crate::ChangeSet::Roles) answers.
-    Roles {
-        /// Role names, such as `channel_user`.
-        names: Vec<String>,
-    },
-    /// Loads the user's team memberships for their team roles (#208);
-    /// [`ChangeSet::TeamMembers`](crate::ChangeSet::TeamMembers) answers.
-    TeamRoles,
-    /// Finds the team's people who are not in a channel, for Add members
-    /// (#208); [`ChangeSet::NonMembers`](crate::ChangeSet::NonMembers)
-    /// answers.
-    NonMembers {
-        /// The channel's team.
-        team_id: String,
-        /// The channel.
-        channel_id: String,
-        /// Its membership follows linked groups: only their members count.
-        group_constrained: bool,
-    },
-    /// Loads a person's custom profile attributes (Enterprise) for their
-    /// profile; [`ChangeSet::ProfileAttributes`](crate::ChangeSet::ProfileAttributes)
-    /// answers, with none when the server has none or refuses.
-    ProfileAttributes {
-        /// The person.
-        user_id: String,
-    },
-    /// Loads the user's own custom profile attributes for editing, after
-    /// setting `values` (by field id) when given;
-    /// [`ChangeSet::OwnProfileAttributes`](crate::ChangeSet::OwnProfileAttributes)
-    /// answers, and [`ChangeSet::ProfileAttributes`](crate::ChangeSet::ProfileAttributes)
-    /// for their profile.
-    OwnProfileAttributes {
-        /// The values to set first.
-        values: Option<std::collections::HashMap<String, serde_json::Value>>,
-    },
-    /// Asks whether people may report messages in `team_id`'s channels;
-    /// [`ChangeSet::ContentFlagging`](crate::ChangeSet::ContentFlagging)
-    /// answers.
-    ContentFlagging {
-        /// The team.
-        team_id: String,
-    },
-    /// Reveals a burn-on-read post for the reader, which starts its
-    /// countdown; the post comes back with its words.
-    RevealPost {
-        /// The post.
-        post_id: String,
-    },
-    /// Burns a burn-on-read post now: for the reader, or for everyone
-    /// when the author asks.
-    BurnPost {
-        /// The post.
-        post_id: String,
-    },
-    /// Drops a burn-on-read post whose time ran out from the local copy;
-    /// the server already leaves it out.
-    ForgetPost {
-        /// The post.
-        post_id: String,
-    },
-    /// Reports `post_id` to the team's content reviewers.
-    FlagPost {
-        /// The message.
-        post_id: String,
-        /// One of the admin's reasons.
-        reason: String,
-        /// Why, in the reporter's words; may be empty.
-        comment: String,
-    },
-    /// Finds the teams everyone in a group message is in, where it may
-    /// become a private channel;
-    /// [`ChangeSet::CommonTeams`](crate::ChangeSet::CommonTeams) answers.
-    CommonTeams {
-        /// The group message.
-        channel_id: String,
-    },
-    /// Finds a channel's first post on the first of `dates` (`YYYY-MM-DD`,
-    /// in order) that has any, for Jump to date;
-    /// [`ChangeSet::DateJump`](crate::ChangeSet::DateJump) answers.
-    JumpToDate {
-        /// The channel's team, whose search finds the posts.
-        team_id: String,
-        /// The channel to search.
-        channel_id: String,
-        /// The day picked, then the days after it to try: each as
-        /// `YYYY-MM-DD` and its start in ms where the user is; none asks
-        /// for the channel's first message ever (#1842).
-        days: Vec<(String, i64)>,
-        /// The user's offset from UTC in seconds, for the days' bounds.
-        time_zone_offset: i32,
-        /// Whether the channel shows only thread roots.
-        collapsed_threads: bool,
-    },
-    /// Loads a channel's files for Channel files (#208);
-    /// [`ChangeSet::ChannelFiles`](crate::ChangeSet::ChannelFiles) answers.
-    ChannelFiles {
-        /// The channel's team, whose file search finds them.
-        team_id: String,
-        /// The channel.
-        channel_id: String,
-    },
-    /// Loads a channel's people and its admins (#208);
-    /// [`ChangeSet::ChannelMembers`](crate::ChangeSet::ChannelMembers)
-    /// answers.
-    ChannelMembers {
-        /// The channel.
-        channel_id: String,
-    },
-    /// Makes a member a channel admin, or a plain member again (#208); the
-    /// channel's people come back in
-    /// [`ChangeSet::ChannelMembers`](crate::ChangeSet::ChannelMembers).
-    SetChannelAdmin {
-        /// The channel.
-        channel_id: String,
-        /// The member.
-        user_id: String,
-        /// Whether they become an admin.
-        admin: bool,
-    },
     /// Searches the team's messages;
-    /// [`ChangeSet::Search`](crate::ChangeSet::Search) answers.
+    /// [`ChangeSet::Search`](crate::ChangeSet::Search) answers, or
+    /// [`ChangeSet::SearchFailed`](crate::ChangeSet::SearchFailed).
     Search {
+        /// Which search it is, for the answers to name. Views share an
+        /// engine, so each search takes a number no other has; its further
+        /// pages keep it.
+        id: u64,
         /// The team.
         team_id: String,
         /// What the user typed, modifiers included.
@@ -1344,85 +688,13 @@ pub enum Command {
         page: u32,
         /// Every team the user is on, not just `team_id`.
         all_teams: bool,
+        /// Also send this computer's matches for the first page, ahead of
+        /// the server's answer.
+        cached_first: bool,
     },
-    /// Presses an interactive message's button, or picks `selected_option`
-    /// from its menu (#211);
-    /// [`ChangeSet::PostActionDone`](crate::ChangeSet::PostActionDone) or a
-    /// failure answers.
-    RunPostAction {
-        /// The post.
-        post_id: String,
-        /// The button or menu.
-        action_id: String,
-        /// The menu option picked; `None` for a button.
-        selected_option: Option<String>,
-        /// The action's cookie, which an ephemeral post needs.
-        cookie: String,
-    },
-    /// Sends an interactive dialog's values to its integration, or with
-    /// `cancelled` set and no values, that the user closed it (#211);
-    /// [`ChangeSet::DialogSubmitted`](crate::ChangeSet::DialogSubmitted) or
-    /// a failure answers.
-    SubmitDialog {
-        /// The dialog's integration URL.
-        url: String,
-        /// The dialog's callback id.
-        callback_id: String,
-        /// The dialog's state, sent back unchanged.
-        state: String,
-        /// The channel the user was in.
-        channel_id: String,
-        /// That channel's team.
-        team_id: String,
-        /// The values by field name.
-        submission: std::collections::HashMap<String, serde_json::Value>,
-        /// The user closed it instead.
-        cancelled: bool,
-        /// (Mattermost 11) A field marked `refresh` changed: this asks
-        /// the integration for the form again rather than submitting it.
-        refresh: bool,
-    },
-    /// Asks the server what may come next in a slash command the user is
-    /// typing (#210): command names, subcommands or a plugin's argument
-    /// values; [`ChangeSet::CommandSuggestions`](crate::ChangeSet::CommandSuggestions)
-    /// answers, empty when the server has none or could not be asked.
-    SuggestCommands {
-        /// The channel's team.
-        team_id: String,
-        /// The channel the user is typing in.
-        channel_id: String,
-        /// The thread when typing a reply; empty in the channel.
-        root_id: String,
-        /// The line so far, from its `/`.
-        user_input: String,
-    },
-    /// Runs a slash command on the server (#210);
-    /// [`ChangeSet::CommandRan`](crate::ChangeSet::CommandRan) answers, or
-    /// offline a failure with the action `run command`.
-    ExecuteCommand {
-        /// The channel's team; empty for a direct or group message.
-        team_id: String,
-        /// The channel the user typed it in.
-        channel_id: String,
-        /// The thread when typed in a reply; empty in the channel.
-        root_id: String,
-        /// The whole line, from its `/`.
-        command: String,
-    },
-    /// Asks the server to remind the user of a post at `target_time`
-    /// (Unix seconds); only a failure answers.
-    SetReminder {
-        /// The post.
-        post_id: String,
-        /// When, in Unix seconds.
-        target_time: i64,
-    },
-    /// Has the server send the user a test notification, as a direct
-    /// message from its system bot; only a failure answers.
-    SendTestNotification,
     /// Loads a listing; [`ChangeSet::Listing`](crate::ChangeSet::Listing)
     /// answers.
-    LoadListing(crate::Listing),
+    LoadListing(Listing),
     /// Saves or unsaves a post for the user (a `flagged_post` preference);
     /// [`ChangeSet::Saved`](crate::ChangeSet::Saved) follows at once.
     SetSaved {
@@ -1430,14 +702,6 @@ pub enum Command {
         post_id: String,
         /// Save it, or unsave it.
         saved: bool,
-    },
-    /// Pins or unpins a post in its channel; the post comes back edited
-    /// over the WebSocket.
-    SetPinned {
-        /// The post.
-        post_id: String,
-        /// Pin it, or unpin it.
-        pinned: bool,
     },
     /// Acknowledges a post that asked for it, or takes the
     /// acknowledgement back (#220). Shown at once; undone if the server
@@ -1463,708 +727,8 @@ pub enum Command {
         /// The scheduled message.
         id: String,
     },
-    /// Creates a channel the user is then in;
-    /// [`ChangeSet::ChannelReady`](crate::ChangeSet::ChannelReady) follows.
-    CreateChannel {
-        /// The team.
-        team_id: String,
-        /// The URL handle.
-        name: String,
-        /// The name people see.
-        display_name: String,
-        /// What it is for; may be empty.
-        purpose: String,
-        /// Private instead of public.
-        private: bool,
-    },
-}
-
-impl std::fmt::Debug for Command {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Connect { .. } => f.write_str("Connect"),
-            Self::ShowCache => f.write_str("ShowCache"),
-            Self::Prefetch { channel_id } => f
-                .debug_struct("Prefetch")
-                .field("channel_id", channel_id)
-                .finish(),
-            Self::HoldPost {
-                pending_post_id,
-                seconds,
-            } => f
-                .debug_struct("HoldPost")
-                .field("pending_post_id", pending_post_id)
-                .field("seconds", seconds)
-                .finish(),
-            Self::WatchUsers { ids } => f.debug_struct("WatchUsers").field("ids", ids).finish(),
-            Self::Peek { channel_id } => f
-                .debug_struct("Peek")
-                .field("channel_id", channel_id)
-                .finish(),
-            Self::Bookmark(command) => f.debug_tuple("Bookmark").field(command).finish(),
-            Self::App(command) => f.debug_tuple("App").field(command).finish(),
-            Self::SignOut => f.write_str("SignOut"),
-            Self::Event(event) => f.debug_tuple("Event").field(event).finish(),
-            Self::SetCacheLimit { bytes } => f
-                .debug_struct("SetCacheLimit")
-                .field("bytes", bytes)
-                .finish(),
-            Self::ClearMedia => f.write_str("ClearMedia"),
-            Self::SetCollapsedThreads { on } => f
-                .debug_struct("SetCollapsedThreads")
-                .field("on", on)
-                .finish(),
-            Self::SetPreferences { preferences } => f
-                .debug_struct("SetPreferences")
-                .field("preferences", preferences)
-                .finish(),
-            Self::DeletePreferences { preferences } => f
-                .debug_struct("DeletePreferences")
-                .field("preferences", preferences)
-                .finish(),
-            Self::SetFavorite {
-                channel_id,
-                favorite,
-            } => f
-                .debug_struct("SetFavorite")
-                .field("channel_id", channel_id)
-                .field("favorite", favorite)
-                .finish(),
-            Self::CloseDirect { channel_id } => f
-                .debug_struct("CloseDirect")
-                .field("channel_id", channel_id)
-                .finish(),
-            Self::OpenChannel { channel_id } => f
-                .debug_struct("OpenChannel")
-                .field("channel_id", channel_id)
-                .finish(),
-            Self::LoadOlder { channel_id } => f
-                .debug_struct("LoadOlder")
-                .field("channel_id", channel_id)
-                .finish(),
-            Self::LoadNewer { channel_id } => f
-                .debug_struct("LoadNewer")
-                .field("channel_id", channel_id)
-                .finish(),
-            Self::LoadAround {
-                channel_id,
-                post_id,
-            } => f
-                .debug_struct("LoadAround")
-                .field("channel_id", channel_id)
-                .field("post_id", post_id)
-                .finish(),
-            Self::LoadLatest { channel_id } => f
-                .debug_struct("LoadLatest")
-                .field("channel_id", channel_id)
-                .finish(),
-            Self::CloseChannel { channel_id } => f
-                .debug_struct("CloseChannel")
-                .field("channel_id", channel_id)
-                .finish(),
-            Self::OpenThread { root_id } => f
-                .debug_struct("OpenThread")
-                .field("root_id", root_id)
-                .finish(),
-            Self::CloseThread { root_id } => f
-                .debug_struct("CloseThread")
-                .field("root_id", root_id)
-                .finish(),
-            Self::LoadOlderReplies { root_id } => f
-                .debug_struct("LoadOlderReplies")
-                .field("root_id", root_id)
-                .finish(),
-            Self::LoadMoreThreads { team_id } => f
-                .debug_struct("LoadMoreThreads")
-                .field("team_id", team_id)
-                .finish(),
-            Self::OpenThreadList { team_id } => f
-                .debug_struct("OpenThreadList")
-                .field("team_id", team_id)
-                .finish(),
-            Self::CloseThreadList { team_id } => f
-                .debug_struct("CloseThreadList")
-                .field("team_id", team_id)
-                .finish(),
-            Self::ReadThread { team_id, root_id } => f
-                .debug_struct("ReadThread")
-                .field("team_id", team_id)
-                .field("root_id", root_id)
-                .finish(),
-            Self::UnreadThread { team_id, root_id } => f
-                .debug_struct("UnreadThread")
-                .field("team_id", team_id)
-                .field("root_id", root_id)
-                .finish(),
-            Self::ReadAllThreads { team_id } => f
-                .debug_struct("ReadAllThreads")
-                .field("team_id", team_id)
-                .finish(),
-            Self::FollowThread {
-                team_id,
-                root_id,
-                follow,
-            } => f
-                .debug_struct("FollowThread")
-                .field("team_id", team_id)
-                .field("root_id", root_id)
-                .field("follow", follow)
-                .finish(),
-            Self::Resync => f.write_str("Resync"),
-            Self::Reconnect => f.write_str("Reconnect"),
-            Self::SendPost {
-                pending_post_id,
-                channel_id,
-                root_id,
-                ..
-            } => f
-                .debug_struct("SendPost")
-                .field("pending_post_id", pending_post_id)
-                .field("channel_id", channel_id)
-                .field("root_id", root_id)
-                .finish_non_exhaustive(),
-            Self::Retry { pending_post_id } => f
-                .debug_struct("Retry")
-                .field("pending_post_id", pending_post_id)
-                .finish(),
-            Self::Discard { pending_post_id } => f
-                .debug_struct("Discard")
-                .field("pending_post_id", pending_post_id)
-                .finish(),
-            Self::EditPost { post_id, .. } => f
-                .debug_struct("EditPost")
-                .field("post_id", post_id)
-                .finish_non_exhaustive(),
-            Self::RemoveLinkPreview { post_id } => f
-                .debug_struct("RemoveLinkPreview")
-                .field("post_id", post_id)
-                .finish(),
-            Self::DeletePost { post_id } => f
-                .debug_struct("DeletePost")
-                .field("post_id", post_id)
-                .finish(),
-            Self::HoldDelete { post_id, seconds } => f
-                .debug_struct("HoldDelete")
-                .field("post_id", post_id)
-                .field("seconds", seconds)
-                .finish(),
-            Self::KeepPost { post_id } => f
-                .debug_struct("KeepPost")
-                .field("post_id", post_id)
-                .finish(),
-            Self::ViewChannel {
-                channel_id,
-                prev_channel_id,
-            } => f
-                .debug_struct("ViewChannel")
-                .field("channel_id", channel_id)
-                .field("prev_channel_id", prev_channel_id)
-                .finish(),
-            Self::MarkUnread { post_id } => f
-                .debug_struct("MarkUnread")
-                .field("post_id", post_id)
-                .finish(),
-            Self::MarkChannelUnread {
-                channel_id,
-                after_ms,
-            } => f
-                .debug_struct("MarkChannelUnread")
-                .field("channel_id", channel_id)
-                .field("after_ms", after_ms)
-                .finish(),
-            Self::ToggleReaction {
-                post_id,
-                emoji_name,
-            } => f
-                .debug_struct("ToggleReaction")
-                .field("post_id", post_id)
-                .field("emoji_name", emoji_name)
-                .finish(),
-            Self::SaveDraft {
-                channel_id,
-                root_id,
-                ..
-            } => f
-                .debug_struct("SaveDraft")
-                .field("channel_id", channel_id)
-                .field("root_id", root_id)
-                .finish_non_exhaustive(),
-            Self::Typing {
-                channel_id,
-                parent_id,
-            } => f
-                .debug_struct("Typing")
-                .field("channel_id", channel_id)
-                .field("parent_id", parent_id)
-                .finish(),
-            Self::Activity { active } => write!(f, "Activity({active})"),
-            Self::SetStatus { status, .. } => f
-                .debug_struct("SetStatus")
-                .field("status", status)
-                .finish_non_exhaustive(),
-            // Keywords are the user's own words: keep them out of logs.
-            Self::SetNotifyProps { .. } => f.write_str("SetNotifyProps"),
-            Self::SetCustomStatus { .. } => f.write_str("SetCustomStatus"),
-            Self::UpdateProfile { .. } => f.write_str("UpdateProfile"),
-            Self::SetUserProp { key, .. } => write!(f, "SetUserProp({key})"),
-            Self::SetPicture { picture } => f
-                .debug_struct("SetPicture")
-                .field("bytes", &picture.as_ref().map(|(bytes, _)| bytes.len()))
-                .finish(),
-            Self::AddEmoji { name, image } => f
-                .debug_struct("AddEmoji")
-                .field("name", name)
-                .field("bytes", &image.0.len())
-                .finish(),
-            Self::DeleteEmoji { emoji_id } => f
-                .debug_struct("DeleteEmoji")
-                .field("emoji_id", emoji_id)
-                .finish(),
-            Self::MoveCategory { .. } => f.write_str("MoveCategory"),
-            Self::MoveChannel { .. } => f.write_str("MoveChannel"),
-            Self::SortCategory { .. } => f.write_str("SortCategory"),
-            Self::MuteCategory { .. } => f.write_str("MuteCategory"),
-            Self::PlaceCategory { .. } => f.write_str("PlaceCategory"),
-            Self::PlaceChannel { .. } => f.write_str("PlaceChannel"),
-            Self::OpenDirect { user_ids } => f
-                .debug_struct("OpenDirect")
-                .field("user_ids", user_ids)
-                .finish(),
-            Self::JoinChannel { channel_id } => f
-                .debug_struct("JoinChannel")
-                .field("channel_id", channel_id)
-                .finish(),
-            Self::ResolveLink { query } => {
-                f.debug_struct("ResolveLink").field("query", query).finish()
-            }
-            // A half-typed name is the user's own words: keep it out of logs.
-            Self::SuggestPeople { .. } => f.write_str("SuggestPeople"),
-            Self::LeaveChannel { channel_id } => f
-                .debug_struct("LeaveChannel")
-                .field("channel_id", channel_id)
-                .finish(),
-            Self::ArchiveChannel { channel_id } => f
-                .debug_struct("ArchiveChannel")
-                .field("channel_id", channel_id)
-                .finish(),
-            Self::UnarchiveChannel { channel_id } => f
-                .debug_struct("UnarchiveChannel")
-                .field("channel_id", channel_id)
-                .finish(),
-            Self::ConvertGroup {
-                channel_id,
-                team_id,
-                ..
-            } => f
-                .debug_struct("ConvertGroup")
-                .field("channel_id", channel_id)
-                .field("team_id", team_id)
-                .finish(),
-            Self::ConvertToPublic { channel_id } => f
-                .debug_struct("ConvertToPublic")
-                .field("channel_id", channel_id)
-                .finish(),
-            Self::ConvertToPrivate { channel_id } => f
-                .debug_struct("ConvertToPrivate")
-                .field("channel_id", channel_id)
-                .finish(),
-            Self::Browse { team_id } => f.debug_struct("Browse").field("team_id", team_id).finish(),
-            Self::BrowseTeams => f.write_str("BrowseTeams"),
-            Self::JoinTeam { team_id } => f
-                .debug_struct("JoinTeam")
-                .field("team_id", team_id)
-                .finish(),
-            // The invite id lets anyone join, so it stays out of logs.
-            Self::CreateTeam { display_name, name } => f
-                .debug_struct("CreateTeam")
-                .field("display_name", display_name)
-                .field("name", name)
-                .finish(),
-            Self::JoinTeamByInvite { .. } => {
-                f.debug_struct("JoinTeamByInvite").finish_non_exhaustive()
-            }
-            Self::LeaveTeam { team_id } => f
-                .debug_struct("LeaveTeam")
-                .field("team_id", team_id)
-                .finish(),
-            Self::Upload {
-                upload_id,
-                channel_id,
-                file_name,
-                bytes,
-            } => f
-                .debug_struct("Upload")
-                .field("upload_id", upload_id)
-                .field("channel_id", channel_id)
-                .field("file_name", file_name)
-                .field("bytes", &bytes.len())
-                .finish(),
-            Self::LoadImage { file_id, size } => f
-                .debug_struct("LoadImage")
-                .field("file_id", file_id)
-                .field("size", size)
-                .finish(),
-            Self::LoadLinkPreview { .. } => {
-                f.debug_struct("LoadLinkPreview").finish_non_exhaustive()
-            }
-            Self::LoadRemoteImage { .. } => {
-                f.debug_struct("LoadRemoteImage").finish_non_exhaustive()
-            }
-            Self::SearchGifs { offset, .. } => f
-                .debug_struct("SearchGifs")
-                .field("offset", offset)
-                .finish_non_exhaustive(),
-            Self::LoadPicture {
-                picture,
-                id,
-                version,
-            } => f
-                .debug_struct("LoadPicture")
-                .field("picture", picture)
-                .field("id", id)
-                .field("version", version)
-                .finish(),
-            Self::Download { file_id, .. } => f
-                .debug_struct("Download")
-                .field("file_id", file_id)
-                .finish_non_exhaustive(),
-            Self::CancelUpload { upload_id } => f
-                .debug_struct("CancelUpload")
-                .field("upload_id", upload_id)
-                .finish(),
-            Self::CreateCategory {
-                team_id,
-                channel_id,
-                ..
-            } => f
-                .debug_struct("CreateCategory")
-                .field("team_id", team_id)
-                .field("channel_id", channel_id)
-                .finish_non_exhaustive(),
-            Self::RenameCategory { category_id, .. } => f
-                .debug_struct("RenameCategory")
-                .field("category_id", category_id)
-                .finish_non_exhaustive(),
-            Self::DeleteCategory { category_id } => f
-                .debug_struct("DeleteCategory")
-                .field("category_id", category_id)
-                .finish(),
-            Self::MoveToCategory {
-                channel_ids,
-                category_id,
-            } => f
-                .debug_struct("MoveToCategory")
-                .field("channel_ids", channel_ids)
-                .field("category_id", category_id)
-                .finish(),
-            Self::PatchChannel { channel_id, .. } => f
-                .debug_struct("PatchChannel")
-                .field("channel_id", channel_id)
-                .finish_non_exhaustive(),
-            Self::SetChannelNotifications { channel_id, props } => f
-                .debug_struct("SetChannelNotifications")
-                .field("channel_id", channel_id)
-                .field("props", props)
-                .finish(),
-            Self::ProfileAttributes { user_id } => f
-                .debug_struct("ProfileAttributes")
-                .field("user_id", user_id)
-                .finish(),
-            // The values are the user's own details.
-            Self::OwnProfileAttributes { values } => f
-                .debug_struct("OwnProfileAttributes")
-                .field("values", &values.as_ref().map(|values| values.len()))
-                .finish(),
-            Self::RevealPost { post_id } => f
-                .debug_struct("RevealPost")
-                .field("post_id", post_id)
-                .finish(),
-            Self::BurnPost { post_id } => f
-                .debug_struct("BurnPost")
-                .field("post_id", post_id)
-                .finish(),
-            Self::ForgetPost { post_id } => f
-                .debug_struct("ForgetPost")
-                .field("post_id", post_id)
-                .finish(),
-            Self::ContentFlagging { team_id } => f
-                .debug_struct("ContentFlagging")
-                .field("team_id", team_id)
-                .finish(),
-            Self::FlagPost {
-                post_id, reason, ..
-            } => f
-                .debug_struct("FlagPost")
-                .field("post_id", post_id)
-                .field("reason", reason)
-                .finish_non_exhaustive(),
-            Self::CommonTeams { channel_id } => f
-                .debug_struct("CommonTeams")
-                .field("channel_id", channel_id)
-                .finish(),
-            Self::JumpToDate {
-                channel_id, days, ..
-            } => f
-                .debug_struct("JumpToDate")
-                .field("channel_id", channel_id)
-                .field("days", days)
-                .finish_non_exhaustive(),
-            Self::TeamNonMembers {
-                team_id,
-                group_constrained,
-            } => f
-                .debug_struct("TeamNonMembers")
-                .field("team_id", team_id)
-                .field("group_constrained", group_constrained)
-                .finish(),
-            Self::TeamSettings { team_id } => f
-                .debug_struct("TeamSettings")
-                .field("team_id", team_id)
-                .finish(),
-            Self::TeamAdmins { team_id } => f
-                .debug_struct("TeamAdmins")
-                .field("team_id", team_id)
-                .finish(),
-            Self::TeamPeople { team_id } => f
-                .debug_struct("TeamPeople")
-                .field("team_id", team_id)
-                .finish(),
-            Self::TeamAdmin {
-                team_id,
-                user_id,
-                admin,
-            } => f
-                .debug_struct("TeamAdmin")
-                .field("team_id", team_id)
-                .field("user_id", user_id)
-                .field("admin", admin)
-                .finish(),
-            Self::RemoveFromTeam { team_id, user_id } => f
-                .debug_struct("RemoveFromTeam")
-                .field("team_id", team_id)
-                .field("user_id", user_id)
-                .finish(),
-            Self::PatchTeam { team_id, patch } => f
-                .debug_struct("PatchTeam")
-                .field("team_id", team_id)
-                .field("patch", patch)
-                .finish(),
-            Self::MoveThread {
-                post_id,
-                channel_id,
-            } => f
-                .debug_struct("MoveThread")
-                .field("post_id", post_id)
-                .field("channel_id", channel_id)
-                .finish(),
-            Self::RegenerateInvite { team_id } => f
-                .debug_struct("RegenerateInvite")
-                .field("team_id", team_id)
-                .finish(),
-            Self::SetTeamIcon { team_id, icon } => f
-                .debug_struct("SetTeamIcon")
-                .field("team_id", team_id)
-                .field("icon", &icon.as_ref().map(|(_, name)| name))
-                .finish(),
-            Self::Sessions => f.write_str("Sessions"),
-            Self::CheckTerms { re_acceptance_days } => f
-                .debug_struct("CheckTerms")
-                .field("re_acceptance_days", re_acceptance_days)
-                .finish(),
-            Self::AnswerTerms { terms_id, accepted } => f
-                .debug_struct("AnswerTerms")
-                .field("terms_id", terms_id)
-                .field("accepted", accepted)
-                .finish(),
-            Self::RevokeSession { session_id } => f
-                .debug_struct("RevokeSession")
-                .field("session_id", session_id)
-                .finish(),
-            Self::AuthorizedApps => f.write_str("AuthorizedApps"),
-            Self::DeauthorizeApp { client_id } => f
-                .debug_struct("DeauthorizeApp")
-                .field("client_id", client_id)
-                .finish(),
-            Self::ChangePassword { .. } => f.write_str("ChangePassword"),
-            Self::DeactivateAccount => f.write_str("DeactivateAccount"),
-            Self::MfaSecret => f.write_str("MfaSecret"),
-            Self::SetMfa { activate, .. } => write!(f, "SetMfa({activate})"),
-            Self::GroupMembers { group_id } => f
-                .debug_struct("GroupMembers")
-                .field("group_id", group_id)
-                .finish(),
-            Self::ChangeGroup(change) => f.debug_tuple("ChangeGroup").field(change).finish(),
-            Self::Integrations { team_id } => f
-                .debug_struct("Integrations")
-                .field("team_id", team_id)
-                .finish(),
-            Self::FileLink { file_id } => f
-                .debug_struct("FileLink")
-                .field("file_id", file_id)
-                .finish(),
-            // A command carries its token, which stays out of logs.
-            Self::ChangeIntegration(change) => f
-                .debug_struct("ChangeIntegration")
-                .field("team_id", &change.team_id())
-                .finish_non_exhaustive(),
-            Self::AccessTokens => f.write_str("AccessTokens"),
-            Self::CreateAccessToken { .. } => f.write_str("CreateAccessToken"),
-            Self::SetAccessTokenActive { token_id, active } => f
-                .debug_struct("SetAccessTokenActive")
-                .field("token_id", token_id)
-                .field("active", active)
-                .finish(),
-            Self::RevokeAccessToken { token_id } => f
-                .debug_struct("RevokeAccessToken")
-                .field("token_id", token_id)
-                .finish(),
-            Self::AddTeamMembers { team_id, user_ids } => f
-                .debug_struct("AddTeamMembers")
-                .field("team_id", team_id)
-                .field("user_ids", user_ids)
-                .finish(),
-            Self::InviteByEmail {
-                team_id,
-                emails,
-                guest_channels,
-                ..
-            } => f
-                .debug_struct("InviteByEmail")
-                .field("team_id", team_id)
-                .field("emails", &emails.len())
-                .field("guest_channels", guest_channels)
-                .finish(),
-            Self::AddMembers {
-                channel_id,
-                user_ids,
-            } => f
-                .debug_struct("AddMembers")
-                .field("channel_id", channel_id)
-                .field("user_ids", user_ids)
-                .finish(),
-            Self::RemoveMember {
-                channel_id,
-                user_id,
-            } => f
-                .debug_struct("RemoveMember")
-                .field("channel_id", channel_id)
-                .field("user_id", user_id)
-                .finish(),
-            Self::Roles { names } => f.debug_struct("Roles").field("names", names).finish(),
-            Self::TeamRoles => f.write_str("TeamRoles"),
-            Self::NonMembers {
-                team_id,
-                channel_id,
-                group_constrained,
-            } => f
-                .debug_struct("NonMembers")
-                .field("team_id", team_id)
-                .field("channel_id", channel_id)
-                .field("group_constrained", group_constrained)
-                .finish(),
-            Self::ChannelFiles {
-                team_id,
-                channel_id,
-            } => f
-                .debug_struct("ChannelFiles")
-                .field("team_id", team_id)
-                .field("channel_id", channel_id)
-                .finish(),
-            Self::ChannelMembers { channel_id } => f
-                .debug_struct("ChannelMembers")
-                .field("channel_id", channel_id)
-                .finish(),
-            Self::SetChannelAdmin {
-                channel_id,
-                user_id,
-                admin,
-            } => f
-                .debug_struct("SetChannelAdmin")
-                .field("channel_id", channel_id)
-                .field("user_id", user_id)
-                .field("admin", admin)
-                .finish(),
-            Self::Search { team_id, .. } => f
-                .debug_struct("Search")
-                .field("team_id", team_id)
-                .finish_non_exhaustive(),
-            Self::RunPostAction {
-                post_id, action_id, ..
-            } => f
-                .debug_struct("RunPostAction")
-                .field("post_id", post_id)
-                .field("action_id", action_id)
-                .finish_non_exhaustive(),
-            // The values may hold a password: only the dialog is named.
-            Self::SuggestCommands { user_input, .. } => f
-                .debug_struct("SuggestCommands")
-                .field("user_input", user_input)
-                .finish_non_exhaustive(),
-            // The line may hold anything the user typed.
-            Self::ExecuteCommand { channel_id, .. } => f
-                .debug_struct("ExecuteCommand")
-                .field("channel_id", channel_id)
-                .finish_non_exhaustive(),
-            Self::SubmitDialog {
-                callback_id,
-                cancelled,
-                ..
-            } => f
-                .debug_struct("SubmitDialog")
-                .field("callback_id", callback_id)
-                .field("cancelled", cancelled)
-                .finish_non_exhaustive(),
-            Self::SetReminder {
-                post_id,
-                target_time,
-            } => f
-                .debug_struct("SetReminder")
-                .field("post_id", post_id)
-                .field("target_time", target_time)
-                .finish(),
-            Self::SendTestNotification => f.write_str("SendTestNotification"),
-            Self::LoadListing(listing) => f.debug_tuple("LoadListing").field(listing).finish(),
-            Self::SetSaved { post_id, saved } => f
-                .debug_struct("SetSaved")
-                .field("post_id", post_id)
-                .field("saved", saved)
-                .finish(),
-            Self::SetPinned { post_id, pinned } => f
-                .debug_struct("SetPinned")
-                .field("post_id", post_id)
-                .field("pinned", pinned)
-                .finish(),
-            Self::FindPeople { team_id } => f
-                .debug_struct("FindPeople")
-                .field("team_id", team_id)
-                .finish(),
-            Self::Acknowledge {
-                post_id,
-                acknowledged,
-            } => f
-                .debug_struct("Acknowledge")
-                .field("post_id", post_id)
-                .field("acknowledged", acknowledged)
-                .finish(),
-            // The message is the user's own words.
-            Self::Schedule(post) => f
-                .debug_struct("Schedule")
-                .field("id", &post.id)
-                .field("channel_id", &post.channel_id)
-                .finish_non_exhaustive(),
-            Self::SendScheduledNow { id } => {
-                f.debug_struct("SendScheduledNow").field("id", id).finish()
-            }
-            Self::DeleteScheduled { id } => {
-                f.debug_struct("DeleteScheduled").field("id", id).finish()
-            }
-            Self::CreateChannel { team_id, name, .. } => f
-                .debug_struct("CreateChannel")
-                .field("team_id", team_id)
-                .field("name", name)
-                .finish_non_exhaustive(),
-        }
-    }
+    /// Something to ask of the server, which needs nothing from the cache.
+    Request(Request),
 }
 
 // Messages go through the channel one at a time; boxing every command to
@@ -2178,7 +742,7 @@ pub(crate) enum Message {
 /// What a subscriber has of an open channel: its `update_at`, its
 /// `delete_at` (archiving and restoring need not move `update_at`, #965)
 /// and the user's notification properties for it.
-type SentChannel = (i64, i64, Option<std::collections::HashMap<String, String>>);
+type SentChannel = (i64, i64, Option<HashMap<String, String>>);
 
 /// Search results asked for at once.
 const SEARCH_PAGE: u32 = 60;
@@ -2192,6 +756,9 @@ pub(crate) struct Dirty {
     pub(crate) channels: BTreeSet<String>,
     /// Thread roots whose thread changed.
     pub(crate) threads: BTreeSet<String>,
+    /// Thread roots whose page came before the thread opened
+    /// ([`Command::PrepareThread`]).
+    pub(crate) prepared: BTreeSet<String>,
     /// Teams whose Threads list changed.
     pub(crate) thread_lists: BTreeSet<String>,
     /// Channels whose outbox changed.
@@ -2204,16 +771,63 @@ pub(crate) struct Dirty {
     pub(crate) unreads: bool,
     /// The custom emoji list changed, or a new subscriber needs it.
     pub(crate) emoji: bool,
-    /// Preferences changed.
     pub(crate) preferences: bool,
     /// The saved posts may have changed.
     pub(crate) saved: bool,
     /// The cache lost track of the server and must catch up (#37).
     pub(crate) resync: bool,
+    /// Channels to catch up now, if they missed events: about to be read,
+    /// or busy.
+    pub(crate) catch_up: BTreeSet<String>,
     /// Change sets that carry their own data.
     pub(crate) direct: Vec<ChangeSet>,
     /// Changes to the scheduled messages (#220).
-    pub(crate) scheduled: Vec<crate::priority::ScheduledChange>,
+    pub(crate) scheduled: Vec<ScheduledChange>,
+}
+
+impl Dirty {
+    /// Tells the app where the connection stands.
+    fn connection(&mut self, connection: Connection) {
+        self.direct.push(ChangeSet::Connection(connection));
+    }
+
+    /// Tells the app whether threads collapse and link previews show.
+    fn modes(&mut self, crt: bool, capabilities: &ServerCapabilities, preferences: &[Preference]) {
+        let previews = link_previews(capabilities.link_previews, preferences);
+        self.direct.push(ChangeSet::CollapsedThreads(crt));
+        self.direct.push(ChangeSet::LinkPreviews(previews));
+    }
+
+    /// Tells the app that a command came to nothing.
+    pub(crate) fn failed(&mut self, error: CommandError) {
+        self.direct.push(ChangeSet::Failed(error));
+    }
+
+    /// `action` was not done: the server refused it with `error`, or was
+    /// not reached.
+    pub(crate) fn refused(&mut self, action: &'static str, target: String, error: Option<String>) {
+        self.failed(not_done(action, target, error));
+    }
+
+    /// A send on its way was to change. The server may already have it, so
+    /// the view goes back to what is stored.
+    fn not_sent_yet(&mut self, channel_id: String, post_id: String) {
+        self.channels.insert(channel_id);
+        self.failed(CommandError::NotSentYet { post_id });
+    }
+}
+
+/// An image asked for before the account loaded.
+enum WaitingImage {
+    /// An attached one.
+    File(String, ImageSize),
+    /// One from elsewhere on the web.
+    Outside {
+        /// Its address.
+        url: String,
+        /// Only from a public address.
+        public_only: bool,
+    },
 }
 
 /// The signed-in session the engine loads with.
@@ -2224,13 +838,21 @@ struct Session {
     collapsed_threads: bool,
     /// Open channels fetched over this session.
     fetched: BTreeSet<String>,
+    /// Those of them fetched before they opened, whose bookmarks are still
+    /// to be asked for.
+    prefetched: BTreeSet<String>,
     /// The channel to fetch once the account has loaded
     /// ([`Command::Prefetch`]).
     prefetch: Option<String>,
     /// Images asked for before the account loaded; they are fetched once
     /// it has. Dropping them left those tiles blank for the whole run (#881).
-    waiting_images: Vec<(String, ImageSize)>,
+    waiting_images: Vec<WaitingImage>,
     load: JoinHandle<()>,
+    /// How many times in a row the account has failed to load.
+    load_failures: u32,
+    /// The account did not load and nothing is loading it: it goes again
+    /// after a wait, or at once when the socket connects.
+    load_waiting: bool,
     /// The load stopped at the server's multi-factor requirement; it runs
     /// again once the user turns MFA on.
     mfa_blocked: bool,
@@ -2243,13 +865,39 @@ struct Session {
     /// for it to come back. Before the first connect sends go over REST
     /// as soon as they are written.
     online: bool,
+    /// The next drop of the socket is one a [`Command::Reconnect`] asked for,
+    /// and the requests have moved to new connections already.
+    moved: bool,
     /// A resync is running; another request waits for it.
     resyncing: bool,
     resync_again: bool,
+    /// The channels that have what the last gap in the events held.
+    catch_ups: CatchUps,
+    /// The channels an event counted a post in, or read, since the teams were
+    /// last asked for: their answer may be from before it.
+    counted: BTreeSet<String>,
     /// The cache held posts from an earlier run. Nothing reports what
     /// changed in them while Matty was closed (a delete leaves no trace in
     /// the latest page), so the first load ends with a catch-up.
     catch_up_cache: bool,
+}
+
+impl Session {
+    /// Gives up the connection unless the server answers on it `within` a
+    /// while. False without one.
+    fn check(&self, within: Duration) -> bool {
+        let socket = self.socket.connection();
+        socket.inspect(|it| it.check(within)).is_some()
+    }
+
+    /// Loads the account again now, if it failed to load and no load is
+    /// running.
+    fn load_again(&mut self, loaded: &mpsc::UnboundedSender<Loaded>) {
+        if std::mem::take(&mut self.load_waiting) {
+            self.load.abort();
+            self.load = matty_api::rt::spawn(load::run(self.client.clone(), loaded.clone()));
+        }
+    }
 }
 
 pub(crate) struct Engine {
@@ -2258,52 +906,85 @@ pub(crate) struct Engine {
     me: Option<String>,
     capabilities: Option<ServerCapabilities>,
     open_channels: BTreeSet<String>,
+    /// Channels whose posts last failed to load.
+    failed_channels: BTreeSet<String>,
     /// The cache cap Settings asked for, and when eviction last ran.
     cache_cap: Option<i64>,
     evicted_at: Option<Instant>,
     open_threads: BTreeSet<String>,
     open_thread_lists: BTreeSet<String>,
     subscribers: Vec<async_channel::Sender<ChangeSet>>,
+    /// Messages to send that the database could not take yet.
+    unstored: Vec<Command>,
+    /// How often `unstored` was tried since it was last empty.
+    store_tries: u32,
+    /// When events that could not be stored last asked for a full sync.
+    events_lost_at: Option<Instant>,
+    /// Whether another is on its way.
+    resync_waits: bool,
+    /// The preferences changed here since launch, each a category and a name
+    /// on a line of its own. The server may not have them yet.
+    changed_preferences: BTreeSet<String>,
+    /// The preferences of closed conversations opened before the account has
+    /// loaded, which show them again. The server does not have them yet.
+    shown_early: Vec<Preference>,
+    /// This session has tried every team for its channels
+    /// ([`Loaded::Done`]), or failed to load the account.
+    load_done: bool,
+    /// Links asked about while the teams' channels were still loading
+    /// ([`Self::release_links`]).
+    held_links: Vec<crate::LinkQuery>,
     /// Authors already sent in [`ChangeSet::Users`], and those asked of
     /// the server, so neither repeats.
     sent_users: BTreeSet<String>,
     asked_users: BTreeSet<String>,
     /// Open channels sent in [`ChangeSet::Channel`], by their `update_at`,
     /// so a posts change does not repeat them.
-    sent_channels: std::collections::BTreeMap<String, SentChannel>,
-    /// Counts that arrived for a channel before it opened (fetched with a
-    /// [`Command::Prefetch`]), shown the moment it does: the header would
-    /// otherwise read 0 members until its own fetch answers.
-    early_stats: std::collections::BTreeMap<String, Arc<ChannelStats>>,
+    sent_channels: BTreeMap<String, SentChannel>,
+    /// Counts that arrived for a channel while neither it nor a thread in
+    /// it was open (fetched with a [`Command::Prefetch`], say), sent the
+    /// moment one opens: the header would otherwise read 0 members until
+    /// its own fetch answers, and the reply box miss the guests.
+    early_stats: BTreeMap<String, Arc<ChannelStats>>,
     /// A channel peeked at ([`Command::Peek`]) whose posts are still on
     /// their way.
     peeking: Option<String>,
+    /// The last channel a peek answered from the cache; it shows again once
+    /// it has what it missed.
+    peeked: Option<String>,
     session: Option<Session>,
+    /// The web demo's sample workspace: there is no server, so sends,
+    /// reactions, saves and acknowledgements stay on this page and read as
+    /// done, instead of "You're offline".
+    demo: bool,
+    /// Sidebars go out with their direct messages' newest posts.
+    previews: bool,
     loaded: mpsc::UnboundedSender<Loaded>,
     loaded_inbox: Option<mpsc::UnboundedReceiver<Loaded>>,
     typing: TypingThrottle,
     /// Each open channel's member count, from its stats: big channels get
     /// no typing notices (`MaxNotificationsPerChannel`).
-    member_counts: std::collections::HashMap<String, i64>,
+    member_counts: HashMap<String, i64>,
     /// Post authors whose statuses are still to be asked for (#135).
     statuses: StatusBatcher,
     /// Which status poll is current: a poll whose number is older ends
     /// (see [`Loaded::StatusesPoll`]).
     status_poll: u64,
     /// Posts held back before they go, until when (#1489).
-    holds: std::collections::HashMap<String, Instant>,
+    holds: HashMap<String, Instant>,
     /// Held deletes on their way to the server (#1542), so a second wake
     /// does not send one twice.
     deleting: BTreeSet<String>,
     /// Scheduled rows stay visible until the server confirms cancellation.
     cancelling: BTreeSet<String>,
-    /// The newest edit of each post still on its way: it closes when that
-    /// edit's request is done. Each write runs as its own task, so two
-    /// edits of one post (an edit and its Undo) could otherwise reach the
-    /// server in either order; each waits for the one before it instead.
-    editing: std::collections::HashMap<String, async_channel::Receiver<()>>,
+    /// The newest write to each thing ([`Write::changes`]) still on its way: it
+    /// closes when that write's request is done. Each write runs as its own
+    /// task, so two of them (an edit and its Undo, a reaction and its removal)
+    /// could otherwise reach the server in either order; each waits for the one
+    /// before it instead.
+    writing: HashMap<String, async_channel::Receiver<()>>,
     /// Uploads still sending, by the caller's id; aborting one cancels it.
-    uploads: std::collections::HashMap<String, JoinHandle<()>>,
+    uploads: HashMap<String, Uploading>,
     /// Where images are kept between runs; without it they are fetched
     /// each time.
     media: Option<matty_store::media::MediaCache>,
@@ -2311,33 +992,44 @@ pub(crate) struct Engine {
     touched_media: Vec<String>,
     /// How far back each open channel's snapshot reaches beyond the
     /// latest [`POSTS_WINDOW`] posts.
-    history: std::collections::HashMap<String, History>,
+    history: HashMap<String, History>,
     /// Per channel, the queued send on its way. A channel sends one at a
     /// time so its posts reach the server in order (#194).
-    sending: std::collections::HashMap<String, String>,
+    sending: HashMap<String, String>,
+    /// The request of each, by channel, and when it started, unless it uploads
+    /// files first.
+    send_tasks: HashMap<String, (Instant, JoinHandle<()>)>,
+    /// How many times in a row the connected server answered a queued send
+    /// with a fault of its own, by pending id, and when it first did.
+    server_faults: HashMap<String, (u32, Instant)>,
     /// Per channel, the creation time at or before which stored posts are
     /// left over from a jump into the past that was given up (Jump to
-    /// latest, or leaving the channel) and may not join the latest posts;
-    /// the latest snapshot leaves them out until older pages reach them.
-    floors: std::collections::HashMap<String, i64>,
+    /// latest, or leaving the channel), or older than the page the channel
+    /// started over from, and may not join the latest posts; the latest
+    /// snapshot leaves them out until older pages reach them.
+    floors: HashMap<String, i64>,
     /// Thumbnails on their way from the server.
     fetching: BTreeSet<String>,
+    /// The pictures of pages of posts, which take turns.
+    images: ImageQueue,
     /// Muted channels whose unread posts were fetched to explain their
     /// mentions, by read time and count (see [`muted::to_fetch`]).
-    muted_tried: std::collections::HashSet<(String, i64, i64)>,
+    muted_tried: HashSet<(String, i64, i64)>,
     /// Those posts, by channel, for counting only: they stay out of the
     /// store (see [`muted`]).
-    muted_posts: std::collections::HashMap<String, Vec<matty_api::models::Post>>,
+    muted_posts: HashMap<String, Vec<Post>>,
     /// What the server said about each link asked for while composing.
-    link_previews: std::collections::HashMap<String, Option<Arc<matty_api::models::OpenGraph>>>,
+    link_previews: HashMap<String, Option<Arc<matty_api::models::OpenGraph>>>,
     /// Where GIPHY's API is: `MATTY_GIPHY_API` for a local stand-in.
     giphy_api: String,
     /// How far back each open thread's replies are loaded (#122).
-    thread_pages: std::collections::HashMap<String, ThreadPages>,
+    thread_pages: HashMap<String, ThreadPages>,
+    /// The threads of [`Command::PrepareThread`], until they open.
+    prepared_threads: HashMap<String, PreparedThread>,
     /// How far each team's Threads list is loaded (#122).
-    thread_list_pages: std::collections::HashMap<String, ListPages>,
+    thread_list_pages: HashMap<String, ListPages>,
     /// The user's scheduled messages (#220).
-    scheduled: crate::priority::Scheduled,
+    scheduled: Scheduled,
 }
 
 impl Engine {
@@ -2349,42 +1041,63 @@ impl Engine {
             me,
             capabilities: None,
             open_channels: BTreeSet::new(),
+            failed_channels: BTreeSet::new(),
             cache_cap: None,
             evicted_at: None,
             open_threads: BTreeSet::new(),
             open_thread_lists: BTreeSet::new(),
             subscribers: Vec::new(),
+            unstored: Vec::new(),
+            store_tries: 0,
+            events_lost_at: None,
+            resync_waits: false,
+            changed_preferences: BTreeSet::new(),
+            shown_early: Vec::new(),
+            load_done: false,
+            held_links: Vec::new(),
             sent_users: BTreeSet::new(),
             asked_users: BTreeSet::new(),
-            sent_channels: std::collections::BTreeMap::new(),
-            early_stats: std::collections::BTreeMap::new(),
+            sent_channels: BTreeMap::new(),
+            early_stats: BTreeMap::new(),
             peeking: None,
+            peeked: None,
             session: None,
+            demo: false,
+            previews: false,
             loaded,
             loaded_inbox: Some(loaded_inbox),
             typing: TypingThrottle::default(),
-            member_counts: std::collections::HashMap::new(),
+            member_counts: HashMap::new(),
             statuses: StatusBatcher::default(),
             status_poll: 0,
-            holds: std::collections::HashMap::new(),
+            holds: HashMap::new(),
             deleting: BTreeSet::new(),
             cancelling: BTreeSet::new(),
-            editing: std::collections::HashMap::new(),
-            uploads: std::collections::HashMap::new(),
+            writing: HashMap::new(),
+            uploads: HashMap::new(),
             media: None,
             touched_media: Vec::new(),
             fetching: BTreeSet::new(),
-            muted_tried: std::collections::HashSet::new(),
-            muted_posts: std::collections::HashMap::new(),
-            link_previews: std::collections::HashMap::new(),
+            images: ImageQueue::default(),
+            muted_tried: HashSet::new(),
+            muted_posts: HashMap::new(),
+            link_previews: HashMap::new(),
             giphy_api: giphy_api(),
-            history: std::collections::HashMap::new(),
-            sending: std::collections::HashMap::new(),
-            floors: std::collections::HashMap::new(),
-            thread_pages: std::collections::HashMap::new(),
-            thread_list_pages: std::collections::HashMap::new(),
-            scheduled: crate::priority::Scheduled::default(),
+            history: HashMap::new(),
+            sending: HashMap::new(),
+            send_tasks: HashMap::new(),
+            server_faults: HashMap::new(),
+            floors: HashMap::new(),
+            thread_pages: HashMap::new(),
+            prepared_threads: HashMap::new(),
+            thread_list_pages: HashMap::new(),
+            scheduled: Scheduled::default(),
         }
+    }
+
+    pub(crate) fn with_demo(mut self, demo: bool) -> Self {
+        self.demo = demo;
+        self
     }
 
     pub(crate) fn with_media(mut self, media: Option<matty_store::media::MediaCache>) -> Self {
@@ -2399,6 +1112,8 @@ impl Engine {
         };
         let mut batch = Vec::with_capacity(BATCH);
         let mut results = Vec::new();
+        // Whether SQLite may hold pages it has read since the last quiet spell.
+        let mut holds_pages = true;
         loop {
             let mut dirty = Dirty::default();
             tokio::select! {
@@ -2407,15 +1122,27 @@ impl Engine {
                     if count == 0 {
                         break;
                     }
-                    if let Err(error) = self.apply(batch.drain(..), &mut dirty) {
-                        tracing::error!(%error, "sync batch failed");
+                    self.apply_batch(&mut batch, &mut dirty);
+                    // Another process holds the database: nothing else can
+                    // be written either.
+                    while !batch.is_empty() && !inbox.is_closed() {
+                        matty_api::rt::sleep(STORE_AGAIN).await;
+                        self.apply_batch(&mut batch, &mut dirty);
                     }
                 }
                 // The engine holds a sender, so this never closes.
                 _ = loaded_inbox.recv_many(&mut results, BATCH) => {
                     self.write_all(results.drain(..), &mut dirty);
                 }
+                () = matty_api::rt::sleep(QUIET), if holds_pages => {
+                    if let Err(error) = self.store.conn().release_memory() {
+                        tracing::warn!(%error, "could not release the cache's memory");
+                    }
+                    holds_pages = false;
+                    continue;
+                }
             }
+            holds_pages = true;
             self.publish(dirty);
         }
         if let Some(session) = self.session.take() {
@@ -2431,7 +1158,7 @@ impl Engine {
         };
         let due = self
             .evicted_at
-            .is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(60));
+            .is_none_or(|at| at.elapsed() >= Duration::from_secs(60));
         if !now && !due {
             return;
         }
@@ -2443,11 +1170,8 @@ impl Engine {
             }
         }
         let open: Vec<&str> = self.open_channels.iter().map(String::as_str).collect();
-        let keep = matty_store::evict::Keep {
-            channels: &open,
-            ..Default::default()
-        };
-        match matty_store::evict::evict_to(self.store.conn(), media, cap, &keep) {
+        let evicted = evict_to(self.store.conn(), media, cap, &open, KEEP_POSTS_PER_CHANNEL);
+        match evicted {
             Ok(evicted) if evicted.media + evicted.posts > 0 => tracing::info!(
                 media = evicted.media,
                 posts = evicted.posts,
@@ -2459,14 +1183,49 @@ impl Engine {
         }
     }
 
+    /// Applies `batch`. It stays whole when another process holds the
+    /// database. When a write fails later on, the messages to send in it are
+    /// tried again on their own: the composers they came from are empty.
+    fn apply_batch(&mut self, batch: &mut Vec<Message>, dirty: &mut Dirty) {
+        let mut sends = Vec::new();
+        for message in batch.iter() {
+            if let Message::Command(send @ Command::SendPost { .. }) = message {
+                sends.push(send.clone());
+            }
+        }
+        let Err(error) = self.apply(batch, &mut sends, dirty) else {
+            return;
+        };
+        tracing::error!(%error, "sync batch failed");
+        if !error.is_locked() {
+            batch.clear();
+        }
+        if batch.is_empty() {
+            self.store_again(sends);
+        }
+    }
+
+    fn store_again(&mut self, sends: Vec<Command>) {
+        if self.unstored.is_empty() && !sends.is_empty() {
+            let wait = STORE_AGAIN * 2u32.pow(self.store_tries.min(5));
+            self.store_tries += 1;
+            send_after(&self.loaded, wait, Loaded::StoreAgain);
+        }
+        self.unstored.extend(sends);
+    }
+
+    /// Takes `messages` once the database starts the write, and empties
+    /// `unstored` once it is stored.
     fn apply(
         &mut self,
-        messages: impl Iterator<Item = Message>,
+        messages: &mut Vec<Message>,
+        unstored: &mut Vec<Command>,
         dirty: &mut Dirty,
     ) -> Result<(), StoreError> {
         let mut to_fetch = Vec::new();
         let mut to_prefetch = None;
-        let mut to_watch = std::collections::BTreeSet::new();
+        let mut to_preview = Vec::new();
+        let mut to_watch = BTreeSet::new();
         let mut uploads = Vec::new();
         let mut images = Vec::new();
         let mut remote_images = Vec::new();
@@ -2477,16 +1236,19 @@ impl Engine {
         let mut link_previews = Vec::new();
         let mut gif_search = None;
         let mut pages = Vec::new();
+        let mut image_pages = Vec::new();
         let mut downloads = Vec::new();
         let mut fetches = Vec::new();
         let mut sends = Vec::new();
         let mut writes = Vec::new();
+        let mut searches = Vec::new();
         let mut held_deletes_changed = false;
         let mut clear_media = false;
         let mut evict_now = false;
         let tx = self.store.write()?;
-        for message in messages {
-            match message {
+        for message in messages.drain(..) {
+            let command = match message {
+                Message::Command(command) => command,
                 Message::Subscribe(sender) => {
                     self.subscribers.push(sender);
                     // The new subscriber has seen no one yet.
@@ -2497,8 +1259,11 @@ impl Engine {
                             .direct
                             .push(ChangeSet::Scheduled(self.scheduled.snapshot()));
                     }
+                    continue;
                 }
-                Message::Command(Command::Connect { client }) => {
+            };
+            match command {
+                Command::Connect { client } => {
                     if let Some(old) = self.session.take() {
                         old.load.abort();
                     }
@@ -2519,9 +1284,7 @@ impl Engine {
                     dirty.emoji = true;
                     dirty.unreads = true;
                     dirty.channels.extend(self.open_channels.iter().cloned());
-                    dirty
-                        .direct
-                        .push(ChangeSet::Connection(Connection::Loading));
+                    dirty.connection(Connection::Loading);
                     let load = matty_api::rt::spawn(load::run(client.clone(), self.loaded.clone()));
                     // Events from now on queue behind the load's results.
                     let (socket, mut signals) = WsClient::connect(client.clone());
@@ -2534,78 +1297,83 @@ impl Engine {
                         }
                     });
                     self.early_stats.clear();
+                    self.images.free_places();
+                    self.load_done = false;
                     self.session = Some(Session {
                         client,
                         user_id: String::new(),
                         collapsed_threads: cached_crt(&tx)?,
                         fetched: BTreeSet::new(),
+                        prefetched: BTreeSet::new(),
                         prefetch: None,
                         waiting_images: Vec::new(),
                         load,
+                        load_failures: 0,
+                        load_waiting: false,
                         mfa_blocked: false,
                         socket,
                         was_connected: false,
                         online: true,
+                        moved: false,
                         resyncing: false,
                         resync_again: false,
+                        catch_ups: CatchUps::default(),
+                        counted: BTreeSet::new(),
                         catch_up_cache: tx.query_row(
                             "SELECT EXISTS (SELECT 1 FROM posts)",
                             [],
                             |row| row.get(0),
                         )?,
                     });
+                    for pages in self.thread_list_pages.values_mut() {
+                        pages.answered = false;
+                    }
                     // Tell the app what is still waiting from an earlier run.
                     dirty.outbox.extend(queue::channels(&tx)?);
                     held_deletes_changed = true;
                     publish_drafts(&tx, dirty)?;
                 }
-                Message::Command(Command::Prefetch { channel_id }) => {
-                    if let Some(session) = &mut self.session {
-                        if session.user_id.is_empty() {
-                            session.prefetch = Some(channel_id);
-                        } else {
-                            to_prefetch = Some(channel_id);
-                        }
-                    }
+                Command::Prefetch { channel_id } => {
+                    dirty.catch_up.insert(channel_id.clone());
+                    to_prefetch = Some(channel_id);
                 }
-                Message::Command(Command::WatchUsers { ids }) => to_watch.extend(ids),
-                Message::Command(Command::HoldPost {
+                Command::LoadPreview { channel_id } => to_preview.push(channel_id),
+                Command::WatchUsers { ids } => to_watch.extend(ids),
+                Command::HoldPost {
                     pending_post_id,
                     seconds,
-                }) => {
+                } => {
                     self.holds.insert(
                         pending_post_id,
-                        Instant::now() + std::time::Duration::from_secs(seconds),
+                        Instant::now() + Duration::from_secs(seconds),
                     );
                 }
-                Message::Command(Command::Peek { channel_id }) => {
+                Command::Peek { channel_id } => {
                     let posts = peek_posts(&tx, &channel_id)?;
                     if posts.is_empty() {
                         self.peeking = Some(channel_id.clone());
-                        // As a prefetch: before the account loads, it waits.
-                        if let Some(session) = &mut self.session {
-                            if session.user_id.is_empty() {
-                                session.prefetch = Some(channel_id);
-                            } else {
-                                to_prefetch = Some(channel_id);
-                            }
-                        }
+                        to_prefetch = Some(channel_id);
                     } else {
                         self.peeking = None;
+                        self.peeked = Some(channel_id.clone());
+                        dirty.catch_up.insert(channel_id.clone());
                         dirty.direct.push(ChangeSet::Peeked {
                             channel_id,
                             posts: Arc::from(posts),
                         });
                     }
                 }
-                Message::Command(Command::ShowCache) => {
+                Command::ShowCache => {
                     dirty.all_teams = true;
+                    dirty.emoji = true;
                     dirty.saved = true;
                     dirty.unreads = true;
                     dirty.channels.extend(self.open_channels.iter().cloned());
+                    dirty.outbox.extend(queue::channels(&tx)?);
                     publish_drafts(&tx, dirty)?;
                 }
-                Message::Command(Command::SignOut) => {
+                Command::ShowPreviews => self.previews = true,
+                Command::SignOut => {
                     // Nothing queued in this session may go out under the
                     // next, even if the cache outlives the sign out (#194).
                     let dropped = queue::clear(&tx)?;
@@ -2642,30 +1410,28 @@ impl Engine {
                                 if let Err(error) = client.logout().await {
                                     tracing::warn!(%error, "the server did not end the session");
                                 }
-                                let _ = loaded.send(Loaded::SignedOut);
+                                let _ = loaded.send(Loaded::change(ChangeSet::Connection(
+                                    Connection::SignedOut,
+                                )));
                             });
                         }
-                        None => dirty
-                            .direct
-                            .push(ChangeSet::Connection(Connection::SignedOut)),
+                        None => dirty.connection(Connection::SignedOut),
                     }
                 }
-                Message::Command(Command::Bookmark(command)) => {
-                    let client = self
-                        .session
-                        .as_ref()
-                        .filter(|session| !session.user_id.is_empty())
-                        .map(|session| session.client.clone());
-                    crate::bookmarks::command(&tx, client, &self.loaded, command, dirty)?;
+                Command::Bookmark(command) => {
+                    let session = self.session.as_ref().filter(|s| !s.user_id.is_empty());
+                    let client = session.map(|session| session.client.clone());
+                    bookmarks::command(&tx, client, &self.loaded, command, dirty)?;
                 }
-                Message::Command(Command::App(command)) => {
+                Command::App(command) => {
                     if let Some(session) = &self.session {
                         let client = session.client.clone();
                         crate::apps::command(client, command, self.loaded.clone(), dirty);
                     }
                 }
-                Message::Command(Command::OpenChannel { channel_id }) => {
+                Command::OpenChannel { channel_id } => {
                     self.open_channels.insert(channel_id.clone());
+                    posts::touch_channel(&tx, &channel_id)?;
                     // The app forgets the row on every open, even of the
                     // channel already open, so it is sent again.
                     self.sent_channels.remove(&channel_id);
@@ -2673,13 +1439,29 @@ impl Engine {
                         dirty.direct.push(ChangeSet::Stats(stats));
                     }
                     let bookmarks = self.capabilities.as_ref().map(|c| c.channel_bookmarks);
-                    crate::bookmarks::opened(&tx, &channel_id, bookmarks, dirty)?;
+                    bookmarks::opened(&tx, &channel_id, bookmarks, dirty)?;
                     to_fetch.push(channel_id.clone());
+                    dirty.catch_up.insert(channel_id.clone());
                     // One the sidebar never had, such as an archived
                     // channel opened from Browse (#965): its header and
                     // the user's rights come from the server.
-                    if sidebar::channel(&tx, &channel_id)?.is_none() {
-                        fetches.push(Fetch::Channel(channel_id.clone()));
+                    match (sidebar::channel(&tx, &channel_id)?, &self.me) {
+                        (None, _) => fetches.push(Fetch::Channel(channel_id.clone())),
+                        // As in the web app, opening a conversation the user
+                        // closed shows it again: a new message had brought
+                        // it back only until it is read.
+                        (Some(channel), Some(me)) if is_closed(&tx, &channel, me)? => {
+                            let shown = show_conversation(&tx, &channel, me, true)?;
+                            dirty.all_teams = true;
+                            // Before the account has loaded, the server hears
+                            // of it once it has. The web demo has none.
+                            if connected(self.session.as_ref()) {
+                                writes.extend(shown.map(|shown| Write::Preferences(vec![shown])));
+                            } else if !self.demo {
+                                self.shown_early.extend(shown);
+                            }
+                        }
+                        _ => {}
                     }
                     // Which of its rows failed to send, even from an
                     // earlier run.
@@ -2688,19 +1470,19 @@ impl Engine {
                     }
                     dirty.channels.insert(channel_id);
                 }
-                Message::Command(Command::LoadOlder { channel_id }) => {
+                Command::LoadOlder { channel_id } => {
                     pages.push((channel_id, Page::Older));
                 }
-                Message::Command(Command::LoadNewer { channel_id }) => {
+                Command::LoadNewer { channel_id } => {
                     pages.push((channel_id, Page::Newer));
                 }
-                Message::Command(Command::LoadAround {
+                Command::LoadAround {
                     channel_id,
                     post_id,
-                }) => {
+                } => {
                     pages.push((channel_id, Page::Around(post_id)));
                 }
-                Message::Command(Command::LoadLatest { channel_id }) => {
+                Command::LoadLatest { channel_id } => {
                     if let Some(history) = self.history.remove(&channel_id) {
                         give_up(&mut self.floors, &channel_id, &history);
                         dirty.direct.push(ChangeSet::History {
@@ -2712,24 +1494,62 @@ impl Engine {
                         dirty.channels.insert(channel_id);
                     }
                 }
-                Message::Command(Command::CloseChannel { channel_id }) => {
+                Command::CloseChannel { channel_id } => {
                     if let Some(history) = self.history.remove(&channel_id) {
                         give_up(&mut self.floors, &channel_id, &history);
                     }
                     self.open_channels.remove(&channel_id);
                     self.sent_channels.remove(&channel_id);
                 }
-                Message::Command(Command::OpenThread { root_id }) => {
+                Command::OpenThread { root_id } => {
                     self.open_threads.insert(root_id.clone());
                     self.thread_pages.remove(&root_id);
+                    let prepared = self.prepared_threads.remove(&root_id);
+                    let current = prepared.as_ref().is_some_and(|thread| {
+                        thread.asked_at.elapsed() < PREPARED_FOR
+                            && self.session.as_ref().is_some_and(|session| {
+                                session.online && session.catch_ups.gap == thread.gap
+                            })
+                    });
+                    // Its page is here already: the thread starts from it.
+                    let pages = prepared.and_then(|thread| thread.pages);
+                    let fetched = current && pages.is_some();
+                    if let Some(pages) = pages {
+                        self.thread_pages.insert(root_id.clone(), pages);
+                    }
                     dirty.threads.insert(root_id.clone());
-                    threads_to_fetch.push((root_id, None));
+                    if let Some(root) = posts::post(&tx, &root_id)? {
+                        if let Some(stats) = self.early_stats.remove(&root.channel_id) {
+                            dirty.direct.push(ChangeSet::Stats(stats));
+                        }
+                        dirty.catch_up.insert(root.channel_id);
+                    }
+                    if !fetched {
+                        threads_to_fetch.push((root_id, None));
+                    }
                 }
-                Message::Command(Command::CloseThread { root_id }) => {
+                Command::PrepareThread { root_id } => {
+                    if !self.open_threads.contains(&root_id)
+                        && let Some(session) = &self.session
+                        && !session.user_id.is_empty()
+                    {
+                        if self.prepared_threads.len() >= PREPARED_THREADS {
+                            self.prepared_threads.clear();
+                        }
+                        let thread = PreparedThread {
+                            gap: session.catch_ups.gap,
+                            asked_at: Instant::now(),
+                            pages: None,
+                        };
+                        self.prepared_threads.insert(root_id.clone(), thread);
+                        threads_to_fetch.push((root_id, None));
+                    }
+                }
+                Command::CloseThread { root_id } => {
                     self.open_threads.remove(&root_id);
                     self.thread_pages.remove(&root_id);
                 }
-                Message::Command(Command::LoadOlderReplies { root_id }) => {
+                Command::LoadOlderReplies { root_id } => {
                     let floor = self.thread_pages.get_mut(&root_id).and_then(|pages| {
                         let floor = pages.floor.clone().filter(|_| !pages.at_start)?;
                         (!pages.loading).then_some(floor)
@@ -2738,7 +1558,7 @@ impl Engine {
                         threads_to_fetch.push((root_id, Some(floor)));
                     }
                 }
-                Message::Command(Command::LoadMoreThreads { team_id }) => {
+                Command::LoadMoreThreads { team_id } => {
                     let pages = self.thread_list_pages.entry(team_id.clone()).or_default();
                     if !pages.loading && !pages.complete {
                         let shown = THREAD_LIST + pages.extra;
@@ -2748,15 +1568,18 @@ impl Engine {
                         thread_pages_to_fetch.push((team_id, last));
                     }
                 }
-                Message::Command(Command::OpenThreadList { team_id }) => {
+                Command::OpenThreadList { team_id } => {
                     self.open_thread_lists.insert(team_id.clone());
                     let since = posts::cursor(&tx, &posts::threads_since_key(&team_id))?
                         .and_then(|value| value.parse().ok());
                     thread_lists_to_fetch.push((team_id.clone(), since));
                     dirty.thread_lists.insert(team_id);
                 }
-                Message::Command(Command::ReadThread { team_id, root_id }) => {
-                    let at = posts::now_ms();
+                Command::ReadThread { team_id, root_id } => {
+                    // The server counts what came after `at`: with this
+                    // computer's clock behind, the reply just read too.
+                    let at = posts::now_ms()
+                        .max(posts::thread_last_reply_at(&tx, &root_id)?.unwrap_or(0));
                     posts::mark_thread_read(&tx, &root_id, at, 0, 0)?;
                     dirty.thread_lists.insert(team_id.clone());
                     writes.push(Write::ReadThread {
@@ -2765,7 +1588,7 @@ impl Engine {
                         at,
                     });
                 }
-                Message::Command(Command::UnreadThread { team_id, root_id }) => {
+                Command::UnreadThread { team_id, root_id } => {
                     // Read up to just before the newest reply: the server
                     // counts that reply unread again.
                     if let Some(at) = posts::thread_last_reply_at(&tx, &root_id)?
@@ -2781,17 +1604,31 @@ impl Engine {
                         });
                     }
                 }
-                Message::Command(Command::ReadAllThreads { team_id }) => {
+                Command::ReadAllThreads { team_id } => {
                     posts::mark_team_threads_read(&tx, &team_id, posts::now_ms())?;
                     dirty.thread_lists.insert(team_id.clone());
                     writes.push(Write::ReadAllThreads { team_id });
                 }
-                Message::Command(Command::FollowThread {
+                Command::FollowThread {
                     team_id,
                     root_id,
                     follow,
-                }) => {
+                } => {
+                    if !(connected(self.session.as_ref()) || self.demo) {
+                        dirty.failed(CommandError::Offline {
+                            action: if follow {
+                                "follow thread"
+                            } else {
+                                "unfollow thread"
+                            },
+                        });
+                        continue;
+                    }
                     posts::set_following(&tx, &root_id, follow)?;
+                    if let Some(root) = posts::post(&tx, &root_id)? {
+                        dirty.channels.insert(root.channel_id);
+                    }
+                    dirty.threads.insert(root_id.clone());
                     dirty.thread_lists.insert(team_id.clone());
                     writes.push(Write::Follow {
                         team_id,
@@ -2799,19 +1636,35 @@ impl Engine {
                         follow,
                     });
                 }
-                Message::Command(Command::CloseThreadList { team_id }) => {
+                Command::CloseThreadList { team_id } => {
                     self.open_thread_lists.remove(&team_id);
                 }
-                Message::Command(Command::Event(event)) => {
+                Command::Event(event) => {
                     events::apply(&tx, *event, self.me.as_deref(), dirty, &mut fetches)?;
                 }
-                Message::Command(Command::Resync) => dirty.resync = true,
-                Message::Command(Command::Reconnect) => {
-                    if let Some(session) = &self.session {
+                Command::Resync => {
+                    if let Some(session) = &mut self.session {
+                        session.catch_ups.missed();
+                    }
+                    dirty.resync = true;
+                }
+                Command::CheckConnection
+                    if self
+                        .session
+                        .as_ref()
+                        .is_some_and(|s| s.check(ANSWERS_WITHIN)) => {}
+                Command::Reconnect | Command::CheckConnection => {
+                    if let Some(session) = &mut self.session {
+                        // Now, not once the open socket reports its drop: a
+                        // message sent in between would wait on a dead
+                        // connection.
+                        session.client.fresh_connections();
+                        session.moved |= session.socket.connection().is_some();
                         session.socket.reconnect_now();
+                        session.load_again(&self.loaded);
                     }
                 }
-                Message::Command(Command::SendPost {
+                Command::SendPost {
                     pending_post_id,
                     channel_id,
                     root_id,
@@ -2821,16 +1674,14 @@ impl Engine {
                     props,
                     priority,
                     kind,
-                }) => {
+                } => {
                     let Some(me) = self.me.clone() else {
-                        dirty
-                            .direct
-                            .push(ChangeSet::Failed(CommandError::Offline { action: "send" }));
+                        dirty.failed(CommandError::Offline { action: "send" });
                         continue;
                     };
                     let now = posts::now_ms();
                     let pending_post_id = if pending_post_id.is_empty() {
-                        format!("{me}:{now}")
+                        outbox::pending_id(&tx, &me, now)?
                     } else {
                         pending_post_id
                     };
@@ -2853,47 +1704,66 @@ impl Engine {
                     outbox::queue(&tx, &outgoing, &me, dirty)?;
                     sends.push(outgoing.channel_id);
                 }
-                Message::Command(Command::Retry { pending_post_id }) => {
+                Command::Retry { pending_post_id } => {
                     if let Some(outgoing) = queue::get(&tx, &pending_post_id)? {
                         queue::unfail(&tx, &pending_post_id)?;
                         dirty.outbox.insert(outgoing.channel_id.clone());
                         sends.push(outgoing.channel_id);
                     }
                 }
-                Message::Command(Command::Discard { pending_post_id }) => {
+                Command::Discard { pending_post_id } => {
                     self.holds.remove(&pending_post_id);
+                    let channel_id =
+                        queue::get(&tx, &pending_post_id)?.map(|outgoing| outgoing.channel_id);
                     if in_flight(&self.sending, &pending_post_id) {
                         // The server may be creating it right now; the row
                         // comes back and reads "Sending…".
-                        if let Some(outgoing) = queue::get(&tx, &pending_post_id)? {
-                            dirty.channels.insert(outgoing.channel_id);
-                        }
-                        dirty
-                            .direct
-                            .push(ChangeSet::Failed(CommandError::NotSentYet {
-                                post_id: pending_post_id,
-                            }));
+                        dirty.channels.extend(channel_id);
+                        dirty.failed(CommandError::NotSentYet {
+                            post_id: pending_post_id,
+                        });
                     } else {
-                        // Posts queued behind a held one go now (#1489).
-                        let channel_id =
-                            queue::get(&tx, &pending_post_id)?.map(|outgoing| outgoing.channel_id);
                         outbox::discard(&tx, &pending_post_id, dirty)?;
+                        // Posts queued behind a held one go now (#1489).
                         sends.extend(channel_id);
                     }
                 }
-                Message::Command(Command::EditPost {
+                // No server takes these in the demo.
+                Command::EditPost {
+                    post_id, message, ..
+                } if self.demo && !connected(self.session.as_ref()) => {
+                    if let Some(post) = posts::post(&tx, &post_id)? {
+                        let now = posts::now_ms();
+                        let post = Box::new(Post {
+                            message,
+                            edit_at: now,
+                            update_at: now,
+                            ..post
+                        });
+                        let me = self.me.as_deref();
+                        events::apply(&tx, WsEvent::PostEdited(post), me, dirty, &mut fetches)?;
+                    }
+                }
+                Command::DeletePost { post_id }
+                    if self.demo && !connected(self.session.as_ref()) =>
+                {
+                    if let Some(post) = posts::post(&tx, &post_id)? {
+                        let post = Box::new(Post {
+                            delete_at: posts::now_ms(),
+                            ..post
+                        });
+                        let me = self.me.as_deref();
+                        events::apply(&tx, WsEvent::PostDeleted(post), me, dirty, &mut fetches)?;
+                    }
+                }
+                Command::EditPost {
                     post_id,
                     message,
                     file_ids,
-                }) => {
+                } => {
                     match queue::get(&tx, &post_id)? {
-                        // Still on its way: the server may already have
-                        // it, so the view goes back to what is stored.
                         Some(outgoing) if in_flight(&self.sending, &post_id) => {
-                            dirty.channels.insert(outgoing.channel_id);
-                            dirty
-                                .direct
-                                .push(ChangeSet::Failed(CommandError::NotSentYet { post_id }));
+                            dirty.not_sent_yet(outgoing.channel_id, post_id);
                         }
                         // Waiting: the queued send takes the new text (#195).
                         Some(outgoing) => {
@@ -2907,17 +1777,11 @@ impl Engine {
                         }),
                     }
                 }
-                Message::Command(Command::RemoveLinkPreview { post_id }) => {
-                    writes.push(Write::RemoveLinkPreview { post_id });
-                }
-                Message::Command(Command::HoldDelete { post_id, seconds }) => {
+                Command::HoldDelete { post_id, seconds } => {
                     match queue::get(&tx, &post_id)? {
                         // Never sent, or on its way: as a plain delete.
                         Some(outgoing) if in_flight(&self.sending, &post_id) => {
-                            dirty.channels.insert(outgoing.channel_id);
-                            dirty
-                                .direct
-                                .push(ChangeSet::Failed(CommandError::NotSentYet { post_id }));
+                            dirty.not_sent_yet(outgoing.channel_id, post_id);
                         }
                         Some(_) => {
                             outbox::discard(&tx, &post_id, dirty)?;
@@ -2927,28 +1791,25 @@ impl Engine {
                                 + i64::try_from(seconds.saturating_mul(1000)).unwrap_or(i64::MAX);
                             queue::hold_delete(&tx, &post_id, due)?;
                             held_deletes_changed = true;
-                            let loaded = self.loaded.clone();
-                            matty_api::rt::spawn(async move {
-                                matty_api::rt::sleep(std::time::Duration::from_secs(seconds)).await;
-                                let _ = loaded.send(Loaded::DeleteDue);
-                            });
+                            send_after(
+                                &self.loaded,
+                                Duration::from_secs(seconds),
+                                Loaded::DeleteDue,
+                            );
                         }
                     }
                 }
-                Message::Command(Command::KeepPost { post_id }) => {
+                Command::KeepPost { post_id } => {
                     // Too late once it is on its way: the server's answer
                     // decides, and the row goes as usual.
                     if !self.deleting.contains(&post_id) && queue::release_delete(&tx, &post_id)? {
                         held_deletes_changed = true;
                     }
                 }
-                Message::Command(Command::DeletePost { post_id }) => {
+                Command::DeletePost { post_id } => {
                     match queue::get(&tx, &post_id)? {
                         Some(outgoing) if in_flight(&self.sending, &post_id) => {
-                            dirty.channels.insert(outgoing.channel_id);
-                            dirty
-                                .direct
-                                .push(ChangeSet::Failed(CommandError::NotSentYet { post_id }));
+                            dirty.not_sent_yet(outgoing.channel_id, post_id);
                         }
                         // Never sent, so nobody else saw it: it just goes.
                         Some(_) => {
@@ -2957,10 +1818,10 @@ impl Engine {
                         None => writes.push(Write::Delete { post_id }),
                     }
                 }
-                Message::Command(Command::ViewChannel {
+                Command::ViewChannel {
                     channel_id,
                     prev_channel_id,
-                }) => {
+                } => {
                     if let Some(me) = &self.me {
                         let now = posts::now_ms();
                         for viewed in [&channel_id, &prev_channel_id] {
@@ -2977,7 +1838,7 @@ impl Engine {
                         prev_channel_id,
                     });
                 }
-                Message::Command(Command::MarkUnread { post_id }) => {
+                Command::MarkUnread { post_id } => {
                     let collapsed_threads = cached_crt(&tx)?;
                     // With collapsed threads a reply is unread in its thread,
                     // not in the channel, as in Mattermost: the thread is
@@ -2995,15 +1856,22 @@ impl Engine {
                         });
                         continue;
                     }
+                    if self.demo && !connected(self.session.as_ref()) {
+                        let me = self.me.as_deref().unwrap_or_default();
+                        if let Some(unread) = demo_unread(&tx, &post_id, me)? {
+                            let _ = self.loaded.send(Loaded::Unread(Box::new(unread)));
+                        }
+                        continue;
+                    }
                     writes.push(Write::Unread {
                         post_id,
                         collapsed_threads,
                     });
                 }
-                Message::Command(Command::MarkChannelUnread {
+                Command::MarkChannelUnread {
                     channel_id,
                     after_ms,
-                }) => {
+                } => {
                     let collapsed_threads = cached_crt(&tx)?;
                     writes.push(Write::UnreadChannel {
                         channel_id,
@@ -3011,20 +1879,22 @@ impl Engine {
                         after_ms,
                     });
                 }
-                Message::Command(Command::ToggleReaction {
+                Command::ToggleReaction {
                     post_id,
                     emoji_name,
-                }) => {
+                } => {
                     let me = self.me.clone().unwrap_or_default();
                     let add = !posts::reactions(&tx, &post_id)?
                         .iter()
                         .any(|r| r.user_id == me && r.emoji_name == emoji_name);
                     // Offline it would show here and never reach the
-                    // server, so nothing changes (#163).
-                    if me.is_empty() || !connected(self.session.as_ref()) {
-                        dirty.direct.push(ChangeSet::Failed(CommandError::Offline {
+                    // server, so nothing changes (#163). The demo has no
+                    // server to reach: it shows here and stays.
+                    let connected = connected(self.session.as_ref());
+                    if me.is_empty() || !(connected || self.demo) {
+                        dirty.failed(CommandError::Offline {
                             action: reaction_action(add),
-                        }));
+                        });
                         continue;
                     }
                     let reaction = Reaction {
@@ -3034,15 +1904,22 @@ impl Engine {
                         create_at: posts::now_ms(),
                     };
                     react_locally(&tx, &reaction, add, dirty)?;
-                    writes.push(Write::React { reaction, add });
+                    if connected {
+                        writes.push(Write::React { reaction, add });
+                    }
                 }
-                Message::Command(Command::SaveDraft {
+                Command::SaveDraft {
                     channel_id,
                     root_id,
                     message,
                     file_ids,
-                }) => {
-                    let now = posts::now_ms();
+                } => {
+                    // Always newer than the stored copy, which may carry a
+                    // server time ahead of this computer's clock: the store
+                    // keeps the newer one, and what was typed last wins.
+                    let stored = posts::draft(&tx, &channel_id, &root_id)?;
+                    let now = posts::now_ms()
+                        .max(stored.map_or(0, |stored| stored.update_at.saturating_add(1)));
                     let draft = Draft {
                         create_at: now,
                         update_at: now,
@@ -3059,6 +1936,7 @@ impl Engine {
                         channel_id: draft.channel_id.clone(),
                         root_id: draft.root_id.clone(),
                         draft: stored.map(Arc::new),
+                        saved_here: true,
                     });
                     // The server allows it, and the user did not turn it off.
                     let synced = self
@@ -3069,10 +1947,10 @@ impl Engine {
                             .is_none_or(|value| value != "false");
                     writes.extend(commands::draft_write(synced, draft));
                 }
-                Message::Command(Command::Typing {
+                Command::Typing {
                     channel_id,
                     parent_id,
-                }) => {
+                } => {
                     let connection = self.session.as_ref().and_then(|s| s.socket.connection());
                     let typing_on = self.capabilities.as_ref().is_none_or(|c| c.typing);
                     // The web app sends none in a channel this big.
@@ -3086,10 +1964,7 @@ impl Engine {
                         .capabilities
                         .as_ref()
                         .and_then(|c| c.typing_interval_ms)
-                        .map_or(
-                            crate::typing::TYPING_INTERVAL,
-                            std::time::Duration::from_millis,
-                        );
+                        .map_or(crate::typing::TYPING_INTERVAL, Duration::from_millis);
                     if let Some(connection) = connection
                         && typing_on
                         && !too_big
@@ -3109,7 +1984,7 @@ impl Engine {
                         });
                     }
                 }
-                Message::Command(Command::Activity { active }) => {
+                Command::Activity { active } => {
                     let connection = self.session.as_ref().and_then(|s| s.socket.connection());
                     if let Some(connection) = connection {
                         matty_api::rt::spawn(async move {
@@ -3119,40 +1994,12 @@ impl Engine {
                         });
                     }
                 }
-                Message::Command(Command::SetStatus {
-                    status,
-                    dnd_end_time,
-                }) => writes.push(Write::Status {
-                    status,
-                    dnd_end_time,
-                }),
-                Message::Command(Command::SetCustomStatus { status }) => {
-                    writes.push(Write::CustomStatus(status))
-                }
-                Message::Command(Command::SetNotifyProps { notify_props }) => {
-                    writes.push(Write::NotifyProps(notify_props))
-                }
-                Message::Command(Command::SetUserProp { key, value }) => {
-                    writes.push(Write::UserProp { key, value });
-                }
-                Message::Command(Command::UpdateProfile { patch }) => {
-                    writes.push(Write::Profile(patch))
-                }
-                Message::Command(Command::SetPicture { picture }) => {
-                    writes.push(Write::Picture(picture))
-                }
-                Message::Command(Command::AddEmoji { name, image }) => {
-                    writes.push(Write::AddEmoji { name, image })
-                }
-                Message::Command(Command::DeleteEmoji { emoji_id }) => {
-                    writes.push(Write::DeleteEmoji { emoji_id })
-                }
-                Message::Command(Command::SetCacheLimit { bytes }) => {
+                Command::SetCacheLimit { bytes } => {
                     self.cache_cap = Some(bytes);
                     evict_now = true;
                 }
-                Message::Command(Command::ClearMedia) => clear_media = true,
-                Message::Command(Command::SetCollapsedThreads { on }) => {
+                Command::ClearMedia => clear_media = true,
+                Command::SetCollapsedThreads { on } => {
                     if let Some(me) = &self.me {
                         let preference = Preference {
                             user_id: me.clone(),
@@ -3165,127 +2012,78 @@ impl Engine {
                         writes.push(Write::Preferences(vec![preference]));
                     }
                 }
-                Message::Command(Command::SetPreferences { preferences }) => {
+                Command::SetPreferences { preferences } => {
                     if let Some(me) = &self.me {
-                        let preferences: Vec<Preference> = preferences
-                            .into_iter()
-                            .map(|preference| Preference {
-                                user_id: me.clone(),
-                                ..preference
-                            })
-                            .collect();
+                        let preferences = owned_by(me, preferences);
                         sidebar::upsert_preferences(&tx, &preferences)?;
                         dirty.preferences = true;
                         writes.push(Write::Preferences(preferences));
                     }
                 }
-                Message::Command(Command::DeletePreferences { preferences }) => {
+                Command::DeletePreferences { preferences } => {
                     if let Some(me) = &self.me {
-                        let preferences: Vec<Preference> = preferences
-                            .into_iter()
-                            .map(|preference| Preference {
-                                user_id: me.clone(),
-                                ..preference
-                            })
-                            .collect();
+                        let preferences = owned_by(me, preferences);
                         sidebar::delete_preferences(&tx, &preferences)?;
                         dirty.preferences = true;
                         writes.push(Write::DeletePreferences(preferences));
                     }
                 }
-                Message::Command(Command::SetFavorite {
+                Command::SetFavorite {
                     channel_id,
                     favorite,
-                }) => {
-                    if let Some(me) = &self.me {
-                        let preference = Preference {
-                            user_id: me.clone(),
-                            category: "favorite_channel".into(),
-                            name: channel_id,
-                            value: favorite.to_string(),
-                        };
-                        sidebar::upsert_preferences(&tx, std::slice::from_ref(&preference))?;
-                        writes.push(Write::Preferences(vec![preference]));
+                } => {
+                    if let Some(channel) = sidebar::channel(&tx, &channel_id)? {
+                        writes.extend(favorite_writes(
+                            &tx,
+                            self.me.as_deref(),
+                            &channel,
+                            favorite,
+                        )?);
                     }
                 }
-                Message::Command(Command::CloseDirect { channel_id }) => {
+                Command::CloseDirect { channel_id } => {
                     if let Some(me) = &self.me
                         && let Some(channel) = sidebar::channel(&tx, &channel_id)?
-                        && let Some((category, name)) =
-                            sidebar::show_preference(&channel.kind, &channel.id, &channel.name, me)
+                        && let Some(preference) = show_conversation(&tx, &channel, me, false)?
                     {
-                        let preference = Preference {
-                            user_id: me.clone(),
-                            category: category.into(),
-                            name,
-                            value: "false".into(),
-                        };
-                        sidebar::upsert_preferences(&tx, std::slice::from_ref(&preference))?;
+                        // An unread conversation shows although closed, so
+                        // closing one reads it.
+                        if let Some(member) = sidebar::channel_member(&tx, &channel_id, me)?
+                            && matty_model::sidebar::unreads(&channel, &member, unread_mode(&tx))
+                                .is_unread()
+                        {
+                            sidebar::mark_viewed(&tx, &channel_id, me, posts::now_ms(), None)?;
+                            dirty.unreads = true;
+                            writes.push(Write::View {
+                                channel_id,
+                                prev_channel_id: String::new(),
+                            });
+                        }
                         dirty.all_teams = true;
+                        // One opened before the account loaded and closed
+                        // again stays closed: the later choice wins.
+                        self.shown_early.retain(|early| {
+                            early.category != preference.category || early.name != preference.name
+                        });
                         writes.push(Write::Preferences(vec![preference]));
                     }
                 }
-                Message::Command(Command::OpenDirect { user_ids }) => {
-                    writes.push(Write::OpenDirect { user_ids });
-                }
-                Message::Command(Command::JoinChannel { channel_id }) => {
-                    writes.push(Write::Join { channel_id });
-                }
-                Message::Command(Command::LeaveChannel { channel_id }) => {
-                    writes.push(Write::Leave { channel_id });
-                }
-                Message::Command(Command::ArchiveChannel { channel_id }) => {
-                    writes.push(Write::Archive { channel_id });
-                }
-                Message::Command(Command::UnarchiveChannel { channel_id }) => {
-                    writes.push(Write::Unarchive { channel_id });
-                }
-                Message::Command(Command::ConvertGroup {
-                    channel_id,
-                    team_id,
-                    name,
-                    display_name,
-                }) => {
-                    writes.push(Write::ConvertGroup {
-                        channel_id,
-                        team_id,
-                        name,
-                        display_name,
-                    });
-                }
-                Message::Command(Command::ConvertToPublic { channel_id }) => {
-                    writes.push(Write::Privacy {
-                        channel_id,
-                        private: false,
-                    });
-                }
-                Message::Command(Command::ConvertToPrivate { channel_id }) => {
-                    writes.push(Write::Privacy {
-                        channel_id,
-                        private: true,
-                    });
-                }
-                Message::Command(Command::ResolveLink { query }) => {
-                    match cached_link(&tx, &query)? {
-                        Some(answer) => dirty.direct.push(ChangeSet::LinkResolved {
-                            query,
-                            answer: Some(answer),
-                        }),
-                        None => writes.push(Write::Resolve(query)),
+                Command::ResolveLink { query } => match cached_link(&tx, &query)? {
+                    Some(answer) => link_answer(&self.loaded, query, answer),
+                    // The server's answer names a channel, not whether the
+                    // user is in it: the app reads that off the sidebar.
+                    // While a team's channels are still on their way, as at
+                    // launch with no cache, a channel the user is in would
+                    // read as one to join. The link waits for them.
+                    None if !matches!(query, crate::LinkQuery::User { .. })
+                        && self.session.is_some()
+                        && !self.load_done =>
+                    {
+                        self.held_links.push(query);
                     }
-                }
-                Message::Command(Command::SuggestPeople {
-                    term,
-                    team_id,
-                    channel_id,
-                }) => {
-                    writes.push(Write::Suggest {
-                        term,
-                        team_id,
-                        channel_id,
-                    });
-                }
-                Message::Command(Command::Browse { team_id }) => {
+                    None => writes.push(Write::Resolve(query)),
+                },
+                Command::Browse { team_id } => {
                     if connected(self.session.as_ref()) {
                         writes.push(Write::Browse { team_id });
                     } else {
@@ -3299,66 +2097,57 @@ impl Engine {
                         });
                     }
                 }
-                Message::Command(Command::BrowseTeams) => writes.push(Write::BrowseTeams),
-                Message::Command(Command::JoinTeam { team_id }) => {
-                    writes.push(Write::JoinTeam { team_id });
-                }
-                Message::Command(Command::CreateTeam { display_name, name }) => {
-                    writes.push(Write::CreateTeam { display_name, name });
-                }
-                Message::Command(Command::JoinTeamByInvite { invite_id }) => {
-                    writes.push(Write::JoinTeamByInvite { invite_id });
-                }
-                Message::Command(Command::LeaveTeam { team_id }) => {
-                    writes.push(Write::LeaveTeam { team_id });
-                }
-                Message::Command(Command::Upload {
+                Command::Upload {
                     upload_id,
                     channel_id,
                     file_name,
-                    bytes,
-                }) => uploads.push(matty_api::Upload {
+                    contents,
+                } => uploads.push(matty_api::Upload {
                     channel_id,
                     client_id: upload_id,
                     file_name,
-                    bytes,
+                    contents,
                 }),
-                Message::Command(Command::LoadImage { file_id, size }) => {
+                Command::LoadImage { file_id, size } => {
                     images.push((file_id, size));
                 }
-                Message::Command(Command::LoadRemoteImage { url }) => {
-                    remote_images.push(url);
+                Command::LoadImages { files } => image_pages.push(files),
+                Command::LoadRemoteImage { url } => {
+                    remote_images.push((url, false));
                 }
-                Message::Command(Command::LoadPicture {
+                Command::LoadPublicImage { url } => {
+                    remote_images.push((url, true));
+                }
+                Command::LoadPicture {
                     picture,
                     id,
                     version,
-                }) => pictures.push((picture, id, version)),
-                Message::Command(Command::LoadLinkPreview { url }) => {
+                } => pictures.push((picture, id, version)),
+                Command::LoadLinkPreview { url } => {
                     link_previews.push(url);
                 }
                 // Typing asks again on each pause; only the newest counts.
-                Message::Command(Command::SearchGifs {
+                Command::SearchGifs {
                     query,
                     offset,
                     lang,
-                }) => gif_search = Some((query, offset, lang)),
-                Message::Command(Command::Download {
+                } => gif_search = Some((query, offset, lang)),
+                Command::Download {
                     file_id,
                     folder,
                     name,
-                }) => downloads.push((file_id, folder, name)),
-                Message::Command(Command::CancelUpload { upload_id }) => {
-                    if let Some(task) = self.uploads.remove(&upload_id) {
+                } => downloads.push((file_id, folder, name)),
+                Command::CancelUpload { upload_id } => {
+                    if let Some(Uploading { task, .. }) = self.uploads.remove(&upload_id) {
                         task.abort();
                     }
                 }
-                Message::Command(Command::CreateCategory {
+                Command::CreateCategory {
                     team_id,
                     name,
                     channel_id,
-                }) => {
-                    let category = matty_api::models::SidebarCategory {
+                } => {
+                    let category = SidebarCategory {
                         user_id: self.me.clone().unwrap_or_default(),
                         team_id: team_id.clone(),
                         kind: "custom".into(),
@@ -3371,44 +2160,29 @@ impl Engine {
                         category: Box::new(category),
                     });
                 }
-                Message::Command(Command::RenameCategory { category_id, name }) => {
+                Command::RenameCategory { category_id, name } => {
                     if let Some(mut category) = sidebar::category(&tx, &category_id)? {
                         category.display_name = name;
                         writes.push(category_write(self.me.as_deref(), category));
                     }
                 }
-                Message::Command(Command::MoveToCategory {
+                Command::MoveToCategory {
                     channel_ids,
                     category_id,
-                }) => {
+                } => {
                     // Several move in one write per category: separate
                     // moves would each start from the same cached
                     // categories and undo one another.
-                    if let Some(mut category) = sidebar::category(&tx, &category_id)? {
-                        let team_id = category.team_id.clone();
-                        category.channel_ids.retain(|id| !channel_ids.contains(id));
-                        category
-                            .channel_ids
-                            .splice(0..0, channel_ids.iter().cloned());
-                        writes.push(category_write(self.me.as_deref(), category));
-                        // The server leaves the channel where it was too
-                        // when it moves into a built-in category, so the
-                        // one it leaves is written without it, as the web
-                        // app does.
-                        for id in sidebar::category_order(&tx, &team_id)? {
-                            if id == category_id {
-                                continue;
-                            }
-                            if let Some(mut other) = sidebar::category(&tx, &id)?
-                                && other.channel_ids.iter().any(|id| channel_ids.contains(id))
-                            {
-                                other.channel_ids.retain(|id| !channel_ids.contains(id));
-                                writes.push(category_write(self.me.as_deref(), other));
-                            }
-                        }
+                    if let Some(category) = sidebar::category(&tx, &category_id)? {
+                        writes.extend(move_writes(
+                            &tx,
+                            self.me.as_deref(),
+                            category,
+                            &channel_ids,
+                        )?);
                     }
                 }
-                Message::Command(Command::MoveCategory { category_id, up }) => {
+                Command::MoveCategory { category_id, up } => {
                     if let Some(category) = sidebar::category(&tx, &category_id)? {
                         let mut order = sidebar::category_order(&tx, &category.team_id)?;
                         if step(&mut order, &category_id, up) {
@@ -3419,11 +2193,11 @@ impl Engine {
                         }
                     }
                 }
-                Message::Command(Command::MoveChannel {
+                Command::MoveChannel {
                     category_id,
                     channel_id,
                     up,
-                }) => {
+                } => {
                     if let Some(mut category) = sidebar::category(&tx, &category_id)?
                         && step(&mut category.channel_ids, &channel_id, up)
                     {
@@ -3431,10 +2205,10 @@ impl Engine {
                         writes.push(category_write(self.me.as_deref(), category));
                     }
                 }
-                Message::Command(Command::SortCategory {
+                Command::SortCategory {
                     category_id,
                     sorting,
-                }) => {
+                } => {
                     if let Some(mut category) = sidebar::category(&tx, &category_id)?
                         && category.sorting != sorting
                     {
@@ -3442,7 +2216,7 @@ impl Engine {
                         writes.push(category_write(self.me.as_deref(), category));
                     }
                 }
-                Message::Command(Command::MuteCategory { category_id, muted }) => {
+                Command::MuteCategory { category_id, muted } => {
                     if let Some(mut category) = sidebar::category(&tx, &category_id)?
                         && category.muted != muted
                     {
@@ -3450,7 +2224,24 @@ impl Engine {
                         writes.push(category_write(self.me.as_deref(), category));
                     }
                 }
-                Message::Command(Command::PlaceCategory { category_id, index }) => {
+                Command::CollapseCategory {
+                    category_id,
+                    collapsed,
+                } => {
+                    if let Some(mut category) = sidebar::category(&tx, &category_id)?
+                        && let Some(order) = sidebar::category_sort_order(&tx, &category_id)?
+                    {
+                        // Kept here at once, so that closing one and opening it
+                        // again does not wait for the server.
+                        category.collapsed = collapsed;
+                        sidebar::upsert_category(&tx, &category.team_id, &category, order)?;
+                        dirty.teams.insert(category.team_id.clone());
+                        if connected(self.session.as_ref()) {
+                            writes.push(category_write(self.me.as_deref(), category));
+                        }
+                    }
+                }
+                Command::PlaceCategory { category_id, index } => {
                     if let Some(category) = sidebar::category(&tx, &category_id)? {
                         let mut order = sidebar::category_order(&tx, &category.team_id)?;
                         if place(&mut order, category_id, index) {
@@ -3461,19 +2252,31 @@ impl Engine {
                         }
                     }
                 }
-                Message::Command(Command::PlaceChannel {
+                Command::PlaceChannel {
+                    source_id,
                     channel_id,
                     category_id,
                     index,
-                }) => {
-                    if let Some(mut category) = sidebar::category(&tx, &category_id)?
-                        && place(&mut category.channel_ids, channel_id, index)
-                    {
-                        category.sorting = "manual".into();
-                        writes.push(category_write(self.me.as_deref(), category));
+                } => {
+                    if let Some(mut target) = sidebar::category(&tx, &category_id)? {
+                        let team_id = target.team_id.clone();
+                        if place(&mut target.channel_ids, channel_id.clone(), index) {
+                            target.sorting = "manual".into();
+                            writes.push(category_write(self.me.as_deref(), target));
+                        }
+                        // The server can leave a row dropped into Favorites in
+                        // its folder too, even if it already sits at `index`.
+                        if source_id != category_id
+                            && let Some(mut source) = sidebar::category(&tx, &source_id)?
+                            && source.team_id == team_id
+                            && source.channel_ids.contains(&channel_id)
+                        {
+                            source.channel_ids.retain(|id| id != &channel_id);
+                            writes.push(category_write(self.me.as_deref(), source));
+                        }
                     }
                 }
-                Message::Command(Command::DeleteCategory { category_id }) => {
+                Command::DeleteCategory { category_id } => {
                     if let Some(category) = sidebar::category(&tx, &category_id)? {
                         writes.push(Write::DeleteCategory {
                             team_id: category.team_id,
@@ -3481,234 +2284,48 @@ impl Engine {
                         });
                     }
                 }
-                Message::Command(Command::PatchChannel { channel_id, patch }) => {
-                    writes.push(Write::Patch { channel_id, patch });
-                }
-                Message::Command(Command::SetChannelNotifications { channel_id, props }) => {
-                    writes.push(Write::Notify { channel_id, props });
-                }
-                Message::Command(Command::JumpToDate {
-                    team_id,
-                    channel_id,
-                    days,
-                    time_zone_offset,
-                    collapsed_threads,
-                }) => {
-                    writes.push(Write::JumpToDate {
-                        team_id,
-                        channel_id,
-                        days,
-                        time_zone_offset,
-                        collapsed_threads,
-                    });
-                }
-                Message::Command(Command::CommonTeams { channel_id }) => {
-                    writes.push(Write::CommonTeams { channel_id });
-                }
-                Message::Command(Command::RevealPost { post_id }) => {
-                    writes.push(Write::RevealPost { post_id });
-                }
-                Message::Command(Command::BurnPost { post_id }) => {
-                    writes.push(Write::BurnPost { post_id });
-                }
-                Message::Command(Command::ForgetPost { post_id }) => {
-                    writes.push(Write::ForgetPost { post_id });
-                }
-                Message::Command(Command::ContentFlagging { team_id }) => {
-                    writes.push(Write::ContentFlagging { team_id });
-                }
-                Message::Command(Command::FlagPost {
-                    post_id,
-                    reason,
-                    comment,
-                }) => writes.push(Write::FlagPost {
-                    post_id,
-                    reason,
-                    comment,
-                }),
-                Message::Command(Command::ProfileAttributes { user_id }) => {
-                    writes.push(Write::ProfileAttributes { user_id });
-                }
-                Message::Command(Command::OwnProfileAttributes { values }) => {
-                    writes.push(Write::OwnProfileAttributes { values });
-                }
-                Message::Command(Command::TeamNonMembers {
-                    team_id,
-                    group_constrained,
-                }) => {
-                    writes.push(Write::TeamNonMembers {
-                        team_id,
-                        group_constrained,
-                    });
-                }
-                Message::Command(Command::TeamSettings { team_id }) => {
-                    writes.push(Write::TeamSettings { team_id });
-                }
-                Message::Command(Command::TeamAdmins { team_id }) => {
-                    writes.push(Write::TeamAdmins { team_id });
-                }
-                Message::Command(Command::TeamPeople { team_id }) => {
-                    writes.push(Write::TeamPeople { team_id });
-                }
-                Message::Command(Command::TeamAdmin {
-                    team_id,
-                    user_id,
-                    admin,
-                }) => writes.push(Write::TeamAdmin {
-                    team_id,
-                    user_id,
-                    admin,
-                }),
-                Message::Command(Command::RemoveFromTeam { team_id, user_id }) => {
-                    writes.push(Write::RemoveFromTeam { team_id, user_id });
-                }
-                Message::Command(Command::PatchTeam { team_id, patch }) => {
-                    writes.push(Write::PatchTeam { team_id, patch });
-                }
-                Message::Command(Command::MoveThread {
-                    post_id,
-                    channel_id,
-                }) => writes.push(Write::MoveThread {
-                    post_id,
-                    channel_id,
-                }),
-                Message::Command(Command::RegenerateInvite { team_id }) => {
-                    writes.push(Write::RegenerateInvite { team_id });
-                }
-                Message::Command(Command::SetTeamIcon { team_id, icon }) => {
-                    writes.push(Write::TeamIcon { team_id, icon });
-                }
-                Message::Command(Command::Sessions) => writes.push(Write::Sessions),
-                Message::Command(Command::CheckTerms { re_acceptance_days }) => {
-                    writes.push(Write::CheckTerms { re_acceptance_days });
-                }
-                Message::Command(Command::AnswerTerms { terms_id, accepted }) => {
-                    writes.push(Write::AnswerTerms { terms_id, accepted });
-                }
-                Message::Command(Command::RevokeSession { session_id }) => {
-                    writes.push(Write::RevokeSession { session_id });
-                }
-                Message::Command(Command::AuthorizedApps) => writes.push(Write::AuthorizedApps),
-                Message::Command(Command::DeauthorizeApp { client_id }) => {
-                    writes.push(Write::DeauthorizeApp { client_id });
-                }
-                Message::Command(Command::ChangePassword { current, new }) => {
-                    writes.push(Write::Password(commands::PasswordChange { current, new }));
-                }
-                Message::Command(Command::DeactivateAccount) => writes.push(Write::Deactivate),
-                Message::Command(Command::MfaSecret) => writes.push(Write::MfaSecret),
-                Message::Command(Command::SetMfa { activate, code }) => {
-                    writes.push(Write::Mfa { activate, code });
-                }
-                Message::Command(Command::AccessTokens) => writes.push(Write::AccessTokens),
-                Message::Command(Command::ChangeGroup(change)) => {
-                    writes.push(Write::ChangeGroup(change));
-                }
-                Message::Command(Command::Integrations { team_id }) => {
-                    writes.push(Write::Integrations { team_id });
-                }
-                Message::Command(Command::FileLink { file_id }) => {
-                    writes.push(Write::FileLink { file_id });
-                }
-                Message::Command(Command::ChangeIntegration(change)) => {
-                    writes.push(Write::ChangeIntegration(change));
-                }
-                Message::Command(Command::GroupMembers { group_id }) => {
-                    writes.push(Write::GroupMembers { group_id });
-                }
-                Message::Command(Command::CreateAccessToken { description }) => {
-                    writes.push(Write::CreateAccessToken { description });
-                }
-                Message::Command(Command::SetAccessTokenActive { token_id, active }) => {
-                    writes.push(Write::SetAccessTokenActive { token_id, active });
-                }
-                Message::Command(Command::RevokeAccessToken { token_id }) => {
-                    writes.push(Write::RevokeAccessToken { token_id });
-                }
-                Message::Command(Command::AddTeamMembers { team_id, user_ids }) => {
-                    writes.push(Write::AddTeamMembers { team_id, user_ids });
-                }
-                Message::Command(Command::InviteByEmail {
-                    team_id,
-                    emails,
-                    guest_channels,
-                    message,
-                }) => {
-                    writes.push(Write::InviteByEmail {
-                        team_id,
-                        emails,
-                        guest_channels,
-                        message,
-                    });
-                }
-                Message::Command(Command::AddMembers {
-                    channel_id,
-                    user_ids,
-                }) => writes.push(Write::AddMembers {
-                    channel_id,
-                    user_ids,
-                }),
-                Message::Command(Command::RemoveMember {
-                    channel_id,
-                    user_id,
-                }) => writes.push(Write::RemoveMember {
-                    channel_id,
-                    user_id,
-                }),
-                Message::Command(Command::Roles { names }) => {
-                    writes.push(Write::Roles { names });
-                }
-                Message::Command(Command::TeamRoles) => writes.push(Write::TeamRoles),
-                Message::Command(Command::NonMembers {
-                    team_id,
-                    channel_id,
-                    group_constrained,
-                }) => writes.push(Write::NonMembers {
-                    team_id,
-                    channel_id,
-                    group_constrained,
-                }),
-                Message::Command(Command::ChannelFiles {
-                    team_id,
-                    channel_id,
-                }) => writes.push(Write::ChannelFiles {
-                    team_id,
-                    channel_id,
-                }),
-                Message::Command(Command::ChannelMembers { channel_id }) => {
-                    writes.push(Write::ChannelMembers { channel_id });
-                }
-                Message::Command(Command::SetChannelAdmin {
-                    channel_id,
-                    user_id,
-                    admin,
-                }) => writes.push(Write::ChannelAdmin {
-                    channel_id,
-                    user_id,
-                    admin,
-                }),
-                Message::Command(Command::Search {
+                Command::Search {
+                    id,
                     team_id,
                     terms,
                     time_zone_offset,
                     page,
                     all_teams,
-                }) => {
+                    cached_first,
+                } => {
                     // `in:#channel`, `from:@person` and `from:Ada` read
                     // the way they were meant (#2186).
-                    let people = sidebar::all_users(&tx)?;
-                    let tidied = crate::search_terms::tidy(&terms, |name| {
-                        crate::search_terms::username_for(name, &people)
+                    // Only `from:` needs the people, all of the server's.
+                    let people = if terms.contains("from:") {
+                        sidebar::all_users(&tx)?
+                    } else {
+                        Vec::new()
+                    };
+                    let tidied = search_terms::tidy(&terms, |name| {
+                        search_terms::username_for(name, &people)
                     });
-                    if !connected(self.session.as_ref()) {
-                        // `matty --offline` and the web demo: the cache
-                        // answers, the way the server would.
-                        let team = (!all_teams).then_some(team_id.as_str());
-                        let mut found = cached_search(&tx, team, tidied, page)?;
-                        if let ChangeSet::Search { terms: asked, .. } = &mut found {
-                            *asked = terms;
-                        }
-                        dirty.direct.push(found);
+                    let asks_server = connected(self.session.as_ref());
+                    if !asks_server || (cached_first && page == 0) {
+                        searches.push(CachedSearch {
+                            id,
+                            by: if asks_server {
+                                Answered::CacheFirst
+                            } else if self.demo {
+                                Answered::Server
+                            } else {
+                                Answered::Cache
+                            },
+                            // While the account still loads, a next page
+                            // would come from the server, and not follow on.
+                            pages: self.session.is_none(),
+                            team_id: (!all_teams).then(|| team_id.clone()),
+                            asked: terms.clone(),
+                            terms: tidied.clone(),
+                            time_zone_offset,
+                            page,
+                        });
+                    }
+                    if !asks_server {
                         continue;
                     }
                     let mut query = matty_api::SearchQuery::new(tidied);
@@ -3719,6 +2336,7 @@ impl Engine {
                     // too, and their results say so.
                     query.include_deleted_channels = true;
                     writes.push(Write::Search {
+                        id,
                         team_id,
                         asked: terms,
                         query: Box::new(query),
@@ -3726,7 +2344,7 @@ impl Engine {
                         cached: Arc::new(sidebar::channel_ids(&tx)?),
                     });
                 }
-                Message::Command(Command::FindPeople { team_id }) => {
+                Command::FindPeople { team_id } => {
                     // The web app lists the whole server unless the server
                     // keeps direct messages within a team.
                     let everyone = self
@@ -3745,92 +2363,27 @@ impl Engine {
                         });
                     }
                 }
-                Message::Command(Command::RunPostAction {
-                    post_id,
-                    action_id,
-                    selected_option,
-                    cookie,
-                }) => writes.push(Write::PostAction {
-                    post_id,
-                    action_id,
-                    selected_option,
-                    cookie,
-                }),
-                Message::Command(Command::SuggestCommands {
-                    team_id,
-                    channel_id,
-                    root_id,
-                    user_input,
-                }) => writes.push(Write::SuggestCommands {
-                    team_id,
-                    channel_id,
-                    root_id,
-                    user_input,
-                }),
-                Message::Command(Command::ExecuteCommand {
-                    team_id,
-                    channel_id,
-                    root_id,
-                    command,
-                }) => writes.push(Write::ExecuteCommand(matty_api::models::ExecuteCommand {
-                    command,
-                    channel_id,
-                    team_id,
-                    root_id,
-                })),
-                Message::Command(Command::SubmitDialog {
-                    url,
-                    callback_id,
-                    state,
-                    channel_id,
-                    team_id,
-                    submission,
-                    cancelled,
-                    refresh,
-                }) => writes.push(Write::SubmitDialog(Box::new(
-                    matty_api::models::SubmitDialogRequest {
-                        kind: if refresh {
-                            "refresh"
-                        } else {
-                            "dialog_submission"
-                        }
-                        .into(),
-                        url,
-                        callback_id,
-                        state,
-                        user_id: String::new(),
-                        channel_id,
-                        team_id,
-                        submission,
-                        cancelled,
-                    },
-                ))),
-                Message::Command(Command::SetReminder {
-                    post_id,
-                    target_time,
-                }) => writes.push(Write::Reminder {
-                    post_id,
-                    target_time,
-                }),
-                Message::Command(Command::SendTestNotification) => {
-                    writes.push(Write::TestNotification);
-                }
-                Message::Command(Command::LoadListing(listing)) => {
+                Command::LoadListing(listing) => {
                     if connected(self.session.as_ref()) {
                         writes.push(Write::Listing(listing));
+                    } else if listing.is_later_page() && !self.demo {
+                        dirty.failed(CommandError::Offline {
+                            action: "load recent mentions",
+                        });
                     } else {
                         dirty.direct.push(cached_listing(&tx, listing)?);
                     }
                 }
-                Message::Command(Command::SetSaved { post_id, saved }) => {
-                    if !connected(self.session.as_ref()) {
-                        dirty.direct.push(ChangeSet::Failed(CommandError::Offline {
+                Command::SetSaved { post_id, saved } => {
+                    let connected = connected(self.session.as_ref());
+                    if !connected && !self.demo {
+                        dirty.failed(CommandError::Offline {
                             action: if saved {
                                 "save message"
                             } else {
                                 "unsave message"
                             },
-                        }));
+                        });
                     } else if let Some(me) = &self.me {
                         let preference = Preference {
                             user_id: me.clone(),
@@ -3841,27 +2394,30 @@ impl Engine {
                         let preferences = vec![preference];
                         if saved {
                             sidebar::upsert_preferences(&tx, &preferences)?;
-                            writes.push(Write::Preferences(preferences));
+                            if connected {
+                                writes.push(Write::Preferences(preferences));
+                            }
                         } else {
                             sidebar::delete_preferences(&tx, &preferences)?;
-                            writes.push(Write::DeletePreferences(preferences));
+                            if connected {
+                                writes.push(Write::DeletePreferences(preferences));
+                            }
                         }
                         dirty.saved = true;
                     }
                 }
-                Message::Command(Command::SetPinned { post_id, pinned }) => {
-                    writes.push(Write::Pin { post_id, pinned });
-                }
-                Message::Command(Command::Acknowledge {
+                Command::Acknowledge {
                     post_id,
                     acknowledged,
-                }) => {
+                } => {
                     let me = self.me.clone().unwrap_or_default();
-                    // Offline it would show here and never reach the server.
-                    if me.is_empty() || !connected(self.session.as_ref()) {
-                        dirty.direct.push(ChangeSet::Failed(CommandError::Offline {
-                            action: crate::priority::ack_action(acknowledged),
-                        }));
+                    // Offline it would show here and never reach the server;
+                    // the demo has none, so it stays.
+                    let connected = connected(self.session.as_ref());
+                    if me.is_empty() || !(connected || self.demo) {
+                        dirty.failed(CommandError::Offline {
+                            action: priority::ack_action(acknowledged),
+                        });
                         continue;
                     }
                     let ack = matty_api::models::PostAcknowledgement {
@@ -3869,23 +2425,25 @@ impl Engine {
                         post_id: post_id.clone(),
                         acknowledged_at: posts::now_ms(),
                     };
-                    crate::priority::acknowledge_locally(&tx, &ack, acknowledged, dirty)?;
-                    writes.push(Write::Acknowledge {
-                        post_id,
-                        acknowledged,
-                    });
+                    priority::acknowledge_locally(&tx, &ack, acknowledged, dirty)?;
+                    if connected {
+                        writes.push(Write::Acknowledge {
+                            post_id,
+                            acknowledged,
+                        });
+                    }
                 }
-                Message::Command(Command::Schedule(post)) => {
+                Command::Schedule(post) => {
                     if !self.cancelling.contains(&post.id) {
                         writes.push(Write::Schedule(post));
                     }
                 }
-                Message::Command(Command::DeleteScheduled { id }) => {
+                Command::DeleteScheduled { id } => {
                     if self.cancelling.insert(id.clone()) {
                         writes.push(Write::DeleteScheduled { id });
                     }
                 }
-                Message::Command(Command::SendScheduledNow { id }) => {
+                Command::SendScheduledNow { id } => {
                     if self.cancelling.contains(&id) {
                         continue;
                     }
@@ -3897,9 +2455,9 @@ impl Engine {
                         .as_ref()
                         .is_some_and(|s| s.online && !s.user_id.is_empty())
                     {
-                        dirty.direct.push(ChangeSet::Failed(CommandError::Offline {
+                        dirty.failed(CommandError::Offline {
                             action: "send scheduled message now",
-                        }));
+                        });
                         continue;
                     }
                     let (Some(me), Some(post)) =
@@ -3909,7 +2467,7 @@ impl Engine {
                     };
                     let now = posts::now_ms();
                     let outgoing = Outgoing {
-                        pending_post_id: format!("{me}:{now}"),
+                        pending_post_id: outbox::pending_id(&tx, &me, now)?,
                         channel_id: post.channel_id,
                         root_id: post.root_id,
                         message: post.message,
@@ -3922,32 +2480,38 @@ impl Engine {
                     outbox::queue(&tx, &outgoing, &me, dirty)?;
                     sends.push(outgoing.channel_id);
                     self.cancelling.insert(id.clone());
-                    dirty
-                        .scheduled
-                        .push(crate::priority::ScheduledChange::Remove(id.clone()));
+                    dirty.scheduled.push(ScheduledChange::Remove(id.clone()));
                     writes.push(Write::DeleteScheduled { id });
                 }
-                Message::Command(Command::CreateChannel {
-                    team_id,
-                    name,
-                    display_name,
-                    purpose,
-                    private,
-                }) => {
-                    writes.push(Write::Create(Box::new(matty_api::NewChannel {
-                        team_id,
-                        name,
-                        display_name,
-                        purpose,
-                        kind: if private { "P" } else { "O" }.into(),
-                    })));
+                Command::Request(Request::ChannelFiles { channel_id, .. })
+                    if self.demo && !connected(self.session.as_ref()) =>
+                {
+                    let files = posts::channel_files(&tx, &channel_id)?.into();
+                    dirty
+                        .direct
+                        .push(ChangeSet::ChannelFiles { channel_id, files });
                 }
+                Command::Request(Request::SetPinned { post_id, pinned })
+                    if self.demo && !connected(self.session.as_ref()) =>
+                {
+                    if let Some(post) = posts::post(&tx, &post_id)? {
+                        let post = Box::new(Post {
+                            is_pinned: pinned,
+                            update_at: posts::now_ms(),
+                            ..post
+                        });
+                        let me = self.me.as_deref();
+                        events::apply(&tx, WsEvent::PostEdited(post), me, dirty, &mut fetches)?;
+                    }
+                }
+                Command::Request(request) => writes.push(Write::Asked(request)),
             }
         }
         if held_deletes_changed {
             publish_held_deletes(&tx, dirty)?;
         }
         tx.commit()?;
+        unstored.clear();
         if clear_media && let Some(media) = &self.media {
             match media.clear(self.store.conn()) {
                 Ok(count) => tracing::info!(count, "cleared cached media"),
@@ -3955,11 +2519,26 @@ impl Engine {
             }
         }
         self.evict(evict_now);
+        // The user waits for the server now: a message stays queued until the
+        // socket is back, and an open channel gets no news.
+        if (!sends.is_empty() || !to_fetch.is_empty())
+            && let Some(session) = &self.session
+        {
+            session.socket.wanted();
+            // What opens needs one that works, and its request would hang on a
+            // network that was left.
+            if !to_fetch.is_empty() {
+                session.check(ANSWERS_WHILE_LOADING);
+            }
+        }
         for channel_id in to_fetch {
-            self.fetch_channel(&channel_id);
+            self.fetch_channel(&channel_id, true);
         }
         if let Some(channel_id) = to_prefetch {
-            self.prefetch_channel(&channel_id);
+            self.fetch_channel(&channel_id, false);
+        }
+        for channel_id in to_preview {
+            self.fetch_first_page(&channel_id);
         }
         if !to_watch.is_empty()
             && let Some(users) = self.ask_users(to_watch)
@@ -3976,11 +2555,14 @@ impl Engine {
         for (channel_id, page) in pages {
             self.load_page(channel_id, page, dirty);
         }
+        for files in image_pages {
+            self.queue_images(files, dirty);
+        }
         for (file_id, size) in images {
             self.image(file_id, size, dirty);
         }
-        for url in remote_images {
-            self.remote_image(url, dirty);
+        for (url, public_only) in remote_images {
+            self.remote_image(url, public_only, dirty);
         }
         for (picture, id, version) in pictures {
             self.picture(picture, id, version, dirty);
@@ -4009,6 +2591,10 @@ impl Engine {
         for write in writes {
             self.write(write, dirty);
         }
+        // Last, so reading the cache does not hold up asking the server.
+        for search in searches {
+            dirty.direct.extend(search.run(self.store.conn())?);
+        }
         Ok(())
     }
 
@@ -4020,6 +2606,9 @@ impl Engine {
         if self.sending.contains_key(channel_id) {
             return Ok(());
         }
+        if self.demo && self.session.is_none() {
+            return self.send_in_demo(channel_id, dirty);
+        }
         let Some(session) = self.session.as_ref().filter(|session| session.online) else {
             return Ok(());
         };
@@ -4030,26 +2619,95 @@ impl Engine {
         if let Some(&until) = self.holds.get(&outgoing.pending_post_id) {
             let now = Instant::now();
             if now < until {
-                let loaded = self.loaded.clone();
                 let channel_id = channel_id.to_owned();
-                matty_api::rt::spawn(async move {
-                    matty_api::rt::sleep(until - now).await;
-                    let _ = loaded.send(Loaded::Drain { channel_id });
-                });
+                send_after(&self.loaded, until - now, Loaded::Drain { channel_id });
                 return Ok(());
             }
             self.holds.remove(&outgoing.pending_post_id);
         }
+        // Tried before, and its answer never came: the server may have it.
+        let earlier = if outgoing.attempts > 0 && outgoing.local_files.is_empty() {
+            if let Some(post) = posts::sent_as(conn, &outgoing.pending_post_id)? {
+                let _ = self.loaded.send(Loaded::Sent {
+                    pending_post_id: outgoing.pending_post_id.clone(),
+                    post: Box::new(post),
+                });
+                self.sending
+                    .insert(channel_id.to_owned(), outgoing.pending_post_id);
+                return Ok(());
+            }
+            let since = outgoing.created_at - posts::CLOCK_AHEAD_MS;
+            Some(outbox::Earlier {
+                user_id: session.user_id.clone(),
+                since,
+                not: posts::other_sends(conn, channel_id, since)?,
+            })
+        } else {
+            None
+        };
         queue::attempt(conn, &outgoing.pending_post_id)?;
+        // A network that takes everything and answers nothing would only
+        // show at the socket's next ping, up to a minute later.
+        let pending_post_id = outgoing.pending_post_id.clone();
+        send_after(
+            &self.loaded,
+            SLOW_SEND,
+            Loaded::SendIsSlow { pending_post_id },
+        );
         dirty.outbox.insert(outgoing.channel_id.clone());
         self.sending
             .insert(channel_id.to_owned(), outgoing.pending_post_id.clone());
-        matty_api::rt::spawn(outbox::send(
+        let uploads = !outgoing.local_files.is_empty();
+        let task = matty_api::rt::spawn(outbox::send(
             session.client.clone(),
             outgoing,
+            earlier,
             self.loaded.clone(),
         ));
+        if !uploads {
+            let started = (Instant::now(), task);
+            self.send_tasks.insert(channel_id.to_owned(), started);
+        }
         Ok(())
+    }
+
+    /// Sends a channel's queued posts in the web demo, which has no server:
+    /// each is confirmed as it stands, under a new id, the way the server
+    /// would answer. A post with files left on this computer stays queued,
+    /// as there is nowhere to upload them.
+    fn send_in_demo(&mut self, channel_id: &str, dirty: &mut Dirty) -> Result<(), StoreError> {
+        let conn = self.store.conn();
+        while let Some(outgoing) = queue::next(conn, channel_id)? {
+            if !outgoing.local_files.is_empty() {
+                break;
+            }
+            let Some(row) = posts::post(conn, &outgoing.pending_post_id)? else {
+                break;
+            };
+            let post = Post {
+                id: demo_post_id(&outgoing.pending_post_id),
+                update_at: row.create_at,
+                ..row
+            };
+            outbox::confirm(
+                conn,
+                &outgoing.pending_post_id,
+                &post,
+                self.me.as_deref(),
+                dirty,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// A channel's posts came. An open one says so, so the app takes its
+    /// "couldn't load" line away and knows an empty channel from a new one.
+    fn channel_loaded(&mut self, channel_id: &str, dirty: &mut Dirty) {
+        if self.failed_channels.remove(channel_id) || self.open_channels.contains(channel_id) {
+            dirty.connection(Connection::ChannelLoaded {
+                channel_id: channel_id.to_owned(),
+            });
+        }
     }
 
     /// A send came back: the channel may send its next one.
@@ -4060,17 +2718,12 @@ impl Engine {
             .find(|(_, id)| id.as_str() == pending_post_id)
             .map(|(channel_id, _)| channel_id.clone())?;
         self.sending.remove(&channel_id);
+        self.send_tasks.remove(&channel_id);
         Some(channel_id)
     }
 
-    /// Starts saving a file; it reports back as [`Loaded::Download`].
-    fn download(
-        &self,
-        file_id: String,
-        folder: std::path::PathBuf,
-        name: String,
-        dirty: &mut Dirty,
-    ) {
+    /// Starts saving a file; it reports back as [`ChangeSet::Download`].
+    fn download(&self, file_id: String, folder: PathBuf, name: String, dirty: &mut Dirty) {
         let Some(session) = self.session.as_ref().filter(|s| !s.user_id.is_empty()) else {
             dirty.direct.push(ChangeSet::Download {
                 file_id,
@@ -4107,15 +2760,16 @@ impl Engine {
             return;
         }
         let Some(session) = self.session.as_ref().filter(|s| !s.user_id.is_empty()) else {
-            // Without a server (the web demo) the store is all there is,
-            // so older pages come from it, and its oldest post is the start.
-            let failed = !matches!(page, Page::Older) || history.anchor.is_some();
+            // Without a server older pages come from the store. In the web
+            // demo that is all there is, and its oldest post is the start.
+            let mut failed = !matches!(page, Page::Older) || history.anchor.is_some();
             if !failed {
                 let roots_only = matches!(cached_crt(self.store.conn()), Ok(true));
                 let shown = POSTS_WINDOW + history.extra;
                 match posts::count_after(self.store.conn(), &channel_id, i64::MIN, roots_only) {
-                    Ok(count) if count > shown => history.extra += OFFLINE_PAGE,
-                    Ok(_) => history.at_start = true,
+                    Ok(count) if count > shown => history.extra += HISTORY_PAGE as usize,
+                    Ok(_) if self.demo => history.at_start = true,
+                    Ok(_) => failed = true,
                     Err(error) => tracing::error!(%error, "could not read a posts snapshot"),
                 }
                 dirty.channels.insert(channel_id.clone());
@@ -4135,7 +2789,9 @@ impl Engine {
                 floor,
                 roots_only,
             ) {
-                Ok(window) => {
+                Ok(mut window) => {
+                    // The server knows no post that was not sent yet.
+                    window.retain(|post| post.id != post.pending_post_id);
                     // A page dropped earlier to keep the snapshot bounded
                     // comes back from the store, without the server.
                     let older = matches!(page, Page::Older);
@@ -4175,39 +2831,31 @@ impl Engine {
                 }
             }
         };
+        // The thread a reply to jump to belongs to, where the store knows it.
+        let known_root = match &page {
+            Page::Around(post_id) if roots_only => posts::post(self.store.conn(), post_id)
+                .unwrap_or_else(|error| {
+                    tracing::warn!(%error, "could not read a stored post");
+                    None
+                })
+                .map(|post| post.root_id)
+                .filter(|root_id| !root_id.is_empty()),
+            _ => None,
+        };
         history.loading = true;
         let client = session.client.clone();
         let results = self.loaded.clone();
         matty_api::rt::spawn(async move {
-            let page_of = |query: matty_api::PostsQuery| matty_api::PostsQuery {
-                collapsed_threads: roots_only,
-                ..query
-            };
+            let page_of = |query: PostsQuery| query.collapsed_threads(roots_only);
             let message = match (page, edge) {
                 (Page::Around(post_id), _) => {
-                    let around = async {
-                        let mut post = client.get_post(&post_id).await?;
-                        if roots_only && !post.root_id.is_empty() {
-                            post = client.get_post(&post.root_id).await?;
-                        }
-                        let before = client
-                            .channel_posts(
-                                &channel_id,
-                                &page_of(matty_api::PostsQuery::before(post.id.clone(), HISTORY_PAGE)),
-                            )
-                            .await?;
-                        let after = client
-                            .channel_posts(
-                                &channel_id,
-                                &page_of(matty_api::PostsQuery::after(post.id.clone(), HISTORY_PAGE)),
-                            )
-                            .await?;
-                        Ok::<_, matty_api::ApiError>(Box::new(crate::load::Around {
-                            post,
-                            before,
-                            after,
-                        }))
-                    }
+                    let around = crate::load::posts_around(
+                        &client,
+                        &channel_id,
+                        post_id,
+                        known_root,
+                        roots_only,
+                    )
                     .await
                     .inspect_err(|error| {
                         tracing::warn!(%error, channel_id, "could not load the posts around a post");
@@ -4221,9 +2869,9 @@ impl Engine {
                 (page, Some(edge)) => {
                     let older = matches!(page, Page::Older);
                     let query = if older {
-                        matty_api::PostsQuery::before(edge, HISTORY_PAGE)
+                        PostsQuery::before(edge, HISTORY_PAGE)
                     } else {
-                        matty_api::PostsQuery::after(edge, HISTORY_PAGE)
+                        PostsQuery::after(edge, HISTORY_PAGE)
                     };
                     let posts = client
                         .channel_posts(&channel_id, &page_of(query))
@@ -4244,37 +2892,127 @@ impl Engine {
         });
     }
 
+    /// What the media cache holds under `key`.
+    fn cached_media(&mut self, key: &str) -> Option<matty_store::media::Media> {
+        let media = self.media.as_ref()?;
+        let cached = media
+            .get_untouched(self.store.conn(), key)
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, "could not read the media cache");
+                None
+            })?;
+        self.touched_media.push(key.to_owned());
+        Some(cached)
+    }
+
+    fn keep_media(&self, key: &str, bytes: &[u8], content_type: &str) {
+        if let Some(media) = &self.media
+            && let Err(error) = media.put(self.store.conn(), key, bytes, content_type)
+        {
+            tracing::warn!(%error, key, "could not keep an image");
+        }
+    }
+
+    /// Keeps posts the server sent. An open Threads list is read again when
+    /// one starts a thread.
+    fn store_posts(&mut self, posts: &[Post], dirty: &mut Dirty) -> Result<(), StoreError> {
+        let tx = self.store.write()?;
+        posts::insert_posts(&tx, posts)?;
+        if posts::has_thread_root(&tx, posts)? {
+            dirty.thread_lists.insert(String::new());
+        }
+        Ok(tx.commit()?)
+    }
+
+    fn store_users(&mut self, users: &[User]) -> Result<(), StoreError> {
+        if users.is_empty() {
+            return Ok(());
+        }
+        let tx = self.store.write()?;
+        sidebar::upsert_users(&tx, users)?;
+        Ok(tx.commit()?)
+    }
+
+    /// The client and user to ask with, once the account has loaded.
+    fn signed_in(&self) -> Option<(Client, String)> {
+        let session = self.session.as_ref()?;
+        (!session.user_id.is_empty()).then(|| (session.client.clone(), session.user_id.clone()))
+    }
+
+    /// As [`Self::signed_in`], for what `key` names: none while it is
+    /// already on its way.
+    fn ask_once(&mut self, key: String) -> Option<(Client, String)> {
+        let asking = self.signed_in()?;
+        self.fetching.insert(key).then_some(asking)
+    }
+
     /// Answers from the media cache, or fetches the image; it comes back
     /// as [`Loaded::Image`].
     fn image(&mut self, file_id: String, size: ImageSize, dirty: &mut Dirty) {
-        let key = image_key(&file_id, size);
-        if let Some(media) = &self.media {
-            match media.get_untouched(self.store.conn(), &key) {
-                Ok(Some(cached)) => {
-                    self.touched_media.push(key);
-                    dirty.direct.push(ChangeSet::Image {
-                        file_id,
-                        size,
-                        bytes: Arc::from(cached.bytes),
-                        content_type: cached.content_type,
-                    });
-                    return;
-                }
-                Ok(None) => {}
-                Err(error) => tracing::warn!(%error, "could not read the media cache"),
-            }
+        if self.cached_image(&file_id, size, dirty) {
+            return;
         }
         let Some(session) = self.session.as_mut() else {
             return;
         };
         if session.user_id.is_empty() {
-            session.waiting_images.push((file_id, size));
-            return;
-        }
-        if !self.fetching.insert(key) {
+            session
+                .waiting_images
+                .push(WaitingImage::File(file_id, size));
             return;
         }
         let client = session.client.clone();
+        // One that waits its turn goes now.
+        if self.fetching.insert(image_key(&file_id, size)) || self.images.take(&file_id, size) {
+            self.fetch_image(client, file_id, size);
+        }
+    }
+
+    /// Answers a page's pictures from the media cache and queues the rest,
+    /// which come as [`Self::image`]'s do. Before the account has loaded
+    /// they wait for it.
+    fn queue_images(&mut self, files: Vec<(String, ImageSize)>, dirty: &mut Dirty) {
+        let mut missing = Vec::new();
+        for (file_id, size) in files {
+            if !self.cached_image(&file_id, size, dirty)
+                && self.session.is_some()
+                && self.fetching.insert(image_key(&file_id, size))
+            {
+                missing.push((file_id, size));
+            }
+        }
+        self.images.push(missing);
+        self.start_images();
+    }
+
+    /// Fetches the pictures whose turn it is.
+    fn start_images(&mut self) {
+        let Some((client, _)) = self.signed_in() else {
+            return;
+        };
+        while let Some((file_id, size)) = self.images.next() {
+            self.fetch_image(client.clone(), file_id, size);
+        }
+        if let Some(wait) = self.images.watch() {
+            send_after(&self.loaded, wait, Loaded::ImagesStalled);
+        }
+    }
+
+    /// Sends the app a file's image from the media cache, if it is there.
+    fn cached_image(&mut self, file_id: &str, size: ImageSize, dirty: &mut Dirty) -> bool {
+        let Some(cached) = self.cached_media(&image_key(file_id, size)) else {
+            return false;
+        };
+        dirty.direct.push(ChangeSet::Image {
+            file_id: file_id.to_owned(),
+            size,
+            bytes: cached.bytes.into(),
+            content_type: cached.content_type,
+        });
+        true
+    }
+
+    fn fetch_image(&self, client: Client, file_id: String, size: ImageSize) {
         let results = self.loaded.clone();
         matty_api::rt::spawn(async move {
             let fetched = match size {
@@ -4284,26 +3022,24 @@ impl Engine {
                     // read as it came in, and says so in the file's
                     // `has_preview_image`; Mattermost's own clients show the
                     // file itself then, and so does Matty.
-                    Err(error) => {
+                    Err(error @ matty_api::ApiError::Server { .. }) => {
                         tracing::debug!(%error, file_id, "no preview, loading the file");
                         client.file(&file_id, None).await
+                    }
+                    // Lost on the way, such as to a time-out: the file, which
+                    // is larger, would fare no better.
+                    Err(error) => {
+                        tracing::debug!(%error, file_id, "asking for the preview again");
+                        client.file_preview(&file_id, None).await
                     }
                     fetched => fetched,
                 },
                 ImageSize::Original => client.file(&file_id, None).await,
             };
-            let image = match fetched {
-                Ok(matty_api::Fetched::Fresh {
-                    bytes,
-                    content_type,
-                    ..
-                }) => Some((bytes, content_type.unwrap_or_else(|| "image/jpeg".into()))),
-                Ok(matty_api::Fetched::NotModified) => None,
-                Err(error) => {
-                    tracing::warn!(%error, ?size, "a file's image did not load");
-                    None
-                }
-            };
+            let image = fetched
+                .inspect_err(|error| tracing::warn!(%error, ?size, "a file's image did not load"))
+                .ok()
+                .and_then(|fetched| fresh(fetched, "image/jpeg"));
             let _ = results.send(Loaded::Image {
                 file_id,
                 size,
@@ -4323,42 +3059,27 @@ impl Engine {
             });
             return;
         }
-        let Some(session) = self.session.as_ref().filter(|s| !s.user_id.is_empty()) else {
+        let Some((client, _)) = self.ask_once(format!("opengraph/{url}")) else {
             return;
         };
-        if !self.fetching.insert(format!("opengraph/{url}")) {
-            return;
-        }
-        let client = session.client.clone();
         let results = self.loaded.clone();
         matty_api::rt::spawn(async move {
-            let graph = match client.opengraph(&url).await {
-                Ok(graph) if !graph.title.is_empty() || !graph.description.is_empty() => {
-                    Some(graph)
-                }
-                Ok(_) => None,
-                Err(error) => {
-                    tracing::debug!(%error, "no link preview");
-                    None
-                }
-            };
+            let graph = (crate::request::settled(|| client.opengraph(&url)).await)
+                .inspect_err(|error| tracing::debug!(%error, "no link preview"))
+                .ok()
+                .filter(|graph| !graph.title.is_empty() || !graph.description.is_empty());
             let _ = results.send(Loaded::LinkPreview { url, graph });
         });
     }
 
     /// Asks GIPHY for a page of GIFs with the server's key; it comes back
-    /// as [`Loaded::Gifs`].
+    /// as [`ChangeSet::Gifs`].
     fn gifs(&mut self, query: String, offset: u32, lang: String, dirty: &mut Dirty) {
         let key = self
             .capabilities
             .as_ref()
             .and_then(|capabilities| capabilities.giphy_key.clone());
-        let client = self
-            .session
-            .as_ref()
-            .filter(|s| !s.user_id.is_empty())
-            .map(|session| session.client.clone());
-        let (Some(key), Some(client)) = (key, client) else {
+        let (Some(key), Some((client, _))) = (key, self.signed_in()) else {
             dirty.direct.push(ChangeSet::Gifs {
                 query,
                 offset,
@@ -4369,21 +3090,16 @@ impl Engine {
         let results = self.loaded.clone();
         let api = self.giphy_api.clone();
         matty_api::rt::spawn(async move {
-            let page = match client
+            let page = client
                 .gifs_from(&api, &key, &query, offset, GIF_PAGE, &lang)
                 .await
-            {
-                Ok(page) => Some(page),
-                Err(error) => {
-                    tracing::debug!(%error, "no GIFs");
-                    None
-                }
-            };
-            let _ = results.send(Loaded::Gifs {
+                .inspect_err(|error| tracing::debug!(%error, "no GIFs"))
+                .ok();
+            let _ = results.send(Loaded::change(ChangeSet::Gifs {
                 query,
                 offset,
-                page,
-            });
+                page: page.map(Arc::new),
+            }));
         });
     }
 
@@ -4392,12 +3108,9 @@ impl Engine {
     /// thread opened from a search), or with `before` the page before that
     /// reply (#122); it comes back as [`Loaded::Thread`].
     fn fetch_thread(&mut self, root_id: String, before: Option<(i64, String)>, dirty: &mut Dirty) {
-        let Some(session) = self.session.as_ref().filter(|s| !s.user_id.is_empty()) else {
+        let Some((client, _)) = self.ask_once(format!("thread/{root_id}")) else {
             return;
         };
-        if !self.fetching.insert(format!("thread/{root_id}")) {
-            return;
-        }
         let older = before.is_some();
         if older {
             let pages = self.thread_pages.entry(root_id.clone()).or_default();
@@ -4407,11 +3120,10 @@ impl Engine {
         }
         let query = match before {
             Some((at, post_id)) => {
-                matty_api::ThreadQuery::from(post_id, at, matty_api::Direction::Up, THREAD_PAGE)
+                ThreadQuery::from(post_id, at, matty_api::Direction::Up, THREAD_PAGE)
             }
-            None => matty_api::ThreadQuery::latest(THREAD_PAGE),
+            None => ThreadQuery::latest(THREAD_PAGE),
         };
-        let client = session.client.clone();
         let results = self.loaded.clone();
         matty_api::rt::spawn(async move {
             let (posts, gone) = match client.post_thread(&root_id, &query).await {
@@ -4433,21 +3145,19 @@ impl Engine {
     /// Reads the page of a team's followed threads after `last`, the
     /// oldest one listed (#122); it comes back as [`Loaded::MoreThreads`].
     fn fetch_more_threads(&mut self, team_id: String, last: Option<String>, dirty: &mut Dirty) {
-        let Some(session) = self.session.as_ref().filter(|s| !s.user_id.is_empty()) else {
+        let Some((client, user_id)) = self.signed_in() else {
             return;
         };
         let pages = self.thread_list_pages.entry(team_id.clone()).or_default();
         pages.loading = true;
         pages.failed = false;
         dirty.thread_lists.insert(team_id.clone());
-        let client = session.client.clone();
-        let user_id = session.user_id.clone();
         let results = self.loaded.clone();
         matty_api::rt::spawn(async move {
-            let query = matty_api::ThreadsQuery {
+            let query = ThreadsQuery {
                 before: last,
                 per_page: THREADS_PAGE,
-                ..matty_api::ThreadsQuery::default()
+                ..ThreadsQuery::default()
             };
             let threads = client
                 .user_threads(&user_id, &team_id, &query)
@@ -4462,22 +3172,13 @@ impl Engine {
     /// view opens, since the last time it did; they come back as
     /// [`Loaded::Threads`]. Offline, the view shows what is cached.
     fn fetch_thread_list(&mut self, team_id: String, since: Option<i64>) {
-        let Some(session) = self.session.as_ref().filter(|s| !s.user_id.is_empty()) else {
+        let Some((client, user_id)) = self.ask_once(format!("threads/{team_id}")) else {
             return;
         };
-        if !self.fetching.insert(format!("threads/{team_id}")) {
-            return;
-        }
-        let client = session.client.clone();
-        let user_id = session.user_id.clone();
         let results = self.loaded.clone();
         matty_api::rt::spawn(async move {
-            let query = matty_api::ThreadsQuery {
-                since,
-                deleted: since.is_some(),
-                ..matty_api::ThreadsQuery::default()
-            };
-            let (threads, total) = match client.user_threads(&user_id, &team_id, &query).await {
+            let changed = load::threads_since(&client, &user_id, &team_id, since).await;
+            let (threads, total) = match changed {
                 Ok(threads) => (threads.threads, Some(threads.total)),
                 Err(error) => {
                     tracing::debug!(%error, "could not read the thread list");
@@ -4492,65 +3193,63 @@ impl Engine {
         });
     }
 
-    /// Answers from the media cache, or fetches an outside image; it comes
-    /// back as [`Loaded::RemoteImage`].
-    fn remote_image(&mut self, url: String, dirty: &mut Dirty) {
-        let key = matty_store::media::remote_key(&url);
-        if let Some(media) = &self.media {
-            match media.get_untouched(self.store.conn(), &key) {
-                Ok(Some(cached)) => {
-                    self.touched_media.push(key);
-                    dirty.direct.push(ChangeSet::RemoteImage {
-                        url,
-                        bytes: Arc::from(cached.bytes),
-                        content_type: cached.content_type,
-                    });
-                    return;
-                }
-                Ok(None) => {}
-                Err(error) => tracing::warn!(%error, "could not read the media cache"),
+    /// Reads the open Threads lists the server has not answered for, as one
+    /// opened before the account loaded.
+    fn fetch_open_thread_lists(&mut self) -> Result<(), StoreError> {
+        for team_id in self.open_thread_lists.clone() {
+            let pages = self.thread_list_pages.get(&team_id);
+            if !pages.is_some_and(|pages| pages.answered) {
+                let key = posts::threads_since_key(&team_id);
+                let since = posts::cursor(self.store.conn(), &key)?;
+                self.fetch_thread_list(team_id, since.and_then(|value| value.parse().ok()));
             }
         }
-        let Some(session) = self.session.as_ref().filter(|s| !s.user_id.is_empty()) else {
-            return;
-        };
-        if !self.fetching.insert(key) {
+        Ok(())
+    }
+
+    /// Answers from the media cache, or fetches an outside image; it comes
+    /// back as [`Loaded::RemoteImage`].
+    fn remote_image(&mut self, url: String, public_only: bool, dirty: &mut Dirty) {
+        let key = matty_store::media::remote_key(&url);
+        if let Some(cached) = self.cached_media(&key) {
+            dirty.direct.push(ChangeSet::RemoteImage {
+                url,
+                bytes: cached.bytes.into(),
+                content_type: cached.content_type,
+            });
             return;
         }
+        if let Some(session) = self.session.as_mut()
+            && session.user_id.is_empty()
+        {
+            session
+                .waiting_images
+                .push(WaitingImage::Outside { url, public_only });
+            return;
+        }
+        let Some((client, _)) = self.ask_once(key) else {
+            return;
+        };
         let proxy = self
             .capabilities
             .as_ref()
             .is_some_and(|capabilities| capabilities.image_proxy);
-        let client = session.client.clone();
         let results = self.loaded.clone();
         matty_api::rt::spawn(async move {
-            // Through the server's image proxy when it has one (#159).
-            let fetched = client.remote_image(&url, proxy).await;
-            let image = match fetched {
-                Ok(matty_api::Fetched::Fresh {
-                    bytes,
-                    content_type: Some(content_type),
-                    ..
-                }) if content_type.starts_with("image/") => Some((bytes, content_type)),
-                // Some hosts (S3 buckets behind Figma's previews, #756)
-                // serve images untyped; the app reads the format from the
-                // bytes and drops what isn't one.
-                Ok(matty_api::Fetched::Fresh {
-                    bytes,
-                    content_type: None,
-                    ..
-                }) => Some((bytes, "application/octet-stream".into())),
-                Ok(matty_api::Fetched::Fresh {
-                    bytes,
-                    content_type: Some(content_type),
-                    ..
-                }) if content_type.contains("octet-stream") => Some((bytes, content_type)),
-                Ok(_) => None,
-                Err(error) => {
-                    tracing::debug!(%error, proxy, "no outside image");
-                    None
-                }
+            // Through the server's image proxy when it has one (#159). Some
+            // hosts (S3 buckets behind Figma's previews, #756) serve images
+            // untyped; the app reads the format from the bytes and drops
+            // what isn't one.
+            let fetched = if public_only {
+                client.remote_public_image(&url, proxy).await
+            } else {
+                client.remote_image(&url, proxy).await
             };
+            let image = fetched
+                .inspect_err(|error| tracing::debug!(%error, proxy, "no outside image"))
+                .ok()
+                .and_then(|fetched| fresh(fetched, "application/octet-stream"))
+                .filter(|(_, kind)| kind.starts_with("image/") || kind.contains("octet-stream"));
             let _ = results.send(Loaded::RemoteImage { url, image });
         });
     }
@@ -4572,30 +3271,22 @@ impl Engine {
             return;
         }
         let key = picture.key(&id, version);
-        if let Some(media) = &self.media {
-            match media.get_untouched(self.store.conn(), &key) {
-                Ok(Some(cached)) => {
-                    self.touched_media.push(key);
-                    dirty.direct.push(ChangeSet::Picture {
-                        picture,
-                        id,
-                        version,
-                        image: Some((Arc::from(cached.bytes), cached.content_type)),
-                    });
-                    return;
-                }
-                Ok(None) => {}
-                Err(error) => tracing::warn!(%error, "could not read the media cache"),
-            }
+        if let Some(cached) = self.cached_media(&key) {
+            dirty.direct.push(ChangeSet::Picture {
+                picture,
+                id,
+                version,
+                image: Some((cached.bytes.into(), cached.content_type)),
+            });
+            return;
         }
-        let Some(session) = self.session.as_ref().filter(|s| !s.user_id.is_empty()) else {
+        let Some((client, _)) = self.signed_in() else {
             dirty.direct.push(empty(id));
             return;
         };
         if !self.fetching.insert(key) {
             return;
         }
-        let client = session.client.clone();
         let results = self.loaded.clone();
         matty_api::rt::spawn(async move {
             let fetched = match picture {
@@ -4603,18 +3294,10 @@ impl Engine {
                 Picture::Emoji => client.emoji_image(&id, None).await,
                 Picture::TeamIcon => client.team_icon(&id, None).await,
             };
-            let image = match fetched {
-                Ok(matty_api::Fetched::Fresh {
-                    bytes,
-                    content_type,
-                    ..
-                }) => Some((bytes, content_type.unwrap_or_else(|| "image/png".into()))),
-                Ok(matty_api::Fetched::NotModified) => None,
-                Err(error) => {
-                    tracing::debug!(%error, ?picture, id, "no picture");
-                    None
-                }
-            };
+            let image = fetched
+                .inspect_err(|error| tracing::debug!(%error, ?picture, id, "no picture"))
+                .ok()
+                .and_then(|fetched| fresh(fetched, "image/png"));
             let _ = results.send(Loaded::Picture {
                 picture,
                 id,
@@ -4646,24 +3329,25 @@ impl Engine {
             return;
         };
         if let Some(old) = self.uploads.remove(&upload_id) {
-            old.abort();
+            old.task.abort();
         }
+        let moved = outbox::Moved::new((Instant::now(), false).into());
         let task = matty_api::rt::spawn(outbox::upload(
             session.client.clone(),
             upload,
+            moved.clone(),
             self.loaded.clone(),
         ));
-        self.uploads.insert(upload_id, task);
+        self.uploads
+            .insert(upload_id.clone(), Uploading { task, moved });
+        send_after(&self.loaded, STILL_FOR, Loaded::UploadIsSlow { upload_id });
     }
 
-    /// Calls the server for a command; the result comes back as a
-    /// [`Loaded`] and is applied like the matching event.
     /// Sends the held deletes whose time has come (#1542): every one held
     /// before this run started, too. Without a session they wait for the
     /// next connection; a later one gets its own wake.
     fn send_held_deletes(&mut self, dirty: &mut Dirty) -> Result<(), StoreError> {
-        let connected = self.session.as_ref().is_some_and(|s| !s.user_id.is_empty());
-        if !connected {
+        if self.signed_in().is_none() {
             return Ok(());
         }
         let now = posts::now_ms();
@@ -4685,32 +3369,53 @@ impl Engine {
 
     /// Looks at the held deletes again after `millis`.
     fn wake_for_deletes(&self, millis: u64) {
-        let loaded = self.loaded.clone();
-        matty_api::rt::spawn(async move {
-            matty_api::rt::sleep(std::time::Duration::from_millis(millis)).await;
-            let _ = loaded.send(Loaded::DeleteDue);
-        });
+        send_after(
+            &self.loaded,
+            Duration::from_millis(millis),
+            Loaded::DeleteDue,
+        );
     }
 
+    /// Answers the links that waited for the teams' channels: from the
+    /// cache where it has them now, else by asking the server.
+    fn release_links(&mut self, dirty: &mut Dirty) -> Result<(), StoreError> {
+        self.load_done = true;
+        for query in std::mem::take(&mut self.held_links) {
+            match cached_link(self.store.conn(), &query)? {
+                Some(answer) => link_answer(&self.loaded, query, answer),
+                None => self.write(Write::Resolve(query), dirty),
+            }
+        }
+        Ok(())
+    }
+
+    /// Calls the server for a command; the result comes back as a
+    /// [`Loaded`] and is applied like the matching event.
     fn write(&mut self, write: Write, dirty: &mut Dirty) {
+        if let Write::Preferences(changed) = &write {
+            let keys = changed
+                .iter()
+                .map(|one| format!("{}\n{}", one.category, one.name));
+            self.changed_preferences.extend(keys);
+        }
         let Some(session) = self.session.as_ref().filter(|s| !s.user_id.is_empty()) else {
             if let Write::DeleteScheduled { id } = &write {
                 self.cancelling.remove(id);
             }
-            dirty.direct.push(ChangeSet::Failed(CommandError::Offline {
+            dirty.failed(CommandError::Offline {
                 action: write.action(),
-            }));
+            });
             return;
         };
-        // A post's edits go to the server one after another, in the order
-        // they were made.
-        let (before, done) = match &write {
-            Write::Edit { post_id, .. } => {
-                self.editing.retain(|_, done| !done.is_closed());
+        // What changes the same thing goes to the server one after another, in
+        // the order it was asked for.
+        let (before, done) = match write.changes() {
+            Some(what) => {
+                self.writing.retain(|_, done| !done.is_closed());
                 let (done, finished) = async_channel::bounded::<()>(1);
-                (self.editing.insert(post_id.clone(), finished), Some(done))
+                (self.writing.insert(what, finished), Some(done))
             }
-            _ => (None, None),
+            None => (None, None),
         };
         let run = commands::run(
             session.client.clone(),
@@ -4720,7 +3425,7 @@ impl Engine {
         );
         matty_api::rt::spawn(async move {
             if let Some(before) = before {
-                // Closed once the previous edit's request is done.
+                // Closed once the previous write's request is done.
                 let _ = before.recv().await;
             }
             run.await;
@@ -4728,37 +3433,43 @@ impl Engine {
         });
     }
 
-    /// Fetches an open channel's posts once per session, after the account
-    /// has loaded, and its counts each time it opens: they are not stored,
-    /// and the app forgets them when the user moves to another channel.
-    fn fetch_channel(&mut self, channel_id: &str) {
+    /// Fetches a channel's posts once per session, after the account has
+    /// loaded. An `open` one also gets its bookmarks, and its counts each
+    /// time it opens: they are not stored, and the app forgets them when the
+    /// user moves to another channel. One the app is about to open
+    /// ([`Command::Prefetch`]) waits for the account when it must.
+    fn fetch_channel(&mut self, channel_id: &str, open: bool) {
         let Some(session) = &mut self.session else {
             return;
         };
         if session.user_id.is_empty() {
+            if !open {
+                session.prefetch = Some(channel_id.to_owned());
+            }
             return;
         }
-        matty_api::rt::spawn(load::channel_stats(
-            session.client.clone(),
-            channel_id.to_owned(),
-            self.loaded.clone(),
-        ));
-        if !session.fetched.insert(channel_id.to_owned()) {
+        if open || !session.fetched.contains(channel_id) {
+            matty_api::rt::spawn(load::fetch(
+                session.client.clone(),
+                session.user_id.clone(),
+                Fetch::Stats(channel_id.to_owned()),
+                self.loaded.clone(),
+            ));
+        }
+        self.fetch_first_page(channel_id);
+        if !open {
             return;
         }
-        matty_api::rt::spawn(load::open_channel(
-            session.client.clone(),
-            session.user_id.clone(),
-            channel_id.to_owned(),
-            session.collapsed_threads,
-            self.loaded.clone(),
-        ));
-        if self
-            .capabilities
-            .as_ref()
-            .is_some_and(|c| c.channel_bookmarks)
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        if session.prefetched.remove(channel_id)
+            && self
+                .capabilities
+                .as_ref()
+                .is_some_and(|c| c.channel_bookmarks)
         {
-            matty_api::rt::spawn(crate::bookmarks::fetch(
+            matty_api::rt::spawn(bookmarks::fetch(
                 session.client.clone(),
                 channel_id.to_owned(),
                 self.loaded.clone(),
@@ -4766,37 +3477,30 @@ impl Engine {
         }
     }
 
-    /// Fetches the posts of a channel the app is about to open
-    /// ([`Command::Prefetch`]), once per session, like [`Self::fetch_channel`]
-    /// does for an open one, with its counts; its bookmarks wait for the
-    /// open.
-    fn prefetch_channel(&mut self, channel_id: &str) {
+    /// Fetches a channel's posts, unless this session has.
+    fn fetch_first_page(&mut self, channel_id: &str) {
         let Some(session) = &mut self.session else {
             return;
         };
         if session.user_id.is_empty() || !session.fetched.insert(channel_id.to_owned()) {
             return;
         }
-        matty_api::rt::spawn(load::channel_stats(
-            session.client.clone(),
-            channel_id.to_owned(),
-            self.loaded.clone(),
-        ));
+        session.prefetched.insert(channel_id.to_owned());
+        first_page(self.store.conn(), &mut session.catch_ups, channel_id);
         matty_api::rt::spawn(load::open_channel(
             session.client.clone(),
             session.user_id.clone(),
             channel_id.to_owned(),
             session.collapsed_threads,
+            session.catch_ups.gap,
             self.loaded.clone(),
         ));
     }
 
     /// Writes loaded results in order. Runs of WebSocket events share one
-    /// transaction, like a batch of commands.
-    /// Writes each result on its own: one that fails, as when another
-    /// process holds the database past the busy timeout, is logged and the
-    /// rest still land. Stopping at the first error dropped the results
-    /// after it, among them images that then never came (#881).
+    /// transaction, like a batch of commands. A result that fails, as when
+    /// another process holds the database past the busy timeout, is logged
+    /// and the rest still land (#881).
     fn write_all(&mut self, results: impl Iterator<Item = Loaded>, dirty: &mut Dirty) {
         let mut events = Vec::new();
         for result in results {
@@ -4816,6 +3520,22 @@ impl Engine {
     fn write_events(&mut self, events: Vec<WsEvent>, dirty: &mut Dirty) {
         if let Err(error) = self.apply_events(events, dirty) {
             tracing::error!(%error, "could not store server events");
+            if let Some(session) = &mut self.session {
+                session.catch_ups.missed();
+            }
+            // They do not come again; what they changed does. While the
+            // database keeps failing, not at every event.
+            match self.events_lost_at.map(|at| at.elapsed()) {
+                Some(since) if since < EVENTS_AGAIN => {
+                    if !std::mem::replace(&mut self.resync_waits, true) {
+                        send_after(&self.loaded, EVENTS_AGAIN - since, Loaded::ResyncDue);
+                    }
+                }
+                _ => {
+                    self.events_lost_at = Some(Instant::now());
+                    dirty.resync = true;
+                }
+            }
         }
     }
 
@@ -4834,6 +3554,29 @@ impl Engine {
         }
         let tx = self.store.write()?;
         for event in events {
+            let post = match &event {
+                WsEvent::PostEdited(post) | WsEvent::PostDeleted(post) => Some(&**post),
+                WsEvent::Posted(posted) => Some(&posted.post),
+                _ => None,
+            };
+            if let Some(post) = post {
+                note_event(&tx, post, self.session.as_mut(), dirty)?;
+            }
+            if let Some(session) = &mut self.session {
+                match &event {
+                    WsEvent::Posted(posted) => {
+                        session.counted.insert(posted.post.channel_id.clone());
+                    }
+                    WsEvent::PostUnread { channel_id, .. }
+                    | WsEvent::ChannelViewed { channel_id } => {
+                        session.counted.insert(channel_id.clone());
+                    }
+                    WsEvent::MultipleChannelsViewed { channel_times } => {
+                        session.counted.extend(channel_times.keys().cloned());
+                    }
+                    _ => {}
+                }
+            }
             events::apply(&tx, event, self.me.as_deref(), dirty, &mut fetches)?;
         }
         tx.commit()?;
@@ -4844,83 +3587,135 @@ impl Engine {
         Ok(())
     }
 
-    /// Starts a catch-up, or queues one behind the running one. Needs the
-    /// account loaded: the plan names the user and their teams.
-    fn resync(&mut self) {
-        self.start_resync(true);
+    /// Whether an open thread is in the channel.
+    fn replying_in(&self, channel_id: &str) -> Result<bool, StoreError> {
+        for root_id in &self.open_threads {
+            let root = posts::post(self.store.conn(), root_id)?;
+            if root.is_some_and(|root| root.channel_id == channel_id) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
-    /// Catches up the cached channels only: the load that just ended
-    /// already refreshed teams and memberships, and stored each channel's
-    /// newest post time.
-    fn resync_channels(&mut self) {
-        self.start_resync(false);
-    }
-
-    fn start_resync(&mut self, with_teams: bool) {
+    /// Catches up a channel that missed events, unless a resync is about to:
+    /// the one after the first load, or after the socket comes back.
+    fn catch_up_channel(&mut self, channel_id: &str) -> Result<(), StoreError> {
         let Some(session) = &mut self.session else {
-            return;
+            return Ok(());
+        };
+        if session.user_id.is_empty() || session.catch_up_cache || !session.online {
+            return Ok(());
+        }
+        let since = since(self.store.conn(), &posts::channel_since_key(channel_id))?;
+        if since.is_some() && session.catch_ups.ask(channel_id) {
+            let (client, results) = (session.client.clone(), self.loaded.clone());
+            let (channel_id, gap) = (channel_id.to_owned(), session.catch_ups.gap);
+            matty_api::rt::spawn(async move {
+                let _ = results.send(load::catch_up(client, channel_id, since, 0, gap).await);
+            });
+        }
+        Ok(())
+    }
+
+    /// Starts a catch-up, or queues one behind the running one. Needs the
+    /// account loaded: the plan names the user and their teams. Without
+    /// `with_teams` it covers the cached channels only, for a load that just
+    /// refreshed teams and memberships and stored each channel's newest post
+    /// time.
+    fn resync(&mut self, with_teams: bool) {
+        if let Err(error) = self.plan_resync(with_teams) {
+            tracing::error!(%error, "could not plan a resync");
+        }
+    }
+
+    fn plan_resync(&mut self, with_teams: bool) -> Result<(), StoreError> {
+        let on_screen = self.on_screen()?;
+        let Some(session) = &mut self.session else {
+            return Ok(());
         };
         if session.user_id.is_empty() {
-            return;
+            return Ok(());
         }
         if session.resyncing {
             session.resync_again = true;
-            return;
+            // The running one may be waiting on a connection that is gone.
+            for channel_id in on_screen {
+                self.catch_up_channel(&channel_id)?;
+            }
+            return Ok(());
         }
         let conn = self.store.conn();
-        let plan = (|| -> Result<load::ResyncPlan, StoreError> {
-            let all_teams = cached_team_ids(conn)?;
-            let newest = if with_teams {
-                std::collections::HashMap::new()
-            } else {
-                newest_posts(conn)?
-            };
-            // Open channels first, then the rest by their newest post.
-            let mut channels: Vec<String> = self.open_channels.iter().cloned().collect();
-            for channel_id in posts::cached_channels(conn)? {
-                if !self.open_channels.contains(&channel_id) {
-                    channels.push(channel_id);
-                }
-            }
-            let since = |key: String| -> Result<Option<i64>, StoreError> {
-                Ok(posts::cursor(conn, &key)?.and_then(|value| value.parse().ok()))
-            };
-            let channels = channels
-                .into_iter()
-                .map(|channel_id| {
-                    let cursor = since(posts::channel_since_key(&channel_id))?;
-                    Ok((channel_id, cursor))
+        let teams = cached_team_ids(conn)?;
+        let threads = if session.collapsed_threads {
+            teams
+                .iter()
+                .map(|team_id| {
+                    let since = since(conn, &posts::threads_since_key(team_id))?;
+                    Ok((team_id.clone(), since))
                 })
-                .collect::<Result<_, StoreError>>()?;
-            let threads = if session.collapsed_threads {
-                all_teams
-                    .iter()
-                    .map(|team_id| Ok((team_id.clone(), since(posts::threads_since_key(team_id))?)))
-                    .collect::<Result<_, StoreError>>()?
-            } else {
-                Vec::new()
-            };
-            Ok(load::ResyncPlan {
-                user_id: session.user_id.clone(),
-                teams: if with_teams { all_teams } else { Vec::new() },
-                newest,
-                channels,
-                threads,
-                max_response_bytes: MAX_SINCE_BYTES,
-            })
-        })();
-        match plan {
-            Ok(plan) => {
-                session.resyncing = true;
-                matty_api::rt::spawn(load::resync(
-                    session.client.clone(),
-                    plan,
-                    self.loaded.clone(),
-                ));
-            }
-            Err(error) => tracing::error!(%error, "could not plan a resync"),
+                .collect::<Result<_, StoreError>>()?
+        } else {
+            Vec::new()
+        };
+        let mut behind = posts::channel_cursors(conn)?;
+        behind.retain(|(channel_id, _)| {
+            !on_screen.contains(channel_id) && !session.catch_ups.caught_up(channel_id)
+        });
+        let mut open = Vec::new();
+        for channel_id in on_screen {
+            let since = since(conn, &posts::channel_since_key(&channel_id))?;
+            open.push((channel_id, since));
         }
+        let newest = if with_teams {
+            HashMap::new()
+        } else {
+            newest_posts(conn)?
+        };
+        // Nothing fails from here on, so what is marked as asked is asked.
+        open.retain(|(channel_id, since)| {
+            // An open channel whose first page never came gets one.
+            (since.is_some() || self.open_channels.contains(channel_id))
+                && session.catch_ups.ask(channel_id)
+        });
+        let plan = load::ResyncPlan {
+            user_id: session.user_id.clone(),
+            newest,
+            teams: if with_teams { teams } else { Vec::new() },
+            open,
+            behind,
+            gap: session.catch_ups.gap,
+            threads,
+        };
+        session.resyncing = true;
+        if with_teams {
+            session.counted.clear();
+        }
+        matty_api::rt::spawn(load::resync(
+            session.client.clone(),
+            plan,
+            self.loaded.clone(),
+        ));
+        Ok(())
+    }
+
+    /// The last peek shows again now that its channel has caught up, unless
+    /// another waits for its posts.
+    fn peek_again(&mut self, channel_id: &str) {
+        if self.peeking.is_none() && self.peeked.as_deref() == Some(channel_id) {
+            self.peeking = self.peeked.take();
+        }
+    }
+
+    /// The channels whose posts show: the open ones, and those of open
+    /// threads, whose channel may not be.
+    fn on_screen(&self) -> Result<BTreeSet<String>, StoreError> {
+        let mut channels = self.open_channels.clone();
+        for root_id in &self.open_threads {
+            let root = posts::post(self.store.conn(), root_id)?;
+            channels.extend(root.map(|root| root.channel_id));
+        }
+        Ok(channels)
     }
 
     /// Runs a fetch an event asked for, when connected. Without a session
@@ -4959,6 +3754,8 @@ impl Engine {
             dirty.direct.push(history.change(&channel_id, true));
             return Ok(());
         };
+        // Not the roots of the page's replies, which come along however old.
+        let oldest = list.ordered().map(|post| post.create_at).min();
         let fetched: Vec<_> = list.posts.into_values().collect();
         let mut latest = false;
         match (&page, history.anchor.as_mut()) {
@@ -4966,16 +3763,15 @@ impl Engine {
                 history.at_start = list.prev_post_id.is_empty();
                 match anchor {
                     Some((from, _)) => {
-                        *from = fetched.iter().map(|p| p.create_at).fold(*from, i64::min);
+                        *from = oldest.map_or(*from, |oldest| oldest.min(*from));
                     }
                     None => {
                         history.extra += list.order.len();
                         // The page joins the latest posts, reaching below
                         // a given-up jump's leftovers it overlaps.
-                        if let (Some(floor), Some(oldest)) = (
-                            self.floors.get_mut(&channel_id),
-                            fetched.iter().map(|p| p.create_at).min(),
-                        ) {
+                        if let (Some(floor), Some(oldest)) =
+                            (self.floors.get_mut(&channel_id), oldest)
+                        {
                             *floor = (*floor).min(oldest - 1);
                         }
                     }
@@ -4988,12 +3784,7 @@ impl Engine {
             (_, None) => {}
         }
         let older = matches!(page, Page::Older);
-        let tx = self.store.write()?;
-        posts::insert_posts(&tx, &fetched)?;
-        if posts::has_thread_root(&tx, &fetched)? {
-            dirty.thread_lists.insert(String::new());
-        }
-        tx.commit()?;
+        self.store_posts(&fetched, dirty)?;
         if latest {
             self.reach_latest(&channel_id);
         }
@@ -5068,7 +3859,16 @@ impl Engine {
                 let crt = collapsed_threads(capabilities.collapsed_threads, &preferences);
                 let tx = self.store.write()?;
                 sidebar::upsert_users(&tx, std::slice::from_ref(&*me))?;
+                // Whole, so one removed on another device goes here too. One
+                // changed here may still be on its way there.
+                let kept = serde_json::json!(self.changed_preferences).to_string();
+                tx.execute(
+                    "DELETE FROM preferences WHERE category || char(10) || name
+                     NOT IN (SELECT value FROM json_each(?1))",
+                    [kept],
+                )?;
                 sidebar::upsert_preferences(&tx, &preferences)?;
+                sidebar::upsert_preferences(&tx, &self.shown_early)?;
                 // Teams the user left since the last load go.
                 let current: BTreeSet<&str> = teams
                     .iter()
@@ -5081,28 +3881,22 @@ impl Engine {
                     }
                 }
                 sidebar::upsert_teams(&tx, &teams)?;
-                if let Some(order) = preferences.iter().find(|p| p.category == "teams_order") {
-                    let ids: Vec<String> = order
-                        .value
-                        .split(',')
-                        .filter(|id| !id.is_empty())
-                        .map(str::to_owned)
-                        .collect();
-                    sidebar::set_team_order(&tx, &ids)?;
-                }
+                events::order_teams(&tx, &preferences, dirty)?;
                 posts::set_cursor(&tx, ME_KEY, &me.id)?;
                 posts::set_cursor(&tx, CRT_KEY, if crt { "1" } else { "0" })?;
                 tx.commit()?;
                 if let Some(session) = &mut self.session {
                     session.user_id = me.id.clone();
+                    session.load_failures = 0;
+                    session.load_waiting = false;
                     session.collapsed_threads = crt;
                 }
-                dirty.direct.push(ChangeSet::CollapsedThreads(crt));
-                dirty.direct.push(ChangeSet::LinkPreviews(link_previews(
-                    capabilities.link_previews,
-                    &preferences,
-                )));
+                dirty.modes(crt, &capabilities, &preferences);
                 self.me = Some(me.id.clone());
+                if !self.shown_early.is_empty() {
+                    let shown = std::mem::take(&mut self.shown_early);
+                    self.write(Write::Preferences(shown), dirty);
+                }
                 self.capabilities = Some((*capabilities).clone());
                 // The window reads the user's own notification preferences
                 // (mention keywords) from here.
@@ -5110,7 +3904,6 @@ impl Engine {
                 dirty
                     .direct
                     .push(ChangeSet::Config(Arc::from(capabilities)));
-                dirty.direct.push(ChangeSet::Preferences);
                 dirty.saved = true;
                 dirty
                     .direct
@@ -5120,19 +3913,25 @@ impl Engine {
                 dirty.unreads = true;
                 let open: Vec<String> = self.open_channels.iter().cloned().collect();
                 for channel_id in open {
-                    self.fetch_channel(&channel_id);
+                    self.fetch_channel(&channel_id, true);
                 }
                 if let Some(channel_id) = self.session.as_mut().and_then(|s| s.prefetch.take()) {
-                    self.prefetch_channel(&channel_id);
+                    self.fetch_channel(&channel_id, false);
                 }
                 let waiting = self
                     .session
                     .as_mut()
                     .map(|s| std::mem::take(&mut s.waiting_images))
                     .unwrap_or_default();
-                for (file_id, size) in waiting {
-                    self.image(file_id, size, dirty);
+                for image in waiting {
+                    match image {
+                        WaitingImage::File(file_id, size) => self.image(file_id, size, dirty),
+                        WaitingImage::Outside { url, public_only } => {
+                            self.remote_image(url, public_only, dirty);
+                        }
+                    }
                 }
+                self.start_images();
             }
             Loaded::Team {
                 team_id,
@@ -5152,6 +3951,16 @@ impl Engine {
                 sidebar::upsert_channel_members(&tx, &members)?;
                 sidebar::replace_categories(&tx, &team_id, &categories)?;
                 tx.commit()?;
+                if let Some(session) = &mut self.session {
+                    let counted: Vec<String> = members
+                        .into_iter()
+                        .map(|member| member.channel_id)
+                        .filter(|channel_id| session.counted.remove(channel_id))
+                        .collect();
+                    for channel_id in counted {
+                        self.fetch(Fetch::Channel(channel_id));
+                    }
+                }
                 // Its threads count once its channels are known.
                 dirty.thread_lists.insert(team_id.clone());
                 dirty.teams.insert(team_id);
@@ -5165,26 +3974,51 @@ impl Engine {
                     dirty.direct.push(ChangeSet::Users(Arc::from(group_users)));
                 }
             }
-            Loaded::TeamFailed { team_id, error } => {
-                tracing::warn!(%team_id, %error, "a team did not load");
-                dirty
-                    .direct
-                    .push(ChangeSet::Connection(Connection::TeamFailed {
-                        team_id,
-                        error,
-                    }));
+            Loaded::TeamFailed {
+                team_id,
+                error,
+                attempt,
+            } => {
+                tracing::warn!(%team_id, %error, attempt, "a team did not load");
+                if attempt < load::TEAM_TRIES
+                    && let Some(session) = self.session.as_ref().filter(|s| !s.user_id.is_empty())
+                {
+                    matty_api::rt::spawn(load::retry_team(
+                        session.client.clone(),
+                        session.user_id.clone(),
+                        team_id.clone(),
+                        attempt,
+                        self.loaded.clone(),
+                    ));
+                }
+                dirty.connection(Connection::TeamFailed { team_id, error });
             }
             Loaded::Expired => {
                 tracing::warn!("the server refused the session token");
-                dirty
-                    .direct
-                    .push(ChangeSet::Connection(Connection::Expired));
+                dirty.connection(Connection::Expired);
             }
             Loaded::Failed(error) => {
                 tracing::warn!(%error, "the account did not load");
-                dirty
-                    .direct
-                    .push(ChangeSet::Connection(Connection::Failed { error }));
+                // A link must not wait for a load that may never come.
+                self.release_links(dirty)?;
+                if let Some(session) = &mut self.session {
+                    session.load_failures = session.load_failures.saturating_add(1);
+                    session.load_waiting = true;
+                    let failures = session.load_failures;
+                    send_after(
+                        &self.loaded,
+                        load::retry_wait(failures),
+                        Loaded::LoadDue { failures },
+                    );
+                }
+                dirty.connection(Connection::Failed { error });
+            }
+            Loaded::LoadDue { failures } => {
+                if let Some(session) = &mut self.session
+                    && session.load_failures == failures
+                {
+                    session.load_again(&self.loaded);
+                }
             }
             Loaded::Emoji(emoji) => {
                 if !emoji.is_empty() {
@@ -5194,68 +4028,14 @@ impl Engine {
                 }
                 dirty.emoji = true;
             }
-            Loaded::Groups { groups, mine } => {
-                dirty.direct.push(ChangeSet::Groups {
-                    groups: Arc::from(groups),
-                    mine: Arc::from(mine),
-                });
-            }
-            Loaded::FileLink { file_id, link } => {
-                dirty.direct.push(ChangeSet::FileLink { file_id, link });
-            }
-            Loaded::Integrations {
-                team_id,
-                hooks,
-                commands,
-                outgoing,
-                bots,
-                apps,
-                connections,
-                created,
-                secret,
-                validated,
-            } => {
-                dirty.direct.push(ChangeSet::Integrations {
-                    team_id,
-                    hooks: Arc::from(hooks),
-                    commands: Arc::from(commands),
-                    outgoing: Arc::from(outgoing),
-                    bots: Arc::from(bots),
-                    apps: Arc::from(apps),
-                    connections: Arc::from(connections),
-                    created,
-                    secret,
-                    validated,
-                });
-            }
-            Loaded::GroupMembers {
-                group_id,
-                members,
-                total,
-            } => {
-                if !members.is_empty() {
-                    let tx = self.store.write()?;
-                    sidebar::upsert_users(&tx, &members)?;
-                    tx.commit()?;
-                }
-                dirty.direct.push(ChangeSet::GroupMembers {
-                    group_id,
-                    members: Arc::from(members),
-                    total,
-                });
-            }
             Loaded::Users(users) => {
                 if !users.is_empty() {
-                    let tx = self.store.write()?;
-                    sidebar::upsert_users(&tx, &users)?;
-                    tx.commit()?;
+                    self.store_users(&users)?;
                     self.sent_users.extend(users.iter().map(|u| u.id.clone()));
                     dirty.direct.push(ChangeSet::Users(Arc::from(users)));
                 }
             }
-            Loaded::Statuses(statuses) => {
-                dirty.direct.push(ChangeSet::Presence(Arc::from(statuses)));
-            }
+            Loaded::UsersFailed(ids) => self.asked_users.retain(|id| !ids.contains(id)),
             Loaded::Drafts(drafts) => {
                 // The newer copy wins, so a draft typed here while the load
                 // ran stays.
@@ -5267,6 +4047,7 @@ impl Engine {
                         channel_id: draft.channel_id,
                         root_id: draft.root_id,
                         draft: stored.map(Arc::new),
+                        saved_here: false,
                     });
                 }
                 tx.commit()?;
@@ -5280,6 +4061,7 @@ impl Engine {
             }
             Loaded::StatusesPoll { .. } => {}
             Loaded::Done => {
+                self.release_links(dirty)?;
                 // The server answered the whole load, so what waits from an
                 // earlier run goes now, even before the socket is up (#194).
                 for channel_id in queue::channels(self.store.conn())? {
@@ -5288,18 +4070,17 @@ impl Engine {
                 self.send_held_deletes(dirty)?;
                 // Holds from an earlier run show as held from the start.
                 publish_held_deletes(self.store.conn(), dirty)?;
-                dirty.direct.push(ChangeSet::Connection(Connection::Loaded));
+                dirty.connection(Connection::Loaded);
                 if self
                     .session
                     .as_mut()
                     .is_some_and(|session| std::mem::take(&mut session.catch_up_cache))
                 {
-                    self.resync_channels();
+                    self.resync(false);
+                } else {
+                    self.fetch_open_thread_lists()?;
                 }
             }
-            Loaded::SignedOut => dirty
-                .direct
-                .push(ChangeSet::Connection(Connection::SignedOut)),
             Loaded::Older { channel_id, posts } => {
                 self.write_page(channel_id, posts, Page::Older, dirty)?;
             }
@@ -5316,14 +4097,23 @@ impl Engine {
                     return Ok(());
                 };
                 let crate::load::Around {
+                    reply,
                     post,
                     before,
                     after,
                 } = *around;
+                if let Some((post_id, root_id)) = reply {
+                    dirty.direct.push(ChangeSet::InThread {
+                        channel_id: channel_id.clone(),
+                        post_id,
+                        root_id,
+                    });
+                }
+                let page = before.ordered().chain(after.ordered());
+                let from = page.map(|p| p.create_at).fold(post.create_at, i64::min);
                 let mut fetched = vec![post];
                 fetched.extend(before.posts.into_values());
                 fetched.extend(after.posts.into_values());
-                let from = fetched.iter().map(|p| p.create_at).min().unwrap_or(0);
                 let to = fetched.iter().map(|p| p.create_at).max().unwrap_or(0);
                 history.at_start = before.prev_post_id.is_empty();
                 history.anchor = Some((from, to));
@@ -5331,12 +4121,7 @@ impl Engine {
                 // one is no longer next to it.
                 history.stored_older = None;
                 history.stored_newer = None;
-                let tx = self.store.write()?;
-                posts::insert_posts(&tx, &fetched)?;
-                if posts::has_thread_root(&tx, &fetched)? {
-                    dirty.thread_lists.insert(String::new());
-                }
-                tx.commit()?;
+                self.store_posts(&fetched, dirty)?;
                 if after.next_post_id.is_empty() {
                     self.reach_latest(&channel_id);
                     self.bound(&channel_id, false);
@@ -5353,6 +4138,7 @@ impl Engine {
             } => {
                 self.fetching.remove(&format!("thread/{root_id}"));
                 let open = self.open_threads.contains(&root_id);
+                let prepared = !open && self.prepared_threads.contains_key(&root_id);
                 if gone && open {
                     self.thread_pages
                         .entry(root_id.clone())
@@ -5362,17 +4148,32 @@ impl Engine {
                 }
                 let Some(list) = list else {
                     // A failed first page leaves the cached thread as it
-                    // is; a failed older page offers Retry.
-                    if let Some(pages) = self.thread_pages.get_mut(&root_id).filter(|_| older) {
+                    // is; with none cached, or for an older page, Retry shows.
+                    self.prepared_threads.remove(&root_id);
+                    let nothing = open
+                        && !older
+                        && !gone
+                        && posts::post(self.store.conn(), &root_id)?.is_none();
+                    if nothing {
+                        self.thread_pages.entry(root_id.clone()).or_default();
+                    }
+                    let pages = self.thread_pages.get_mut(&root_id);
+                    if let Some(pages) = pages.filter(|_| older || nothing) {
                         pages.loading = false;
                         pages.failed = true;
                         dirty.threads.insert(root_id);
                     }
                     return Ok(());
                 };
-                if open {
-                    let pages = self.thread_pages.entry(root_id.clone()).or_default();
+                let pages = if open {
+                    Some(self.thread_pages.entry(root_id.clone()).or_default())
+                } else {
+                    let thread = self.prepared_threads.get_mut(&root_id);
+                    thread.map(|thread| thread.pages.get_or_insert_default())
+                };
+                if let Some(pages) = pages {
                     pages.loading = false;
+                    pages.failed = false;
                     pages.at_start = !list.has_next;
                     let oldest = list
                         .posts
@@ -5388,35 +4189,72 @@ impl Engine {
                     }
                     dirty.threads.insert(root_id.clone());
                 }
+                if prepared {
+                    dirty.prepared.insert(root_id.clone());
+                }
                 if !list.posts.is_empty() {
                     let tx = self.store.write()?;
                     let fetched: Vec<_> = list.posts.into_values().collect();
                     posts::insert_posts(&tx, &fetched)?;
                     tx.commit()?;
                     dirty.threads.insert(root_id);
+                    // Its reply box says when guests read the channel,
+                    // whose counts come only when it opens (#1812).
+                    let channel_id = &fetched[0].channel_id;
+                    let shown = open || prepared;
+                    if shown && let Some(stats) = self.early_stats.remove(channel_id) {
+                        dirty.direct.push(ChangeSet::Stats(stats));
+                    } else if shown
+                        && !self.member_counts.contains_key(channel_id)
+                        && let Some(session) = &self.session
+                    {
+                        matty_api::rt::spawn(load::fetch(
+                            session.client.clone(),
+                            session.user_id.clone(),
+                            Fetch::Stats(channel_id.clone()),
+                            self.loaded.clone(),
+                        ));
+                    }
                 }
             }
             Loaded::Posts {
                 channel_id,
                 posts: list,
+                gap,
             } => {
+                self.channel_loaded(&channel_id, dirty);
                 // Posts stored before this page that do not reach it, such
                 // as a thread's root fetched from Threads, would show right
                 // above it as if nothing came between (#1015). The latest
                 // snapshot leaves them out until an older page reaches them.
                 let joins = list.prev_post_id.is_empty()
                     || posts::exists(self.store.conn(), &list.prev_post_id)?;
+                let at = |id| list.posts.get(id).map(|post: &Post| post.create_at);
+                let page = list.order.iter().filter_map(at);
+                if let (Some(oldest), Some(newest)) = (page.clone().min(), page.max()) {
+                    match self.floors.get_mut(&channel_id) {
+                        // It joins the posts above the floor.
+                        Some(floor) if newest > *floor => *floor = oldest - 1,
+                        Some(_) => {}
+                        None if joins => {}
+                        None => {
+                            self.floors.insert(channel_id.clone(), oldest - 1);
+                        }
+                    }
+                }
                 let fetched: Vec<_> = list.posts.into_values().collect();
-                if !joins && let Some(oldest) = fetched.iter().map(|p| p.create_at).min() {
-                    let floor = self.floors.entry(channel_id.clone()).or_insert(oldest - 1);
-                    *floor = (*floor).max(oldest - 1);
+                self.store_posts(&fetched, dirty)?;
+                // The first page of a channel the cache never held is where
+                // its catch-ups start.
+                let conn = self.store.conn();
+                if since(conn, &posts::channel_since_key(&channel_id))?.is_none() {
+                    for post in &fetched {
+                        posts::note_seen(conn, post)?;
+                    }
+                    if let Some(session) = &mut self.session {
+                        session.catch_ups.answered(&channel_id, gap);
+                    }
                 }
-                let tx = self.store.write()?;
-                posts::insert_posts(&tx, &fetched)?;
-                if posts::has_thread_root(&tx, &fetched)? {
-                    dirty.thread_lists.insert(String::new());
-                }
-                tx.commit()?;
                 // A prefetched channel (Command::Prefetch) is not open yet:
                 // its authors are asked for now, so they are in when it is.
                 if !self.open_channels.contains(&channel_id) {
@@ -5430,25 +4268,22 @@ impl Engine {
                         dirty.direct.push(users);
                     }
                 }
+                let conn = self.store.conn();
+                if self.previews
+                    && sidebar::channel(conn, &channel_id)?
+                        .is_some_and(|channel| matches!(channel.kind.as_str(), "D" | "G"))
+                {
+                    let roots_only = unread_mode(conn) == UnreadMode::CollapsedThreads;
+                    let newest = posts::newest_in_channels(conn, &[&channel_id], roots_only)?;
+                    dirty.direct.push(ChangeSet::Previews(newest.into()));
+                }
                 dirty.channels.insert(channel_id);
             }
-            Loaded::Directory {
-                team_id,
-                channels,
-                members,
-            } => dirty.direct.push(ChangeSet::Directory {
-                team_id,
-                channels: Arc::from(channels),
-                members: Arc::new(members),
-            }),
             Loaded::Upload { upload_id, state } => {
                 if !matches!(state, UploadState::Sending(_)) {
                     self.uploads.remove(&upload_id);
                 }
                 dirty.direct.push(ChangeSet::Upload { upload_id, state });
-            }
-            Loaded::Download { file_id, state } => {
-                dirty.direct.push(ChangeSet::Download { file_id, state });
             }
             Loaded::Image {
                 file_id,
@@ -5457,22 +4292,23 @@ impl Engine {
             } => {
                 let key = image_key(&file_id, size);
                 self.fetching.remove(&key);
+                self.images.landed(&file_id, size);
+                self.start_images();
                 if let Some((bytes, content_type)) = image {
-                    if let Some(media) = &self.media
-                        && let Err(error) =
-                            media.put(self.store.conn(), &key, &bytes, &content_type)
-                    {
-                        tracing::warn!(%error, "could not keep an image");
-                    }
+                    self.keep_media(&key, &bytes, &content_type);
                     dirty.direct.push(ChangeSet::Image {
                         file_id,
                         size,
-                        bytes: Arc::from(bytes),
+                        bytes,
                         content_type,
                     });
                 } else {
                     dirty.direct.push(ChangeSet::ImageMissing { file_id, size });
                 }
+            }
+            Loaded::ImagesStalled => {
+                self.images.unstall();
+                self.start_images();
             }
             Loaded::LinkPreview { url, graph } => {
                 self.fetching.remove(&format!("opengraph/{url}"));
@@ -5480,30 +4316,18 @@ impl Engine {
                 self.link_previews.insert(url.clone(), graph.clone());
                 dirty.direct.push(ChangeSet::LinkPreview { url, graph });
             }
-            Loaded::Gifs {
-                query,
-                offset,
-                page,
-            } => dirty.direct.push(ChangeSet::Gifs {
-                query,
-                offset,
-                page: page.map(Arc::new),
-            }),
             Loaded::RemoteImage { url, image } => {
                 let key = matty_store::media::remote_key(&url);
                 self.fetching.remove(&key);
                 if let Some((bytes, content_type)) = image {
-                    if let Some(media) = &self.media
-                        && let Err(error) =
-                            media.put(self.store.conn(), &key, &bytes, &content_type)
-                    {
-                        tracing::warn!(%error, "could not keep an image");
-                    }
+                    self.keep_media(&key, &bytes, &content_type);
                     dirty.direct.push(ChangeSet::RemoteImage {
                         url,
-                        bytes: Arc::from(bytes),
+                        bytes,
                         content_type,
                     });
+                } else {
+                    dirty.direct.push(ChangeSet::RemoteImageMissing { url });
                 }
             }
             Loaded::Picture {
@@ -5514,71 +4338,47 @@ impl Engine {
             } => {
                 let key = picture.key(&id, version);
                 self.fetching.remove(&key);
-                if let Some((bytes, content_type)) = &image
-                    && let Some(media) = &self.media
-                    && let Err(error) = media.put(self.store.conn(), &key, bytes, content_type)
-                {
-                    tracing::warn!(%error, ?picture, "could not keep a picture");
+                if let Some((bytes, content_type)) = &image {
+                    self.keep_media(&key, bytes, content_type);
                 }
                 dirty.direct.push(ChangeSet::Picture {
                     picture,
                     id,
                     version,
-                    image: image.map(|(bytes, content_type)| (Arc::from(bytes), content_type)),
+                    image,
                 });
             }
-            Loaded::Suggested { term, users } => {
-                if !users.is_empty() {
-                    let tx = self.store.write()?;
-                    sidebar::upsert_users(&tx, &users)?;
-                    tx.commit()?;
-                }
+            Loaded::Suggested {
+                channel_id,
+                term,
+                users,
+                members,
+            } => {
+                self.store_users(&users)?;
                 self.sent_users.extend(users.iter().map(|u| u.id.clone()));
-                let users: Arc<[matty_api::models::User]> = Arc::from(users);
+                let users: Arc<[User]> = Arc::from(users);
                 if !users.is_empty() {
                     dirty.direct.push(ChangeSet::Users(users.clone()));
                 }
-                dirty.direct.push(ChangeSet::Suggested { term, users });
-            }
-            Loaded::Resolved { query, answer } => {
-                dirty.direct.push(ChangeSet::LinkResolved { query, answer })
+                dirty.direct.push(ChangeSet::Suggested {
+                    channel_id,
+                    term,
+                    users,
+                    members,
+                });
             }
             Loaded::Bookmarks(loaded) => {
                 let tx = self.store.write()?;
-                crate::bookmarks::write(&tx, loaded, dirty)?;
+                bookmarks::write(&tx, loaded, dirty)?;
                 tx.commit()?;
             }
             Loaded::Changes(changes) => dirty.direct.extend(changes),
-            Loaded::CommandSuggestions {
-                channel_id,
-                root_id,
-                user_input,
-                suggestions,
-            } => dirty.direct.push(ChangeSet::CommandSuggestions {
-                channel_id,
-                root_id,
-                user_input,
-                suggestions: Arc::from(suggestions),
-            }),
-            Loaded::CommandRan { command, outcome } => dirty.direct.push(ChangeSet::CommandRan {
-                channel_id: command.channel_id,
-                root_id: command.root_id,
-                command: command.command,
-                outcome,
-            }),
-            Loaded::PostActionDone { post_id, action_id } => dirty
-                .direct
-                .push(ChangeSet::PostActionDone { post_id, action_id }),
-            Loaded::DialogSubmitted {
-                callback_id,
-                cancelled,
-                answer,
-            } => dirty.direct.push(ChangeSet::DialogSubmitted {
-                callback_id,
-                cancelled,
-                answer,
-            }),
+            Loaded::SearchFailed { id, error } => {
+                let error = not_done("search", String::new(), error);
+                dirty.direct.push(ChangeSet::SearchFailed { id, error });
+            }
             Loaded::Search {
+                id,
                 terms,
                 page,
                 mut posts,
@@ -5589,23 +4389,10 @@ impl Engine {
                 // Search leaves out whether the user follows a root's
                 // thread; the cache knows (Follow under the result).
                 posts::with_followed_threads(self.store.conn(), &mut posts)?;
-                let mut archived: Vec<matty_api::models::Channel> = Vec::new();
-                for post in &posts {
-                    if archived.iter().any(|channel| channel.id == post.channel_id) {
-                        continue;
-                    }
-                    let channel = match sidebar::channel(self.store.conn(), &post.channel_id)? {
-                        Some(channel) => Some(channel),
-                        None => channels
-                            .iter()
-                            .find(|channel| channel.id == post.channel_id)
-                            .cloned(),
-                    };
-                    if let Some(channel) = channel.filter(|channel| channel.delete_at != 0) {
-                        archived.push(channel);
-                    }
-                }
+                let archived = archived_among(self.store.conn(), &posts, &channels)?;
                 dirty.direct.push(ChangeSet::Search {
+                    id,
+                    by: Answered::Server,
                     terms,
                     page,
                     posts: Arc::from(posts),
@@ -5621,78 +4408,11 @@ impl Engine {
                     posts: Arc::from(posts),
                 })
             }
-            Loaded::People { team_id, users } => {
-                if !users.is_empty() {
-                    let tx = self.store.write()?;
-                    sidebar::upsert_users(&tx, &users)?;
-                    tx.commit()?;
-                }
-                dirty.direct.push(ChangeSet::People {
-                    team_id,
-                    users: Arc::from(users),
-                });
-            }
-            Loaded::Roles(roles) => dirty.direct.push(ChangeSet::Roles(Arc::from(roles))),
-            Loaded::TeamMembers(members) => {
-                dirty
-                    .direct
-                    .push(ChangeSet::TeamMembers(Arc::from(members)));
-            }
-            Loaded::TeamNonMembers {
-                team_id,
-                invite_id,
-                users,
-            } => {
-                if !users.is_empty() {
-                    let tx = self.store.write()?;
-                    sidebar::upsert_users(&tx, &users)?;
-                    tx.commit()?;
-                }
-                dirty.direct.push(ChangeSet::TeamNonMembers {
-                    team_id,
-                    invite_id,
-                    users: Arc::from(users),
-                });
-            }
-            Loaded::TeamAdmins { team_id, admins } => {
-                dirty.direct.push(ChangeSet::TeamAdmins {
-                    team_id,
-                    admins: Arc::from(admins),
-                });
-            }
-            Loaded::TeamPeople {
-                team_id,
-                users,
-                admins,
-            } => {
-                if !users.is_empty() {
-                    let tx = self.store.write()?;
-                    sidebar::upsert_users(&tx, &users)?;
-                    tx.commit()?;
-                }
-                dirty.direct.push(ChangeSet::TeamPeople {
-                    team_id,
-                    users: Arc::from(users),
-                    admins: Arc::from(admins),
-                });
-            }
             Loaded::TeamSettings(team) => {
                 sidebar::upsert_teams(self.store.conn(), std::slice::from_ref(&*team))?;
                 dirty.unreads = true;
                 dirty.direct.push(ChangeSet::TeamSettings(Arc::from(team)));
             }
-            Loaded::Sessions(sessions) => {
-                dirty.direct.push(ChangeSet::Sessions(Arc::from(sessions)));
-            }
-            Loaded::AuthorizedApps(apps) => {
-                dirty
-                    .direct
-                    .push(ChangeSet::AuthorizedApps(Arc::from(apps)));
-            }
-            Loaded::Terms(terms) => dirty.direct.push(ChangeSet::Terms(terms.map(Arc::new))),
-            Loaded::PasswordChanged => dirty.direct.push(ChangeSet::PasswordChanged),
-            Loaded::Deactivated => dirty.direct.push(ChangeSet::Deactivated),
-            Loaded::MfaSecret(secret) => dirty.direct.push(ChangeSet::MfaSecret(Arc::new(secret))),
             Loaded::Mfa(me) => {
                 let active = me.mfa_active;
                 sidebar::upsert_users(self.store.conn(), std::slice::from_ref(&me))?;
@@ -5709,9 +4429,7 @@ impl Engine {
                         session.client.clone(),
                         self.loaded.clone(),
                     ));
-                    dirty
-                        .direct
-                        .push(ChangeSet::Connection(Connection::Loading));
+                    dirty.connection(Connection::Loading);
                 }
             }
             Loaded::MfaRequired(me) => {
@@ -5722,91 +4440,19 @@ impl Engine {
                     session.mfa_blocked = true;
                 }
                 sidebar::upsert_users(self.store.conn(), std::slice::from_ref(&me))?;
+                // First, so the app saves nothing for the user until then.
+                dirty.connection(Connection::MfaRequired);
                 dirty.direct.push(ChangeSet::Users(Arc::from(vec![me])));
-                dirty
-                    .direct
-                    .push(ChangeSet::Connection(Connection::MfaRequired));
             }
-            Loaded::Invites { team_id, outcomes } => {
-                dirty.direct.push(ChangeSet::Invites {
-                    team_id,
-                    outcomes: Arc::from(outcomes),
-                });
-            }
-            Loaded::AccessTokens { created, tokens } => {
-                dirty.direct.push(ChangeSet::AccessTokens {
-                    created: created.map(Arc::new),
-                    tokens: Arc::from(tokens),
-                });
-            }
-            Loaded::DateJump {
-                channel_id,
-                date,
-                post_id,
+            Loaded::Ready {
+                channel,
+                member,
+                people,
             } => {
-                dirty.direct.push(ChangeSet::DateJump {
-                    channel_id,
-                    date,
-                    post_id,
-                });
-            }
-            Loaded::CommonTeams {
-                channel_id,
-                team_ids,
-            } => {
-                dirty.direct.push(ChangeSet::CommonTeams {
-                    channel_id,
-                    team_ids: Arc::from(team_ids),
-                });
-            }
-            Loaded::NonMembers { channel_id, users } => {
-                if !users.is_empty() {
-                    let tx = self.store.write()?;
-                    sidebar::upsert_users(&tx, &users)?;
-                    tx.commit()?;
-                }
-                dirty.direct.push(ChangeSet::NonMembers {
-                    channel_id,
-                    users: Arc::from(users),
-                });
-            }
-            Loaded::ChannelFiles { channel_id, files } => {
-                dirty.direct.push(ChangeSet::ChannelFiles {
-                    channel_id,
-                    files: Arc::from(files),
-                });
-            }
-            Loaded::ChannelMembers {
-                channel_id,
-                users,
-                admins,
-            } => {
-                if !users.is_empty() {
-                    let tx = self.store.write()?;
-                    sidebar::upsert_users(&tx, &users)?;
-                    tx.commit()?;
-                }
-                dirty.direct.push(ChangeSet::ChannelMembers {
-                    channel_id,
-                    users: Arc::from(users),
-                    admins: Arc::from(admins),
-                });
-            }
-            Loaded::Ready { channel, member } => {
                 let channel_id = channel.id.clone();
                 if let Some(me) = &self.me
-                    && let Some((category, name)) =
-                        sidebar::show_preference(&channel.kind, &channel.id, &channel.name, me)
+                    && show_conversation(self.store.conn(), &channel, me, true)?.is_some()
                 {
-                    sidebar::upsert_preferences(
-                        self.store.conn(),
-                        &[Preference {
-                            user_id: me.clone(),
-                            category: category.into(),
-                            name,
-                            value: "true".into(),
-                        }],
-                    )?;
                     dirty.all_teams = true;
                 }
                 self.write_loaded(
@@ -5816,18 +4462,23 @@ impl Engine {
                     },
                     dirty,
                 )?;
-                dirty.direct.push(ChangeSet::ChannelReady { channel_id });
+                dirty
+                    .direct
+                    .push(ChangeSet::ChannelReady { channel_id, people });
             }
             Loaded::Left { channel_id } => {
                 let tx = self.store.write()?;
                 events::touch_channel(&tx, &channel_id, dirty)?;
                 sidebar::delete_channel(&tx, &channel_id)?;
                 tx.commit()?;
-                dirty.unreads = true;
                 dirty.thread_lists.insert(String::new());
             }
-            Loaded::Channel { channel, member } => {
+            Loaded::Channel {
+                mut channel,
+                member,
+            } => {
                 let tx = self.store.write()?;
+                events::keep_counts(&tx, &mut channel)?;
                 // A group message made a channel leaves every team's
                 // messages section.
                 let was_direct = sidebar::upsert_channels(&tx, std::slice::from_ref(&*channel))?;
@@ -5862,9 +4513,6 @@ impl Engine {
                     .direct
                     .push(ChangeSet::JoinableTeams(Arc::from(teams)));
             }
-            Loaded::JoinedTeam { team_id } => {
-                dirty.direct.push(ChangeSet::TeamJoined { team_id });
-            }
             Loaded::LeftTeam { team_id } => {
                 sidebar::delete_team(self.store.conn(), &team_id)?;
                 dirty.unreads = true;
@@ -5885,15 +4533,12 @@ impl Engine {
             Loaded::Capabilities(capabilities) => {
                 let preferences = all_preferences(self.store.conn())?;
                 let crt = collapsed_threads(capabilities.collapsed_threads, &preferences);
+                let went_off = !crt && cached_crt(self.store.conn())?;
                 posts::set_cursor(self.store.conn(), CRT_KEY, if crt { "1" } else { "0" })?;
                 if let Some(session) = &mut self.session {
                     session.collapsed_threads = crt;
                 }
-                dirty.direct.push(ChangeSet::CollapsedThreads(crt));
-                dirty.direct.push(ChangeSet::LinkPreviews(link_previews(
-                    capabilities.link_previews,
-                    &preferences,
-                )));
+                dirty.modes(crt, &capabilities, &preferences);
                 self.capabilities = Some((*capabilities).clone());
                 dirty
                     .direct
@@ -5901,6 +4546,9 @@ impl Engine {
                 dirty.all_teams = true;
                 dirty.unreads = true;
                 dirty.channels.extend(self.open_channels.iter().cloned());
+                if went_off {
+                    self.fetch_replies();
+                }
             }
             Loaded::Ws(signal) => match signal {
                 WsSignal::State(state) => {
@@ -5912,26 +4560,84 @@ impl Engine {
                     {
                         session.client = session.client.with_connection_id(connection_id.as_str());
                     }
+                    // When the server cannot resume, a socket that is up
+                    // says `Connected` again, with a new id, next to
+                    // `ResyncRequired`, which catches up. A browser signs in
+                    // only after its socket opened.
+                    let mut missed = false;
                     if let Some(session) = &mut self.session
                         && (online || session.was_connected)
                         && !matches!(state, ConnectionState::Connecting)
                     {
-                        session.online = online;
+                        let up = session.online && session.was_connected;
+                        missed = online && (!up || cfg!(target_family = "wasm"));
+                        // What cost the socket its connection likely cost
+                        // the requests theirs. A dial that fails says
+                        // nothing about them.
+                        let dropped = std::mem::replace(&mut session.online, online) && !online;
+                        if dropped && !std::mem::take(&mut session.moved) {
+                            session.client.fresh_connections();
+                        }
+                    }
+                    if missed && let Some(session) = &mut self.session {
+                        session.catch_ups.missed();
+                        if session.was_connected {
+                            // Even a resumed stream can miss channel events,
+                            // so every reconnect catches up (WsSignal docs).
+                            dirty.resync = true;
+                        } else {
+                            // What was read before the first connection.
+                            dirty.catch_up.extend(self.on_screen()?);
+                        }
+                    }
+                    if !online {
+                        // Faults on either side of a restart don't add up.
+                        self.server_faults.clear();
+                        // The catch-up after a lost connection answers again.
+                        if self.session.as_ref().is_some_and(|s| s.was_connected) {
+                            for pages in self.thread_list_pages.values_mut() {
+                                pages.answered = false;
+                            }
+                        }
                     }
                     // A failed outbox write must not leave the UI reconnecting
                     // after the socket has already come back.
-                    dirty
-                        .direct
-                        .push(ChangeSet::Connection(Connection::Socket(state)));
+                    dirty.connection(Connection::Socket(state));
                     if online && let Some(session) = &mut self.session {
-                        // Even a resumed stream can miss channel events, so
-                        // every reconnect catches up (WsSignal docs).
-                        if session.was_connected {
-                            dirty.resync = true;
-                        }
                         session.was_connected = true;
+                        // The server answers now, so an account that did
+                        // not load does not wait out its pause, nor a try
+                        // still hanging from before.
+                        if session.load_failures > 0 && !session.mfa_blocked {
+                            session.load_waiting = true;
+                        }
+                        session.load_again(&self.loaded);
                         self.refresh_statuses();
                         self.poll_statuses();
+                        // A request that waits since before the connection
+                        // was lost may be on a network the phone or laptop
+                        // left, and would wait out its whole timeout.
+                        self.send_tasks.retain(|channel_id, (started, task)| {
+                            let stuck = started.elapsed() > SLOW_SEND && !task.is_finished();
+                            if stuck {
+                                task.abort();
+                                self.sending.remove(channel_id);
+                            }
+                            !stuck
+                        });
+                        // Nor would a file from before get any further.
+                        self.uploads.retain(|upload_id, upload| {
+                            let stuck = upload.is_still();
+                            if stuck {
+                                upload.task.abort();
+                                let reason = matty_api::ApiError::Timeout.user_reason();
+                                dirty.direct.push(ChangeSet::Upload {
+                                    upload_id: upload_id.clone(),
+                                    state: UploadState::Failed(reason),
+                                });
+                            }
+                            !stuck
+                        });
                         // What was written while offline, or before a
                         // restart, goes now, channel by channel.
                         for channel_id in queue::channels(self.store.conn())? {
@@ -5940,28 +4646,58 @@ impl Engine {
                         self.send_held_deletes(dirty)?;
                     }
                 }
-                WsSignal::Gap { .. } | WsSignal::ResyncRequired => dirty.resync = true,
+                // After the server could not resume, `Connected` may have
+                // caught up already, before the server sent the new
+                // connection's events: what came between is in neither.
+                WsSignal::Gap { .. } | WsSignal::ResyncRequired => {
+                    if let Some(session) = &mut self.session {
+                        session.catch_ups.missed();
+                    }
+                    dirty.resync = true;
+                }
                 WsSignal::Event(raw) => self.apply_events(vec![WsEvent::decode(&raw)], dirty)?,
             },
             Loaded::Since {
                 channel_id,
                 posts: list,
+                newest,
+                gap,
             } => {
+                self.channel_loaded(&channel_id, dirty);
                 let tx = self.store.write()?;
                 for change in list.changes() {
                     match change {
                         PostChange::Upsert(post) => {
                             events::touch_thread_list(&tx, &post.id, &post.root_id, dirty)?;
                             posts::insert_posts(&tx, std::slice::from_ref(post))?;
+                            posts::note_seen(&tx, post)?;
                         }
                         PostChange::Deleted { id, root_id, .. } => {
+                            if let Some(post) = list.posts.get(id) {
+                                // Kept as deleted even when the cache never
+                                // had it: an older answer still on its way
+                                // may bring it.
+                                posts::insert_posts(&tx, std::slice::from_ref(post))?;
+                                posts::note_seen(&tx, post)?;
+                            }
                             events::touch_thread_list(&tx, id, root_id, dirty)?;
                             let delete_at = list.posts.get(id).map_or(1, |p| p.delete_at);
                             posts::mark_deleted(&tx, id, delete_at)?;
                         }
                     }
                 }
+                if newest > 0 {
+                    // The channel's time can be past its newest post's, and
+                    // every resync would ask again.
+                    posts::advance_since(&tx, &posts::channel_since_key(&channel_id), newest)?;
+                }
                 tx.commit()?;
+                if let Some(session) = &mut self.session {
+                    session.catch_ups.answered(&channel_id, gap);
+                }
+                self.peek_again(&channel_id);
+                // A thread an unsent reply answers may be among the deleted.
+                dirty.outbox.insert(channel_id.clone());
                 dirty.channels.insert(channel_id);
                 dirty.threads.extend(self.open_threads.iter().cloned());
             }
@@ -5976,12 +4712,74 @@ impl Engine {
             Loaded::Reset {
                 channel_id,
                 posts: list,
+                since: asked,
+                newest,
+                gap,
             } => {
+                self.channel_loaded(&channel_id, dirty);
+                let caught_up = |s: &Session| s.catch_ups.caught_up(&channel_id);
+                if self.session.as_ref().is_some_and(caught_up) {
+                    // It did meanwhile, as it opened.
+                    return Ok(());
+                }
+                let key = posts::channel_since_key(&channel_id);
+                if since(self.store.conn(), &key)? != asked {
+                    // The cache has moved on. In place of its posts, this
+                    // page would undo what the cursor says is there, and
+                    // nothing would ask for it again.
+                    if let Some(session) = &mut self.session
+                        && gap == session.catch_ups.gap
+                    {
+                        session.catch_ups.failed(&channel_id);
+                        dirty.catch_up.insert(channel_id);
+                    }
+                    return Ok(());
+                }
+                // Roots older than the page are cached too: those of its
+                // replies, which `order` leaves out, and those of followed
+                // threads. They wait for older pages, as nothing between
+                // them and the page is cached.
+                let page = list.order.iter().filter_map(|id| list.posts.get(id));
+                let mut oldest = page.clone().map(|post| post.create_at).min();
+                // With collapsed threads a page of replies alone shows
+                // nothing, and nothing to ask older pages from. It then
+                // starts at the newest first message it answers.
+                let no_root = || page.clone().all(|post| !post.root_id.is_empty());
+                if cached_crt(self.store.conn())? && no_root() {
+                    let roots = list.posts.values().filter(|post| post.root_id.is_empty());
+                    oldest = roots.map(|root| root.create_at).max().or(oldest);
+                }
+                let floor = oldest.filter(|_| !list.prev_post_id.is_empty());
                 let tx = self.store.write()?;
                 posts::clear_channel(&tx, &channel_id)?;
                 let fresh: Vec<_> = list.posts.into_values().collect();
                 posts::insert_posts(&tx, &fresh)?;
+                for post in &fresh {
+                    posts::note_seen(&tx, post)?;
+                }
+                if newest > 0 {
+                    posts::advance_since(&tx, &key, newest)?;
+                }
                 tx.commit()?;
+                if let Some(session) = &mut self.session
+                    && session.catch_ups.replaced(&channel_id, gap)
+                {
+                    dirty.catch_up.insert(channel_id.clone());
+                }
+                self.peek_again(&channel_id);
+                self.floors.remove(&channel_id);
+                if let Some(oldest) = floor {
+                    self.floors.insert(channel_id.clone(), oldest - 1);
+                }
+                // The history on screen was made of posts that are gone.
+                if self.history.remove(&channel_id).is_some() {
+                    dirty.direct.push(ChangeSet::History {
+                        channel_id: channel_id.clone(),
+                        at_start: false,
+                        at_end: true,
+                        failed: false,
+                    });
+                }
                 dirty.channels.insert(channel_id);
                 dirty.threads.extend(self.open_threads.iter().cloned());
             }
@@ -5993,6 +4791,8 @@ impl Engine {
                     pages.failed = true;
                     return Ok(());
                 };
+                // Retry on a list that never loaded asks from the top.
+                pages.answered |= posts::threads(self.store.conn(), &team_id, false, 1)?.is_empty();
                 pages.extra += page.threads.len();
                 pages.total = Some(page.total);
                 pages.complete = page.threads.len() < THREADS_PAGE as usize;
@@ -6006,12 +4806,13 @@ impl Engine {
                 total,
             } => {
                 self.fetching.remove(&format!("threads/{team_id}"));
-                if let Some(total) = total {
-                    self.thread_list_pages
-                        .entry(team_id.clone())
-                        .or_default()
-                        .total = Some(total);
-                }
+                let pages = self.thread_list_pages.entry(team_id.clone()).or_default();
+                // A failed refresh leaves the cached list as it is; with
+                // nothing cached the list offers Retry.
+                pages.failed = total.is_none()
+                    && posts::threads(self.store.conn(), &team_id, false, 1)?.is_empty();
+                pages.total = total.or(pages.total);
+                pages.answered |= total.is_some();
                 let tx = self.store.write()?;
                 posts::upsert_threads(&tx, &team_id, &threads)?;
                 let newest = threads
@@ -6029,10 +4830,12 @@ impl Engine {
                 pending_post_id,
                 post,
             } => {
+                // First, so a failed write cannot hold the channel's queue.
+                self.sent(&pending_post_id);
+                self.server_faults.remove(&pending_post_id);
                 let tx = self.store.write()?;
                 outbox::confirm(&tx, &pending_post_id, &post, self.me.as_deref(), dirty)?;
                 tx.commit()?;
-                self.sent(&pending_post_id);
                 self.drain(&post.channel_id, dirty)?;
             }
             Loaded::FileUp {
@@ -6046,20 +4849,37 @@ impl Engine {
                 pending_post_id,
                 error,
                 transient,
+                server_fault,
             } => {
                 tracing::warn!(%pending_post_id, %error, transient, "a send failed");
                 let channel_id = self.sent(&pending_post_id);
+                // A restarting server also answers with faults, but it
+                // drops the socket, and then nothing gives up.
+                let connected = self
+                    .session
+                    .as_ref()
+                    .is_some_and(|session| session.online && session.was_connected);
+                let transient = if server_fault && connected {
+                    let (faults, since) = self
+                        .server_faults
+                        .entry(pending_post_id.clone())
+                        .or_insert_with(|| (0, Instant::now()));
+                    *faults += 1;
+                    *faults < outbox::SERVER_FAULT_TRIES
+                        || since.elapsed() < outbox::SERVER_FAULT_FOR
+                } else {
+                    transient
+                };
+                if !(transient && server_fault) {
+                    self.server_faults.remove(&pending_post_id);
+                }
                 let queued = queue::get(self.store.conn(), &pending_post_id)?;
                 match (queued, channel_id) {
                     // Still queued, first in line: it goes again after a
                     // pause, or when the socket is back.
                     (Some(outgoing), Some(channel_id)) if transient => {
-                        let loaded = self.loaded.clone();
                         let wait = outbox::backoff(outgoing.attempts);
-                        matty_api::rt::spawn(async move {
-                            matty_api::rt::sleep(wait).await;
-                            let _ = loaded.send(Loaded::Drain { channel_id });
-                        });
+                        send_after(&self.loaded, wait, Loaded::Drain { channel_id });
                     }
                     (_, channel_id) => {
                         outbox::fail(self.store.conn(), &pending_post_id, &error, dirty)?;
@@ -6070,6 +4890,48 @@ impl Engine {
                 }
             }
             Loaded::Drain { channel_id } => self.drain(&channel_id, dirty)?,
+            Loaded::SendIsSlow { pending_post_id } => {
+                if in_flight(&self.sending, &pending_post_id)
+                    && let Some(session) = &self.session
+                {
+                    session.check(ANSWERS_WITHIN);
+                }
+            }
+            Loaded::UploadIsSlow { upload_id } => {
+                if let Some(upload) = self.uploads.get(&upload_id) {
+                    // Not before it can have stood still that long.
+                    let mut again = upload.limit().saturating_sub(upload.still_for());
+                    if again.is_zero() {
+                        again = STILL_FOR;
+                    }
+                    if upload.is_still()
+                        && let Some(session) = &self.session
+                    {
+                        session.check(ANSWERS_WITHIN);
+                    }
+                    send_after(&self.loaded, again, Loaded::UploadIsSlow { upload_id });
+                }
+            }
+            Loaded::ResyncDue => {
+                self.resync_waits = false;
+                self.events_lost_at = Some(Instant::now());
+                dirty.resync = true;
+            }
+            Loaded::StoreAgain => {
+                let mut sends = std::mem::take(&mut self.unstored).into_iter();
+                while let Some(send) = sends.next() {
+                    let mut alone = vec![Message::Command(send.clone())];
+                    self.apply_batch(&mut alone, dirty);
+                    if !alone.is_empty() {
+                        // Locked: each more would wait for it too.
+                        self.store_again(std::iter::once(send).chain(sends).collect());
+                        break;
+                    }
+                }
+                if self.unstored.is_empty() {
+                    self.store_tries = 0;
+                }
+            }
             Loaded::Edited(post) => {
                 let mut fetches = Vec::new();
                 events::apply(
@@ -6099,16 +4961,8 @@ impl Engine {
                 }
             }
             Loaded::Unread(unread) => {
-                let state = sidebar::ReadState {
-                    last_viewed_at: unread.last_viewed_at,
-                    msg_count: unread.msg_count,
-                    msg_count_root: unread.msg_count_root,
-                    mention_count: unread.mention_count,
-                    mention_count_root: unread.mention_count_root,
-                    urgent_mention_count: unread.urgent_mention_count,
-                };
                 let conn = self.store.conn();
-                sidebar::set_read_state(conn, &unread.channel_id, &unread.user_id, &state)?;
+                sidebar::set_read_state(conn, &unread.channel_id, &unread.user_id, &unread)?;
                 events::touch_channel(conn, &unread.channel_id, dirty)?;
             }
             Loaded::ReactFailed {
@@ -6118,14 +4972,7 @@ impl Engine {
             } => {
                 react_locally(self.store.conn(), &reaction, !added, dirty)?;
                 let action = reaction_action(added);
-                dirty.direct.push(ChangeSet::Failed(match error {
-                    None => CommandError::Offline { action },
-                    Some(error) => CommandError::Server {
-                        action,
-                        target: reaction.post_id.clone(),
-                        error,
-                    },
-                }));
+                dirty.refused(action, reaction.post_id, error);
             }
             Loaded::WriteFailed {
                 action,
@@ -6146,6 +4993,28 @@ impl Engine {
                         self.wake_for_deletes(15_000);
                     }
                 }
+                // Saved shows at once, so a refusal takes it back.
+                if matches!(action, "save message" | "unsave message") {
+                    let preference = Preference {
+                        user_id: self.me.clone().unwrap_or_default(),
+                        category: SAVED_CATEGORY.into(),
+                        name: target.clone(),
+                        value: "true".into(),
+                    };
+                    if action == "save message" {
+                        sidebar::delete_preferences(self.store.conn(), &[preference])?;
+                    } else {
+                        sidebar::upsert_preferences(self.store.conn(), &[preference])?;
+                    }
+                    dirty.saved = true;
+                }
+                // So does following a thread.
+                if matches!(action, "follow thread" | "unfollow thread") {
+                    posts::set_following(self.store.conn(), &target, action == "unfollow thread")?;
+                    dirty
+                        .thread_lists
+                        .extend(self.open_thread_lists.iter().cloned());
+                }
                 // An edit or delete the view already showed goes back to
                 // what the cache holds.
                 if matches!(action, "edit" | "delete")
@@ -6158,23 +5027,16 @@ impl Engine {
                         dirty.threads.insert(post.id);
                     }
                 }
-                dirty.direct.push(ChangeSet::Failed(match error {
-                    None => CommandError::Offline { action },
-                    Some(error) => CommandError::Server {
-                        action,
-                        target,
-                        error,
-                    },
-                }));
+                dirty.refused(action, target, error);
             }
             Loaded::Scheduled(change) => {
-                if let crate::priority::ScheduledChange::Remove(id) = &change {
+                if let ScheduledChange::Remove(id) = &change {
                     self.cancelling.remove(id);
                 }
                 dirty.scheduled.push(change);
             }
             Loaded::Acknowledged { ack, acknowledged } => {
-                crate::priority::acknowledge_locally(self.store.conn(), &ack, acknowledged, dirty)?;
+                priority::acknowledge_locally(self.store.conn(), &ack, acknowledged, dirty)?;
             }
             Loaded::AckFailed {
                 ack,
@@ -6182,41 +5044,30 @@ impl Engine {
                 error,
             } => {
                 // Undo what the store showed.
-                crate::priority::acknowledge_locally(
-                    self.store.conn(),
-                    &ack,
-                    !acknowledged,
-                    dirty,
-                )?;
-                let action = crate::priority::ack_action(acknowledged);
-                dirty.direct.push(ChangeSet::Failed(match error {
-                    None => CommandError::Offline { action },
-                    Some(error) => CommandError::Server {
-                        action,
-                        target: ack.post_id,
-                        error,
-                    },
-                }));
+                priority::acknowledge_locally(self.store.conn(), &ack, !acknowledged, dirty)?;
+                let action = priority::ack_action(acknowledged);
+                dirty.refused(action, ack.post_id, error);
             }
             Loaded::ListingOffline(listing) => {
                 let change = cached_listing(self.store.conn(), listing)?;
                 dirty.direct.push(change);
             }
             Loaded::Resynced => {
-                dirty
-                    .direct
-                    .push(ChangeSet::Connection(Connection::Resynced));
+                dirty.connection(Connection::Resynced);
                 if let Some(session) = &mut self.session {
                     session.resyncing = false;
                     if std::mem::take(&mut session.resync_again) {
                         dirty.resync = true;
                     }
                 }
+                self.fetch_open_thread_lists()?;
             }
             Loaded::Stats(stats) => {
                 self.member_counts
                     .insert(stats.channel_id.clone(), stats.member_count);
-                if self.open_channels.contains(&stats.channel_id) {
+                if self.open_channels.contains(&stats.channel_id)
+                    || self.replying_in(&stats.channel_id)?
+                {
                     dirty.direct.push(ChangeSet::Stats(Arc::new(stats)));
                 } else {
                     self.early_stats
@@ -6226,13 +5077,14 @@ impl Engine {
             Loaded::PostsFailed { channel_id, error } => {
                 if let Some(session) = &mut self.session {
                     session.fetched.remove(&channel_id);
+                    session.catch_ups.failed(&channel_id);
                 }
-                dirty
-                    .direct
-                    .push(ChangeSet::Connection(Connection::ChannelFailed {
-                        channel_id,
-                        error,
-                    }));
+                self.failed_channels.insert(channel_id.clone());
+                dirty.connection(Connection::ChannelFailed { channel_id, error });
+            }
+            Loaded::People { users, change } => {
+                self.store_users(&users)?;
+                dirty.direct.push(change);
             }
         }
         Ok(())
@@ -6247,8 +5099,13 @@ impl Engine {
         if dirty.preferences {
             self.preferences_changed(&mut dirty);
         }
+        for channel_id in std::mem::take(&mut dirty.catch_up) {
+            if let Err(error) = self.catch_up_channel(&channel_id) {
+                tracing::error!(%error, "could not catch a channel up");
+            }
+        }
         if dirty.resync {
-            self.resync();
+            self.resync(true);
         }
         if self.scheduled.apply(std::mem::take(&mut dirty.scheduled)) {
             dirty
@@ -6272,13 +5129,18 @@ impl Engine {
             .iter()
             .position(|change| matches!(change, ChangeSet::Connection(Connection::Loaded)))
             .map(|at| changes.remove(at));
+        // And a channel's goes after its posts.
+        let (channels_loaded, mut changes): (Vec<_>, Vec<_>) =
+            changes.into_iter().partition(|change| {
+                matches!(
+                    change,
+                    ChangeSet::Connection(Connection::ChannelLoaded { .. })
+                )
+            });
         let conn = self.store.conn();
         let mut unexplained = Vec::new();
-        let user_id = posts::cursor(conn, ME_KEY).ok().flatten();
-        let mode = match cached_crt(conn) {
-            Ok(true) => UnreadMode::CollapsedThreads,
-            _ => UnreadMode::AllPosts,
-        };
+        let user_id = self.me.clone();
+        let mode = unread_mode(conn);
         if let Some(user_id) = &user_id {
             let teams = if dirty.all_teams {
                 cached_team_ids(conn).unwrap_or_default()
@@ -6289,7 +5151,7 @@ impl Engine {
             let split = if teams.is_empty() && !unreads {
                 muted::Split::default()
             } else {
-                let split = split_muted(conn, user_id, mode, &self.muted_posts);
+                let split = split_muted(&self.store, user_id, mode, &self.muted_posts);
                 // A channel read since needs its fetched posts no longer.
                 self.muted_posts
                     .retain(|channel_id, _| split.channels.contains(channel_id));
@@ -6300,10 +5162,27 @@ impl Engine {
                 unexplained = muted::to_fetch(&split, &mut self.muted_tried);
             }
             for team_id in teams {
-                match sidebar::sidebar_snapshot(conn, &team_id, user_id, mode) {
-                    Ok(mut sections) => {
+                match self.store.sidebar_and_closed(&team_id, user_id, mode) {
+                    Ok((mut sections, closed)) => {
                         for channel in sections.iter_mut().flat_map(|s| s.channels.iter_mut()) {
                             channel.unreads.wide_mentions = split.wide_in(&channel.id);
+                        }
+                        if self.previews {
+                            changes.push(ChangeSet::Closed {
+                                team_id: team_id.clone(),
+                                channels: Arc::from(closed),
+                            });
+                            let ids: Vec<&str> = sections
+                                .iter()
+                                .flat_map(|section| &section.channels)
+                                .filter(|channel| matches!(channel.kind.as_str(), "D" | "G"))
+                                .map(|channel| channel.id.as_str())
+                                .collect();
+                            let roots_only = mode == UnreadMode::CollapsedThreads;
+                            match posts::newest_in_channels(conn, &ids, roots_only) {
+                                Ok(newest) => changes.push(ChangeSet::Previews(newest.into())),
+                                Err(error) => tracing::error!(%error, "could not read previews"),
+                            }
                         }
                         changes.push(ChangeSet::Sidebar {
                             team_id,
@@ -6321,7 +5200,7 @@ impl Engine {
             }
             // A thread's unread state moves its team's badge too.
             if unreads {
-                match sidebar::teams_with_unreads(conn, user_id, mode) {
+                match self.store.teams_with_unreads(user_id, mode) {
                     Ok(mut teams) => {
                         for team in &mut teams {
                             team.wide_mentions = split.wide_in_team(&team.id);
@@ -6336,10 +5215,15 @@ impl Engine {
         }
         changes.extend(loaded);
         for root_id in dirty.threads {
-            if !self.open_threads.contains(&root_id) {
+            let open = self.open_threads.contains(&root_id);
+            let pages = if open {
+                self.thread_pages.get(&root_id)
+            } else if dirty.prepared.contains(&root_id) {
+                let thread = self.prepared_threads.get(&root_id);
+                thread.and_then(|thread| thread.pages.as_ref())
+            } else {
                 continue;
-            }
-            let pages = self.thread_pages.get(&root_id);
+            };
             match posts::thread(conn, &root_id) {
                 Ok(mut thread) => {
                     if thread.first().is_none_or(|first| first.id != root_id) {
@@ -6349,11 +5233,14 @@ impl Engine {
                             .filter(|root| root.delete_at != 0);
                         if let Some(root) = deleted {
                             // Deleted while open: a stand-in says so and
-                            // the thread takes no more replies.
-                            thread = vec![matty_api::models::Post {
+                            // the thread takes no more replies. The user's
+                            // own unsent ones stay under it.
+                            thread.retain(|post| post.id == post.pending_post_id);
+                            let stand_in = Post {
                                 delete_at: root.delete_at,
                                 ..gone_root(&root_id, Some(&root))
-                            }];
+                            };
+                            thread.insert(0, stand_in);
                         } else if pages.is_some_and(|pages| pages.root_gone) {
                             thread.insert(0, gone_root(&root_id, thread.first()));
                         } else {
@@ -6370,11 +5257,22 @@ impl Engine {
                             post.id == root_id || (post.create_at, &post.id) >= (*at, id)
                         });
                     }
+                    if !open {
+                        if !thread.is_empty() {
+                            changes.push(ChangeSet::ThreadReady {
+                                root_id,
+                                posts: Arc::from(thread),
+                                older: older.is_some(),
+                            });
+                        }
+                        continue;
+                    }
+                    let tells = older.is_some() || thread.is_empty();
                     changes.push(ChangeSet::Thread {
                         root_id,
                         posts: Arc::from(thread),
                         older: older.is_some(),
-                        failed: pages.is_some_and(|pages| pages.failed),
+                        failed: tells && pages.is_some_and(|pages| pages.failed),
                     });
                 }
                 Err(error) => tracing::error!(%error, "could not read a thread snapshot"),
@@ -6394,31 +5292,33 @@ impl Engine {
             let limit = THREAD_LIST + pages.map_or(0, |pages| pages.extra);
             let list = posts::threads(conn, &team_id, false, limit).and_then(|threads| {
                 let ids: Vec<&str> = threads.iter().map(|thread| thread.id.as_str()).collect();
-                let mut by_id: std::collections::HashMap<String, matty_api::models::Post> =
-                    posts::posts_by_ids(conn, &ids)?
-                        .into_iter()
-                        .map(|post| (post.id.clone(), post))
-                        .collect();
+                let mut by_id: HashMap<String, Post> = posts::posts_by_ids(conn, &ids)?
+                    .into_iter()
+                    .map(|post| (post.id.clone(), post))
+                    .collect();
                 let roots: Vec<_> = threads
                     .iter()
                     .filter_map(|thread| by_id.remove(&thread.id))
                     .collect();
-                Ok((threads, roots))
+                let newest = posts::newest_replies(conn, &ids)?;
+                Ok((threads, roots, newest))
             });
             match list {
-                Ok((threads, roots)) => {
+                Ok((threads, roots, newest)) => {
                     let more = pages.is_some_and(|pages| {
                         !pages.complete
                             && pages
                                 .total
-                                .is_some_and(|total| total > threads.len() as i64)
+                                .map_or(pages.failed, |total| total > threads.len() as i64)
                     });
                     changes.push(ChangeSet::ThreadList {
                         team_id,
                         threads: Arc::from(threads),
                         roots: Arc::from(roots),
+                        newest: Arc::from(newest),
                         more,
                         failed: pages.is_some_and(|pages| pages.failed),
+                        answered: pages.is_some_and(|pages| pages.answered),
                     });
                 }
                 Err(error) => tracing::error!(%error, "could not read a thread list"),
@@ -6495,6 +5395,7 @@ impl Engine {
             // Ahead of the posts, so names are there when they draw.
             changes.insert(0, users);
         }
+        changes.extend(channels_loaded);
         for change in changes {
             self.subscribers
                 .retain(|subscriber| subscriber.try_send(change.clone()).is_ok());
@@ -6517,12 +5418,17 @@ impl Engine {
                 | ChangeSet::Peeked { posts, .. }
                 | ChangeSet::ReplyRoots { roots: posts, .. }
                 | ChangeSet::Thread { posts, .. }
+                | ChangeSet::ThreadReady { posts, .. }
+                | ChangeSet::Previews(posts)
                 | ChangeSet::Listing { posts, .. } => {
                     ids.extend(posts.iter().map(|post| post.user_id.clone()));
                     // Forwards quote another post, named by its author.
                     ids.extend(posts.iter().flat_map(quoted_authors));
                     // A reaction's tooltip names everyone who reacted.
                     ids.extend(posts.iter().flat_map(reactors));
+                    // So does who acknowledged one.
+                    let acks = posts.iter().flat_map(acknowledged);
+                    ids.extend(acks.map(|ack| ack.user_id.clone()));
                 }
                 // A channel's intro names who made it.
                 ChangeSet::Channel { channel, .. } if !channel.creator_id.is_empty() => {
@@ -6538,8 +5444,14 @@ impl Engine {
                     ids.extend(files.iter().map(|file| file.user_id.clone()));
                 }
                 // The Threads view names each root's author and who replied.
-                ChangeSet::ThreadList { threads, roots, .. } => {
-                    ids.extend(roots.iter().map(|post| post.user_id.clone()));
+                ChangeSet::ThreadList {
+                    threads,
+                    roots,
+                    newest,
+                    ..
+                } => {
+                    let posts = roots.iter().chain(newest.iter());
+                    ids.extend(posts.map(|post| post.user_id.clone()));
                     ids.extend(threads.iter().flat_map(|t| t.participants.iter().cloned()));
                 }
                 _ => {}
@@ -6577,7 +5489,10 @@ impl Engine {
                     Ok(users) => {
                         let _ = loaded.send(Loaded::Users(users));
                     }
-                    Err(error) => tracing::warn!(%error, "could not fetch post authors"),
+                    Err(error) => {
+                        tracing::warn!(%error, "could not fetch post authors");
+                        let _ = loaded.send(Loaded::UsersFailed(missing));
+                    }
                 }
             });
         }
@@ -6598,11 +5513,11 @@ impl Engine {
         let Some(due) = self.statuses.add(ids, Instant::now()) else {
             return;
         };
-        let loaded = self.loaded.clone();
-        matty_api::rt::spawn(async move {
-            matty_api::rt::sleep(due.saturating_duration_since(Instant::now())).await;
-            let _ = loaded.send(Loaded::StatusesDue);
-        });
+        send_after(
+            &self.loaded,
+            due.saturating_duration_since(Instant::now()),
+            Loaded::StatusesDue,
+        );
     }
 
     /// Whether the server tracks statuses; until its config comes, yes.
@@ -6626,7 +5541,7 @@ impl Engine {
         matty_api::rt::spawn(async move {
             match client.statuses(&ids).await {
                 Ok(statuses) => {
-                    let _ = loaded.send(Loaded::Statuses(statuses));
+                    let _ = loaded.send(Loaded::statuses(statuses));
                 }
                 Err(error) => tracing::warn!(%error, "could not fetch statuses"),
             }
@@ -6644,12 +5559,8 @@ impl Engine {
     }
 
     fn schedule_status_poll(&self) {
-        let loaded = self.loaded.clone();
         let poll = self.status_poll;
-        matty_api::rt::spawn(async move {
-            matty_api::rt::sleep(STATUS_POLL).await;
-            let _ = loaded.send(Loaded::StatusesPoll { poll });
-        });
+        send_after(&self.loaded, STATUS_POLL, Loaded::StatusesPoll { poll });
     }
 
     /// After a reconnect: statuses changed while the socket was down went
@@ -6672,7 +5583,7 @@ impl Engine {
                 Ok(reply) if reply.is_ok() => {
                     let statuses = crate::presence::statuses_reply(reply.data);
                     if !statuses.is_empty() {
-                        let _ = loaded.send(Loaded::Statuses(statuses));
+                        let _ = loaded.send(Loaded::statuses(statuses));
                     }
                 }
                 Ok(reply) => tracing::debug!(?reply.error, "statuses were refused"),
@@ -6684,7 +5595,6 @@ impl Engine {
     /// Preferences changed: the collapsed-threads choice may have too, which
     /// changes every count and the channel windows.
     fn preferences_changed(&mut self, dirty: &mut Dirty) {
-        dirty.direct.push(ChangeSet::Preferences);
         let conn = self.store.conn();
         let Ok(preferences) = all_preferences(conn) else {
             return;
@@ -6698,11 +5608,7 @@ impl Engine {
             return;
         };
         let crt = collapsed_threads(capabilities.collapsed_threads, &preferences);
-        dirty.direct.push(ChangeSet::CollapsedThreads(crt));
-        dirty.direct.push(ChangeSet::LinkPreviews(link_previews(
-            capabilities.link_previews,
-            &preferences,
-        )));
+        dirty.modes(crt, capabilities, &preferences);
         if cached_crt(conn).ok() == Some(crt) {
             return;
         }
@@ -6720,23 +5626,31 @@ impl Engine {
         }
     }
 
-    /// Collapsed reply threads went off: the open channels were fetched
-    /// without their replies, so their newest page comes again with them
-    /// (#123).
-    fn fetch_replies(&self) {
-        let Some(session) = self.session.as_ref().filter(|s| !s.user_id.is_empty()) else {
+    /// Collapsed reply threads went off: the channels were fetched without
+    /// their replies, so the newest page of the open ones comes again with
+    /// them (#123), and that of the others when they open again.
+    fn fetch_replies(&mut self) {
+        if let Some(session) = &mut self.session {
+            session.fetched.retain(|id| self.open_channels.contains(id));
+        }
+        let Some((client, _)) = self.signed_in() else {
             return;
         };
+        let gap = self.session.as_ref().map_or(0, |s| s.catch_ups.gap);
         for channel_id in self.open_channels.iter().cloned() {
-            let client = session.client.clone();
+            let client = client.clone();
             let results = self.loaded.clone();
             matty_api::rt::spawn(async move {
                 match client
-                    .channel_posts(&channel_id, &matty_api::PostsQuery::latest(HISTORY_PAGE))
+                    .channel_posts(&channel_id, &PostsQuery::latest(HISTORY_PAGE))
                     .await
                 {
                     Ok(posts) => {
-                        let _ = results.send(Loaded::Posts { channel_id, posts });
+                        let _ = results.send(Loaded::Posts {
+                            channel_id,
+                            posts,
+                            gap,
+                        });
                     }
                     Err(error) => tracing::debug!(%error, "could not read the replies"),
                 }
@@ -6746,7 +5660,7 @@ impl Engine {
 }
 
 /// The authors of the posts a post quotes through permalinks.
-fn quoted_authors(post: &matty_api::models::Post) -> impl Iterator<Item = String> + '_ {
+fn quoted_authors(post: &Post) -> impl Iterator<Item = String> + '_ {
     post.metadata
         .embeds
         .iter()
@@ -6758,11 +5672,62 @@ fn quoted_authors(post: &matty_api::models::Post) -> impl Iterator<Item = String
 }
 
 /// Who reacted to `post`, for the reaction tooltips' names (#621).
-fn reactors(post: &matty_api::models::Post) -> impl Iterator<Item = String> + '_ {
+fn reactors(post: &Post) -> impl Iterator<Item = String> + '_ {
     post.metadata
         .reactions
         .iter()
         .map(|reaction| reaction.user_id.clone())
+}
+
+/// What the server would say of a channel marked unread from `post_id` on,
+/// for the web demo, which has no server.
+fn demo_unread(
+    conn: &Db,
+    post_id: &str,
+    me: &str,
+) -> Result<Option<matty_api::models::ChannelUnreadAt>, StoreError> {
+    let Some(post) = posts::post(conn, post_id)? else {
+        return Ok(None);
+    };
+    let Some(channel) = sidebar::channel(conn, &post.channel_id)? else {
+        return Ok(None);
+    };
+    let last_viewed_at = post.create_at - 1;
+    let after = |roots_only| {
+        posts::count_after(conn, &post.channel_id, last_viewed_at, roots_only)
+            .map(|count| i64::try_from(count).unwrap_or(i64::MAX))
+    };
+    Ok(Some(matty_api::models::ChannelUnreadAt {
+        team_id: channel.team_id,
+        msg_count: channel.total_msg_count - after(false)?,
+        msg_count_root: channel.total_msg_count_root - after(true)?,
+        channel_id: post.channel_id,
+        user_id: me.to_owned(),
+        last_viewed_at,
+        ..Default::default()
+    }))
+}
+
+/// A 26-character id, as the server gives, for a post sent in the web
+/// demo, made from its pending id so a send never gets two.
+fn demo_post_id(pending_post_id: &str) -> String {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    pending_post_id.hash(&mut hasher);
+    format!("demo{:022x}", u128::from(hasher.finish()))
+}
+
+/// `action` came to nothing: the server refused it with `error`, or was not
+/// reached.
+fn not_done(action: &'static str, target: String, error: Option<String>) -> CommandError {
+    match error {
+        None => CommandError::Offline { action },
+        Some(error) => CommandError::Server {
+            action,
+            target,
+            error,
+        },
+    }
 }
 
 /// Whether there is a signed-in session to call the server with.
@@ -6785,9 +5750,9 @@ fn reaction_action(add: bool) -> &'static str {
 /// reached (#163): the saved posts and a channel's pins this computer
 /// holds, newest first, the posts that mention the user, and the unread
 /// digest.
-fn cached_listing(conn: &Db, listing: crate::Listing) -> Result<ChangeSet, StoreError> {
+fn cached_listing(conn: &Db, listing: Listing) -> Result<ChangeSet, StoreError> {
     let mut found = match &listing {
-        crate::Listing::Saved => {
+        Listing::Saved => {
             let ids = saved_post_ids(conn)?;
             let id_refs: Vec<&str> = ids.iter().map(String::as_str).collect();
             posts::posts_by_ids(conn, &id_refs)?
@@ -6795,12 +5760,28 @@ fn cached_listing(conn: &Db, listing: crate::Listing) -> Result<ChangeSet, Store
                 .filter(|post| post.delete_at == 0)
                 .collect()
         }
-        crate::Listing::Pinned { channel_id } => posts::pinned(conn, channel_id)?,
-        crate::Listing::Mentions { team_id, terms } => {
-            let terms: Vec<&str> = terms.split_whitespace().collect();
-            posts::mentioning(conn, team_id, &terms, CACHED_MENTIONS)?
+        Listing::Pinned { channel_id } => posts::pinned(conn, channel_id)?,
+        Listing::Mentions {
+            team_id,
+            terms,
+            page,
+        } => {
+            let mut words = Vec::new();
+            for (at, part) in terms.split('"').enumerate() {
+                match at % 2 {
+                    0 => words.extend(part.split_whitespace()),
+                    _ => words.push(part),
+                }
+            }
+            mentioning(
+                conn,
+                team_id,
+                &words,
+                *page as usize * CACHED_MENTIONS,
+                CACHED_MENTIONS,
+            )?
         }
-        crate::Listing::Unreads {
+        Listing::Unreads {
             channel_ids,
             collapsed_threads,
         } => {
@@ -6810,7 +5791,7 @@ fn cached_listing(conn: &Db, listing: crate::Listing) -> Result<ChangeSet, Store
                 posts: Arc::from(posts),
             });
         }
-        crate::Listing::EditHistory { .. } => {
+        Listing::EditHistory { .. } => {
             return Ok(ChangeSet::Failed(CommandError::Offline {
                 action: "load edit history",
             }));
@@ -6824,122 +5805,206 @@ fn cached_listing(conn: &Db, listing: crate::Listing) -> Result<ChangeSet, Store
     })
 }
 
-/// A message search answered from the cache: every word (as the start of
-/// a word) and "quoted phrase" must be in the post, `-word`
-/// must not be, `from:` and `in:` narrow it to a person or a channel, and
-/// `-from:` and `-in:` leave one out. Dates are left to the server.
-fn cached_search(
+/// The archived channels among those `posts` are in, from the cache or, for
+/// one it lacks, `fetched`.
+fn archived_among(
     conn: &Db,
-    team_id: Option<&str>,
-    terms: String,
-    page: u32,
-) -> Result<ChangeSet, StoreError> {
-    let mut words = Vec::new();
-    let mut without = Vec::new();
-    let mut from = None;
-    let mut channel = None;
-    let mut not_from = Vec::new();
-    let mut not_in = Vec::new();
-    let mut rest = terms.as_str();
-    while let Some(start) = rest.find(|c: char| !c.is_whitespace()) {
-        rest = &rest[start..];
-        let (token, quoted) = if let Some(open) = rest.strip_prefix('"') {
-            let end = open.find('"').unwrap_or(open.len());
-            let token = &open[..end];
-            rest = open.get(end + 1..).unwrap_or("");
-            (token, true)
-        } else {
-            let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-            let token = &rest[..end];
-            rest = &rest[end..];
-            (token, false)
-        };
-        let token = token.to_lowercase();
-        if quoted {
-            words.push(token);
-        } else if let Some(name) = token.strip_prefix("-from:") {
-            if let Some(user) = sidebar::user_by_username(conn, name.trim_start_matches('@'))? {
-                not_from.push(user.id);
-            }
-        } else if let Some(name) = token.strip_prefix("-in:") {
-            if let Some(team_id) = team_id
-                && let Some(found) =
-                    sidebar::channel_by_name(conn, team_id, name.trim_start_matches('~'))?
-            {
-                not_in.push(found.id);
-            }
-        } else if let Some(name) = token.strip_prefix("from:") {
-            from = Some(
-                sidebar::user_by_username(conn, name.trim_start_matches('@'))?
-                    .map(|user| user.id)
-                    .unwrap_or_default(),
-            );
-        } else if let Some(name) = token.strip_prefix("in:") {
-            let name = name.trim_start_matches('~');
-            let found = match team_id {
-                Some(team_id) => sidebar::channel_by_name(conn, team_id, name)?,
-                None => None,
-            };
-            channel = Some(found.map(|channel| channel.id).unwrap_or_default());
-        } else if ["on:", "before:", "after:"]
-            .iter()
-            .any(|key| token.starts_with(key))
-        {
+    posts: &[Post],
+    fetched: &[matty_api::models::Channel],
+) -> Result<Vec<matty_api::models::Channel>, StoreError> {
+    let mut archived: Vec<matty_api::models::Channel> = Vec::new();
+    for post in posts {
+        if archived.iter().any(|channel| channel.id == post.channel_id) {
             continue;
-        } else if let Some(word) = token.strip_prefix('-').filter(|word| !word.is_empty()) {
-            without.push(word.to_owned());
-        } else if !token.is_empty() {
-            words.push(token);
+        }
+        let channel = match sidebar::channel(conn, &post.channel_id)? {
+            Some(channel) => Some(channel),
+            None => fetched
+                .iter()
+                .find(|channel| channel.id == post.channel_id)
+                .cloned(),
+        };
+        if let Some(channel) = channel.filter(|channel| channel.delete_at != 0) {
+            archived.push(channel);
         }
     }
-    // A word matches the start of a word, so "screenshot" finds
-    // "screenshots" as the server's stemming does; a phrase matches as is.
-    let holds = |text: &str, word: &str| {
-        if word.contains(' ') {
-            return text.contains(word);
+    Ok(archived)
+}
+
+/// A message search answered from the cache: every word (as the start of
+/// a word) and "quoted phrase" must be in the post, `-word` must not be,
+/// `from:`, `in:`, `on:`, `before:` and `after:` narrow it to people,
+/// channels and dates, and a `-` in front of one leaves those out.
+struct CachedSearch {
+    id: u64,
+    by: Answered,
+    /// Whether the next page would come from here too.
+    pages: bool,
+    /// The team to search; `None` for every one.
+    team_id: Option<String>,
+    /// The search as typed.
+    asked: String,
+    /// It tidied, as the server gets it.
+    terms: String,
+    time_zone_offset: i32,
+    page: u32,
+}
+
+impl CachedSearch {
+    /// The page it finds, or `None` when nothing matches and the server is
+    /// still to answer.
+    fn run(self, conn: &Db) -> Result<Option<ChangeSet>, StoreError> {
+        let posts = self.posts(conn)?;
+        if posts.is_empty() && self.by == Answered::CacheFirst {
+            return Ok(None);
         }
-        let prefix = word.trim_end_matches('*');
-        !prefix.is_empty()
-            && text.match_indices(prefix).any(|(at, _)| {
-                !text[..at]
-                    .chars()
-                    .next_back()
-                    .is_some_and(|c| c.is_alphanumeric() || c == '_')
-            })
-    };
-    let searched = !words.is_empty() || from.is_some() || channel.is_some();
-    let per_page = SEARCH_PAGE as usize;
-    let mut found = if searched {
-        let matches = |channel_id: &str, user_id: &str, message: &str| {
-            if from.as_deref().is_some_and(|id| user_id != id)
-                || channel.as_deref().is_some_and(|id| channel_id != id)
-                || not_from.iter().any(|id| id == user_id)
-                || not_in.iter().any(|id| id == channel_id)
+        let archived = archived_among(conn, &posts, &[])?;
+        Ok(Some(ChangeSet::Search {
+            id: self.id,
+            by: self.by,
+            terms: self.asked,
+            page: self.page,
+            more: self.pages && posts.len() == SEARCH_PAGE as usize,
+            posts: Arc::from(posts),
+            files: Arc::default(),
+            archived: Arc::from(archived),
+        }))
+    }
+
+    fn posts(&self, conn: &Db) -> Result<Vec<Post>, StoreError> {
+        let mut words = Vec::new();
+        let mut without = Vec::new();
+        // The people, channels and days to keep to, and those to leave out.
+        // One the cache does not know is empty, and matches nothing.
+        let mut from = Vec::new();
+        let mut within = Vec::new();
+        let mut on = Vec::new();
+        let mut not_from = Vec::new();
+        let mut not_in = Vec::new();
+        let mut not_on = Vec::new();
+        let mut rest = self.terms.as_str();
+        while let Some(start) = rest.find(|c: char| !c.is_whitespace()) {
+            rest = &rest[start..];
+            let (token, quoted) = if let Some(open) = rest.strip_prefix('"') {
+                let end = open.find('"').unwrap_or(open.len());
+                let token = &open[..end];
+                rest = open.get(end + 1..).unwrap_or("");
+                (token, true)
+            } else {
+                let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+                let token = &rest[..end];
+                rest = &rest[end..];
+                (token, false)
+            };
+            let token = token.to_lowercase();
+            if quoted {
+                words.push(token);
+                continue;
+            }
+            let (left_out, bare) = match token.strip_prefix('-') {
+                Some(bare) => (true, bare),
+                None => (false, token.as_str()),
+            };
+            if let Some(name) = bare.strip_prefix("from:") {
+                let user = sidebar::user_by_username(conn, name.trim_start_matches('@'))?;
+                let list = if left_out { &mut not_from } else { &mut from };
+                list.push(user.map(|user| user.id).unwrap_or_default());
+            } else if let Some(name) = bare.strip_prefix("in:") {
+                let list = if left_out { &mut not_in } else { &mut within };
+                let name = name.trim_start_matches('~');
+                let team = self.team_id.as_deref();
+                list.extend(sidebar::channels_named(conn, team, name)?);
+                // An unknown one still narrows the search, to nothing.
+                list.push(String::new());
+            } else if let Some(days) = days(bare, self.time_zone_offset) {
+                if left_out { &mut not_on } else { &mut on }.push(days);
+            } else if left_out {
+                if !bare.is_empty() {
+                    without.push(bare.to_owned());
+                }
+            } else if !token.is_empty() {
+                words.push(token);
+            }
+        }
+        if words.is_empty() && from.is_empty() && within.is_empty() && on.is_empty() {
+            return Ok(Vec::new());
+        }
+        // A word matches the start of a word, so "screenshot" finds
+        // "screenshots" as the server's stemming does; a phrase matches as is.
+        let holds = |text: &str, word: &str| {
+            if word.contains(' ') {
+                return text.contains(word);
+            }
+            let prefix = word.trim_end_matches('*');
+            !prefix.is_empty()
+                && text.match_indices(prefix).any(|(at, _)| {
+                    !text[..at]
+                        .chars()
+                        .next_back()
+                        .is_some_and(|c| c.is_alphanumeric() || c == '_')
+                })
+        };
+        let keeps = |list: &[String], id: &str| list.is_empty() || list.iter().any(|one| one == id);
+        let leaves_out = |list: &[String], id: &str| list.iter().any(|one| one == id);
+        let matches = |post: &posts::Scanned<'_>| {
+            // The server does not search "Ada joined the channel" either.
+            if post.kind.starts_with("system_")
+                || !keeps(&from, post.user_id)
+                || !keeps(&within, post.channel_id)
+                || leaves_out(&not_from, post.user_id)
+                || leaves_out(&not_in, post.channel_id)
+                || !on.iter().all(|days| days.contains(&post.create_at))
+                || not_on.iter().any(|days| days.contains(&post.create_at))
             {
                 return false;
             }
-            let text = message.to_lowercase();
+            if words.is_empty() && without.is_empty() {
+                return true;
+            }
+            let text = post.message.to_lowercase();
             words.iter().all(|word| holds(&text, word))
                 && !without.iter().any(|word| holds(&text, word))
         };
-        posts::find(conn, team_id, page as usize * per_page, per_page, matches)?
-    } else {
-        Vec::new()
+        let per_page = SEARCH_PAGE as usize;
+        let skip = self.page as usize * per_page;
+        let mut found = posts::find(conn, self.team_id.as_deref(), skip, per_page, matches)?;
+        posts::with_followed_threads(conn, &mut found)?;
+        Ok(found)
+    }
+}
+
+/// The times, in milliseconds, that `on:`, `before:` or `after:` a day
+/// means `offset` seconds from UTC; none for something that is no day.
+/// `None` for any other word.
+fn days(word: &str, offset: i32) -> Option<std::ops::Range<i64>> {
+    let (which, day) = word.split_once(':')?;
+    if !matches!(which, "on" | "before" | "after") {
+        return None;
+    }
+    let start = |day: jiff::civil::Date| -> Option<i64> {
+        let midnight = day.to_datetime(jiff::civil::Time::midnight());
+        let offset = jiff::tz::Offset::from_seconds(offset).ok()?;
+        Some(offset.to_timestamp(midnight).ok()?.as_millisecond())
     };
-    posts::with_followed_threads(conn, &mut found)?;
-    Ok(ChangeSet::Search {
-        terms,
-        page,
-        more: found.len() == per_page,
-        posts: Arc::from(found),
-        files: Arc::default(),
-        archived: Arc::default(),
+    let bounds = || {
+        let mut parts = day.splitn(3, '-');
+        let year = parts.next()?.parse().ok()?;
+        let month = parts.next()?.parse().ok()?;
+        let day = parts.next()?.parse().ok()?;
+        let day = jiff::civil::Date::new(year, month, day).ok()?;
+        Some((start(day)?, start(day.tomorrow().ok()?)?))
+    };
+    Some(match (which, bounds()) {
+        (_, None) => 0..0,
+        ("on", Some((start, end))) => start..end,
+        ("before", Some((start, _))) => i64::MIN..start,
+        (_, Some((_, end))) => end..i64::MAX,
     })
 }
 
 /// How many recent mentions the cache lists, as a page of the server's
 /// search would.
-const CACHED_MENTIONS: usize = 60;
+const CACHED_MENTIONS: usize = crate::LISTING_PAGE as usize;
 
 /// The unread digest from the cache: channel by channel, in the digest's
 /// order, the first few posts after the user last viewed each one, oldest
@@ -6948,7 +6013,7 @@ fn cached_unreads(
     conn: &Db,
     channel_ids: &[String],
     collapsed_threads: bool,
-) -> Result<Vec<matty_api::models::Post>, StoreError> {
+) -> Result<Vec<Post>, StoreError> {
     let Some(user_id) = posts::cursor(conn, ME_KEY)? else {
         return Ok(Vec::new());
     };
@@ -6970,7 +6035,7 @@ fn cached_unreads(
 }
 
 /// The preference category Mattermost keeps saved ("flagged") posts in.
-const SAVED_CATEGORY: &str = "flagged_post";
+pub(crate) const SAVED_CATEGORY: &str = "flagged_post";
 
 /// The posts the user saved, as the cache knows them.
 fn saved_post_ids(conn: &Db) -> Result<Vec<String>, StoreError> {
@@ -7019,11 +6084,12 @@ fn react_locally(
 /// The channel-wide mentions in the user's muted channels; none when the
 /// user or the store cannot say.
 fn split_muted(
-    conn: &Db,
+    store: &Store,
     user_id: &str,
     mode: UnreadMode,
-    fetched: &std::collections::HashMap<String, Vec<matty_api::models::Post>>,
+    fetched: &HashMap<String, Vec<Post>>,
 ) -> muted::Split {
+    let conn = store.conn();
     let me = match sidebar::users(conn, &[user_id.to_owned()]) {
         Ok(mut users) if !users.is_empty() => users.swap_remove(0),
         Ok(_) => return muted::Split::default(),
@@ -7032,14 +6098,57 @@ fn split_muted(
             return muted::Split::default();
         }
     };
-    muted::split(conn, &me, mode, fetched).unwrap_or_else(|error| {
-        tracing::error!(%error, "could not read muted channels' mentions");
-        muted::Split::default()
-    })
+    store
+        .muted_mentions(user_id, mode)
+        .and_then(|channels| muted::split(conn, &me, mode, channels, fetched))
+        .unwrap_or_else(|error| {
+            tracing::error!(%error, "could not read muted channels' mentions");
+            muted::Split::default()
+        })
 }
 
 pub(crate) fn cached_crt(conn: &Db) -> Result<bool, StoreError> {
     Ok(posts::cursor(conn, CRT_KEY)?.as_deref() == Some("1"))
+}
+
+fn unread_mode(conn: &Db) -> UnreadMode {
+    match cached_crt(conn) {
+        Ok(true) => UnreadMode::CollapsedThreads,
+        _ => UnreadMode::AllPosts,
+    }
+}
+
+/// Whether the user closed `channel`, a direct or group conversation.
+fn is_closed(conn: &Db, channel: &Channel, me: &str) -> Result<bool, StoreError> {
+    match sidebar::show_preference(&channel.kind, &channel.id, &channel.name, me) {
+        Some((category, name)) => {
+            Ok(sidebar::preference(conn, category, &name)?.as_deref() == Some("false"))
+        }
+        None => Ok(false),
+    }
+}
+
+/// Stores that a direct or group conversation is shown or closed, and
+/// returns the preference to save; `None` for another channel.
+fn show_conversation(
+    conn: &Db,
+    channel: &Channel,
+    me: &str,
+    show: bool,
+) -> Result<Option<Preference>, StoreError> {
+    let Some((category, name)) =
+        sidebar::show_preference(&channel.kind, &channel.id, &channel.name, me)
+    else {
+        return Ok(None);
+    };
+    let preference = Preference {
+        user_id: me.to_owned(),
+        category: category.into(),
+        name,
+        value: show.to_string(),
+    };
+    sidebar::upsert_preferences(conn, std::slice::from_ref(&preference))?;
+    Ok(Some(preference))
 }
 
 /// Where marking a cached reply unread leaves its thread: the team to send
@@ -7070,7 +6179,7 @@ fn reply_unread_point(
     Ok(Some((team_id, post.root_id, post.create_at - 1, unread)))
 }
 
-fn cached_team_ids(conn: &Db) -> Result<Vec<String>, StoreError> {
+pub(crate) fn cached_team_ids(conn: &Db) -> Result<Vec<String>, StoreError> {
     let mut statement = conn.prepare_cached("SELECT id FROM teams WHERE delete_at = 0")?;
     let ids = statement
         .query_map([], |row| row.get(0))?
@@ -7078,7 +6187,50 @@ fn cached_team_ids(conn: &Db) -> Result<Vec<String>, StoreError> {
     Ok(ids)
 }
 
-fn newest_posts(conn: &Db) -> Result<std::collections::HashMap<String, i64>, StoreError> {
+/// A `since` cursor's time.
+fn since(conn: &Db, key: &str) -> Result<Option<i64>, StoreError> {
+    Ok(posts::cursor(conn, key)?.and_then(|value| value.parse().ok()))
+}
+
+/// A channel the cache never held starts with its first page, which is about
+/// to be fetched: nothing older is missing.
+fn first_page(conn: &Db, catch_ups: &mut CatchUps, channel_id: &str) {
+    if matches!(since(conn, &posts::channel_since_key(channel_id)), Ok(None)) {
+        catch_ups.ask(channel_id);
+    }
+}
+
+/// Moves a channel's cursor to a live event about `post`, if the channel has
+/// all that came before it. Until then the cursor waits: past the event, the
+/// catch-up would not find what was missed.
+fn note_event(
+    conn: &Db,
+    post: &Post,
+    session: Option<&mut Session>,
+    dirty: &mut Dirty,
+) -> Result<(), StoreError> {
+    if let Some(session) = session
+        && !session.catch_ups.caught_up(&post.channel_id)
+    {
+        // Without a cursor, a page on its way may not hold this event, and
+        // the cursor is that page's to set.
+        if session.catch_ups.asked(&post.channel_id)
+            || since(conn, &posts::channel_since_key(&post.channel_id))?.is_some()
+        {
+            let spread = session.user_id.bytes().map(usize::from).sum();
+            if session.catch_ups.event(&post.channel_id, spread) {
+                dirty.catch_up.insert(post.channel_id.clone());
+            }
+            return Ok(());
+        }
+        // The first the cache has of it.
+        let gap = session.catch_ups.gap;
+        session.catch_ups.answered(&post.channel_id, gap);
+    }
+    posts::note_seen(conn, post)
+}
+
+fn newest_posts(conn: &Db) -> Result<HashMap<String, i64>, StoreError> {
     let mut statement = conn.prepare_cached("SELECT id, last_post_at FROM channels")?;
     let newest = statement
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
@@ -7102,14 +6254,32 @@ pub(crate) fn collapsed_threads(mode: CollapsedThreads, preferences: &[Preferenc
     }
 }
 
+/// Sends a link's answer from the cache by way of `loaded`, so that it is
+/// published after what is being written now. The app reads off its
+/// sidebar whether the user is in the channel the answer names, and a
+/// sidebar published in the same round goes out after the answer: a
+/// channel that came with it would read as one to join.
+fn link_answer(
+    loaded: &mpsc::UnboundedSender<Loaded>,
+    query: crate::LinkQuery,
+    answer: crate::LinkAnswer,
+) {
+    let _ = loaded.send(Loaded::change(ChangeSet::LinkResolved {
+        query,
+        answer: Some(answer),
+    }));
+}
+
 /// What the cache already knows about a link's target; `None` sends the
 /// question to the server.
 fn cached_link(db: &Db, query: &crate::LinkQuery) -> Result<Option<crate::LinkAnswer>, StoreError> {
     use crate::{LinkAnswer, LinkQuery};
     Ok(match query {
         LinkQuery::Post { post_id } => match posts::post(db, post_id)? {
-            Some(post) => sidebar::channel(db, &post.channel_id)?
-                .map(|channel| LinkAnswer::Channel(Arc::new(channel))),
+            Some(post) => sidebar::channel(db, &post.channel_id)?.map(|channel| LinkAnswer::Post {
+                channel: Arc::new(channel),
+                root_id: post.root_id,
+            }),
             None => None,
         },
         LinkQuery::Channel { team_id, name } => sidebar::channel_by_name(db, team_id, name)?
@@ -7120,22 +6290,23 @@ fn cached_link(db: &Db, query: &crate::LinkQuery) -> Result<Option<crate::LinkAn
     })
 }
 
-/// Whether link previews show: the server's `EnableLinkPreviews`, then the
-/// user's `display_settings/link_previews`, on unless set to "false".
-/// The categories of account preferences Preferences mirrors (#156, #157),
-/// the user's Mattermost themes (#214), and the sidebar's settings, such
-/// as how many direct messages to show (#619), when timed mutes end, who
-/// gets through Do not disturb, and saved replies.
 /// How often statuses are asked for again: the official web app's
 /// `STATUS_INTERVAL`.
-const STATUS_POLL: std::time::Duration = std::time::Duration::from_secs(60);
+const STATUS_POLL: Duration = Duration::from_secs(60);
 
-const ACCOUNT_CATEGORIES: [&str; 25] = [
+/// The categories of account preferences Preferences mirrors (#156, #157),
+/// the user's Mattermost themes (#214), and the sidebar's settings, such
+/// as how many direct messages to show (#619), recent custom statuses,
+/// whether to go back to Online at sign-in, when timed mutes end, who gets
+/// through Do not disturb, and saved replies.
+const ACCOUNT_CATEGORIES: [&str; 27] = [
     "display_settings",
     "notifications",
     "advanced_settings",
     "theme",
     "sidebar_settings",
+    "custom_status",
+    "auto_reset_manual_status",
     "matty_mute_until",
     "matty_dnd_allow",
     "matty_saved_replies",
@@ -7180,6 +6351,8 @@ fn giphy_api() -> String {
     matty_api::giphy::GIPHY_API.to_string()
 }
 
+/// Whether link previews show: the server's `EnableLinkPreviews`, then the
+/// user's `display_settings/link_previews`, on unless set to "false".
 pub(crate) fn link_previews(enabled: bool, preferences: &[Preference]) -> bool {
     enabled
         && !preferences.iter().any(|p| {
@@ -7187,7 +6360,19 @@ pub(crate) fn link_previews(enabled: bool, preferences: &[Preference]) -> bool {
         })
 }
 
-/// The media cache key for one of a file's images.
+/// What came back, with its type or `untyped`; nothing when the cached copy
+/// is still current.
+fn fresh(fetched: Fetched, untyped: &str) -> Option<(Bytes, String)> {
+    match fetched {
+        Fetched::Fresh {
+            bytes,
+            content_type,
+            ..
+        } => Some((bytes, content_type.unwrap_or_else(|| untyped.into()))),
+        Fetched::NotModified => None,
+    }
+}
+
 fn image_key(file_id: &str, size: ImageSize) -> String {
     use matty_store::media::{FileVariant, file_key};
     file_key(
@@ -7201,22 +6386,37 @@ fn image_key(file_id: &str, size: ImageSize) -> String {
 }
 
 /// Posts per page of history (PLAN §4.2).
-const HISTORY_PAGE: u32 = 60;
+pub(crate) const HISTORY_PAGE: u32 = 60;
 
 /// The most posts an open channel's snapshot holds, about ten pages around
 /// the reader (#786): enough to scroll through, few enough that a long
 /// read back through history does not pile up in memory.
 const LOADED_POSTS: usize = 10 * HISTORY_PAGE as usize;
 
-/// Posts an older page adds from the store when there is no server (the
-/// web demo).
-const OFFLINE_PAGE: usize = HISTORY_PAGE as usize;
-
 /// Replies per page of a long thread (#122).
 const THREAD_PAGE: u32 = 50;
 
 /// Followed threads per page of the Threads list (#122).
 const THREADS_PAGE: u32 = 25;
+
+/// How many threads [`Command::PrepareThread`] keeps before it forgets them
+/// all: a thread that then opens asks for its page again.
+const PREPARED_THREADS: usize = 64;
+
+/// How long an open thread does without asking again for the page that
+/// [`Command::PrepareThread`] fetched. The socket's events keep the page
+/// current meanwhile.
+const PREPARED_FOR: Duration = Duration::from_secs(60);
+
+/// A thread of [`Command::PrepareThread`].
+struct PreparedThread {
+    /// [`CatchUps::gap`] when its page was asked for: events missed since
+    /// are not in it.
+    gap: u64,
+    asked_at: Instant,
+    /// Once the page came.
+    pages: Option<ThreadPages>,
+}
 
 /// How far back an open thread's replies are loaded.
 #[derive(Debug, Default)]
@@ -7228,7 +6428,7 @@ struct ThreadPages {
     at_start: bool,
     /// An older page is on its way.
     loading: bool,
-    /// The last older page failed.
+    /// The last older page failed, or the first with nothing cached.
     failed: bool,
     /// The server has no root (404), as after a data retention policy
     /// removed it: the thread shows a stand-in root and takes no replies.
@@ -7237,15 +6437,15 @@ struct ThreadPages {
 
 /// Stands in for a thread root the server no longer has, in `reply`'s
 /// channel, as the web app's fake deleted parent does.
-fn gone_root(root_id: &str, reply: Option<&matty_api::models::Post>) -> matty_api::models::Post {
-    matty_api::models::Post {
+fn gone_root(root_id: &str, reply: Option<&Post>) -> Post {
+    Post {
         id: root_id.to_owned(),
         channel_id: reply
             .map(|reply| reply.channel_id.clone())
             .unwrap_or_default(),
         create_at: reply.map_or_else(posts::now_ms, |reply| reply.create_at),
-        kind: matty_api::models::Post::ROOT_GONE.to_owned(),
-        ..matty_api::models::Post::default()
+        kind: Post::ROOT_GONE.to_owned(),
+        ..Post::default()
     }
 }
 
@@ -7262,6 +6462,8 @@ struct ListPages {
     loading: bool,
     /// The last page failed.
     failed: bool,
+    /// The server has answered since the connection came up.
+    answered: bool,
 }
 
 /// How far back an open channel's snapshot reaches.
@@ -7289,6 +6491,32 @@ struct History {
     /// snapshot's last up to this creation time, or to the newest post
     /// (`Some(None)`).
     stored_newer: Option<Option<i64>>,
+}
+
+/// A file on its way to the server.
+#[derive(Debug)]
+struct Uploading {
+    task: JoinHandle<()>,
+    moved: outbox::Moved,
+}
+
+impl Uploading {
+    /// Whether it has got no further for a while. Browsers don't say how far
+    /// it is.
+    fn is_still(&self) -> bool {
+        !cfg!(target_family = "wasm") && self.still_for() >= self.limit()
+    }
+
+    fn still_for(&self) -> Duration {
+        let moved = self.moved.lock().unwrap_or_else(|error| error.into_inner());
+        moved.0.elapsed()
+    }
+
+    /// How long it may stand still: longer once all of it was handed over.
+    fn limit(&self) -> Duration {
+        let moved = self.moved.lock().unwrap_or_else(|error| error.into_inner());
+        if moved.1 { STILL_FOR_SENT } else { STILL_FOR }
+    }
 }
 
 impl History {
@@ -7332,7 +6560,7 @@ fn trim_timestamps(history: &mut History, timestamps: &[i64], grew_older: bool) 
     }
 }
 
-/// The page asked for from the posts [`trim`] dropped, when the store
+/// The page asked for from the posts [`trim_timestamps`] dropped, when the store
 /// still has them: `Some(true)` when it reached the newest post,
 /// `Some(false)` for any other page served, `None` when the server must
 /// answer.
@@ -7340,7 +6568,7 @@ fn stored_page(
     conn: &rusqlite::Connection,
     channel_id: &str,
     history: &mut History,
-    window: &[matty_api::models::Post],
+    window: &[Post],
     older: bool,
     roots_only: bool,
 ) -> Result<Option<bool>, StoreError> {
@@ -7404,11 +6632,7 @@ fn stored_page(
 /// Leaving a history window before it reached the newest post: what it
 /// loaded stays stored but out of the latest snapshot, which would
 /// otherwise show it above a gap.
-fn give_up(
-    floors: &mut std::collections::HashMap<String, i64>,
-    channel_id: &str,
-    history: &History,
-) {
+fn give_up(floors: &mut HashMap<String, i64>, channel_id: &str, history: &History) {
     if let Some((_, to)) = history.anchor {
         let floor = floors.entry(channel_id.to_owned()).or_insert(to);
         *floor = (*floor).max(to);
@@ -7425,14 +6649,14 @@ enum Page {
 
 /// An open channel's posts snapshot: its history window, or else the
 /// latest posts reaching back as far as history has loaded, newer than
-/// `floor` (see `Engine::floors`).
+/// `floor` (see `Engine::floors`), and those not sent yet.
 fn snapshot(
     conn: &rusqlite::Connection,
     channel_id: &str,
     history: Option<&History>,
     floor: Option<i64>,
     roots_only: bool,
-) -> Result<Vec<matty_api::models::Post>, StoreError> {
+) -> Result<Vec<Post>, StoreError> {
     match history.and_then(|h| h.anchor) {
         Some((from, to)) => posts::posts_window(
             conn,
@@ -7450,14 +6674,14 @@ fn snapshot(
                 roots_only,
             )?;
             if let Some(floor) = floor {
-                posts.retain(|post| post.create_at > floor);
+                // One not sent yet is no part of the server's history.
+                posts.retain(|post| post.create_at > floor || post.id == post.pending_post_id);
             }
             Ok(posts)
         }
     }
 }
 
-/// Saves `category` back to the server as the user's (`me`).
 /// Swaps `id` with its neighbor above (`up`) or below; false when it is
 /// missing or already at that end.
 fn step(ids: &mut [String], id: &str, up: bool) -> bool {
@@ -7484,7 +6708,132 @@ fn place(ids: &mut Vec<String>, id: String, index: usize) -> bool {
     *ids != before
 }
 
-fn category_write(me: Option<&str>, mut category: matty_api::models::SidebarCategory) -> Write {
+/// The writes that move `channel_ids` to the top of `target`: the category
+/// with them first, and every other category of its team that holds one
+/// of them without it, as the web app moves a channel
+/// (`addChannelToCategory`).
+fn move_writes(
+    tx: &Db,
+    me: Option<&str>,
+    mut target: SidebarCategory,
+    channel_ids: &[String],
+) -> Result<Vec<Write>, StoreError> {
+    let target_id = target.id.clone();
+    let team_id = target.team_id.clone();
+    let mut writes = Vec::new();
+    target.channel_ids.retain(|id| !channel_ids.contains(id));
+    target.channel_ids.splice(0..0, channel_ids.iter().cloned());
+    writes.push(category_write(me, target));
+    // The server leaves the channel where it was too when it moves into a
+    // built-in category, so the one it leaves is written without it, as
+    // the web app does.
+    for id in sidebar::category_order(tx, &team_id)? {
+        if id == target_id {
+            continue;
+        }
+        if let Some(mut other) = sidebar::category(tx, &id)?
+            && other.channel_ids.iter().any(|id| channel_ids.contains(id))
+        {
+            other.channel_ids.retain(|id| !channel_ids.contains(id));
+            writes.push(category_write(me, other));
+        }
+    }
+    Ok(writes)
+}
+
+/// The writes that put `channel` in Favorites, or take it out, in each
+/// team that lists it: one for a channel, every one for a direct or group
+/// message, which shows under them all.
+fn favorite_writes(
+    tx: &Db,
+    me: Option<&str>,
+    channel: &Channel,
+    favorite: bool,
+) -> Result<Vec<Write>, StoreError> {
+    let mut writes = Vec::new();
+    for team_id in teams_of(tx, channel)? {
+        writes.extend(team_favorite_writes(tx, me, &team_id, channel, favorite)?);
+    }
+    Ok(writes)
+}
+
+/// [`favorite_writes`] for one team.
+/// In: first in Favorites and out of the folder it sat in. Out: Favorites
+/// is written without it, and it goes to the end of the category its kind
+/// lives in only when no other category holds it, so one a folder holds
+/// as well, as favoriting used to leave it, stays there (#2463).
+fn team_favorite_writes(
+    tx: &Db,
+    me: Option<&str>,
+    team_id: &str,
+    channel: &Channel,
+    favorite: bool,
+) -> Result<Vec<Write>, StoreError> {
+    let home_kind = if matches!(channel.kind.as_str(), "D" | "G") {
+        "direct_messages"
+    } else {
+        "channels"
+    };
+    let mut favorites = None;
+    let mut home = None;
+    let mut others = Vec::new();
+    for id in sidebar::category_order(tx, team_id)? {
+        let Some(category) = sidebar::category(tx, &id)? else {
+            continue;
+        };
+        if category.kind != "favorites" && category.channel_ids.contains(&channel.id) {
+            others.push(category.id.clone());
+        }
+        match category.kind.as_str() {
+            "favorites" => favorites = Some(category),
+            kind if kind == home_kind => home = Some(category),
+            _ => {}
+        }
+    }
+    if favorite {
+        let Some(favorites) = favorites else {
+            return Ok(Vec::new());
+        };
+        // Already first in Favorites and nowhere else: nothing to write.
+        if favorites.channel_ids.first() == Some(&channel.id) && others.is_empty() {
+            return Ok(Vec::new());
+        }
+        return move_writes(tx, me, favorites, std::slice::from_ref(&channel.id));
+    }
+    let mut writes = Vec::new();
+    if let Some(mut favorites) = favorites
+        && favorites.channel_ids.contains(&channel.id)
+    {
+        favorites.channel_ids.retain(|id| id != &channel.id);
+        writes.push(category_write(me, favorites));
+    }
+    if others.is_empty()
+        && let Some(mut home) = home
+    {
+        home.channel_ids.retain(|id| id != &channel.id);
+        home.channel_ids.push(channel.id.clone());
+        writes.push(category_write(me, home));
+    }
+    Ok(writes)
+}
+
+/// The teams whose categories hold `channel`: its own, or for a direct or
+/// group message, which has none, each team with a category that lists it.
+fn teams_of(tx: &Db, channel: &Channel) -> Result<Vec<String>, StoreError> {
+    if !channel.team_id.is_empty() {
+        return Ok(vec![channel.team_id.clone()]);
+    }
+    let mut teams = Vec::new();
+    for category in sidebar::categories_with_channel(tx, &channel.id)? {
+        if !teams.contains(&category.team_id) {
+            teams.push(category.team_id);
+        }
+    }
+    Ok(teams)
+}
+
+/// Saves `category` back to the server as the user's (`me`).
+fn category_write(me: Option<&str>, mut category: SidebarCategory) -> Write {
     category.user_id = me.unwrap_or_default().to_owned();
     Write::UpdateCategory {
         team_id: category.team_id.clone(),
@@ -7493,10 +6842,7 @@ fn category_write(me: Option<&str>, mut category: matty_api::models::SidebarCate
 }
 
 /// The cached roots of the replies in `window` that it does not hold.
-fn reply_roots(
-    conn: &rusqlite::Connection,
-    window: &[matty_api::models::Post],
-) -> Result<Vec<matty_api::models::Post>, StoreError> {
+fn reply_roots(conn: &rusqlite::Connection, window: &[Post]) -> Result<Vec<Post>, StoreError> {
     let shown: BTreeSet<&str> = window.iter().map(|post| post.id.as_str()).collect();
     let missing: Vec<&str> = window
         .iter()
@@ -7508,9 +6854,26 @@ fn reply_roots(
     posts::posts_by_ids(conn, &missing)
 }
 
+fn owned_by(user_id: &str, preferences: Vec<Preference>) -> Vec<Preference> {
+    let own = |preference| Preference {
+        user_id: user_id.to_owned(),
+        ..preference
+    };
+    preferences.into_iter().map(own).collect()
+}
+
+fn send_after(loaded: &mpsc::UnboundedSender<Loaded>, wait: Duration, message: Loaded) {
+    let loaded = loaded.clone();
+    matty_api::rt::spawn(async move {
+        matty_api::rt::sleep(wait).await;
+        // The engine is gone once the receiver is: nothing waits for it.
+        loaded.send(message).ok();
+    });
+}
+
 /// Whether the send is on its way to the server now, given each channel's
 /// send in flight.
-fn in_flight(sending: &std::collections::HashMap<String, String>, pending_post_id: &str) -> bool {
+fn in_flight(sending: &HashMap<String, String>, pending_post_id: &str) -> bool {
     sending.values().any(|id| id == pending_post_id)
 }
 
@@ -7532,6 +6895,7 @@ fn publish_drafts(conn: &Db, dirty: &mut Dirty) -> Result<(), StoreError> {
             channel_id: draft.channel_id.clone(),
             root_id: draft.root_id.clone(),
             draft: Some(Arc::new(draft)),
+            saved_here: false,
         });
     }
     Ok(())
@@ -7542,21 +6906,295 @@ const PEEK_POSTS: usize = 3;
 
 /// A channel's newest posts for a peek, oldest first; under Collapsed
 /// Reply Threads only roots, as the channel shows them.
-fn peek_posts(conn: &Db, channel_id: &str) -> Result<Vec<matty_api::models::Post>, StoreError> {
+fn peek_posts(conn: &Db, channel_id: &str) -> Result<Vec<Post>, StoreError> {
     let roots_only = cached_crt(conn)?;
     posts::posts_window(conn, channel_id, Window::Latest, PEEK_POSTS, roots_only)
+}
+
+/// Cached posts in `team_id`'s channels and in direct and group messages
+/// that hold any of `terms`, read as the notifications read them, newest
+/// first: Recent mentions offline.
+fn mentioning(
+    conn: &Db,
+    team_id: &str,
+    terms: &[&str],
+    skip: usize,
+    limit: usize,
+) -> Result<Vec<Post>, StoreError> {
+    posts::find(conn, Some(team_id), skip, limit, |post| {
+        let message = matty_notify::mention::without_code(post.message);
+        terms
+            .iter()
+            .any(|term| matty_notify::mention::has_word(&message, term))
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// The other client reads a channel while a team load or channel fetch
-    /// sent earlier (every reconnect's resync, a channel the cache lacked)
-    /// is in flight: its membership, from before the read, lands after
-    /// `multiple_channels_viewed` and brings the mention back. Failing: the
-    /// older membership wins, and the dock shows (1) until the channel
-    /// next changes.
+    fn send(engine: &mut Engine, commands: impl IntoIterator<Item = Command>) {
+        let mut commands = commands.into_iter().map(Message::Command).collect();
+        let mut dirty = Dirty::default();
+        engine
+            .apply(&mut commands, &mut Vec::new(), &mut dirty)
+            .unwrap();
+    }
+
+    fn write(engine: &mut Engine, loaded: Loaded) {
+        engine.write_loaded(loaded, &mut Dirty::default()).unwrap();
+    }
+
+    /// An engine with an empty cache, its session just started.
+    fn connecting() -> Engine {
+        let mut engine = Engine::new(Store::open_in_memory().unwrap());
+        let client = Client::new("http://localhost:8065").unwrap();
+        send(&mut engine, [Command::Connect { client }]);
+        engine
+    }
+
+    fn socket(state: ConnectionState) -> Loaded {
+        Loaded::Ws(WsSignal::State(state))
+    }
+
+    fn connected(id: &str) -> Loaded {
+        socket(ConnectionState::Connected {
+            connection_id: id.into(),
+        })
+    }
+
+    /// A message written after an outage does not wait out the backoff, nor
+    /// does a channel opened then; what goes on by itself changes nothing.
+    #[tokio::test(start_paused = true)]
+    async fn sending_and_opening_a_channel_redial_a_lost_socket() {
+        use matty_api::ws::{Backoff, Dialed, Dialer, Jitter, Resume, WsClient};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct Down(Arc<AtomicUsize>);
+        impl Dialer for Down {
+            fn dial(&self, _: Option<Resume>) -> matty_api::rt::BoxFuture<'static, Dialed> {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                Box::pin(async { Err(matty_api::ApiError::Network("down".into())) })
+            }
+        }
+        struct Longest;
+        impl Jitter for Longest {
+            fn unit(&self) -> f64 {
+                1.0
+            }
+        }
+
+        let mut engine = connecting();
+        engine.me = Some("me".into());
+        let dials = Arc::new(AtomicUsize::new(0));
+        let backoff = Backoff {
+            base: Duration::from_secs(3600),
+            cap: Duration::from_secs(3600),
+            ..Backoff::default()
+        };
+        let (socket, _signals) = WsClient::start(Down(dials.clone()), backoff, Longest);
+        engine.session.as_mut().unwrap().socket = socket;
+        let dialed = async || {
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            dials.swap(0, Ordering::Relaxed)
+        };
+        assert_eq!(dialed().await, 1);
+        let open = || Command::OpenChannel {
+            channel_id: "c1".into(),
+        };
+        let post = |id: &str| Command::SendPost {
+            pending_post_id: id.into(),
+            channel_id: "c1".into(),
+            root_id: String::new(),
+            message: "hello".into(),
+            file_ids: Vec::new(),
+            local_files: Vec::new(),
+            props: Default::default(),
+            priority: None,
+            kind: String::new(),
+        };
+        send(&mut engine, [open()]);
+        assert_eq!(dialed().await, 1);
+        send(&mut engine, [post("me:1")]);
+        assert_eq!(dialed().await, 1);
+        send(&mut engine, [post("me:2"), open(), post("me:3"), open()]);
+        assert_eq!(dialed().await, 1, "all of them share a dial");
+
+        let left = Command::CloseChannel {
+            channel_id: "c1".into(),
+        };
+        send(&mut engine, [Command::ShowCache, left]);
+        assert_eq!(dialed().await, 0);
+        send(&mut engine, [Command::CheckConnection]);
+        assert_eq!(dialed().await, 1, "there is none to check");
+    }
+
+    /// What the server answers for the user `me` with these preferences.
+    fn account(preferences: Vec<Preference>) -> Loaded {
+        let config = std::collections::HashMap::from([("Version".to_owned(), "11.0.0".into())]);
+        let capabilities = ServerCapabilities::from_old_format(&config, &Default::default());
+        Loaded::Account {
+            me: Box::new(User {
+                id: "me".into(),
+                ..User::default()
+            }),
+            capabilities: Box::new(capabilities.unwrap()),
+            preferences,
+            teams: Vec::new(),
+        }
+    }
+
+    /// A closed conversation shows again when it is opened, also when the
+    /// server does not know yet.
+    #[tokio::test]
+    async fn a_closed_conversation_opened_before_the_load_stays() {
+        let mut engine = connecting();
+        engine.me = Some("me".into());
+        let conn = engine.store.conn();
+        let direct = Channel {
+            id: "d1".into(),
+            kind: "D".into(),
+            name: "me__ada".into(),
+            ..Channel::default()
+        };
+        sidebar::upsert_channels(conn, std::slice::from_ref(&direct)).unwrap();
+        let closed = show_conversation(conn, &direct, "me", false).unwrap();
+        let open = Command::OpenChannel {
+            channel_id: "d1".into(),
+        };
+        send(&mut engine, [open]);
+        write(&mut engine, account(closed.into_iter().collect()));
+        assert!(!is_closed(engine.store.conn(), &direct, "me").unwrap());
+        let told = "direct_channel_show\nada";
+        assert!(engine.changed_preferences.contains(told));
+    }
+
+    /// The account's load can answer from before a preference changed here
+    /// was saved; what went on another device still goes.
+    #[tokio::test]
+    async fn a_preference_changed_here_outlasts_an_older_answer() {
+        let mut engine = connecting();
+        let preference = |name: &str| Preference {
+            user_id: "me".into(),
+            category: "display_settings".into(),
+            name: name.into(),
+            value: "true".into(),
+        };
+        write(&mut engine, account(vec![preference("elsewhere")]));
+        let preferences = vec![preference("here")];
+        send(&mut engine, [Command::SetPreferences { preferences }]);
+        write(&mut engine, account(Vec::new()));
+        let kept = all_preferences(engine.store.conn()).unwrap();
+        let names: Vec<&str> = kept.iter().map(|one| one.name.as_str()).collect();
+        assert_eq!(names, ["here"]);
+    }
+
+    /// A channel's counts that came while none of its threads was open wait
+    /// for the next one: its reply box says when guests read it.
+    #[tokio::test]
+    async fn a_thread_opens_with_counts_that_came_before_it() {
+        let guests = |dirty: &Dirty| {
+            dirty.direct.iter().find_map(|change| match change {
+                ChangeSet::Stats(stats) => Some(stats.guest_count),
+                _ => None,
+            })
+        };
+        let counted = || {
+            Loaded::Stats(ChannelStats {
+                channel_id: "c1".into(),
+                guest_count: 2,
+                ..Default::default()
+            })
+        };
+        let root = Post {
+            id: "root".into(),
+            channel_id: "c1".into(),
+            create_at: 1,
+            ..Post::default()
+        };
+        let open = || {
+            let root_id = "root".into();
+            Message::Command(Command::OpenThread { root_id })
+        };
+
+        // The root is in the cache: at once.
+        let mut engine = connecting();
+        posts::insert_posts(engine.store.conn(), std::slice::from_ref(&root)).unwrap();
+        write(&mut engine, counted());
+        let mut dirty = Dirty::default();
+        engine
+            .apply(&mut vec![open()], &mut Vec::new(), &mut dirty)
+            .unwrap();
+        assert_eq!(guests(&dirty), Some(2));
+
+        // Only the server knows the root's channel: once it answers.
+        let mut engine = connecting();
+        write(&mut engine, counted());
+        let mut dirty = Dirty::default();
+        engine
+            .apply(&mut vec![open()], &mut Vec::new(), &mut dirty)
+            .unwrap();
+        assert_eq!(guests(&dirty), None);
+        let thread = Loaded::Thread {
+            root_id: "root".into(),
+            posts: Some(matty_api::models::PostList {
+                posts: [(root.id.clone(), root)].into(),
+                ..Default::default()
+            }),
+            older: false,
+            gone: false,
+        };
+        engine.write_loaded(thread, &mut dirty).unwrap();
+        assert_eq!(guests(&dirty), Some(2));
+    }
+
+    /// A thread fetched before it opens is not asked for again when it
+    /// does, unless events were missed in between, and pages on from there.
+    #[tokio::test]
+    async fn a_prepared_thread_opens_on_the_page_it_has() {
+        let post = |id: &str, root: &str, at| Post {
+            id: id.into(),
+            channel_id: "c1".into(),
+            root_id: root.into(),
+            create_at: at,
+            ..Post::default()
+        };
+        let root_id = || "root".to_owned();
+        for missed in [false, true] {
+            let mut engine = connecting();
+            let session = engine.session.as_mut().unwrap();
+            session.user_id = "me".into();
+            session.online = true;
+            // Cached from before, with a gap after it.
+            posts::insert_posts(engine.store.conn(), &[post("old", "root", 2)]).unwrap();
+
+            send(&mut engine, [Command::PrepareThread { root_id: root_id() }]);
+            assert!(engine.fetching.contains("thread/root"));
+            let mut dirty = Dirty::default();
+            let page = [post("root", "", 1), post("new", "root", 9)];
+            let answer = Loaded::Thread {
+                root_id: root_id(),
+                posts: Some(matty_api::models::PostList {
+                    posts: page.map(|post| (post.id.clone(), post)).into(),
+                    has_next: true,
+                    ..Default::default()
+                }),
+                older: false,
+                gone: false,
+            };
+            engine.write_loaded(answer, &mut dirty).unwrap();
+            assert!(dirty.prepared.contains("root"));
+
+            if missed {
+                engine.session.as_mut().unwrap().catch_ups.missed();
+            }
+            send(&mut engine, [Command::OpenThread { root_id: root_id() }]);
+            assert_eq!(engine.fetching.contains("thread/root"), missed);
+            let floor = engine.thread_pages["root"].floor.clone();
+            assert_eq!(floor, Some((9, "new".into())));
+        }
+    }
+
     /// A muted channel's unread posts, fetched to count its mentions, can
     /// come back after the WebSocket edited or deleted one of them. They
     /// are only counted from: the store keeps the edit and the delete, and
@@ -7624,14 +7262,10 @@ mod tests {
             WsEvent::PostEdited(Box::new(edited)),
             WsEvent::PostDeleted(Box::new(deleted)),
         ];
-        engine
-            .apply(
-                events
-                    .into_iter()
-                    .map(|event| Message::Command(Command::Event(Box::new(event)))),
-                &mut Dirty::default(),
-            )
-            .unwrap();
+        send(
+            &mut engine,
+            events.map(|event| Command::Event(Box::new(event))),
+        );
         let cursor = posts::cursor(engine.store.conn(), &posts::channel_since_key("c1")).unwrap();
 
         // Then the fetch answers, from before both.
@@ -7639,19 +7273,15 @@ mod tests {
             post("edited", "@here old text"),
             post("deleted", "@here gone soon"),
         ];
-        engine
-            .write_loaded(
-                Loaded::UnreadPosts {
-                    channel_id: "c1".into(),
-                    posts: PostList {
-                        order: stale.iter().map(|p| p.id.clone()).collect(),
-                        posts: stale.into_iter().map(|p| (p.id.clone(), p)).collect(),
-                        ..PostList::default()
-                    },
-                },
-                &mut Dirty::default(),
-            )
-            .unwrap();
+        let fetched = Loaded::UnreadPosts {
+            channel_id: "c1".into(),
+            posts: PostList {
+                order: stale.iter().map(|p| p.id.clone()).collect(),
+                posts: stale.into_iter().map(|p| (p.id.clone(), p)).collect(),
+                ..PostList::default()
+            },
+        };
+        write(&mut engine, fetched);
         let conn = engine.store.conn();
         let stored = |id: &str| posts::post(conn, id).unwrap().unwrap();
         assert_eq!(stored("edited").message, "fixed, no mention");
@@ -7661,10 +7291,368 @@ mod tests {
             cursor
         );
         // Counting goes by the store's copies: neither still says @here.
-        let split = split_muted(conn, "me", UnreadMode::AllPosts, &engine.muted_posts);
+        let split = split_muted(
+            &engine.store,
+            "me",
+            UnreadMode::AllPosts,
+            &engine.muted_posts,
+        );
         assert_eq!(split.wide_in("c1"), 0);
     }
 
+    /// Another connection holds the database: the messages to send wait,
+    /// first in their batch and then on their own, and none is lost.
+    #[tokio::test]
+    async fn a_send_waits_for_a_locked_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("account.sqlite");
+        let mut other = Store::open(&path).unwrap();
+        let mut engine = Engine::new(Store::open(&path).unwrap());
+        engine.store.conn().busy_timeout(Duration::ZERO).unwrap();
+        engine.me = Some("me".into());
+        let send = Command::SendPost {
+            pending_post_id: String::new(),
+            channel_id: "c1".into(),
+            root_id: String::new(),
+            message: "hello".into(),
+            file_ids: Vec::new(),
+            local_files: Vec::new(),
+            props: Default::default(),
+            priority: None,
+            kind: String::new(),
+        };
+        let mut dirty = Dirty::default();
+        let lock = other.write().unwrap();
+        let mut batch = vec![Message::Command(send.clone())];
+        engine.apply_batch(&mut batch, &mut dirty);
+        assert_eq!(batch.len(), 1, "still to be applied");
+        engine.unstored.push(send);
+        engine.write_loaded(Loaded::StoreAgain, &mut dirty).unwrap();
+        assert_eq!(engine.unstored.len(), 1, "still to be applied");
+        drop(lock);
+        engine.write_loaded(Loaded::StoreAgain, &mut dirty).unwrap();
+        assert!(engine.unstored.is_empty());
+        let queued = queue::for_channel(engine.store.conn(), "c1").unwrap();
+        assert_eq!(queued.len(), 1);
+    }
+
+    /// The store refuses a run of live events: they are fetched again.
+    #[tokio::test]
+    async fn events_that_could_not_be_stored_are_caught_up() {
+        let mut engine = Engine::new(Store::open_in_memory().unwrap());
+        let full = "CREATE TRIGGER full BEFORE INSERT ON posts
+                    BEGIN SELECT RAISE(ABORT, 'disk full'); END";
+        engine.store.conn().execute_batch(full).unwrap();
+        let posted = matty_api::ws::Posted {
+            post: Post {
+                id: "p1".into(),
+                channel_id: "c1".into(),
+                create_at: 1,
+                ..Post::default()
+            },
+            ..Default::default()
+        };
+        let mut dirty = Dirty::default();
+        engine.write_events(vec![WsEvent::Posted(Box::new(posted))], &mut dirty);
+        assert!(dirty.resync);
+    }
+
+    /// c1 on screen, starting over after a long gap from the page p8 and p9,
+    /// which brings the old root of the reply p9.
+    fn starts_over(engine: &mut Engine, dirty: &mut Dirty) {
+        engine.open_channels.insert("c1".into());
+        let post = |id: &str, root: &str, at: i64| Post {
+            id: id.into(),
+            channel_id: "c1".into(),
+            root_id: root.into(),
+            create_at: at,
+            update_at: at,
+            ..Post::default()
+        };
+        let page = [
+            post("root", "", 10),
+            post("p8", "", 800),
+            post("p9", "root", 900),
+        ];
+        let reset = Loaded::Reset {
+            channel_id: "c1".into(),
+            posts: matty_api::models::PostList {
+                order: vec!["p9".into(), "p8".into()],
+                posts: page.into_iter().map(|p| (p.id.clone(), p)).collect(),
+                prev_post_id: "p7".into(),
+                ..Default::default()
+            },
+            since: None,
+            newest: 0,
+            gap: 0,
+        };
+        engine.write_loaded(reset, dirty).unwrap();
+    }
+
+    /// The stretch of history on screen goes with the posts it was made of.
+    #[tokio::test]
+    async fn a_channel_that_starts_over_leaves_its_history_window() {
+        let mut engine = Engine::new(Store::open_in_memory().unwrap());
+        let away = History {
+            anchor: Some((10, 20)),
+            at_start: true,
+            ..History::default()
+        };
+        engine.history.insert("c1".into(), away);
+        let mut dirty = Dirty::default();
+        starts_over(&mut engine, &mut dirty);
+        assert!(engine.history.is_empty());
+        assert!(dirty.direct.iter().any(|change| matches!(
+            change,
+            ChangeSet::History {
+                at_start: false,
+                at_end: true,
+                ..
+            }
+        )));
+    }
+
+    /// The old root is stored, but not shown right above today's messages as
+    /// if nothing came between.
+    #[tokio::test]
+    async fn a_channel_that_starts_over_leaves_out_an_old_root() {
+        let mut engine = Engine::new(Store::open_in_memory().unwrap());
+        starts_over(&mut engine, &mut Dirty::default());
+        let floor = engine.floors.get("c1").copied();
+        let shown = snapshot(engine.store.conn(), "c1", None, floor, false).unwrap();
+        let ids: Vec<&str> = shown.iter().map(|post| post.id.as_str()).collect();
+        assert_eq!(ids, ["p8", "p9"]);
+    }
+
+    /// The Threads list shows a thread by its first message, so that stays,
+    /// out of the channel until older pages reach it. A message that could
+    /// not be sent stays in sight.
+    #[tokio::test]
+    async fn a_channel_that_starts_over_keeps_followed_threads() {
+        let mut engine = Engine::new(Store::open_in_memory().unwrap());
+        let post = |id: &str, at: i64| Post {
+            id: id.into(),
+            channel_id: "c1".into(),
+            create_at: at,
+            update_at: at,
+            ..Post::default()
+        };
+        let conn = engine.store.conn();
+        let thread = matty_api::models::UserThread {
+            id: "followed".into(),
+            reply_count: 1,
+            post: post("followed", 5),
+            ..Default::default()
+        };
+        posts::upsert_threads(conn, "t1", &[thread]).unwrap();
+        let unsent = Post {
+            pending_post_id: "me:1".into(),
+            message: "not sent".into(),
+            ..post("me:1", 20)
+        };
+        posts::insert_posts(conn, &[post("old", 6), unsent]).unwrap();
+        let queued = matty_store::outbox::Outgoing {
+            pending_post_id: "me:1".into(),
+            channel_id: "c1".into(),
+            ..Default::default()
+        };
+        matty_store::outbox::push(conn, &queued).unwrap();
+
+        let reset = Loaded::Reset {
+            channel_id: "c1".into(),
+            posts: matty_api::models::PostList {
+                order: vec!["p9".into()],
+                posts: [("p9".to_owned(), post("p9", 900))].into(),
+                prev_post_id: "p8".into(),
+                ..Default::default()
+            },
+            since: None,
+            newest: 0,
+            gap: 0,
+        };
+        engine.write_loaded(reset, &mut Dirty::default()).unwrap();
+        let conn = engine.store.conn();
+        assert!(posts::exists(conn, "followed").unwrap());
+        assert!(!posts::exists(conn, "old").unwrap());
+        let floor = engine.floors.get("c1").copied();
+        let shown = snapshot(conn, "c1", None, floor, false).unwrap();
+        let ids: Vec<&str> = shown.iter().map(|post| post.id.as_str()).collect();
+        assert_eq!(ids, ["me:1", "p9"]);
+    }
+
+    /// What c1 shows among the latest posts, with collapsed threads.
+    fn latest_roots(engine: &Engine) -> Vec<String> {
+        let floor = engine.floors.get("c1").copied();
+        let shown = snapshot(engine.store.conn(), "c1", None, floor, true).unwrap();
+        shown.into_iter().map(|post| post.id).collect()
+    }
+
+    /// A page of c1, newest first, with `roots` its replies answer.
+    fn page(
+        order: &[(&str, &str, i64)],
+        roots: &[(&str, i64)],
+        prev: &str,
+    ) -> matty_api::models::PostList {
+        let post = |id: &str, root: &str, at: i64| Post {
+            id: id.into(),
+            channel_id: "c1".into(),
+            root_id: root.into(),
+            create_at: at,
+            update_at: at,
+            ..Post::default()
+        };
+        let listed = order.iter().map(|(id, root, at)| post(id, root, *at));
+        let roots = roots.iter().map(|(id, at)| post(id, "", *at));
+        matty_api::models::PostList {
+            order: order.iter().map(|(id, ..)| (*id).to_owned()).collect(),
+            posts: listed.chain(roots).map(|p| (p.id.clone(), p)).collect(),
+            prev_post_id: prev.into(),
+            ..Default::default()
+        }
+    }
+
+    /// With collapsed threads, a page of replies to older threads alone
+    /// would leave the channel empty, with nothing to scroll back from.
+    #[tokio::test]
+    async fn a_channel_that_starts_over_from_replies_shows_a_message() {
+        let mut engine = Engine::new(Store::open_in_memory().unwrap());
+        let conn = engine.store.conn();
+        posts::set_cursor(conn, CRT_KEY, "1").unwrap();
+        let replies = [("r2", "newer", 900), ("r1", "older", 800)];
+        let reset = Loaded::Reset {
+            channel_id: "c1".into(),
+            posts: page(&replies, &[("older", 10), ("newer", 20)], "r0"),
+            since: None,
+            newest: 0,
+            gap: 0,
+        };
+        engine.write_loaded(reset, &mut Dirty::default()).unwrap();
+        assert_eq!(latest_roots(&engine), ["newer"]);
+    }
+
+    /// Over a flapping connection, a latest page can arrive after a catch-up
+    /// that was asked later. In its place, the messages in between would be
+    /// gone for good: the cursor is past them.
+    #[tokio::test]
+    async fn a_late_page_does_not_undo_a_later_catch_up() {
+        let mut engine = connecting();
+        let reset = |gap| Loaded::Reset {
+            channel_id: "c1".into(),
+            posts: page(&[("before", "", 900)], &[], ""),
+            since: Some(1),
+            newest: 0,
+            gap,
+        };
+        write(
+            &mut engine,
+            Loaded::Since {
+                channel_id: "c1".into(),
+                posts: page(&[("between", "", 950), ("before", "", 900)], &[], ""),
+                newest: 0,
+                gap: 0,
+            },
+        );
+        let session = engine.session.as_mut().unwrap();
+        session.catch_ups.missed();
+        let gap = session.catch_ups.gap;
+        for (asked, asks_again) in [(gap - 1, false), (gap, true)] {
+            let mut dirty = Dirty::default();
+            engine.write_loaded(reset(asked), &mut dirty).unwrap();
+            assert!(posts::exists(engine.store.conn(), "between").unwrap());
+            assert_eq!(dirty.catch_up.contains("c1"), asks_again);
+        }
+    }
+
+    /// A message deleted before the cache had it stays deleted when an answer
+    /// from before that arrives late: the cursor is past the delete, so
+    /// nothing would take the message away again.
+    #[tokio::test]
+    async fn a_late_answer_does_not_bring_a_deleted_message_back() {
+        let mut engine = connecting();
+        let since = |posts| Loaded::Since {
+            channel_id: "c1".into(),
+            posts,
+            newest: 0,
+            gap: 0,
+        };
+        let held = || page(&[("p1", "", 900)], &[], "");
+        let mut deleted = held();
+        let post = deleted.posts.get_mut("p1").unwrap();
+        (post.update_at, post.delete_at) = (950, 950);
+        write(&mut engine, since(deleted));
+        write(&mut engine, since(held()));
+        assert!(latest_roots(&engine).is_empty());
+    }
+
+    /// The page a channel opens on, around its first unread post, reaches
+    /// further back than the one it started over from. All of it shows.
+    #[tokio::test]
+    async fn an_opened_page_shows_the_unread_posts_below_the_floor() {
+        let mut engine = Engine::new(Store::open_in_memory().unwrap());
+        let reset = Loaded::Reset {
+            channel_id: "c1".into(),
+            posts: page(&[("p9", "", 900)], &[], "p8"),
+            since: None,
+            newest: 0,
+            gap: 0,
+        };
+        engine.write_loaded(reset, &mut Dirty::default()).unwrap();
+        let opened = [("p9", "", 900), ("p8", "", 800), ("p7", "", 700)];
+        let opened = Loaded::Posts {
+            channel_id: "c1".into(),
+            posts: page(&opened, &[], "p6"),
+            gap: 0,
+        };
+        engine.write_loaded(opened, &mut Dirty::default()).unwrap();
+        assert_eq!(latest_roots(&engine), ["p7", "p8", "p9"]);
+    }
+
+    /// A phrase among the mention keys is looked for whole.
+    #[test]
+    fn a_two_word_keyword_finds_the_phrase_only() {
+        let store = Store::open_in_memory().unwrap();
+        let channel = matty_api::models::Channel {
+            id: "c1".into(),
+            team_id: "t1".into(),
+            ..Default::default()
+        };
+        sidebar::upsert_channels(store.conn(), &[channel]).unwrap();
+        let post = |id: &str, message: &str, at: i64| Post {
+            id: id.into(),
+            channel_id: "c1".into(),
+            message: message.into(),
+            create_at: at,
+            ..Post::default()
+        };
+        let said = [
+            post("a", "the release is out", 1),
+            post("b", "missed the train", 2),
+            post("c", "the release train leaves", 3),
+            post("d", "ask @ada", 4),
+        ];
+        posts::insert_posts(store.conn(), &said).unwrap();
+        let keys = matty_notify::mention::MentionKeys {
+            username: "ada".into(),
+            keywords: vec!["release train".into()],
+            ..Default::default()
+        };
+        let mentions = Listing::Mentions {
+            team_id: "t1".into(),
+            terms: keys.search_terms(),
+            page: 0,
+        };
+        let ChangeSet::Listing { posts, .. } = cached_listing(store.conn(), mentions).unwrap()
+        else {
+            panic!("expected a listing");
+        };
+        let ids: Vec<&str> = posts.iter().map(|post| post.id.as_str()).collect();
+        assert_eq!(ids, ["d", "c"]);
+    }
+
+    /// The other client reads a channel while a team load or channel fetch
+    /// sent earlier (every reconnect's resync, a channel the cache lacked)
+    /// is in flight: its membership, from before the read, lands after
+    /// `multiple_channels_viewed` and must not bring the mention back.
     #[tokio::test]
     async fn an_older_membership_cannot_undo_a_read_made_elsewhere() {
         use matty_api::models::{Channel, ChannelMember};
@@ -7697,26 +7685,22 @@ mod tests {
         let viewed = WsEvent::MultipleChannelsViewed {
             channel_times: std::collections::HashMap::from([("c1".to_owned(), 100)]),
         };
-        engine
-            .apply(
-                std::iter::once(Message::Command(Command::Event(Box::new(viewed)))),
-                &mut Dirty::default(),
-            )
-            .unwrap();
+        send(&mut engine, [Command::Event(Box::new(viewed))]);
         let read = sidebar::channel_member(engine.store.conn(), "c1", "me")
             .unwrap()
             .unwrap();
         assert_eq!(read.mention_count_root, 0);
 
-        engine
-            .write_loaded(
-                Loaded::Channel {
-                    channel: Box::new(channel),
-                    member: Some(Box::new(unread)),
-                },
-                &mut Dirty::default(),
-            )
-            .unwrap();
+        let older = Channel {
+            total_msg_count: 2,
+            total_msg_count_root: 2,
+            ..channel
+        };
+        let fetched = Loaded::Channel {
+            channel: Box::new(older),
+            member: Some(Box::new(unread)),
+        };
+        write(&mut engine, fetched);
         let member = sidebar::channel_member(engine.store.conn(), "c1", "me")
             .unwrap()
             .unwrap();
@@ -7725,33 +7709,25 @@ mod tests {
             (0, 3),
             "the read at 100 stands"
         );
+        let channel = sidebar::channel(engine.store.conn(), "c1")
+            .unwrap()
+            .unwrap();
+        assert_eq!(channel.total_msg_count_root, 3, "and so does the message");
     }
 
     #[tokio::test]
     async fn a_failed_outbox_write_cannot_hide_a_reconnected_socket() {
         use ConnectionState::{Connected, Reconnecting};
 
-        let mut engine = Engine::new(Store::open_in_memory().unwrap());
-        let client = Client::new("http://localhost:8065").unwrap();
-        let connect = Message::Command(Command::Connect { client });
-        engine
-            .apply(std::iter::once(connect), &mut Dirty::default())
-            .unwrap();
+        let mut engine = connecting();
 
         // Drive the socket signals directly, without yielding to the network.
-        let socket = |state| Loaded::Ws(WsSignal::State(state));
-        let connected = Connected {
-            connection_id: "session".into(),
-        };
         let lost = Reconnecting {
             attempt: 1,
             reason: "network changed".into(),
         };
         let mut dirty = Dirty::default();
-        engine.write_all(
-            [socket(connected.clone()), socket(lost)].into_iter(),
-            &mut dirty,
-        );
+        engine.write_all([connected("session"), socket(lost)].into_iter(), &mut dirty);
 
         // An offline send cannot record its next attempt in a read-only cache.
         let db = engine.store.conn();
@@ -7762,7 +7738,11 @@ mod tests {
         };
         queue::push(db, &send).unwrap();
         db.pragma_update(None, "query_only", true).unwrap();
-        assert!(engine.write_loaded(socket(connected), &mut dirty).is_err());
+        assert!(
+            engine
+                .write_loaded(connected("session"), &mut dirty)
+                .is_err()
+        );
 
         let states: Vec<_> = dirty
             .direct
@@ -7781,19 +7761,106 @@ mod tests {
         );
     }
 
+    /// A server that opens the WebSocket and never answers for the post
+    /// `p1`, but says so each time it is asked for it.
+    async fn silent_server() -> (Client, mpsc::UnboundedReceiver<()>) {
+        use futures_util::{SinkExt as _, StreamExt as _};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let client = Client::new(url).unwrap().with_token("t");
+        let (asked, asks) = mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let asked = asked.clone();
+                tokio::spawn(async move {
+                    let mut head = [0; 64];
+                    let read = stream.peek(&mut head).await.unwrap_or(0);
+                    if head[..read].starts_with(b"GET /api/v4/websocket") {
+                        let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+                        for text in [
+                            r#"{"status": "OK", "seq_reply": 1}"#,
+                            r#"{"event": "hello", "data": {"connection_id": "c1"}, "seq": 0}"#,
+                        ] {
+                            socket.send(text.into()).await.unwrap();
+                        }
+                        while socket.next().await.is_some() {}
+                    } else if head[..read].starts_with(b"GET /api/v4/posts/p1 ") {
+                        asked.send(()).unwrap();
+                        std::future::pending::<()>().await;
+                    } else {
+                        stream.try_read(&mut [0; 4096]).unwrap();
+                        let refusal = b"HTTP/1.1 404 Not Found\r\nconnection: close\r\n\r\n";
+                        stream.try_write(refusal).unwrap();
+                    }
+                });
+            }
+        });
+        (client, asks)
+    }
+
+    /// Requests leave the connections from before a network change: at once
+    /// on a reconnect, and when the socket drops by itself.
+    #[tokio::test]
+    async fn a_reconnect_and_a_lost_socket_move_requests_to_new_connections() {
+        async fn soon<T>(what: impl Future<Output = Option<T>>) -> T {
+            let answer = tokio::time::timeout(Duration::from_secs(5), what).await;
+            answer.expect("within 5 seconds").unwrap()
+        }
+        let (client, mut asks) = silent_server().await;
+        let mut engine = Engine::new(Store::open_in_memory().unwrap());
+        let mut inbox = engine.loaded_inbox.take().unwrap();
+        let connect = Command::Connect {
+            client: client.clone(),
+        };
+        send(&mut engine, [connect]);
+        // Hands the engine what its socket reports, up to it being open.
+        let mut open = async |engine: &mut Engine| {
+            loop {
+                let loaded = soon(inbox.recv()).await;
+                let connected = matches!(
+                    loaded,
+                    Loaded::Ws(WsSignal::State(ConnectionState::Connected { .. }))
+                );
+                write(engine, loaded);
+                if connected {
+                    break;
+                }
+            }
+        };
+        let lost = |attempt| {
+            socket(ConnectionState::Reconnecting {
+                attempt,
+                reason: "lost".into(),
+            })
+        };
+        tokio::spawn(async move { client.get_post("p1").await.is_ok() });
+        soon(asks.recv()).await;
+        // A socket that cannot connect says nothing about the requests.
+        write(&mut engine, lost(1));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(asks.try_recv().is_err(), "asked again, but nothing changed");
+        open(&mut engine).await;
+
+        // The engine has not heard yet that the socket dropped.
+        send(&mut engine, [Command::Reconnect]);
+        soon(asks.recv()).await;
+        // When it does, the requests have moved already.
+        open(&mut engine).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(asks.try_recv().is_err(), "asked again for the same change");
+
+        write(&mut engine, lost(1));
+        soon(asks.recv()).await;
+        // A server that stays away is not a new change each time.
+        write(&mut engine, lost(2));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(asks.try_recv().is_err(), "asked again while still offline");
+    }
+
     #[tokio::test]
     async fn writes_name_the_socket_they_go_with() {
-        let mut engine = Engine::new(Store::open_in_memory().unwrap());
-        let client = Client::new("http://localhost:8065").unwrap();
-        let connect = Message::Command(Command::Connect { client });
-        engine
-            .apply(std::iter::once(connect), &mut Dirty::default())
-            .unwrap();
-        let connected = |id: &str| {
-            Loaded::Ws(WsSignal::State(ConnectionState::Connected {
-                connection_id: id.into(),
-            }))
-        };
+        let mut engine = connecting();
         let named = |engine: &Engine| {
             engine
                 .session
@@ -7807,5 +7874,466 @@ mod tests {
         // A reconnect the server couldn't resume comes with a new id.
         engine.write_all(std::iter::once(connected("second")), &mut dirty);
         assert_eq!(named(&engine).as_deref(), Some("second"));
+    }
+
+    /// An engine whose socket is up, with sends "me:1" and "me:2" queued in
+    /// one channel and the first on its way.
+    fn sending() -> Engine {
+        let mut engine = connecting();
+        for (at, id) in [(1, "me:1"), (2, "me:2")] {
+            let send = Outgoing {
+                channel_id: "town".into(),
+                pending_post_id: id.into(),
+                created_at: at,
+                ..Outgoing::default()
+            };
+            queue::push(engine.store.conn(), &send).unwrap();
+        }
+        write(&mut engine, connected("session"));
+        assert_eq!(engine.sending["town"], "me:1");
+        engine
+    }
+
+    /// The send on its way fails: `fault` as a 5xx, else as a network error.
+    fn fail_send(engine: &mut Engine, fault: bool) {
+        let failed = Loaded::SendFailed {
+            pending_post_id: engine.sending["town"].clone(),
+            error: "failed".into(),
+            transient: true,
+            server_fault: fault,
+        };
+        write(engine, failed);
+    }
+
+    /// The pause after a failed try is over.
+    fn try_again(engine: &mut Engine) {
+        let drain = Loaded::Drain {
+            channel_id: "town".into(),
+        };
+        write(engine, drain);
+    }
+
+    fn last_error(engine: &Engine, id: &str) -> Option<String> {
+        let send = queue::get(engine.store.conn(), id).unwrap();
+        send.and_then(|send| send.last_error)
+    }
+
+    #[tokio::test]
+    async fn a_post_the_server_keeps_failing_lets_the_next_one_go() {
+        let mut engine = sending();
+        // A network error between them starts the count over.
+        fail_send(&mut engine, true);
+        try_again(&mut engine);
+        fail_send(&mut engine, false);
+        // Tries that each new message brings on don't use up the time.
+        for _ in 0..outbox::SERVER_FAULT_TRIES {
+            try_again(&mut engine);
+            fail_send(&mut engine, true);
+            assert_eq!(last_error(&engine, "me:1"), None);
+        }
+        engine.server_faults.get_mut("me:1").unwrap().1 -= outbox::SERVER_FAULT_FOR;
+        try_again(&mut engine);
+        fail_send(&mut engine, true);
+        assert_eq!(last_error(&engine, "me:1").as_deref(), Some("failed"));
+        assert_eq!(engine.sending["town"], "me:2");
+    }
+
+    #[tokio::test]
+    async fn network_errors_and_faults_without_a_socket_never_give_up() {
+        let mut engine = sending();
+        for _ in 0..10 {
+            fail_send(&mut engine, false);
+            try_again(&mut engine);
+        }
+        let lost = ConnectionState::Reconnecting {
+            attempt: 1,
+            reason: "restart".into(),
+        };
+        write(&mut engine, socket(lost));
+        for _ in 0..10 {
+            engine.sending.insert("town".into(), "me:1".into());
+            fail_send(&mut engine, true);
+        }
+        assert_eq!(last_error(&engine, "me:1"), None);
+    }
+
+    #[tokio::test]
+    async fn a_send_stuck_on_a_lost_network_goes_again_on_the_next_one() {
+        let mut engine = sending();
+        let tries = |engine: &Engine| {
+            let send = queue::get(engine.store.conn(), "me:1").unwrap();
+            send.unwrap().attempts
+        };
+        let hang = |engine: &mut Engine, since: Duration| {
+            let hangs = tokio::spawn(std::future::pending());
+            let started = Instant::now().checked_sub(since).unwrap();
+            engine.send_tasks.insert("town".into(), (started, hangs));
+        };
+        let back = |engine: &mut Engine| {
+            let lost = ConnectionState::Reconnecting {
+                attempt: 1,
+                reason: "moved".into(),
+            };
+            write(engine, socket(lost));
+            write(engine, connected("session"));
+        };
+        // One that only just started may well get there.
+        hang(&mut engine, Duration::ZERO);
+        back(&mut engine);
+        assert_eq!(tries(&engine), 1);
+        hang(&mut engine, SLOW_SEND * 2);
+        back(&mut engine);
+        assert_eq!(tries(&engine), 2);
+        assert_eq!(engine.sending["town"], "me:1");
+    }
+
+    #[tokio::test]
+    async fn a_file_stuck_on_a_lost_network_fails_once_there_is_another() {
+        let mut engine = sending();
+        // One that was handed over whole may be on a slow line, or with a
+        // server that is making its preview.
+        for (id, since, sent) in [
+            ("stuck", STILL_FOR * 2, false),
+            ("moving", Duration::ZERO, false),
+            ("sent", STILL_FOR * 2, true),
+            ("stuck sent", STILL_FOR_SENT * 2, true),
+        ] {
+            let task = tokio::spawn(std::future::pending());
+            let moved = Instant::now().checked_sub(since).unwrap();
+            let moved = outbox::Moved::new((moved, sent).into());
+            engine.uploads.insert(id.into(), Uploading { task, moved });
+        }
+        let lost = ConnectionState::Reconnecting {
+            attempt: 1,
+            reason: "moved".into(),
+        };
+        write(&mut engine, socket(lost));
+        assert_eq!(engine.uploads.len(), 4, "any may still get there");
+        let mut dirty = Dirty::default();
+        engine
+            .write_loaded(connected("session"), &mut dirty)
+            .unwrap();
+        let mut left: Vec<&str> = engine.uploads.keys().map(String::as_str).collect();
+        left.sort_unstable();
+        assert_eq!(left, ["moving", "sent"]);
+        let failed = dirty.direct.iter().any(|change| {
+            matches!(change, ChangeSet::Upload { upload_id, state: UploadState::Failed(_) }
+                if upload_id == "stuck")
+        });
+        assert!(failed);
+    }
+
+    #[tokio::test]
+    async fn a_confirmation_that_cannot_be_stored_frees_the_queue() {
+        let mut engine = sending();
+        let db = engine.store.conn();
+        db.pragma_update(None, "query_only", true).unwrap();
+        let sent = || Loaded::Sent {
+            pending_post_id: "me:1".into(),
+            post: Box::new(Post {
+                id: "p1".into(),
+                channel_id: "town".into(),
+                pending_post_id: "me:1".into(),
+                ..Default::default()
+            }),
+        };
+        let mut dirty = Dirty::default();
+        assert!(engine.write_loaded(sent(), &mut dirty).is_err());
+        assert!(engine.sending.is_empty());
+        // The store works again: the channel goes on.
+        let db = engine.store.conn();
+        db.pragma_update(None, "query_only", false).unwrap();
+        try_again(&mut engine);
+        assert_eq!(engine.sending["town"], "me:1");
+    }
+
+    /// A Threads list from before a lost connection may have missed replies:
+    /// it is the server's again only once the server answers.
+    #[tokio::test]
+    async fn a_lost_connection_leaves_the_thread_lists_unanswered() {
+        let mut engine = connecting();
+        let answer = || Loaded::Threads {
+            team_id: "t1".into(),
+            threads: Vec::new(),
+            total: Some(0),
+        };
+        let answered = |engine: &Engine| engine.thread_list_pages["t1"].answered;
+        write(&mut engine, answer());
+        write(&mut engine, socket(ConnectionState::Connecting));
+        write(&mut engine, connected("one"));
+        assert!(answered(&engine));
+        write(
+            &mut engine,
+            socket(ConnectionState::Reconnecting {
+                attempt: 1,
+                reason: "restart".into(),
+            }),
+        );
+        write(&mut engine, connected("two"));
+        assert!(!answered(&engine));
+        write(&mut engine, answer());
+        assert!(answered(&engine));
+    }
+
+    /// The account loads again when its wait ends, when the socket
+    /// connects, or on Retry now, and only ever once at a time.
+    #[tokio::test]
+    async fn a_failed_load_goes_again_once() {
+        let waiting = |engine: &Engine| engine.session.as_ref().unwrap().load_waiting;
+        let task = |engine: &Engine| engine.session.as_ref().unwrap().load.id();
+        let mut engine = connecting();
+        let mut dirty = Dirty::default();
+        let connected = || connected("session");
+        // The first load is still running: connecting starts no other.
+        let first = task(&engine);
+        engine.write_loaded(connected(), &mut dirty).unwrap();
+        assert_eq!(task(&engine), first);
+
+        let failed = || Loaded::Failed("down".into());
+        engine.write_loaded(failed(), &mut dirty).unwrap();
+        assert!(waiting(&engine));
+        engine.write_loaded(connected(), &mut dirty).unwrap();
+        let second = task(&engine);
+        assert!(!waiting(&engine) && second != first);
+        // The wait that the reconnect cut short ends: nothing more starts.
+        let due = |failures| Loaded::LoadDue { failures };
+        engine.write_loaded(due(1), &mut dirty).unwrap();
+        assert_eq!(task(&engine), second);
+
+        engine.write_loaded(failed(), &mut dirty).unwrap();
+        engine.write_loaded(due(1), &mut dirty).unwrap();
+        assert_eq!(task(&engine), second, "an old wait is not this one's");
+        engine.write_loaded(due(2), &mut dirty).unwrap();
+        let third = task(&engine);
+        assert_ne!(third, second);
+
+        engine.write_loaded(failed(), &mut dirty).unwrap();
+        send(&mut engine, [Command::Reconnect]);
+        let fourth = task(&engine);
+        assert_ne!(fourth, third);
+        assert!(!waiting(&engine));
+        // A retry that hangs on a dead network does not outlive it.
+        engine.write_loaded(connected(), &mut dirty).unwrap();
+        assert_ne!(task(&engine), fourth);
+    }
+
+    /// A store with the team's categories in `order` and one public
+    /// channel, `c1`.
+    fn store_with(categories: &[(&str, &str, &[&str])]) -> Store {
+        let store = Store::open_in_memory().unwrap();
+        let tx = store.conn();
+        sidebar::upsert_channels(
+            tx,
+            &[Channel {
+                id: "c1".into(),
+                team_id: "t1".into(),
+                kind: "O".into(),
+                ..Channel::default()
+            }],
+        )
+        .unwrap();
+        for (index, (id, kind, channel_ids)) in categories.iter().enumerate() {
+            sidebar::upsert_category(
+                tx,
+                "t1",
+                &SidebarCategory {
+                    id: (*id).to_owned(),
+                    team_id: "t1".into(),
+                    kind: (*kind).to_owned(),
+                    display_name: (*id).to_owned(),
+                    channel_ids: channel_ids.iter().map(|id| (*id).to_owned()).collect(),
+                    ..SidebarCategory::default()
+                },
+                index as i64,
+            )
+            .unwrap();
+        }
+        store
+    }
+
+    /// The categories the writes carry, as (id, channel ids), in order;
+    /// every write must be one.
+    fn carried(writes: &[Write]) -> Vec<(String, Vec<String>)> {
+        let carried: Vec<_> = writes
+            .iter()
+            .filter_map(|write| match write {
+                Write::UpdateCategory { category, .. } => {
+                    Some((category.id.clone(), category.channel_ids.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            carried.len(),
+            writes.len(),
+            "a write that is not a category"
+        );
+        carried
+    }
+
+    #[test]
+    fn favoriting_a_channel_in_a_folder_takes_it_out_of_the_folder() {
+        let store = store_with(&[
+            ("fav", "favorites", &["c2"]),
+            ("mine", "custom", &["c1"]),
+            ("cat", "channels", &[]),
+        ]);
+        let tx = store.conn();
+        let channel = sidebar::channel(tx, "c1").unwrap().unwrap();
+        let writes = favorite_writes(tx, Some("me"), &channel, true).unwrap();
+        assert_eq!(
+            carried(&writes),
+            [
+                ("fav".to_owned(), vec!["c1".to_owned(), "c2".to_owned()]),
+                ("mine".to_owned(), vec![]),
+            ]
+        );
+        // A preference is not what moves it.
+        assert_eq!(
+            sidebar::preference(tx, "favorite_channel", "c1").unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn favoriting_a_favorite_writes_nothing() {
+        let store = store_with(&[("fav", "favorites", &["c1"])]);
+        let tx = store.conn();
+        let channel = sidebar::channel(tx, "c1").unwrap().unwrap();
+        assert!(
+            favorite_writes(tx, Some("me"), &channel, true)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn unfavoriting_a_channel_puts_it_back_at_the_end_of_its_category() {
+        let store = store_with(&[("fav", "favorites", &["c1"]), ("cat", "channels", &["c2"])]);
+        let tx = store.conn();
+        let channel = sidebar::channel(tx, "c1").unwrap().unwrap();
+        let writes = favorite_writes(tx, Some("me"), &channel, false).unwrap();
+        assert_eq!(
+            carried(&writes),
+            [
+                ("fav".to_owned(), vec![]),
+                ("cat".to_owned(), vec!["c2".to_owned(), "c1".to_owned()]),
+            ]
+        );
+    }
+
+    #[test]
+    fn unfavoriting_a_channel_a_folder_holds_too_leaves_it_in_the_folder() {
+        // The folder comes first, so the first category holding the
+        // channel is not the one it leaves.
+        let store = store_with(&[
+            ("mine", "custom", &["c1"]),
+            ("fav", "favorites", &["c1"]),
+            ("cat", "channels", &["c2"]),
+        ]);
+        let tx = store.conn();
+        let channel = sidebar::channel(tx, "c1").unwrap().unwrap();
+        let writes = favorite_writes(tx, Some("me"), &channel, false).unwrap();
+        assert_eq!(carried(&writes), [("fav".to_owned(), vec![])]);
+    }
+
+    #[test]
+    fn a_direct_message_without_a_team_is_favorited_in_the_team_of_its_category() {
+        let store = Store::open_in_memory().unwrap();
+        let tx = store.conn();
+        sidebar::upsert_channels(
+            tx,
+            &[Channel {
+                id: "d1".into(),
+                kind: "D".into(),
+                ..Channel::default()
+            }],
+        )
+        .unwrap();
+        let dms = SidebarCategory {
+            id: "dms".into(),
+            team_id: "t1".into(),
+            kind: "direct_messages".into(),
+            display_name: "Direct messages".into(),
+            channel_ids: vec!["d1".into()],
+            ..SidebarCategory::default()
+        };
+        sidebar::upsert_category(tx, "t1", &dms, 1).unwrap();
+        let favorites = SidebarCategory {
+            id: "fav".into(),
+            team_id: "t1".into(),
+            kind: "favorites".into(),
+            display_name: "Favorites".into(),
+            ..SidebarCategory::default()
+        };
+        sidebar::upsert_category(tx, "t1", &favorites, 0).unwrap();
+        let channel = sidebar::channel(tx, "d1").unwrap().unwrap();
+        assert!(channel.team_id.is_empty());
+        let writes = favorite_writes(tx, Some("me"), &channel, true).unwrap();
+        assert_eq!(
+            carried(&writes),
+            [
+                ("fav".to_owned(), vec!["d1".to_owned()]),
+                ("dms".to_owned(), vec![]),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_direct_message_is_favorited_in_every_team() {
+        let store = Store::open_in_memory().unwrap();
+        let tx = store.conn();
+        let channel = Channel {
+            id: "d1".into(),
+            kind: "D".into(),
+            ..Channel::default()
+        };
+        sidebar::upsert_channels(tx, std::slice::from_ref(&channel)).unwrap();
+        for team in ["t1", "t2"] {
+            for (order, kind) in ["favorites", "direct_messages"].into_iter().enumerate() {
+                let category = SidebarCategory {
+                    id: format!("{kind}-{team}"),
+                    team_id: team.into(),
+                    kind: kind.into(),
+                    channel_ids: (kind == "direct_messages")
+                        .then(|| "d1".to_owned())
+                        .into_iter()
+                        .collect(),
+                    ..SidebarCategory::default()
+                };
+                sidebar::upsert_category(tx, team, &category, order as i64).unwrap();
+            }
+        }
+        let writes = favorite_writes(tx, Some("me"), &channel, true).unwrap();
+        let mut carried = carried(&writes);
+        carried.sort();
+        let with = |id: &str| (id.to_owned(), vec!["d1".to_owned()]);
+        let without = |id: &str| (id.to_owned(), vec![]);
+        assert_eq!(
+            carried,
+            [
+                without("direct_messages-t1"),
+                without("direct_messages-t2"),
+                with("favorites-t1"),
+                with("favorites-t2"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_channel_no_category_knows_writes_nothing() {
+        let store = store_with(&[]);
+        let tx = store.conn();
+        let channel = sidebar::channel(tx, "c1").unwrap().unwrap();
+        assert!(
+            favorite_writes(tx, Some("me"), &channel, true)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            favorite_writes(tx, Some("me"), &channel, false)
+                .unwrap()
+                .is_empty()
+        );
     }
 }

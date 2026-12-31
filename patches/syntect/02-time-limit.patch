@@ -1,0 +1,213 @@
+diff --git a/src/parsing/parser.rs b/src/parsing/parser.rs
+index 9a63b7c..2facecb 100644
+--- a/src/parsing/parser.rs
++++ b/src/parsing/parser.rs
+@@ -18,6 +18,7 @@ use crate::parsing::syntax_set::{SyntaxReference, SyntaxSet};
+ use fnv::FnvHasher;
+ use std::collections::HashMap;
+ use std::hash::BuildHasherDefault;
++use std::time::{Duration, Instant};
+ 
+ /// Errors that can occur while parsing.
+ #[derive(Debug, thiserror::Error)]
+@@ -33,12 +34,20 @@ pub enum ParsingError {
+     BadMatchIndex(usize),
+     #[error("Tried to use a ContextReference that has not bee resolved yet: {0:?}")]
+     UnresolvedContextReference(ContextReference),
++    /// The text takes longer to parse than any real code would.
++    #[error("Parsing took too long")]
++    TookTooLong,
+ }
+ 
+ /// How many contexts may be entered at one position of a line without reading
+ /// any of it: Sublime Text's limit.
+ const MAX_NON_CONSUMING_ENTRIES: usize = 33;
+ 
++/// How long parsing a text may take: this much, and more for each byte read.
++/// Real code takes a fraction of it. Text made to be slow can take minutes.
++const MAX_TIME: Duration = Duration::from_millis(250);
++const MAX_TIME_PER_BYTE: Duration = Duration::from_micros(10);
++
+ /// Keeps the current parser state (the internal syntax interpreter stack) between lines of parsing.
+ ///
+ /// If you are parsing an entire file you create one of these at the start and use it
+@@ -65,6 +74,9 @@ pub struct ParseState {
+     // See issue #101. Contains indices of frames pushed by `with_prototype`s.
+     // Doesn't look at `with_prototype`s below top of stack.
+     proto_starts: Vec<usize>,
++    /// How much longer the rest of the text may take, `None` once it took too
++    /// long.
++    time_left: Option<Duration>,
+ }
+ 
+ #[derive(Debug, Clone, Eq, PartialEq)]
+@@ -191,6 +203,7 @@ impl ParseState {
+             stack: vec![start_state],
+             first_line: true,
+             proto_starts: Vec::new(),
++            time_left: Some(MAX_TIME),
+         }
+     }
+ 
+@@ -221,6 +234,11 @@ impl ParseState {
+         if self.stack.is_empty() {
+             return Err(ParsingError::MissingMainContext);
+         }
++        // Once the time is up, no later line is parsed either.
++        let time = self.time_left.ok_or(ParsingError::TookTooLong)?
++            + MAX_TIME_PER_BYTE * line.len() as u32;
++        let started = Instant::now();
++        let deadline = started + time;
+         let mut match_start = 0;
+         let mut res = Vec::new();
+ 
+@@ -242,18 +260,28 @@ impl ParseState {
+         // often it has done so there.
+         let mut stuck_at = (0, 0);
+ 
+-        while self.parse_next_token(
+-            line,
+-            syntax_set,
+-            &mut match_start,
+-            &mut search_cache,
+-            &mut regions,
+-            &mut non_consuming_push_at,
+-            &mut stuck_at,
+-            &mut res,
+-        )? {}
+-
+-        Ok(res)
++        let parsed = loop {
++            match self.parse_next_token(
++                line,
++                syntax_set,
++                &mut match_start,
++                &mut search_cache,
++                &mut regions,
++                &mut non_consuming_push_at,
++                &mut stuck_at,
++                deadline,
++                &mut res,
++            ) {
++                Ok(true) => {}
++                Ok(false) => break Ok(res),
++                Err(error) => break Err(error),
++            }
++        };
++        self.time_left = match parsed {
++            Err(ParsingError::TookTooLong) => None,
++            _ => time.checked_sub(started.elapsed()),
++        };
++        parsed
+     }
+ 
+     #[allow(clippy::too_many_arguments)]
+@@ -266,6 +294,7 @@ impl ParseState {
+         regions: &mut Region,
+         non_consuming_push_at: &mut (usize, usize),
+         stuck_at: &mut (usize, usize),
++        deadline: Instant,
+         ops: &mut Vec<(usize, ScopeStackOp)>,
+     ) -> Result<bool, ParsingError> {
+         let check_pop_loop = {
+@@ -290,6 +319,7 @@ impl ParseState {
+             search_cache,
+             regions,
+             check_pop_loop,
++            deadline,
+         )?;
+ 
+         if let Some(reg_match) = best_match {
+@@ -369,6 +399,7 @@ impl ParseState {
+         }
+     }
+ 
++    #[allow(clippy::too_many_arguments)]
+     fn find_best_match<'a>(
+         &self,
+         line: &str,
+@@ -377,6 +408,7 @@ impl ParseState {
+         search_cache: &mut SearchCache,
+         regions: &mut Region,
+         check_pop_loop: bool,
++        deadline: Instant,
+     ) -> Result<Option<RegexMatch<'a>>, ParsingError> {
+         let cur_level = &self.stack[self.stack.len() - 1];
+         let context = syntax_set.get_context(&cur_level.context)?;
+@@ -412,9 +444,15 @@ impl ParseState {
+             for (pat_context, pat_index) in context_iter(syntax_set, syntax_set.get_context(ctx)?) {
+                 let match_pat = pat_context.match_at(pat_index)?;
+ 
+-                if let Some(match_region) =
+-                    self.search(line, start, match_pat, captures, search_cache, regions)
+-                {
++                if let Some(match_region) = self.search(
++                    line,
++                    start,
++                    match_pat,
++                    captures,
++                    search_cache,
++                    regions,
++                    deadline,
++                )? {
+                     let (match_start, match_end) = match_region.pos(0).unwrap();
+ 
+                     // println!("matched pattern {:?} at start {} end {} (pop would loop: {}, min start: {}, initial start: {}, check_pop_loop: {}, stack_len: {})", match_pat, match_start, match_end, pop_would_loop, min_start, start, check_pop_loop, self.stack.len());
+@@ -460,6 +498,7 @@ impl ParseState {
+         Ok(best_match)
+     }
+ 
++    #[allow(clippy::too_many_arguments)]
+     fn search(
+         &self,
+         line: &str,
+@@ -468,7 +507,8 @@ impl ParseState {
+         captures: Option<&(Region, String)>,
+         search_cache: &mut SearchCache,
+         regions: &mut Region,
+-    ) -> Option<Region> {
++        deadline: Instant,
++    ) -> Result<Option<Region>, ParsingError> {
+         // println!("{} - {:?} - {:?}", match_pat.regex_str, match_pat.has_captures, cur_level.captures.is_some());
+         let match_ptr = match_pat as *const MatchPattern;
+ 
+@@ -478,11 +518,11 @@ impl ParseState {
+                 if match_start >= start {
+                     // Cached match is valid, return it. Otherwise do another
+                     // search below.
+-                    return Some(region.clone());
++                    return Ok(Some(region.clone()));
+                 }
+             } else {
+                 // Didn't find a match earlier, so no point trying to match it again
+-                return None;
++                return Ok(None);
+             }
+         }
+ 
+@@ -494,6 +534,10 @@ impl ParseState {
+             _ => (match_pat.regex(), true),
+         };
+         // print!("  executing regex: {:?} at pos {} on line {}", regex.regex_str(), start, line);
++        if Instant::now() > deadline {
++            return Err(ParsingError::TookTooLong);
++        }
++
+         let matched = regex.search(line, start, line.len(), Some(regions));
+ 
+         if matched {
+@@ -509,12 +553,12 @@ impl ParseState {
+             }
+             if does_something {
+                 // print!("catch {} at {} on {}", match_pat.regex_str, match_start, line);
+-                return Some(regions.clone());
++                return Ok(Some(regions.clone()));
+             }
+         } else if can_cache {
+             search_cache.insert(match_pat, None);
+         }
+-        None
++        Ok(None)
+     }
+ 
+     /// Returns true if the stack was changed

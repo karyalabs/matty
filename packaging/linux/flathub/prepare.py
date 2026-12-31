@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shlex
 import subprocess
 import tomllib
@@ -69,9 +70,31 @@ if count != 1:
 series = json.loads(Path("patches/gpui/series.json").read_text())
 gpui = {"type": "git", "url": series["upstream"], "commit": series["commit"], "dest": "vendor/gpui"}
 patches = [f"patches/gpui/{name}" for name in series["patches"]]
-module["sources"] = [source, gpui, "cargo-sources.json", {"type": "file", "path": metadata}]
+# The patched crates.io crates have no checksum in Cargo.lock either.
+pins = runpy.run_path("scripts/prepare-gpui.py")
+karya_pdf = {
+    "type": "archive",
+    "archive-type": "tar-xz",
+    "url": pins["KARYA_PDF"]["url"],
+    "sha256": pins["KARYA_PDF"]["sha256"],
+    "dest": "vendor/karya-pdf",
+}
+crates, crate_patches = [], []
+for name, checksums in pins["CRATES"].items():
+    crate = next(p["version"] for p in packages if p["name"] == name)
+    crates.append({
+        "type": "archive",
+        "archive-type": "tar-gzip",
+        "url": f"https://static.crates.io/crates/{name}/{name}-{crate}.crate",
+        "sha256": checksums[crate],
+        "dest": f"vendor/{name}",
+    })
+    files = [str(p) for p in sorted(Path(f"patches/{name}").glob("*.patch"))]
+    crate_patches.append(f"git apply --directory=vendor/{name} " + shlex.join(files))
+module["sources"] = [source, gpui, karya_pdf, *crates, "cargo-sources.json", {"type": "file", "path": metadata}]
 module["build-commands"] = [
     "git apply --directory=vendor/gpui --whitespace=error " + shlex.join(patches),
+    *crate_patches,
     "cargo build --frozen --release --bin matty",
     "install -Dm755 target/release/matty /app/bin/matty",
     f"install -Dm644 {linux}/{app}.desktop /app/share/applications/{app}.desktop",

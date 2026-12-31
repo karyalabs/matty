@@ -5,7 +5,9 @@
 //! REST response or the WebSocket `posted` event arrives first replaces the
 //! optimistic row and the other changes nothing.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension as _, Row, params};
 use serde_json::Value;
@@ -40,10 +42,18 @@ pub struct Outgoing {
     pub priority: Option<matty_api::models::PostPriority>,
     /// The post's type, such as `burn_on_read`; empty for a regular one.
     pub kind: String,
+    /// The thread a reply answers is not in the cache: its root was deleted,
+    /// or a channel that started over didn't bring it back. Read from the
+    /// cache, never stored.
+    pub root_gone: bool,
 }
 
 const COLUMNS: &str = "pending_post_id, channel_id, root_id, message, file_ids, props, created_at,
     attempts, last_error, local_files, priority, kind";
+
+/// [`Outgoing::root_gone`], read after [`COLUMNS`].
+const ROOT_GONE: &str = "root_id != '' AND NOT EXISTS
+    (SELECT 1 FROM posts WHERE posts.id = outbox.root_id AND posts.delete_at = 0)";
 
 fn from_row(row: &Row<'_>) -> rusqlite::Result<Outgoing> {
     let file_ids: String = row.get(4)?;
@@ -61,7 +71,65 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<Outgoing> {
         local_files: serde_json::from_str(&row.get::<_, String>(9)?).unwrap_or_default(),
         priority: serde_json::from_str(&row.get::<_, String>(10)?).ok(),
         kind: row.get(11)?,
+        root_gone: row.get(12)?,
     })
+}
+
+/// Where the app keeps its own copies of files attached while offline, such
+/// as pasted images, for the account whose database is `database`: each in
+/// a folder of its own. They go once uploaded or when their send does.
+pub fn copies_dir(database: &Path) -> PathBuf {
+    database.with_extension("outbox")
+}
+
+/// Deletes `path` if it is one of [`copies_dir`]'s; a file of the user's own
+/// stays.
+fn drop_copy(conn: &Connection, path: &str) {
+    let Some(database) = conn.path().filter(|path| !path.is_empty()) else {
+        return;
+    };
+    let folder = Path::new(path).parent();
+    // By name: SQLite resolves links in the database's path.
+    let copies = folder.and_then(Path::parent).and_then(Path::file_name);
+    if copies.is_some()
+        && copies == copies_dir(Path::new(database)).file_name()
+        && let Some(folder) = folder
+    {
+        // At worst it stays until sign out.
+        std::fs::remove_dir_all(folder).ok();
+    }
+}
+
+/// How old a copy no send needs is before it goes.
+pub(crate) const STRAY_AFTER: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+/// Deletes the copies in [`copies_dir`] older than `age` that no queued send
+/// carries: Matty quit while their message was still being written.
+pub(crate) fn drop_stray_copies(conn: &Connection, database: &Path, age: Duration) -> Result<()> {
+    let Ok(folders) = std::fs::read_dir(copies_dir(database)) else {
+        return Ok(());
+    };
+    let mut needed = HashSet::new();
+    for files in conn
+        .prepare("SELECT local_files FROM outbox")?
+        .query_map([], |row| row.get::<_, String>(0))?
+    {
+        let files: Vec<PathBuf> = serde_json::from_str(&files?).unwrap_or_default();
+        needed.extend(
+            files
+                .iter()
+                .filter_map(|file| Some(file.parent()?.file_name()?.to_owned())),
+        );
+    }
+    for folder in folders.flatten() {
+        let old = (folder.metadata().and_then(|folder| folder.modified()).ok())
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|since| since >= age);
+        if old && !needed.contains(&folder.file_name()) {
+            std::fs::remove_dir_all(folder.path()).ok();
+        }
+    }
+    Ok(())
 }
 
 /// Queues a send. Queuing the same id again changes nothing.
@@ -95,7 +163,7 @@ pub fn push(conn: &Connection, outgoing: &Outgoing) -> Result<()> {
 pub fn get(conn: &Connection, pending_post_id: &str) -> Result<Option<Outgoing>> {
     Ok(conn
         .prepare_cached(&format!(
-            "SELECT {COLUMNS} FROM outbox WHERE pending_post_id = ?1"
+            "SELECT {COLUMNS}, {ROOT_GONE} FROM outbox WHERE pending_post_id = ?1"
         ))?
         .query_row([pending_post_id], from_row)
         .optional()?)
@@ -104,7 +172,7 @@ pub fn get(conn: &Connection, pending_post_id: &str) -> Result<Option<Outgoing>>
 /// A channel's queued sends, oldest first.
 pub fn for_channel(conn: &Connection, channel_id: &str) -> Result<Vec<Outgoing>> {
     let mut statement = conn.prepare_cached(&format!(
-        "SELECT {COLUMNS} FROM outbox WHERE channel_id = ?1 ORDER BY seq"
+        "SELECT {COLUMNS}, {ROOT_GONE} FROM outbox WHERE channel_id = ?1 ORDER BY seq"
     ))?;
     let rows = statement
         .query_map([channel_id], from_row)?
@@ -117,7 +185,7 @@ pub fn for_channel(conn: &Connection, channel_id: &str) -> Result<Vec<Outgoing>>
 pub fn next(conn: &Connection, channel_id: &str) -> Result<Option<Outgoing>> {
     Ok(conn
         .prepare_cached(&format!(
-            "SELECT {COLUMNS} FROM outbox WHERE channel_id = ?1 AND last_error IS NULL
+            "SELECT {COLUMNS}, {ROOT_GONE} FROM outbox WHERE channel_id = ?1 AND last_error IS NULL
              ORDER BY seq LIMIT 1"
         ))?
         .query_row([channel_id], from_row)
@@ -164,6 +232,7 @@ pub fn file_up(
         serde_json::to_string(&outgoing.file_ids).unwrap_or_else(|_| "[]".into()),
         serde_json::to_string(&outgoing.local_files).unwrap_or_else(|_| "[]".into())
     ])?;
+    drop_copy(conn, path);
     Ok(true)
 }
 
@@ -183,10 +252,13 @@ pub fn fail(conn: &Connection, pending_post_id: &str, error: &str) -> Result<()>
     Ok(())
 }
 
-/// Clears a failure so the send queues again, for Retry.
+/// Clears a failure so the send queues again, for Retry, with short waits
+/// first. It still counts as tried: the server may have it.
 pub fn unfail(conn: &Connection, pending_post_id: &str) -> Result<()> {
-    conn.prepare_cached("UPDATE outbox SET last_error = NULL WHERE pending_post_id = ?1")?
-        .execute([pending_post_id])?;
+    conn.prepare_cached(
+        "UPDATE outbox SET last_error = NULL, attempts = MIN(attempts, 1) WHERE pending_post_id = ?1",
+    )?
+    .execute([pending_post_id])?;
     Ok(())
 }
 
@@ -202,9 +274,13 @@ pub fn channels(conn: &Connection) -> Result<Vec<String>> {
 
 /// Removes a send: the server has it, or the user discarded it.
 pub fn remove(conn: &Connection, pending_post_id: &str) -> Result<bool> {
+    let files = get(conn, pending_post_id)?.map(|outgoing| outgoing.local_files);
     let removed = conn
         .prepare_cached("DELETE FROM outbox WHERE pending_post_id = ?1")?
         .execute([pending_post_id])?;
+    for path in files.iter().flatten() {
+        drop_copy(conn, path);
+    }
     Ok(removed > 0)
 }
 
@@ -281,6 +357,40 @@ mod held_delete_tests {
         assert!(release_delete(conn, "a")?);
         assert!(!release_delete(conn, "a")?);
         assert_eq!(held_deletes(conn)?, vec![("b".to_string(), 20)]);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod copies_tests {
+    use super::*;
+    use crate::Store;
+
+    #[test]
+    fn old_copies_no_send_needs_go() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let database = dir.path().join("account.sqlite");
+        let store = Store::open(&database)?;
+        let copy = |id: &str| -> Result<PathBuf> {
+            let folder = copies_dir(&database).join(id);
+            std::fs::create_dir_all(&folder)?;
+            std::fs::write(folder.join("shot.png"), b"png")?;
+            Ok(folder.join("shot.png"))
+        };
+        let (queued, stray) = (copy("tray-1")?, copy("tray-2")?);
+        push(
+            store.conn(),
+            &Outgoing {
+                pending_post_id: "me:1".into(),
+                local_files: vec![queued.display().to_string()],
+                ..Outgoing::default()
+            },
+        )?;
+        drop_stray_copies(store.conn(), &database, STRAY_AFTER)?;
+        assert!(stray.exists(), "its message may still be sent");
+        drop_stray_copies(store.conn(), &database, Duration::ZERO)?;
+        assert!(!stray.exists());
+        assert!(queued.exists(), "its send still needs it");
         Ok(())
     }
 }

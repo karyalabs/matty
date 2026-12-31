@@ -6,7 +6,6 @@ use matty_store::Store;
 use matty_store::outbox::{self, Outgoing};
 use matty_store::posts;
 use matty_sync::{ChangeSet, Command, Connection};
-use serde_json::{Value, json};
 
 use crate::world::{Engine, World};
 
@@ -46,10 +45,7 @@ async fn coming_back_catches_up_on_what_was_missed() {
     world
         .other
         .client
-        .post::<_, Value>(
-            "reactions",
-            &json!({"user_id": world.other.id, "post_id": kept.id, "emoji_name": "tada"}),
-        )
+        .add_reaction(&world.other.id, &kept.id, "tada")
         .await
         .unwrap();
 
@@ -168,10 +164,7 @@ async fn a_backfill_brings_the_gap_once_in_order_and_leaves_a_failed_send() {
     world
         .other
         .client
-        .post::<_, Value>(
-            "reactions",
-            &json!({"user_id": world.other.id, "post_id": reacted.id, "emoji_name": "tada"}),
-        )
+        .add_reaction(&world.other.id, &reacted.id, "tada")
         .await
         .unwrap();
 

@@ -4,20 +4,22 @@
 //! "ping me in 20 minutes" has nowhere to go. These are kept in this
 //! computer's settings, so they fire only here.
 
+use gpui_kit::base::v_flex;
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, EventEmitter, Focusable as _, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window, div,
+    App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Window, div,
     prelude::FluentBuilder as _,
 };
 use serde::{Deserialize, Serialize};
 
-use crate::settings::SettingsStore;
+use crate::fields::{TextEntity as _, focus_once, save_on_enter};
+use crate::style::{self, TypeStyleExt as _, closes, col, ghost, ghost_sm, id, outline, primary};
 use crate::t;
 use crate::ui::{
     UiTheme,
     button::{Button, ButtonSize, ButtonVariant},
     dialog::{DialogHandle, dialog_description, dialog_title},
-    input::{Input, InputEvent, InputState},
+    input::{Input, InputState},
 };
 
 /// One reminder waiting on this computer.
@@ -96,11 +98,23 @@ fn wait_label(minutes: i64) -> SharedString {
     }
 }
 
-/// Adds `memo`, keeping the soonest [`MAX`].
+/// One of a row of choices, filled when it is the one `chosen`.
+fn choice(id: impl Into<gpui_kit::ElementId>, label: SharedString, chosen: bool) -> Button {
+    Button::new(id)
+        .variant(if chosen {
+            ButtonVariant::Secondary
+        } else {
+            ButtonVariant::Ghost
+        })
+        .size(ButtonSize::Sm)
+        .label(label)
+}
+
+/// Adds `memo`, soonest first. The dialog refuses one more past [`MAX`]; one
+/// that comes back, snoozed or repeating, always has room.
 pub fn add(memos: &mut Vec<Memo>, memo: Memo) {
     memos.push(memo);
     memos.sort_by_key(|memo| memo.due_ms);
-    memos.truncate(MAX);
 }
 
 /// The reminders added or taken off: the window times them again.
@@ -108,7 +122,7 @@ pub struct MemosChanged;
 
 pub struct MemoDialog {
     input: Entity<InputState>,
-    handle: DialogHandle,
+    pub(crate) handle: DialogHandle,
     /// The wait chosen, in minutes.
     wait: i64,
     /// Whether it comes back, and how (#1741).
@@ -129,14 +143,8 @@ impl EventEmitter<MemosChanged> for MemoDialog {}
 impl MemoDialog {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(t!("memo-placeholder")));
-        let subscription =
-            cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { .. } = event {
-                    this.set(window, cx);
-                }
-                cx.notify();
-            });
-        let when = crate::when::state(cx);
+        let subscription = save_on_enter(&input, Self::set, window, cx);
+        let when = cx.new(crate::ui::date_time_picker::DateTimeState::new);
         let when_subscription = cx.subscribe(
             &when,
             |_, _, _: &crate::ui::date_time_picker::DateTimeEvent, cx| cx.notify(),
@@ -155,15 +163,12 @@ impl MemoDialog {
         }
     }
 
-    /// The dialog's open state, for the window's `dialog` wrapper.
-    pub fn handle(&self) -> &DialogHandle {
-        &self.handle
-    }
-
     pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let clock = crate::settings::ClockFormat::current(cx);
         crate::when::reset(&self.when, None, &crate::clock::now(), clock, cx);
-        self.editing = None;
+        if self.editing.is_some() {
+            self.stop_changing(window, cx);
+        }
         self.channel = None;
         self.handle.open(window, cx);
         self.focus_input = true;
@@ -181,14 +186,13 @@ impl MemoDialog {
     ) {
         self.open(window, cx);
         self.channel = Some(channel_id.to_string());
-        self.input.update(cx, |input, cx| {
-            input.set_value(t!("memo-channel-text", name = name.to_string()), window, cx)
-        });
+        self.input
+            .set_text(t!("memo-channel-text", name = name.to_string()), window, cx);
     }
 
     fn set(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.input.read(cx).value().trim().to_string();
-        if text.is_empty() {
+        let text = self.input.typed(cx);
+        if text.is_empty() || self.full(cx) {
             return;
         }
         let Some(due_ms) = self.due_ms(cx) else {
@@ -204,18 +208,20 @@ impl MemoDialog {
         if replaced.is_some() {
             self.wait = WAITS[1];
         }
-        SettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(cx, |settings| {
-                if let Some(old) = &replaced {
-                    settings.memos.retain(|kept| kept != old);
-                }
-                add(&mut settings.memos, memo)
-            })
+        crate::settings::change(cx, |settings| {
+            if let Some(old) = &replaced {
+                settings.memos.retain(|kept| kept != old);
+            }
+            add(&mut settings.memos, memo)
         });
-        self.input
-            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.input.set_text("", window, cx);
         self.handle.close(window, cx);
         cx.emit(MemosChanged);
+    }
+
+    /// Whether no more reminders fit; changing one that waits still works.
+    fn full(&self, cx: &App) -> bool {
+        self.editing.is_none() && crate::settings::get(cx).memos.len() >= MAX
     }
 
     /// When the reminder would come: after the wait, or at the time
@@ -240,9 +246,7 @@ impl MemoDialog {
         self.wait = AT_TIME;
         self.repeat = memo.repeat;
         self.channel = memo.channel_id.clone();
-        self.input.update(cx, |input, cx| {
-            input.set_value(memo.text.clone(), window, cx)
-        });
+        self.input.set_text(memo.text.clone(), window, cx);
         self.editing = Some(memo.clone());
         self.focus_input = true;
         cx.notify();
@@ -250,8 +254,7 @@ impl MemoDialog {
 
     fn stop_changing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.editing = None;
-        self.input
-            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.input.set_text("", window, cx);
         self.wait = WAITS[1];
         self.repeat = None;
         cx.notify();
@@ -259,9 +262,7 @@ impl MemoDialog {
 
     fn remove(&mut self, memo: &Memo, cx: &mut Context<Self>) {
         let memo = memo.clone();
-        SettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(cx, |settings| settings.memos.retain(|kept| *kept != memo))
-        });
+        crate::settings::change(cx, |settings| settings.memos.retain(|kept| *kept != memo));
         cx.emit(MemosChanged);
         cx.notify();
     }
@@ -270,53 +271,37 @@ impl MemoDialog {
 impl Render for MemoDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        if self.focus_input {
-            self.focus_input = false;
-            let focus = self.input.read(cx).focus_handle(cx);
-            window.on_next_frame(move |window, cx| window.focus(&focus, cx));
-        }
+        focus_once(&mut self.focus_input, &self.input, window, cx);
         let empty = self.input.read(cx).value().trim().is_empty();
-        let settings = SettingsStore::global(cx).read(cx).get();
+        let settings = crate::settings::get(cx);
         let clock = settings.clock;
         let now = crate::clock::now();
         let waiting: Vec<Memo> = settings.memos.clone();
         let editing = self.editing.clone();
-        let waits = div()
-            .flex()
-            .flex_wrap()
-            .gap(theme.space(1.))
-            .children(WAITS.into_iter().map(|minutes| {
-                Button::new(gpui_kit::ElementId::Name(
-                    format!("memo.wait.{minutes}").into(),
-                ))
-                .variant(if minutes == self.wait {
-                    ButtonVariant::Secondary
+        let waits = div().flex().flex_wrap().gap(theme.space(1.)).children(
+            WAITS.into_iter().chain([AT_TIME]).map(|minutes| {
+                let (id, label) = if minutes == AT_TIME {
+                    ("memo.wait.at".into(), t!("memo-at-time"))
                 } else {
-                    ButtonVariant::Ghost
-                })
-                .size(ButtonSize::Sm)
-                .label(wait_label(minutes))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.wait = minutes;
-                    cx.notify();
-                }))
-            }))
-            .child(
-                Button::new("memo.wait.at")
-                    .variant(if self.wait == AT_TIME {
-                        ButtonVariant::Secondary
-                    } else {
-                        ButtonVariant::Ghost
-                    })
-                    .size(ButtonSize::Sm)
-                    .label(t!("memo-at-time"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.wait = AT_TIME;
+                    (id!("memo.wait.{minutes}"), wait_label(minutes))
+                };
+                choice(id, label, minutes == self.wait).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.wait = minutes;
                         cx.notify();
-                    })),
-            );
+                    },
+                ))
+            }),
+        );
+        let small = |text: SharedString| {
+            div()
+                .text_xs()
+                .text_color(theme.colors.muted_foreground)
+                .child(text)
+        };
         let at_time = self.wait == AT_TIME;
         let past = at_time && self.due_ms(cx).is_none();
+        let full = self.full(cx);
         let repeats = div().flex().flex_wrap().gap(theme.space(1.)).children(
             [
                 (None, t!("memo-repeat-once")),
@@ -326,99 +311,52 @@ impl Render for MemoDialog {
             .into_iter()
             .enumerate()
             .map(|(index, (repeat, label))| {
-                Button::new(gpui_kit::ElementId::Name(
-                    format!("memo.repeat.{index}").into(),
-                ))
-                .variant(if repeat == self.repeat {
-                    ButtonVariant::Secondary
-                } else {
-                    ButtonVariant::Ghost
-                })
-                .size(ButtonSize::Sm)
-                .label(label)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.repeat = repeat;
-                    cx.notify();
-                }))
+                choice(id!("memo.repeat.{index}"), label, repeat == self.repeat).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        this.repeat = repeat;
+                        cx.notify();
+                    }),
+                )
             }),
         );
         let list = (!waiting.is_empty()).then(|| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(theme.space(1.))
+            col(&theme, 1.)
                 .pt(theme.space(2.))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(theme.colors.muted_foreground)
-                        .child(t!("memo-waiting")),
-                )
+                .child(small(t!("memo-waiting")))
                 .children(waiting.into_iter().enumerate().map(|(index, memo)| {
-                    let mut when =
-                        crate::scheduled::when_label(memo.due_ms, &now, clock).to_string();
-                    match memo.repeat {
-                        Some(Repeat::Weekdays) => {
-                            when = format!("{when} · {}", t!("memo-repeats-weekdays"))
-                        }
-                        Some(Repeat::Weekly) => {
-                            when = format!("{when} · {}", t!("memo-repeats-weekly"))
-                        }
-                        None => {}
-                    }
-                    div()
-                        .id(gpui_kit::ElementId::Name(
-                            format!("memo.row.{index}").into(),
-                        ))
-                        .flex()
-                        .items_center()
-                        .gap(theme.space(2.))
+                    let when = crate::scheduled::when_label(memo.due_ms, &now, clock);
+                    let repeats = memo.repeat.map(|repeat| match repeat {
+                        Repeat::Weekdays => t!("memo-repeats-weekdays"),
+                        Repeat::Weekly => t!("memo-repeats-weekly"),
+                    });
+                    let when = repeats.map_or_else(
+                        || when.clone(),
+                        |repeats| format!("{when} · {repeats}").into(),
+                    );
+                    let changing = editing.as_ref() == Some(&memo);
+                    let changed = memo.clone();
+                    style::row(&theme, 2.)
+                        .id(id!("memo.row.{index}"))
                         .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
+                            v_flex()
+                                .fill_w()
                                 .child(div().truncate().child(memo.text.clone()))
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(theme.colors.muted_foreground)
-                                        .child(when),
-                                ),
+                                .child(small(when)),
                         )
-                        .child({
-                            let changing = editing.as_ref() == Some(&memo);
-                            let memo = memo.clone();
-                            Button::new(gpui_kit::ElementId::Name(
-                                format!("memo.change.{index}").into(),
-                            ))
-                            .variant(if changing {
-                                ButtonVariant::Secondary
-                            } else {
-                                ButtonVariant::Ghost
-                            })
-                            .size(ButtonSize::Sm)
-                            .label(t!("memo-change"))
-                            .on_click(cx.listener(
-                                move |this, _, window, cx| this.change(&memo, window, cx),
-                            ))
-                        })
                         .child(
-                            Button::new(gpui_kit::ElementId::Name(
-                                format!("memo.remove.{index}").into(),
-                            ))
-                            .variant(ButtonVariant::Ghost)
-                            .size(ButtonSize::Sm)
-                            .label(t!("memo-remove"))
-                            .on_click(cx.listener(move |this, _, _, cx| this.remove(&memo, cx))),
+                            choice(id!("memo.change.{index}"), t!("memo-change"), changing)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.change(&changed, window, cx)
+                                })),
+                        )
+                        .child(
+                            ghost_sm(id!("memo.remove.{index}"), t!("memo-remove")).on_click(
+                                cx.listener(move |this, _, _, cx| this.remove(&memo, cx)),
+                            ),
                         )
                 }))
         });
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(2.))
+        col(&theme, 2.)
             .child(dialog_title("memo.title", cx).child(t!("memo-title")))
             .child(dialog_description("memo.description", cx).child(t!("memo-description")))
             .child(Input::new(&self.input).aria_label(t!("memo-title")))
@@ -429,50 +367,35 @@ impl Render for MemoDialog {
                         .aria_label(t!("memo-at-time")),
                 )
             })
-            .when(past, |dialog| {
-                dialog.child(
-                    div()
-                        .text_xs()
-                        .text_color(theme.colors.muted_foreground)
-                        .child(t!("memo-at-past")),
-                )
-            })
+            .when(past, |dialog| dialog.child(small(t!("memo-at-past"))))
             .child(repeats)
-            .when_some(list, |dialog, list| dialog.child(list))
+            .when(full, |dialog| {
+                dialog.child(small(t!("memo-full", max = MAX)))
+            })
+            .children(list)
             .child(
-                div()
-                    .flex()
-                    .items_center()
+                style::row(&theme, 2.)
                     .justify_end()
-                    .gap(theme.space(2.))
                     .pt(theme.space(2.))
-                    .child(
-                        Button::new("memo.cancel")
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("memo-close"))
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.handle.close(window, cx)),
-                            ),
-                    )
+                    .child(outline("memo.cancel", t!("memo-close")).on_click(closes(&self.handle)))
                     .when(editing.is_some(), |row| {
                         row.child(
-                            Button::new("memo.stop-changing")
-                                .variant(ButtonVariant::Ghost)
-                                .label(t!("memo-change-cancel"))
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.stop_changing(window, cx)
-                                })),
+                            ghost("memo.stop-changing", t!("memo-change-cancel")).on_click(
+                                cx.listener(|this, _, window, cx| this.stop_changing(window, cx)),
+                            ),
                         )
                     })
                     .child(
-                        Button::new("memo.set")
-                            .label(if editing.is_some() {
+                        primary(
+                            "memo.set",
+                            if editing.is_some() {
                                 t!("memo-save")
                             } else {
                                 t!("memo-set")
-                            })
-                            .disabled(empty || past)
-                            .on_click(cx.listener(|this, _, window, cx| this.set(window, cx))),
+                            },
+                        )
+                        .disabled(empty || past || full)
+                        .on_click(cx.listener(|this, _, window, cx| this.set(window, cx))),
                     ),
             )
     }
@@ -481,25 +404,6 @@ impl Render for MemoDialog {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_soonest_reminders_stay() {
-        let mut memos = Vec::new();
-        for due_ms in (0..25).rev() {
-            add(
-                &mut memos,
-                Memo {
-                    text: format!("{due_ms}"),
-                    due_ms,
-                    repeat: None,
-                    channel_id: None,
-                },
-            );
-        }
-        assert_eq!(memos.len(), MAX);
-        assert_eq!(memos[0].due_ms, 0);
-        assert_eq!(memos[MAX - 1].due_ms, MAX as i64 - 1);
-    }
 
     #[test]
     fn repeats_skip_weekends_and_missed_days() {
@@ -529,5 +433,61 @@ mod tests {
             next_due(before, Repeat::Weekly, before, &zone),
             Some(at("2026-04-02T09:00"))
         );
+    }
+
+    fn memo(text: &str, due_ms: i64) -> Memo {
+        Memo {
+            text: text.into(),
+            due_ms,
+            repeat: None,
+            channel_id: None,
+        }
+    }
+
+    fn dialog(
+        memos: Vec<Memo>,
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> (Entity<MemoDialog>, &mut gpui_kit::VisualTestContext) {
+        cx.update(|cx| {
+            crate::init_for_tests(cx);
+            crate::settings::SettingsStore::init(None, cx);
+            crate::settings::change(cx, |settings| settings.memos = memos);
+        });
+        cx.add_window_view(MemoDialog::new)
+    }
+
+    /// Closing the dialog drops the change that was open in it.
+    #[gpui_kit::test]
+    fn opening_again_starts_a_new_reminder(cx: &mut gpui_kit::TestAppContext) {
+        let old = memo("Water the plants", crate::channel::now_ms() + 3_600_000);
+        let (view, cx) = dialog(vec![old.clone()], cx);
+        view.update_in(cx, |view, window, cx| {
+            view.open(window, cx);
+            view.change(&old, window, cx);
+            view.open(window, cx);
+            assert_eq!(view.input.typed(cx), "");
+            assert_eq!(view.wait, WAITS[1]);
+        });
+    }
+
+    /// With no room left the dialog keeps the words, and nothing waiting
+    /// is dropped.
+    #[gpui_kit::test]
+    fn a_full_list_takes_no_more(cx: &mut gpui_kit::TestAppContext) {
+        let far = crate::channel::now_ms() + 86_400_000;
+        let full: Vec<Memo> = (0..MAX as i64).map(|n| memo("later", far + n)).collect();
+        let (view, cx) = dialog(full.clone(), cx);
+        view.update_in(cx, |view, window, cx| {
+            view.open(window, cx);
+            view.input.set_text("Call Grace", window, cx);
+            view.set(window, cx);
+            assert_eq!(view.input.typed(cx), "Call Grace");
+            assert_eq!(crate::settings::get(cx).memos, full);
+            // Changing one that waits still works.
+            view.change(&full[0], window, cx);
+            view.set(window, cx);
+            assert_eq!(crate::settings::get(cx).memos.len(), MAX);
+            assert_eq!(view.input.typed(cx), "");
+        });
     }
 }

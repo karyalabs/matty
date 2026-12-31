@@ -4,8 +4,9 @@
 use std::time::{Duration, Instant};
 
 use matty_api::models::{Channel, ChannelMember, SidebarCategories, SidebarCategory, Team, User};
+use matty_model::sidebar::UnreadMode;
 use matty_store::Store;
-use matty_store::sidebar::{self, UnreadMode};
+use matty_store::sidebar;
 
 const ME: &str = "me";
 const CHANNELS: usize = 50;

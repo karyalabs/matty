@@ -6,21 +6,26 @@
 //! once. Being part of the window, it stays in front of it while its
 //! toasts are used, and the window's own toasts show over it.
 
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::time::Duration;
 
-use gpui_icons::{LucideIcon, lucide};
+use gpui_icons::LucideIcon;
+use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString, Size,
-    Styled as _, Subscription, WeakEntity, Window, div, size,
+    AnyElement, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle,
+    SharedString, Size, Styled as _, Subscription, WeakEntity, Window, div, size,
 };
 
 use super::MainWindow;
 use super::settings_pages::{Section, section_list};
 use crate::actions::{self, CloseWindow, FocusSearch};
+use crate::fields::TextEntity as _;
+use crate::later::Later as _;
 use crate::settings::{SettingsChanged, SettingsStore};
-use crate::style::{self, TypeStyleExt as _, metrics, scaled};
+use crate::style::{self, TypeStyleExt as _, col, glyph, metrics, muted_icon, row, scaled};
 use crate::t;
 use crate::ui::{
     button::{Button, ButtonSize, ButtonVariant},
@@ -77,6 +82,17 @@ impl Default for SettingsHost {
 /// What a page select does with the value picked.
 type OnChange = Rc<dyn Fn(&str, &mut MainWindow, &mut Context<MainWindow>)>;
 
+/// The cards whose "More options" is open, by id, while Settings is open.
+pub(super) type OpenFolds = Rc<RefCell<HashSet<SharedString>>>;
+/// Told where the row Settings goes to was drawn, to scroll to it.
+pub(super) type Arrive = Rc<dyn Fn(Bounds<Pixels>, &mut Window, &mut App)>;
+/// Shows a card or a row, by id, on its page.
+pub(super) type GoTo = Rc<dyn Fn(Section, SharedString, &mut Window, &mut App)>;
+
+/// How long the page keeps scrolling to a row it goes to: until "More
+/// options" has opened over it.
+const ARRIVE: Duration = Duration::from_millis(400);
+
 /// One select on a settings page, kept while Settings is open: a select
 /// owns its popup state, so it cannot be rebuilt each frame. `on_change`
 /// is the page's latest handler.
@@ -86,16 +102,38 @@ pub(super) struct PageSelect {
     _subscription: Subscription,
 }
 
-/// A saved server's place when its menu was built: index, count, shown.
-/// A server's place, whether it is shown, and whether its notifications
-/// are paused (#1661).
-/// And the style chosen for the server (#1694).
+/// A saved server's place when its menu was built: index, count, shown,
+/// paused (#1661), and the style chosen for it (#1694).
 pub(super) type MenuPlace = (usize, usize, bool, bool, Option<String>);
+
+/// A rename dialog's field, filled with the name as it opens.
+#[derive(Default)]
+pub(super) struct NameField {
+    pub(super) input: Option<(Entity<InputState>, Subscription)>,
+    pub(super) filled: bool,
+    /// Shows dots for what is typed.
+    pub(super) masked: bool,
+}
+
+impl NameField {
+    pub(super) fn masked() -> Self {
+        Self {
+            masked: true,
+            ..Self::default()
+        }
+    }
+}
 
 /// What the pages keep while Settings is open: the selects drawn, by id,
 /// and the confirmations Advanced opens.
 pub(super) struct PageSelects {
-    selects: HashMap<&'static str, PageSelect>,
+    selects: HashMap<SharedString, PageSelect>,
+    pub(super) folds: OpenFolds,
+    /// The card or row the page goes to, by id, and what scrolls there.
+    pub(super) goto: Option<SharedString>,
+    pub(super) arrive: Option<Arrive>,
+    /// What a search result's heading does.
+    pub(super) go: Option<GoTo>,
     pub(super) clear_cache: DialogHandle,
     pub(super) reset_all: DialogHandle,
     /// "Remove {server}?" and "Sign out of {server}?", for the saved
@@ -103,11 +141,12 @@ pub(super) struct PageSelects {
     pub(super) remove_server: DialogHandle,
     pub(super) sign_out: DialogHandle,
     pub(super) server_action: Rc<std::cell::Cell<Option<usize>>>,
-    /// "Rename {server}", with its name field and the server it was
-    /// filled for while open.
+    /// "Rename {server}", with its name field.
     pub(super) rename_server: DialogHandle,
-    pub(super) server_name_input: Option<(Entity<InputState>, Subscription)>,
-    pub(super) server_name_for: Option<usize>,
+    pub(super) server_name: NameField,
+    /// The authentication secret of the server in `server_action`.
+    pub(super) server_secret: DialogHandle,
+    pub(super) secret_field: NameField,
     /// Each saved server's ⋯ menu, by its key, with what its items were
     /// built for.
     pub(super) server_menus: HashMap<SharedString, (Entity<MenuState>, MenuPlace)>,
@@ -121,9 +160,7 @@ pub(super) struct PageSelects {
     pub(super) style_target: Rc<std::cell::RefCell<Option<String>>>,
     pub(super) rename_style: DialogHandle,
     pub(super) delete_style: DialogHandle,
-    pub(super) rename_input: Option<(Entity<InputState>, Subscription)>,
-    /// The style the name field was filled for, while Rename is open.
-    pub(super) rename_for: Option<String>,
+    pub(super) style_name: NameField,
     /// Each saved style's ⋯ menu, by name.
     pub(super) style_menus: HashMap<String, Entity<MenuState>>,
     /// Appearance's Share ▾ menu.
@@ -138,14 +175,19 @@ impl Default for PageSelects {
     fn default() -> Self {
         Self {
             selects: HashMap::new(),
+            folds: OpenFolds::default(),
+            goto: None,
+            arrive: None,
+            go: None,
             clear_cache: DialogHandle::new(false),
             reset_all: DialogHandle::new(false),
             remove_server: DialogHandle::new(false),
             sign_out: DialogHandle::new(false),
             server_action: Rc::default(),
             rename_server: DialogHandle::new(false),
-            server_name_input: None,
-            server_name_for: None,
+            server_name: NameField::default(),
+            server_secret: DialogHandle::new(false),
+            secret_field: NameField::masked(),
             server_menus: HashMap::new(),
             leave_team: DialogHandle::new(false),
             team_action: Rc::default(),
@@ -153,8 +195,7 @@ impl Default for PageSelects {
             style_target: Rc::default(),
             rename_style: DialogHandle::new(false),
             delete_style: DialogHandle::new(false),
-            rename_input: None,
-            rename_for: None,
+            style_name: NameField::default(),
             style_menus: HashMap::new(),
             share_menu: None,
             accent_hex: None,
@@ -169,13 +210,15 @@ impl PageSelects {
     /// use in this window; later calls update its value and handler.
     pub(super) fn get(
         &mut self,
-        id: &'static str,
+        id: impl Into<SharedString>,
         options: &[(&'static str, SharedString)],
         value: &str,
         on_change: impl Fn(&str, &mut MainWindow, &mut Context<MainWindow>) + 'static,
         window: &mut Window,
         cx: &mut Context<MainWindow>,
     ) -> Entity<SelectState> {
+        let id = id.into();
+        super::settings_pages::note_options(&id, options);
         let on_change: OnChange = Rc::new(on_change);
         let entry = self.selects.entry(id).or_insert_with(|| {
             let items: Vec<SelectItem> = options
@@ -216,6 +259,8 @@ pub(crate) struct SettingsView {
     search: Entity<InputState>,
     focus: FocusHandle,
     pub(super) selects: PageSelects,
+    /// Where each page is scrolled to.
+    scrolls: [ScrollHandle; Section::ALL.len()],
     _subscriptions: Vec<Subscription>,
 }
 
@@ -245,13 +290,22 @@ impl SettingsView {
         // What the style actions did shows in the window's toasts (spec
         // §1.3), over the panel.
         cx.set_global(super::style_library::StyleToasts(toasts));
+        let view = cx.weak_entity();
+        let selects = PageSelects {
+            go: Some(Rc::new(move |section, id, window, cx| {
+                view.update(cx, |this, cx| this.show_at(section, id, window, cx))
+                    .ok();
+            })),
+            ..PageSelects::default()
+        };
         Self {
             main: main.downgrade(),
             section,
             sections_open: false,
             search,
             focus: cx.focus_handle(),
-            selects: PageSelects::default(),
+            selects,
+            scrolls: std::array::from_fn(|_| ScrollHandle::new()),
             _subscriptions: subscriptions,
         }
     }
@@ -260,23 +314,43 @@ impl SettingsView {
     pub(crate) fn show(&mut self, section: Section, window: &mut Window, cx: &mut Context<Self>) {
         self.sections_open = false;
         self.section = section;
+        self.selects.goto = None;
         if !self.query(cx).is_empty() {
-            self.search
-                .update(cx, |search, cx| search.set_value("", window, cx));
+            self.search.set_text("", window, cx);
         }
         cx.notify();
     }
 
-    /// Shows the rows matching `query`, as typed in the search field
-    /// (#1626).
-    pub(crate) fn search_for(
+    /// Shows the card or row `id` on `section`'s page: opens the "More
+    /// options" it is behind and scrolls to it.
+    pub(crate) fn show_at(
         &mut self,
-        query: SharedString,
+        section: Section,
+        id: SharedString,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.search
-            .update(cx, |search, cx| search.set_value(query, window, cx));
+        self.show(section, window, cx);
+        self.selects.goto = Some(id.clone());
+        let scroll = self.scrolls[section.index()].clone();
+        let gap = UiTheme::read(cx).space(4.);
+        self.selects.arrive = Some(Rc::new(move |bounds, window, _| {
+            let mut offset = scroll.offset();
+            offset.y = (offset.y - (bounds.top() - scroll.bounds().top()) + gap)
+                .clamp(-scroll.max_offset().y, Pixels::ZERO);
+            if offset != scroll.offset() {
+                scroll.set_offset(offset);
+                window.refresh();
+            }
+        }));
+        cx.after(ARRIVE, move |this, _| {
+            if this.selects.goto.as_ref() == Some(&id) {
+                this.selects.goto = None;
+            }
+        })
+        .detach();
+        // The heading pressed is gone; keys go on in Settings.
+        window.focus(&self.focus, cx);
         cx.notify();
     }
 
@@ -298,8 +372,7 @@ impl SettingsView {
         if self.sections_open {
             self.sections_open = false;
         } else if !self.query(cx).is_empty() {
-            self.search
-                .update(cx, |search, cx| search.set_value("", window, cx));
+            self.search.set_text("", window, cx);
         } else {
             return false;
         }
@@ -313,18 +386,18 @@ impl SettingsView {
             Input::new(&self.search).aria_label(t!("settings-search")),
         )
         .addon(
-            InputGroupAddon::new("settings.search.icon").child(
-                lucide(LucideIcon::Search)
-                    .size(scaled(theme, metrics::ICON_SMALL))
-                    .text_color(theme.colors.muted_foreground),
-            ),
+            InputGroupAddon::new("settings.search.icon").child(muted_icon(
+                LucideIcon::Search,
+                metrics::ICON_SMALL,
+                theme,
+            )),
         )
         .h(scaled(theme, 30.))
         .bg(theme.colors.background)
     }
 
     fn footer(&self, theme: &UiTheme, cx: &App) -> impl IntoElement {
-        let settings = SettingsStore::global(cx).read(cx).get();
+        let settings = crate::settings::get(cx);
         let signed_in = settings.account.as_ref().map(|account| {
             let host = crate::live::url_host(&account.server).to_owned();
             let name = if account.display_name.is_empty() {
@@ -340,25 +413,19 @@ impl SettingsView {
             matty_update::Channel::Beta => t!("settings-version-beta", version = crate::VERSION),
             matty_update::Channel::Stable => t!("settings-version", version = crate::VERSION),
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(0.5))
+        col(theme, 0.5)
             .px(theme.space(3.))
             .pb(theme.space(3.))
-            .type_style(style::META, theme)
-            .text_color(theme.colors.muted_foreground)
+            .muted(theme)
             .children(signed_in.map(|line| div().truncate().child(line)))
             .child(div().truncate().child(version))
     }
 
     /// The title and the close button across the top of the panel.
     fn header(&self, theme: &UiTheme, cx: &App) -> impl IntoElement {
-        div()
+        h_flex()
             .relative()
             .flex_none()
-            .flex()
-            .items_center()
             .h(scaled(theme, 44.))
             .px(theme.space(4.))
             .border_b_1()
@@ -395,51 +462,42 @@ impl Render for SettingsView {
                 }
             })
         });
-        let view = cx.entity().downgrade();
         let list = (!compact || self.sections_open).then(|| {
             section_list(
                 section,
                 !query.is_empty(),
-                move |section, window, cx| {
-                    view.update(cx, |this, cx| this.show(section, window, cx))
-                        .ok();
-                },
+                cx.processor(move |this, section, window, cx| this.show(section, window, cx)),
                 cx,
             )
         });
-        let search = div()
-            .flex()
-            .items_center()
-            .gap(theme.space(2.))
+        let search = row(&theme, 2.)
             .p(theme.space(3.))
             .children(compact.then(|| {
                 style::tipped(
-                    "settings.sections.tip",
                     t!("prefs-sections"),
                     Button::new("settings.sections")
                         .aria_label(t!("prefs-sections"))
                         .size(ButtonSize::Icon)
                         .variant(ButtonVariant::Ghost)
-                        .child(
-                            lucide(if self.sections_open {
+                        .child(glyph(
+                            if self.sections_open {
                                 LucideIcon::X
                             } else {
                                 LucideIcon::Menu
-                            })
-                            .size(scaled(&theme, metrics::ICON))
-                            .text_color(theme.colors.foreground),
-                        )
+                            },
+                            metrics::ICON,
+                            theme.colors.foreground,
+                            &theme,
+                        ))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.sections_open = !this.sections_open;
                             cx.notify();
                         })),
                 )
             }))
-            .child(div().flex_1().min_w_0().child(self.search_field(&theme)));
-        let sidebar = div()
+            .child(div().fill_w().child(self.search_field(&theme)));
+        let sidebar = v_flex()
             .flex_shrink_0()
-            .flex()
-            .flex_col()
             .bg(theme.colors.muted)
             .border_color(theme.colors.border);
         let sidebar = if compact {
@@ -454,28 +512,24 @@ impl Render for SettingsView {
             sidebar
                 .h_full()
                 .child(search)
-                .child(div().flex_1().min_h_0().px(theme.space(1.)).child(list))
+                .child(div().fill_h().px(theme.space(1.)).child(list))
                 .child(self.footer(&theme, cx))
         } else {
             sidebar.child(search)
         };
         let body = page.map(|page| {
-            div()
-                .flex_1()
-                .min_w_0()
-                .min_h_0()
-                .bg(theme.colors.background)
-                .child(
-                    ScrollArea::new(("settings.page", section.index()))
-                        .aria_label(section.label())
-                        .size_full()
-                        .child(page),
-                )
+            div().fill_w().min_h_0().bg(theme.colors.background).child(
+                ScrollArea::new(("settings.page", section.index()))
+                    .aria_label(section.label())
+                    .track_scroll(&self.scrolls[section.index()])
+                    .size_full()
+                    .child(page),
+            )
         });
-        let layout = div().flex_1().min_h_0().flex();
+        let layout = div().fill_h().flex();
         let layout = if compact { layout.flex_col() } else { layout };
         let layout = layout.child(sidebar).children(body);
-        let root = div()
+        let root = v_flex()
             .key_context(actions::SETTINGS)
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &CloseWindow, window, cx| this.close(window, cx)))
@@ -485,8 +539,6 @@ impl Render for SettingsView {
             }))
             .on_action(cx.listener(|_, _: &actions::OpenSettings, _, _| {}))
             .size_full()
-            .flex()
-            .flex_col()
             .text_color(theme.colors.foreground)
             .font_family(theme.fonts.body.clone())
             .type_style(style::UI, &theme)
@@ -527,21 +579,20 @@ impl MainWindow {
         cx.notify();
     }
 
-    /// Opens Settings on the rows matching `query` (#1626): the search
-    /// shows a whole group when its title matches.
-    pub(crate) fn open_settings_search(
+    /// Opens Settings at one card or row, by id, unfolded and in view.
+    pub(crate) fn open_settings_at(
         &mut self,
-        query: SharedString,
+        section: Section,
+        id: &'static str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_settings(Section::Notifications, window, cx);
+        self.open_settings(section, window, cx);
         if let Some(view) = &self.settings_host.view {
-            view.update(cx, |view, cx| view.search_for(query, window, cx));
+            view.update(cx, |view, cx| view.show_at(section, id.into(), window, cx));
         }
     }
 
-    /// Closes Settings.
     pub(crate) fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.settings_host.dialog.close(window, cx);
         if self.settings_host.view.take().is_some() {

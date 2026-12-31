@@ -6,7 +6,7 @@ order: 8
 ---
 # Making Matty yours
 
-Everything here is in **Settings › Appearance** and **Settings › Messages** ([[Ctrl+,]]). The search box at the top of Settings finds any setting by name. Settings marked "This computer only" stay on this computer; the rest are your Mattermost account's and follow you to its other apps.
+Everything here is in **Settings › Appearance** and **Settings › Messages** ([[Ctrl+,]]). The search box at the top of Settings finds any setting by name. **More options** at the end of a card holds the settings few people change, and says how many of them you changed. Settings marked "This computer only" or "Only on this computer" stay on this computer; the rest are your Mattermost account's and follow you to its other apps.
 
 ## Themes
 
@@ -35,4 +35,4 @@ Your Mattermost theme is there too, so Matty can look like your Mattermost.
 
 ## Starting up
 
-**Settings › General** opens Matty when you log in to your computer (and then, if you like, starts it minimized), keeps it running when closed (Linux and Windows), and sets the download folder.
+**Settings › General** opens Matty when you log in to your computer (and then, if you like, starts it minimized), keeps it running when closed (Linux and Windows), sets the download folder, and has the switch for the [anonymous usage count](/matty/privacy#usage-count) under **Privacy**.

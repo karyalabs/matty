@@ -1,0 +1,10 @@
+//! The Markdown parser.
+//!
+//! One binary for the crate, since each one links everything again. Add a
+//! test file here and name it below; run one with
+//! `cargo test -p matty-markdown --test suite <file>::`.
+
+mod ast;
+mod entities;
+mod view_parser;
+mod webapp;

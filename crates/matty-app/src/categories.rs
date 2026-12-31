@@ -2,22 +2,22 @@
 //! category, rename one, or confirm deleting one.
 
 use gpui_kit::{
-    AppContext as _, Context, Entity, EventEmitter, Focusable as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div,
+    AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render,
+    SharedString, Styled as _, Subscription, Window, div,
 };
 
+use crate::confirm::Confirm;
+use crate::fields::{FocusSoon as _, TextEntity as _, save_on_enter};
+use crate::style::{actions_row, closes, outline, primary};
 use crate::t;
 use crate::ui::{
-    alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel},
-    button::{Button, ButtonVariant},
-    dialog::{DialogHandle, dialog, dialog_description, dialog_popup, dialog_title},
+    dialog::{DialogHandle, dialog, dialog_popup, dialog_title},
     field::Field,
-    input::{InputEvent, InputState},
+    input::InputState,
     theme::UiTheme,
 };
 
-/// Mattermost's limit on a category name.
-pub const MAX_NAME: usize = 22;
+pub use matty_model::sections::MAX_NAME;
 
 /// What the user confirmed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,16 +60,7 @@ impl CategoryDialogs {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input =
             cx.new(|cx| InputState::new(window, cx).placeholder(t!("category-name-placeholder")));
-        let subscriptions =
-            vec![
-                cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
-                    match event {
-                        InputEvent::PressEnter { .. } => this.save(window, cx),
-                        // The Create button follows whether the name is usable.
-                        _ => cx.notify(),
-                    }
-                }),
-            ];
+        let subscriptions = vec![save_on_enter(&input, Self::save, window, cx)];
         Self {
             name: DialogHandle::new(false),
             input,
@@ -79,6 +70,11 @@ impl CategoryDialogs {
             focus_input: false,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Whether either dialog is open.
+    pub fn is_open(&self) -> bool {
+        self.name.is_open() || self.delete.is_open()
     }
 
     /// "Create new category", from the sidebar's plus menu or a row's
@@ -122,9 +118,7 @@ impl CategoryDialogs {
         cx: &mut Context<Self>,
     ) {
         self.naming = Some(naming);
-        self.input.update(cx, |input, cx| {
-            input.set_value(name.to_string(), window, cx)
-        });
+        self.input.set_text(name.to_string(), window, cx);
         self.name.open(window, cx);
         self.focus_input = true;
         cx.notify();
@@ -168,23 +162,13 @@ impl CategoryDialogs {
                 ),
             )
             .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(theme.space(2.))
-                    .pt(theme.space(2.))
+                actions_row(&theme)
                     .child(
-                        Button::new("category.name.cancel")
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("category-cancel"))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.name.close(window, cx);
-                            })),
+                        outline("category.name.cancel", t!("category-cancel"))
+                            .on_click(closes(&self.name)),
                     )
                     .child(
-                        Button::new("category.name.save")
-                            .variant(ButtonVariant::Default)
-                            .label(action)
+                        primary("category.name.save", action)
                             .disabled(!usable)
                             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                     ),
@@ -192,54 +176,31 @@ impl CategoryDialogs {
         let element = dialog("category.name", &self.name, popup, window, cx);
         if self.focus_input && self.name.is_open() {
             self.focus_input = false;
-            let focus = self.input.read(cx).focus_handle(cx);
-            window.on_next_frame(move |window, cx| window.focus(&focus, cx));
+            self.input.focus_soon(window, cx);
         }
         element
     }
 
     fn delete_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = UiTheme::read(cx).clone();
         let name = self
             .deleting
             .as_ref()
             .map(|(_, name)| name.clone())
             .unwrap_or_default();
-        let popup = dialog_popup("category.delete.popup", t!("category-delete-title"), cx)
-            .child(
-                dialog_title("category.delete.title", cx)
-                    .child(t!("category-delete-heading", name = name.to_string())),
-            )
-            .child(
-                dialog_description("category.delete.description", cx)
-                    .child(t!("category-delete-description")),
-            )
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(theme.space(2.))
-                    .pt(theme.space(2.))
-                    .child(
-                        alert_dialog_cancel("category.delete.cancel")
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("category-cancel")),
-                    )
-                    .child(
-                        alert_dialog_action("category.delete.confirm")
-                            .variant(ButtonVariant::Destructive)
-                            .label(t!("category-delete")),
-                    ),
-            );
-        let view = cx.entity().downgrade();
-        alert_dialog("category.delete", &self.delete, popup, window, cx).on_ok(move |_, _, cx| {
-            view.update(cx, |this, cx| {
-                if let Some((category_id, _)) = this.deleting.take() {
-                    cx.emit(CategoryEvent::Delete { category_id });
-                }
-            })
-            .ok();
-            true
+        Confirm {
+            id: "category.delete".into(),
+            name: Some(t!("category-delete-title")),
+            title: t!("category-delete-heading", name = name.to_string()),
+            detail: t!("category-delete-description"),
+            cancel: t!("category-cancel"),
+            action: t!("category-delete"),
+            destructive: true,
+            ..Default::default()
+        }
+        .ask(&self.delete, window, cx, |this, _, cx| {
+            if let Some((category_id, _)) = this.deleting.take() {
+                cx.emit(CategoryEvent::Delete { category_id });
+            }
         })
     }
 }

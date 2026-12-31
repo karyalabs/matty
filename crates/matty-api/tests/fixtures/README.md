@@ -15,8 +15,8 @@ by hand from Mattermost's `format=old` client config and license (every value
 a string) and cover the keys `ServerCapabilities` reads. #19 replaces them
 with responses recorded from each supported server version.
 
-`command*.json`, `commands_autocomplete.json` and `post_interactive.json`
-at this level are written by hand from Mattermost 10.5's models, for the
+`command_suggestions.json`, `commands_autocomplete.json` and
+`post_interactive.json` at this level are written by hand from Mattermost 10.5's models, for the
 slash command (#210) and interactive message (#211) tests: they cover what a
 plugin offers (subcommands with icons) and what the dev server cannot send.
 The recorder records the same endpoints from the dev server into `v*/`:
@@ -27,7 +27,7 @@ show that the hand-written files do not: the server sends an action's
 `cookie` only on ephemeral posts, never on stored ones, and it answers every
 action and command run with a fresh `trigger_id`, dialog or not.
 
-`tests/fixtures.rs` decodes every `v*/` file with the model named for it in
+`tests/suite/fixtures.rs` decodes every `v*/` file with the model named for it in
 its table, encodes it again, and fails when a value changes, which is how an
 enum value Matty does not know shows up, or when a file has no model listed.
 Fields Matty does not read are only printed (`--nocapture`). It also fails on

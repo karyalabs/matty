@@ -2,7 +2,7 @@
 
 use matty_api::capabilities::CollapsedThreads;
 use matty_api::models::Preference;
-use matty_store::sidebar::{self, UnreadMode};
+use matty_model::sidebar::UnreadMode;
 
 use matty_sync::{ChangeSet, Command};
 
@@ -55,7 +55,7 @@ async fn unreads_count_roots_with_threads_collapsed_and_every_post_without() {
     // Off: every post counts, and so does the mention in the reply.
     choose(&world, false).await;
     let engine = Engine::start(&world.me).await;
-    let off = sidebar::unreads(&channel, &member, UnreadMode::AllPosts);
+    let off = matty_model::sidebar::unreads(&channel, &member, UnreadMode::AllPosts);
     assert_eq!((off.messages, off.mentions), (3, 1), "the server's counts");
     engine
         .sidebar(&world.channel.id, |c| c.unreads == off)
@@ -64,7 +64,7 @@ async fn unreads_count_roots_with_threads_collapsed_and_every_post_without() {
     // On, while running: only the root counts, and the reply's mention
     // belongs to the thread.
     choose(&world, true).await;
-    let on = sidebar::unreads(&channel, &member, UnreadMode::CollapsedThreads);
+    let on = matty_model::sidebar::unreads(&channel, &member, UnreadMode::CollapsedThreads);
     assert_eq!(
         (on.messages, on.mentions),
         (1, 0),

@@ -72,6 +72,11 @@ keymap-open-in-split-view = Open in split view
 keymap-focus-other-pane = Focus other pane
 keymap-swap-panes = Swap panes
 keymap-close-pane = Close pane
+keymap-go-to-threads = Go to Threads
+keymap-go-to-drafts = Go to Drafts
+keymap-go-to-mentions = Go to mentions
+keymap-go-to-saved-messages = Go to saved messages
+keymap-go-to-unreads = Go to unreads
 keymap-quit-matty = Quit Matty
 
 # Keys on a selected message, listed in the shortcuts sheet.
@@ -93,6 +98,8 @@ message-key-remind-me-if-no-reply = Remind me if no reply
 message-key-quote = Quote
 message-key-hide-message = Hide message
 message-key-view-images = View images
+message-key-open-its-menu = Open its menu
+message-key-select-the-newest-message-from-the-message-box = Select the newest message from the message box
 
 shortcuts-servers = Switch to server 1–9
 

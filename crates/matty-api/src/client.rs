@@ -1,19 +1,18 @@
 //! The HTTP core: base URL, session token, JSON helpers, error mapping and
 //! rate-limit handling.
 
-use std::{
-    fmt,
-    future::Future,
-    pin::Pin,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{fmt, future::Future, pin::Pin, sync::Arc, time::Duration};
 
+use bytes::Bytes;
 use reqwest::{Method, StatusCode, header};
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{
+    Serialize,
+    de::{DeserializeOwned, IgnoredAny},
+};
+use tokio::sync::{Semaphore, watch};
 use url::Url;
 
-use crate::ApiError;
+use crate::{ApiError, Result};
 
 /// Tries per request when the server answers 429, including the first.
 pub const MAX_TRIES: u32 = 3;
@@ -22,6 +21,10 @@ const MAX_BACKOFF: Duration = Duration::from_secs(30);
 const TIMEOUT: Duration = Duration::from_secs(30);
 #[cfg(not(target_family = "wasm"))]
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long the requests moved to a new pool wait for the first of them.
+/// All at once they would each open a connection, where HTTP/2 needs one
+/// for all; but one slow answer must not hold up the rest.
+const FIRST_FOR: Duration = Duration::from_secs(3);
 /// How long an upload may take in all; the usual timeout is for requests
 /// that send little.
 pub(crate) const UPLOAD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
@@ -45,36 +48,6 @@ impl Sleeper for TokioSleeper {
     }
 }
 
-/// The last `X-RateLimit-*` values the server sent.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct RateLimit {
-    /// Requests per second the server allows.
-    pub limit: Option<u32>,
-    /// Requests left in the current window.
-    pub remaining: Option<u32>,
-    /// Seconds until the window resets.
-    pub reset: Option<u64>,
-}
-
-impl RateLimit {
-    fn from_headers(headers: &header::HeaderMap) -> Option<Self> {
-        let number = |name: &str| {
-            headers
-                .get(name)
-                .and_then(|value| value.to_str().ok())
-                .and_then(|value| value.trim().parse::<u64>().ok())
-        };
-        let limit = number("x-ratelimit-limit");
-        let remaining = number("x-ratelimit-remaining");
-        let reset = number("x-ratelimit-reset");
-        (limit.is_some() || remaining.is_some() || reset.is_some()).then(|| RateLimit {
-            limit: limit.and_then(|n| u32::try_from(n).ok()),
-            remaining: remaining.and_then(|n| u32::try_from(n).ok()),
-            reset,
-        })
-    }
-}
-
 /// A session token. Its `Debug` never shows the value.
 #[derive(Clone)]
 struct Token(String);
@@ -85,12 +58,16 @@ impl fmt::Debug for Token {
     }
 }
 
-/// Configures a [`Client`].
-pub struct ClientBuilder {
-    base: String,
-    token: Option<String>,
-    sleeper: Arc<dyn Sleeper>,
-    timeout: Duration,
+/// Asks a proxy in front of the server to let a request through.
+const PREAUTH_SECRET: &str = "X-Mattermost-Preauth-Secret";
+
+/// Whether an answer is from a proxy in front of the server that wants an
+/// authentication secret, or a different one.
+pub(crate) fn wants_preauth(status: StatusCode, headers: &header::HeaderMap) -> bool {
+    status == StatusCode::FORBIDDEN
+        && headers
+            .get("x-reject-reason")
+            .is_some_and(|reason| reason.as_bytes().eq_ignore_ascii_case(b"pre-auth"))
 }
 
 // The platform token of the user agent, as a browser on it writes it.
@@ -98,6 +75,18 @@ pub struct ClientBuilder {
 macro_rules! platform {
     () => {
         "Macintosh; Intel Mac OS X 10_15_7"
+    };
+}
+#[cfg(target_os = "ios")]
+macro_rules! platform {
+    () => {
+        "iPhone; CPU iPhone OS 18_0 like Mac OS X"
+    };
+}
+#[cfg(target_os = "android")]
+macro_rules! platform {
+    () => {
+        "Linux; Android 15"
     };
 }
 #[cfg(target_os = "windows")]
@@ -114,6 +103,8 @@ macro_rules! platform {
 }
 #[cfg(not(any(
     target_os = "macos",
+    target_os = "ios",
+    target_os = "android",
     target_os = "windows",
     all(target_os = "linux", target_arch = "aarch64")
 )))]
@@ -124,7 +115,8 @@ macro_rules! platform {
 }
 /// The user agent Matty sends: the server reads the platform from the
 /// browser-style token in parentheses, so Security lists a Matty session
-/// as "Linux" or "Mac OS" rather than an unknown device (#979).
+/// as "Linux" or "Mac OS" rather than an unknown device (#979). A phone's
+/// sessions also last as long as the server lets those of phones.
 pub const USER_AGENT: &str = concat!(
     "Mozilla/5.0 (",
     platform!(),
@@ -132,70 +124,37 @@ pub const USER_AGENT: &str = concat!(
     env!("CARGO_PKG_VERSION")
 );
 
-impl ClientBuilder {
-    /// Uses `token` as the session token.
-    pub fn token(mut self, token: impl Into<String>) -> Self {
-        self.token = Some(token.into());
-        self
-    }
-
-    /// Replaces how the client waits between retries.
-    pub fn sleeper(mut self, sleeper: impl Sleeper) -> Self {
-        self.sleeper = Arc::new(sleeper);
-        self
-    }
-
-    /// Overrides the per-request timeout (30 seconds by default).
-    pub fn timeout(mut self, timeout: Duration) -> Self {
-        self.timeout = timeout;
-        self
-    }
-
-    /// Builds the client. The URL may omit the scheme, in which case
-    /// `https://` is assumed (PLAN §4.5).
-    pub fn build(self) -> Result<Client, ApiError> {
-        let base = normalize_base(&self.base)?;
-        #[cfg(not(target_family = "wasm"))]
-        let http = reqwest::Client::builder()
-            .user_agent(USER_AGENT)
-            .timeout(self.timeout)
-            .connect_timeout(CONNECT_TIMEOUT)
-            .redirect(same_host_redirects())
-            .tls_backend_preconfigured(crate::tls::client_config(crate::tls::HTTP_ALPN)?)
-            .build()
-            .map_err(ApiError::from_transport)?;
-        // The browser owns TLS and redirects on the web (a fetch drops the
-        // `Authorization` header on a redirect to another origin), and the
-        // timeout goes on each request.
-        #[cfg(target_family = "wasm")]
-        let http = reqwest::Client::builder()
-            .build()
-            .map_err(ApiError::from_transport)?;
-        Ok(Client {
-            http,
-            base,
-            token: self.token.map(Token),
-            sleeper: self.sleeper,
-            rate_limit: Arc::new(Mutex::new(RateLimit::default())),
-            expired: None,
-            connection_id: None,
-            #[cfg(target_family = "wasm")]
-            timeout: self.timeout,
-        })
-    }
+/// What every HTTP client of the app has, with no connections open yet.
+#[cfg(not(target_family = "wasm"))]
+fn http_builder() -> Result<reqwest::ClientBuilder> {
+    Ok(reqwest::Client::builder()
+        .user_agent(USER_AGENT)
+        .timeout(TIMEOUT)
+        .connect_timeout(CONNECT_TIMEOUT)
+        .connector_layer(crate::aside::Aside)
+        .tls_backend_preconfigured(crate::tls::client_config(crate::tls::HTTP_ALPN)?))
 }
 
-/// Follows a redirect only to the host (and port) it came from: the session
-/// token and requests stay on the server. Another host's redirect comes back
-/// as the 3xx response, which [`Client::send`] turns into
+/// Sends requests to public addresses and to `trusted` names. It follows no
+/// redirect by itself, so that each is checked.
+#[cfg(not(target_family = "wasm"))]
+fn public_client(trusted: Option<&Url>) -> Result<reqwest::Client> {
+    http_builder()?
+        .redirect(reqwest::redirect::Policy::none())
+        .dns_resolver(crate::public::PublicNames::new(trusted))
+        .build()
+        .map_err(ApiError::from_transport)
+}
+
+/// Follows a redirect only to the host (and port) it came from, and not out of
+/// `https`: the session token and requests stay on the server. Any other
+/// redirect comes back as the 3xx response, which [`Client::send`] turns into
 /// [`ApiError::Redirected`].
 #[cfg(not(target_family = "wasm"))]
 fn same_host_redirects() -> reqwest::redirect::Policy {
     reqwest::redirect::Policy::custom(|attempt| {
-        let same = attempt.previous().first().is_some_and(|first| {
-            first.host_str() == attempt.url().host_str()
-                && first.port_or_known_default() == attempt.url().port_or_known_default()
-        });
+        let from = attempt.previous().last();
+        let same = from.is_some_and(|from| stays_on_server(from, attempt.url()));
         if same && attempt.previous().len() <= MAX_REDIRECTS {
             attempt.follow()
         } else {
@@ -204,7 +163,14 @@ fn same_host_redirects() -> reqwest::redirect::Policy {
     })
 }
 
-fn normalize_base(input: &str) -> Result<Url, ApiError> {
+#[cfg(not(target_family = "wasm"))]
+fn stays_on_server(from: &Url, to: &Url) -> bool {
+    from.host_str() == to.host_str()
+        && from.port_or_known_default() == to.port_or_known_default()
+        && (from.scheme() == to.scheme() || to.scheme() == "https")
+}
+
+fn normalize_base(input: &str) -> Result<Url> {
     let trimmed = input.trim();
     let with_scheme = if trimmed.contains("://") {
         trimmed.to_string()
@@ -240,7 +206,7 @@ pub enum Fetched {
     /// New content.
     Fresh {
         /// The body.
-        bytes: Vec<u8>,
+        bytes: Bytes,
         /// The `ETag` to send next time.
         etag: Option<String>,
         /// The `Content-Type`.
@@ -251,50 +217,145 @@ pub enum Fetched {
 /// The largest outside image [`Client::outside_image`] takes, in bytes.
 pub const MAX_OUTSIDE_IMAGE: u64 = 20 * 1024 * 1024;
 
+/// The HTTP clients with their open connections.
+#[derive(Clone)]
+struct Pool {
+    http: reqwest::Client,
+    /// For what is not on the server, see [`Client::outside_image`].
+    outside: reqwest::Client,
+    /// Requests moved here from an older pool let one go first, see
+    /// [`FIRST_FOR`]. Closed once any request is through.
+    first: Arc<Semaphore>,
+}
+
+impl Pool {
+    #[cfg(not(target_family = "wasm"))]
+    fn connect(base: &Url) -> Result<Self> {
+        let http = http_builder()?
+            .redirect(same_host_redirects())
+            .build()
+            .map_err(ApiError::from_transport)?;
+        Ok(Self::new(http, public_client(Some(base))?))
+    }
+
+    fn new(http: reqwest::Client, outside: reqwest::Client) -> Self {
+        Self {
+            http,
+            outside,
+            first: Arc::new(Semaphore::new(1)),
+        }
+    }
+}
+
+/// The most a file fetched into memory ([`Client::file`]) may be, whatever
+/// size the server reports for it.
+pub const MAX_FETCHED_FILE: u64 = 256 * 1024 * 1024;
+
 /// A Mattermost REST v4 client for one server and, optionally, one session.
 #[derive(Clone)]
 pub struct Client {
-    pub(crate) http: reqwest::Client,
+    /// One for all clones of this client, see [`Client::fresh_connections`].
+    pool: watch::Sender<Pool>,
     base: Url,
     token: Option<Token>,
+    /// See [`Client::with_preauth_secret`]. Marked sensitive, so its `Debug`
+    /// never shows the value.
+    preauth_secret: Option<header::HeaderValue>,
     sleeper: Arc<dyn Sleeper>,
-    rate_limit: Arc<Mutex<RateLimit>>,
     /// Called when the server says the session is over, see
     /// [`Client::on_session_expired`].
     expired: Option<Arc<dyn Fn() + Send + Sync>>,
     /// The WebSocket's id for this session, see [`Client::with_connection_id`].
     connection_id: Option<Arc<str>>,
-    #[cfg(target_family = "wasm")]
-    timeout: Duration,
 }
 
 /// The error id Mattermost gives a request whose session was revoked or
 /// ran out.
-const SESSION_EXPIRED: &str = "api.context.session_expired.app_error";
+pub(crate) const SESSION_EXPIRED: &str = "api.context.session_expired.app_error";
 
 impl fmt::Debug for Client {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Client")
             .field("base", &self.base.as_str())
             .field("token", &self.token)
+            .field("preauth_secret", &self.preauth_secret)
             .finish_non_exhaustive()
     }
 }
 
+/// The image `response` answers with: an `image/*`, untyped or octet-stream
+/// body of at most [`MAX_OUTSIDE_IMAGE`] bytes.
+pub(crate) async fn image_body(response: reqwest::Response) -> Result<Fetched> {
+    let content_type = text(response.headers(), "content-type");
+    // Some hosts serve images untyped or as `binary/octet-stream`, as
+    // the S3 bucket behind Figma's previews does (#756); a browser
+    // sniffs those, and so does the app. Anything else typed, such as
+    // a page, is refused.
+    if !content_type
+        .as_deref()
+        .is_none_or(|kind| kind.starts_with("image/") || kind.contains("octet-stream"))
+    {
+        return Err(ApiError::Decode(format!(
+            "not an image: {}",
+            content_type.unwrap_or_default()
+        )));
+    }
+    let bytes = read_capped(response, MAX_OUTSIDE_IMAGE, "image too large").await?;
+    Ok(Fetched::Fresh {
+        bytes,
+        etag: None,
+        content_type,
+    })
+}
+
 impl Client {
-    /// Starts configuring a client for the server at `base_url`.
-    pub fn builder(base_url: impl Into<String>) -> ClientBuilder {
-        ClientBuilder {
-            base: base_url.into(),
+    /// A client for the server at `base_url` with no session. The URL may omit
+    /// the scheme, in which case `https://` is assumed (PLAN §4.5).
+    pub fn new(base_url: impl AsRef<str>) -> Result<Self> {
+        let base = normalize_base(base_url.as_ref())?;
+        #[cfg(not(target_family = "wasm"))]
+        let pool = Pool::connect(&base)?;
+        // The browser owns TLS and redirects on the web (a fetch drops the
+        // `Authorization` header on a redirect to another origin), and the
+        // timeout goes on each request.
+        #[cfg(target_family = "wasm")]
+        let pool = Pool::new(reqwest::Client::new(), reqwest::Client::new());
+        Ok(Self {
+            pool: watch::Sender::new(pool),
+            base,
             token: None,
+            preauth_secret: None,
             sleeper: Arc::new(TokioSleeper),
-            timeout: TIMEOUT,
+            expired: None,
+            connection_id: None,
+        })
+    }
+
+    /// Leaves the open connections behind, for this client and its clones:
+    /// for when the network changed. A connection from before is then often
+    /// dead without looking it, and every request sent on it would wait out
+    /// its whole timeout. A `GET` still waiting for its answer is asked
+    /// again on a new connection; anything else on its way, such as an
+    /// upload, a download or a post, finishes where it is. On the web the
+    /// browser looks after its connections, and this does nothing.
+    pub fn fresh_connections(&self) {
+        #[cfg(not(target_family = "wasm"))]
+        if let Ok(pool) = Pool::connect(&self.base) {
+            self.pool.send_replace(pool);
         }
     }
 
-    /// A client for `base_url` with default settings and no session.
-    pub fn new(base_url: impl Into<String>) -> Result<Self, ApiError> {
-        Self::builder(base_url).build()
+    /// The HTTP client to send a request with now.
+    pub(crate) fn http(&self) -> reqwest::Client {
+        self.pool.borrow().http.clone()
+    }
+
+    /// The same client, waiting between retries with `sleeper`.
+    pub fn with_sleeper(&self, sleeper: impl Sleeper) -> Self {
+        Self {
+            sleeper: Arc::new(sleeper),
+            ..self.clone()
+        }
     }
 
     /// The same client, signed in with `token`.
@@ -302,6 +363,41 @@ impl Client {
         Self {
             token: Some(Token(token.into())),
             ..self.clone()
+        }
+    }
+
+    /// The same client, sending `secret` with everything it asks of the
+    /// server: a proxy in front of the server may let only those requests
+    /// through, see [`ApiError::PreauthRequired`]. Empty for none. Not on the
+    /// web, where a browser can't put it on the WebSocket.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn with_preauth_secret(&self, secret: impl Into<String>) -> Self {
+        let secret = secret.into();
+        // One that no header can hold, such as two lines, is wrong anyway.
+        let value = Some(secret.trim())
+            .filter(|secret| !secret.is_empty())
+            .and_then(|secret| header::HeaderValue::from_bytes(secret.as_bytes()).ok())
+            .map(|mut value| {
+                value.set_sensitive(true);
+                value
+            });
+        Self {
+            preauth_secret: value,
+            ..self.clone()
+        }
+    }
+
+    /// The header for [`Client::with_preauth_secret`]. Only for requests to
+    /// the server itself.
+    pub(crate) fn preauth_header(&self) -> Option<(header::HeaderName, header::HeaderValue)> {
+        let name = header::HeaderName::from_bytes(PREAUTH_SECRET.as_bytes()).ok()?;
+        Some((name, self.preauth_secret.clone()?))
+    }
+
+    fn preauthorized(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        match self.preauth_header() {
+            Some((name, value)) => request.header(name, value),
+            None => request,
         }
     }
 
@@ -349,23 +445,52 @@ impl Client {
 
     /// [`Client::checked`], telling [`Client::on_session_expired`]'s hook
     /// when the server refused the session.
-    async fn checked_signed_in(
-        &self,
-        response: reqwest::Response,
-    ) -> Result<reqwest::Response, ApiError> {
+    async fn checked_signed_in(&self, response: reqwest::Response) -> Result<reqwest::Response> {
         let result = Self::checked(response).await;
-        if let (
-            Some(hook),
-            Some(_),
-            Err(ApiError::Server {
-                status: 401, id, ..
-            }),
-        ) = (&self.expired, &self.token, &result)
-            && id == SESSION_EXPIRED
+        if let (Some(hook), Some(_), Err(error)) = (&self.expired, &self.token, &result)
+            && error.session_over()
         {
             hook();
         }
         result
+    }
+
+    /// `request`, to `url`, signed with this client's session. `changes`
+    /// is whether the request can change anything (any method but `GET`).
+    ///
+    /// A token goes in the `Authorization` header, and the browser's
+    /// cookies stay off the request. The browser's own session
+    /// ([`crate::browser_session`]) is the other way round: the browser adds
+    /// its cookie to a request to this page's address and to no other, and
+    /// the anti-forgery token goes with the requests the server wants it
+    /// on, those that change something, and only to the server. If that
+    /// session is gone or is someone else's now, nothing is sent and the
+    /// session counts as over.
+    fn signed(
+        &self,
+        request: reqwest::RequestBuilder,
+        url: &Url,
+        changes: bool,
+    ) -> Result<reqwest::RequestBuilder> {
+        let Some(token) = &self.token else {
+            return Ok(without_cookies(request));
+        };
+        #[cfg(target_family = "wasm")]
+        if let Some(user) = crate::browser_session::user_of(&token.0) {
+            let Some(csrf) = crate::browser_session::csrf_for(user, &self.base) else {
+                if let Some(hook) = &self.expired {
+                    hook();
+                }
+                return Err(browser_session_over());
+            };
+            let request = request.fetch_credentials_same_origin();
+            if changes && url.origin() == self.base.origin() {
+                return Ok(request.header("X-CSRF-Token", csrf));
+            }
+            return Ok(request);
+        }
+        let _ = (url, changes);
+        Ok(without_cookies(request).bearer_auth(&token.0))
     }
 
     /// The server's base URL, always ending in `/`.
@@ -379,21 +504,8 @@ impl Client {
         self.token.as_ref().map(|t| t.0.as_str())
     }
 
-    /// Whether the client carries a session token.
-    pub fn is_signed_in(&self) -> bool {
-        self.token.is_some()
-    }
-
-    /// The last rate-limit headers the server sent.
-    pub fn rate_limit(&self) -> RateLimit {
-        *self
-            .rate_limit
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
     /// The URL for an API v4 path such as `users/me`.
-    pub fn api_url(&self, path: &str) -> Result<Url, ApiError> {
+    pub fn api_url(&self, path: &str) -> Result<Url> {
         self.base
             .join("api/v4/")
             .and_then(|api| api.join(path.trim_start_matches('/')))
@@ -401,7 +513,7 @@ impl Client {
     }
 
     /// `GET` an API path and decode its JSON.
-    pub async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, ApiError> {
+    pub async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
         self.json(Method::GET, path, &[], None::<&()>).await
     }
 
@@ -410,7 +522,7 @@ impl Client {
         &self,
         path: &str,
         query: &[(&str, String)],
-    ) -> Result<T, ApiError> {
+    ) -> Result<T> {
         self.json(Method::GET, path, query, None::<&()>).await
     }
 
@@ -419,17 +531,17 @@ impl Client {
         &self,
         path: &str,
         body: &B,
-    ) -> Result<T, ApiError> {
+    ) -> Result<T> {
         self.json(Method::POST, path, &[], Some(body)).await
     }
 
     /// `POST` with query parameters and no body, and decode the JSON
     /// answer.
-    pub async fn post_query<T: DeserializeOwned>(
+    pub(crate) async fn post_query<T: DeserializeOwned>(
         &self,
         path: &str,
         query: &[(&str, String)],
-    ) -> Result<T, ApiError> {
+    ) -> Result<T> {
         self.json(Method::POST, path, query, None::<&()>).await
     }
 
@@ -439,7 +551,7 @@ impl Client {
         path: &str,
         query: &[(&str, String)],
         body: &B,
-    ) -> Result<T, ApiError> {
+    ) -> Result<T> {
         self.json(Method::POST, path, query, Some(body)).await
     }
 
@@ -449,7 +561,7 @@ impl Client {
         path: &str,
         query: &[(&str, String)],
         body: &B,
-    ) -> Result<T, ApiError> {
+    ) -> Result<T> {
         self.json(Method::PUT, path, query, Some(body)).await
     }
 
@@ -458,7 +570,7 @@ impl Client {
         &self,
         path: &str,
         body: &B,
-    ) -> Result<T, ApiError> {
+    ) -> Result<T> {
         self.json(Method::PUT, path, &[], Some(body)).await
     }
 
@@ -467,7 +579,7 @@ impl Client {
         &self,
         path: &str,
         body: &B,
-    ) -> Result<T, ApiError> {
+    ) -> Result<T> {
         self.json(Method::PATCH, path, &[], Some(body)).await
     }
 
@@ -476,13 +588,27 @@ impl Client {
         &self,
         path: &str,
         body: &B,
-    ) -> Result<T, ApiError> {
+    ) -> Result<T> {
         self.json(Method::DELETE, path, &[], Some(body)).await
     }
 
     /// `DELETE` an API path and decode the JSON answer.
-    pub async fn delete<T: DeserializeOwned>(&self, path: &str) -> Result<T, ApiError> {
+    pub async fn delete<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
         self.json(Method::DELETE, path, &[], None::<&()>).await
+    }
+
+    /// `POST` a JSON body whose JSON answer says nothing of use.
+    pub(crate) async fn post_ok<B: Serialize + ?Sized>(&self, path: &str, body: &B) -> Result<()> {
+        self.post::<_, IgnoredAny>(path, body).await.map(drop)
+    }
+
+    pub(crate) async fn put_ok<B: Serialize + ?Sized>(&self, path: &str, body: &B) -> Result<()> {
+        self.put::<_, IgnoredAny>(path, body).await.map(drop)
+    }
+
+    /// [`Self::post_ok`] as a `DELETE` without a body.
+    pub(crate) async fn delete_ok(&self, path: &str) -> Result<()> {
+        self.delete::<IgnoredAny>(path).await.map(drop)
     }
 
     async fn json<B: Serialize + ?Sized, T: DeserializeOwned>(
@@ -491,14 +617,70 @@ impl Client {
         path: &str,
         query: &[(&str, String)],
         body: Option<&B>,
-    ) -> Result<T, ApiError> {
-        let body = body
-            .map(serde_json::to_vec)
-            .transpose()
-            .map_err(|e| ApiError::Decode(e.to_string()))?;
-        let response = self.send(method, path, query, body).await?;
+    ) -> Result<T> {
+        self.json_at(method, self.api_url(path)?, query, body, &[])
+            .await
+    }
+
+    /// Sends JSON to any URL on the server and decodes the JSON answer.
+    pub(crate) async fn json_at<B: Serialize + ?Sized, T: DeserializeOwned>(
+        &self,
+        method: Method,
+        url: Url,
+        query: &[(&str, String)],
+        body: Option<&B>,
+        headers: &[(header::HeaderName, String)],
+    ) -> Result<T> {
+        let body = body.map(encode).transpose()?;
+        decode(self.send_to(method, url, query, body, headers).await?).await
+    }
+
+    /// `POST` a JSON body and decode the JSON answer; `None` for an answer
+    /// with no body.
+    pub(crate) async fn post_maybe<B: Serialize + ?Sized, T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<Option<T>> {
+        let response = self
+            .send(Method::POST, path, &[], Some(encode(body)?))
+            .await?;
         let bytes = response.bytes().await.map_err(ApiError::from_transport)?;
+        if bytes.iter().all(u8::is_ascii_whitespace) {
+            return Ok(None);
+        }
         serde_json::from_slice(&bytes).map_err(|e| ApiError::Decode(e.to_string()))
+    }
+
+    /// `GET` a list, which the server answers as `null` when it is empty.
+    pub(crate) async fn get_list<T: DeserializeOwned>(&self, path: &str) -> Result<Vec<T>> {
+        self.query_list(path, &[]).await
+    }
+
+    /// [`Self::get_list`] with query parameters.
+    pub(crate) async fn query_list<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        query: &[(&str, String)],
+    ) -> Result<Vec<T>> {
+        let list: Option<Vec<T>> = self.get_query(path, query).await?;
+        Ok(list.unwrap_or_default())
+    }
+
+    /// One page, counted from 0, of the list at `path` that `filters` narrow.
+    pub(crate) async fn page_of<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        filters: &[(&str, &str)],
+        page: u32,
+        per_page: u32,
+    ) -> Result<Vec<T>> {
+        let query: Vec<(&str, String)> = filters
+            .iter()
+            .map(|(name, value)| (*name, (*value).to_owned()))
+            .chain(crate::endpoints::paged(page, per_page))
+            .collect();
+        self.query_list(path, &query).await
     }
 
     /// Sends a request and returns the successful response, so callers can
@@ -511,13 +693,13 @@ impl Client {
         path: &str,
         query: &[(&str, String)],
         body: Option<Vec<u8>>,
-    ) -> Result<reqwest::Response, ApiError> {
+    ) -> Result<reqwest::Response> {
         self.send_with(method, path, query, body, &[]).await
     }
 
     /// `GET` raw bytes, such as an avatar or emoji image. With `etag`, sends
     /// `If-None-Match` and returns [`Fetched::NotModified`] on a 304.
-    pub async fn get_bytes(&self, path: &str, etag: Option<&str>) -> Result<Fetched, ApiError> {
+    pub async fn get_bytes(&self, path: &str, etag: Option<&str>) -> Result<Fetched> {
         self.get_bytes_query(path, &[], etag).await
     }
 
@@ -527,7 +709,20 @@ impl Client {
         path: &str,
         query: &[(&str, String)],
         etag: Option<&str>,
-    ) -> Result<Fetched, ApiError> {
+    ) -> Result<Fetched> {
+        self.get_bytes_capped(path, query, etag, u64::MAX).await
+    }
+
+    /// [`Client::get_bytes_query`] that gives up past `max` bytes: read in
+    /// chunks, so a server that sends more than it said (or a gzip body
+    /// that inflates) can't fill memory.
+    pub async fn get_bytes_capped(
+        &self,
+        path: &str,
+        query: &[(&str, String)],
+        etag: Option<&str>,
+        max: u64,
+    ) -> Result<Fetched> {
         crate::rt::assert_off_ui_thread("fetching image or file bytes");
         let headers: Vec<(header::HeaderName, String)> = etag
             .map(|etag| (header::IF_NONE_MATCH, etag.to_string()))
@@ -539,18 +734,28 @@ impl Client {
         if response.status() == StatusCode::NOT_MODIFIED {
             return Ok(Fetched::NotModified);
         }
-        let text = |name: header::HeaderName| {
-            response
-                .headers()
-                .get(name)
-                .and_then(|value| value.to_str().ok())
-                .map(str::to_string)
-        };
-        let etag = text(header::ETAG);
-        let content_type = text(header::CONTENT_TYPE);
-        let bytes = response.bytes().await.map_err(ApiError::from_transport)?;
+        let etag = text(response.headers(), "etag");
+        let content_type = text(response.headers(), "content-type");
+        let bytes = read_capped(response, max, "response too large").await?;
         Ok(Fetched::Fresh {
-            bytes: bytes.to_vec(),
+            bytes,
+            etag,
+            content_type,
+        })
+    }
+
+    /// [`Client::get_bytes`] for a file of any size, which gets
+    /// [`UPLOAD_TIMEOUT`] where other requests get half a minute for the
+    /// whole answer: in a browser that limit covers the body too, so a file
+    /// that took longer to arrive failed as "something Matty couldn't read".
+    pub async fn get_bytes_long(&self, path: &str) -> Result<Fetched> {
+        crate::rt::assert_off_ui_thread("fetching a file");
+        let response = self.send_once(self.http().get(self.api_url(path)?)).await?;
+        let etag = text(response.headers(), "etag");
+        let content_type = text(response.headers(), "content-type");
+        let bytes = read_capped(response, u64::MAX, "response too large").await?;
+        Ok(Fetched::Fresh {
+            bytes,
             etag,
             content_type,
         })
@@ -561,20 +766,59 @@ impl Client {
     /// untyped or octet-stream answer of at most [`MAX_OUTSIDE_IMAGE`]
     /// bytes. Redirects to other hosts are followed, as a browser would
     /// (Figma's preview images redirect to S3, #756): no token goes with
-    /// these requests.
-    pub async fn outside_image(&self, url: &str) -> Result<Fetched, ApiError> {
+    /// these requests. None goes to a private network, except to the server's
+    /// own host.
+    pub async fn outside_image(&self, url: &str) -> Result<Fetched> {
+        self.outside(url, false).await
+    }
+
+    /// [`Client::outside_image`], for an image nobody asked to see: it and
+    /// what it redirects to come from this server or a public address, never
+    /// from this device or its own network. In the browser that is up to the
+    /// browser.
+    pub async fn public_image(&self, url: &str) -> Result<Fetched> {
+        self.outside(url, true).await
+    }
+
+    /// What sends a request for `url` to a public address.
+    #[cfg(not(target_family = "wasm"))]
+    fn public_http(&self, url: &Url) -> Result<reqwest::Client> {
+        if self.is_on_server(url) {
+            return Ok(self.http());
+        }
+        crate::public::check(url, None)?;
+        public_client(None)
+    }
+
+    #[cfg(target_family = "wasm")]
+    fn public_http(&self, _: &Url) -> Result<reqwest::Client> {
+        Ok(self.http())
+    }
+
+    /// Whether `url` is one of this server's own.
+    pub(crate) fn is_on_server(&self, url: &Url) -> bool {
+        url.as_str().starts_with(self.base.as_str())
+    }
+
+    async fn outside(&self, url: &str, public_only: bool) -> Result<Fetched> {
         let mut parsed = Url::parse(url).map_err(|e| ApiError::InvalidUrl(e.to_string()))?;
         let mut hops = 0;
         let response = loop {
             if !matches!(parsed.scheme(), "http" | "https") {
                 return Err(ApiError::InvalidUrl(format!("not a web link: {parsed}")));
             }
-            let response = self
-                .http
-                .get(parsed.clone())
-                .send()
-                .await
-                .map_err(ApiError::from_transport)?;
+            let http = if public_only {
+                self.public_http(&parsed)?
+            } else {
+                #[cfg(not(target_family = "wasm"))]
+                crate::public::check(&parsed, Some(&self.base))?;
+                self.pool.borrow().outside.clone()
+            };
+            let mut request = http.get(parsed.clone());
+            if self.is_on_server(&parsed) {
+                request = self.preauthorized(request);
+            }
+            let response = request.send().await.map_err(ApiError::from_transport)?;
             match Self::checked(response).await {
                 Err(ApiError::Redirected { location }) if hops < MAX_REDIRECTS => {
                     parsed = parsed
@@ -585,59 +829,7 @@ impl Client {
                 checked => break checked?,
             }
         };
-        let content_type = response
-            .headers()
-            .get(header::CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_string);
-        // Some hosts serve images untyped or as `binary/octet-stream`, as
-        // the S3 bucket behind Figma's previews does (#756); a browser
-        // sniffs those, and so does the app. Anything else typed, such as
-        // a page, is refused.
-        if !content_type
-            .as_deref()
-            .is_none_or(|kind| kind.starts_with("image/") || kind.contains("octet-stream"))
-        {
-            return Err(ApiError::Decode(format!(
-                "not an image: {}",
-                content_type.unwrap_or_default()
-            )));
-        }
-        if response
-            .content_length()
-            .is_some_and(|length| length > MAX_OUTSIDE_IMAGE)
-        {
-            return Err(ApiError::Decode("image too large".into()));
-        }
-        // Read in chunks and stop at the cap: a gzip answer has no length
-        // to check first, and a few kilobytes of it can inflate to
-        // gigabytes, from any host a message links to.
-        #[cfg(not(target_family = "wasm"))]
-        let bytes = {
-            let mut response = response;
-            let mut bytes = Vec::new();
-            while let Some(chunk) = response.chunk().await.map_err(ApiError::from_transport)? {
-                if (bytes.len() + chunk.len()) as u64 > MAX_OUTSIDE_IMAGE {
-                    return Err(ApiError::Decode("image too large".into()));
-                }
-                bytes.extend_from_slice(&chunk);
-            }
-            bytes
-        };
-        #[cfg(target_family = "wasm")]
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(ApiError::from_transport)?
-            .to_vec();
-        if bytes.len() as u64 > MAX_OUTSIDE_IMAGE {
-            return Err(ApiError::Decode("image too large".into()));
-        }
-        Ok(Fetched::Fresh {
-            bytes,
-            etag: None,
-            content_type,
-        })
+        image_body(response).await
     }
 
     pub(crate) async fn send_with(
@@ -647,59 +839,18 @@ impl Client {
         query: &[(&str, String)],
         body: Option<Vec<u8>>,
         extra_headers: &[(header::HeaderName, String)],
-    ) -> Result<reqwest::Response, ApiError> {
+    ) -> Result<reqwest::Response> {
         let url = self.api_url(path)?;
         self.send_to(method, url, query, body, extra_headers).await
     }
 
     /// The URL for a plugin's path such as
     /// `com.mattermost.apps/api/v1/bindings`, outside API v4.
-    pub fn plugin_url(&self, path: &str) -> Result<Url, ApiError> {
+    pub fn plugin_url(&self, path: &str) -> Result<Url> {
         self.base
             .join("plugins/")
             .and_then(|plugins| plugins.join(path.trim_start_matches('/')))
             .map_err(|e| ApiError::InvalidUrl(e.to_string()))
-    }
-
-    /// Sends JSON to a plugin's path (see [`Client::plugin_url`]) and
-    /// decodes the JSON answer, with the session and retries API calls get.
-    pub(crate) async fn plugin_json<B: Serialize + ?Sized, T: DeserializeOwned>(
-        &self,
-        method: Method,
-        path: &str,
-        query: &[(&str, String)],
-        body: Option<&B>,
-    ) -> Result<T, ApiError> {
-        let body = body
-            .map(serde_json::to_vec)
-            .transpose()
-            .map_err(|e| ApiError::Decode(e.to_string()))?;
-        let url = self.plugin_url(path)?;
-        let response = self.send_to(method, url, query, body, &[]).await?;
-        let bytes = response.bytes().await.map_err(ApiError::from_transport)?;
-        serde_json::from_slice(&bytes).map_err(|e| ApiError::Decode(e.to_string()))
-    }
-
-    /// Sends JSON to a path at the server's root, outside API v4 (such as
-    /// `oauth/deauthorize`), with the session API calls get, and decodes
-    /// the JSON answer.
-    pub(crate) async fn root_json<B: Serialize + ?Sized, T: DeserializeOwned>(
-        &self,
-        method: Method,
-        path: &str,
-        body: Option<&B>,
-    ) -> Result<T, ApiError> {
-        let body = body
-            .map(serde_json::to_vec)
-            .transpose()
-            .map_err(|e| ApiError::Decode(e.to_string()))?;
-        let url = self
-            .base
-            .join(path.trim_start_matches('/'))
-            .map_err(|e| ApiError::InvalidUrl(e.to_string()))?;
-        let response = self.send_to(method, url, &[], body, &[]).await?;
-        let bytes = response.bytes().await.map_err(ApiError::from_transport)?;
-        serde_json::from_slice(&bytes).map_err(|e| ApiError::Decode(e.to_string()))
     }
 
     async fn send_to(
@@ -709,13 +860,19 @@ impl Client {
         query: &[(&str, String)],
         body: Option<Vec<u8>>,
         extra_headers: &[(header::HeaderName, String)],
-    ) -> Result<reqwest::Response, ApiError> {
+    ) -> Result<reqwest::Response> {
         let mut attempt = 0;
+        let mut current = self.pool.subscribe();
+        let mut moved = false;
         loop {
-            attempt += 1;
+            let pool = current.borrow_and_update().clone();
+            let request = self.signed(
+                pool.http.request(method.clone(), url.clone()),
+                &url,
+                method != Method::GET,
+            )?;
             let mut request = self
-                .http
-                .request(method.clone(), url.clone())
+                .preauthorized(request)
                 .header(header::ACCEPT, "application/json")
                 .header("X-Requested-With", "XMLHttpRequest");
             if !query.is_empty() {
@@ -723,10 +880,7 @@ impl Client {
             }
             #[cfg(target_family = "wasm")]
             {
-                request = request.timeout(self.timeout);
-            }
-            if let Some(token) = &self.token {
-                request = request.bearer_auth(&token.0);
+                request = request.timeout(TIMEOUT);
             }
             for (name, value) in extra_headers {
                 request = request.header(name, value);
@@ -736,15 +890,34 @@ impl Client {
                     .header(header::CONTENT_TYPE, "application/json")
                     .body(body.clone());
             }
-            let response = request.send().await.map_err(ApiError::from_transport)?;
-            let limit = self.note_rate_limit(&response);
+            let sent = async {
+                let _turn = if moved {
+                    let turn = crate::rt::timeout(FIRST_FOR, pool.first.acquire());
+                    turn.await.ok()
+                } else {
+                    None
+                };
+                let response = request.send().await;
+                pool.first.close();
+                response
+            };
+            let response = tokio::select! {
+                biased;
+                response = sent => response.map_err(ApiError::from_transport)?,
+                // See `fresh_connections`. Only a GET is safe to ask twice.
+                Ok(()) = current.changed(), if method == Method::GET => {
+                    moved = true;
+                    continue;
+                }
+            };
+            attempt += 1;
             let status = response.status();
             if status == StatusCode::TOO_MANY_REQUESTS {
                 if attempt >= MAX_TRIES {
                     return Err(ApiError::RateLimited);
                 }
                 self.sleeper
-                    .sleep(backoff(attempt, limit, response.headers()))
+                    .sleep(backoff(attempt, response.headers()))
                     .await;
                 continue;
             }
@@ -752,36 +925,20 @@ impl Client {
         }
     }
 
-    fn note_rate_limit(&self, response: &reqwest::Response) -> Option<RateLimit> {
-        let limit = RateLimit::from_headers(response.headers());
-        if let Some(limit) = limit {
-            *self.rate_limit.lock().unwrap_or_else(|p| p.into_inner()) = limit;
-        }
-        limit
-    }
-
     /// The response if it succeeded (or is a 304), otherwise its error.
-    pub(crate) async fn checked(
-        response: reqwest::Response,
-    ) -> Result<reqwest::Response, ApiError> {
+    pub(crate) async fn checked(response: reqwest::Response) -> Result<reqwest::Response> {
         let status = response.status();
         if status.is_success() || status == StatusCode::NOT_MODIFIED {
             return Ok(response);
         }
         if status.is_redirection() {
-            let location = response
-                .headers()
-                .get(header::LOCATION)
-                .and_then(|value| value.to_str().ok())
-                .unwrap_or_default()
-                .to_string();
+            let location = text(response.headers(), "location").unwrap_or_default();
             return Err(ApiError::Redirected { location });
         }
-        let request_id = response
-            .headers()
-            .get("x-request-id")
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_string);
+        if wants_preauth(status, response.headers()) {
+            return Err(ApiError::PreauthRequired);
+        }
+        let request_id = text(response.headers(), "x-request-id");
         let bytes = response.bytes().await.unwrap_or_default();
         Err(ApiError::from_response(status, request_id, &bytes))
     }
@@ -789,21 +946,8 @@ impl Client {
     /// `GET path` once, allowing [`UPLOAD_TIMEOUT`] for the whole body, for
     /// a file read as it streams in.
     #[cfg(not(target_family = "wasm"))]
-    pub(crate) async fn send_long_get(&self, path: &str) -> Result<reqwest::Response, ApiError> {
-        let mut request = self
-            .http
-            .get(self.api_url(path)?)
-            .header("X-Requested-With", "XMLHttpRequest")
-            .timeout(UPLOAD_TIMEOUT);
-        if let Some(token) = &self.token {
-            request = request.bearer_auth(&token.0);
-        }
-        let response = request.send().await.map_err(ApiError::from_transport)?;
-        self.note_rate_limit(&response);
-        if response.status() == StatusCode::TOO_MANY_REQUESTS {
-            return Err(ApiError::RateLimited);
-        }
-        self.checked_signed_in(response).await
+    pub(crate) async fn send_long_get(&self, path: &str) -> Result<reqwest::Response> {
+        self.send_once(self.http().get(self.api_url(path)?)).await
     }
 
     /// Sends a multipart form once: a streamed body cannot be replayed, so a
@@ -812,19 +956,36 @@ impl Client {
         &self,
         path: &str,
         form: reqwest::multipart::Form,
-    ) -> Result<reqwest::Response, ApiError> {
-        let mut request = self
-            .http
-            .post(self.api_url(path)?)
-            .header(header::ACCEPT, "application/json")
+    ) -> Result<reqwest::Response> {
+        let request = self.http().post(self.api_url(path)?);
+        self.send_once(
+            request
+                .header(header::ACCEPT, "application/json")
+                .multipart(form),
+        )
+        .await
+    }
+
+    /// `POST`s an image file as the form field `image`.
+    pub(crate) async fn send_image(
+        &self,
+        path: &str,
+        bytes: Vec<u8>,
+        file_name: String,
+    ) -> Result<()> {
+        let image = reqwest::multipart::Part::bytes(bytes).file_name(file_name);
+        let form = reqwest::multipart::Form::new().part("image", image);
+        self.send_multipart(path, form).await.map(drop)
+    }
+
+    async fn send_once(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response> {
+        // Uploads change something; the downloads sent this way only carry
+        // a token nobody needs.
+        let request = self
+            .preauthorized(self.signed(request, &self.base, true)?)
             .header("X-Requested-With", "XMLHttpRequest")
-            .timeout(UPLOAD_TIMEOUT)
-            .multipart(form);
-        if let Some(token) = &self.token {
-            request = request.bearer_auth(&token.0);
-        }
+            .timeout(UPLOAD_TIMEOUT);
         let response = request.send().await.map_err(ApiError::from_transport)?;
-        self.note_rate_limit(&response);
         if response.status() == StatusCode::TOO_MANY_REQUESTS {
             return Err(ApiError::RateLimited);
         }
@@ -832,13 +993,93 @@ impl Client {
     }
 }
 
-fn backoff(attempt: u32, limit: Option<RateLimit>, headers: &header::HeaderMap) -> Duration {
-    let named = limit.and_then(|l| l.reset).or_else(|| {
-        headers
-            .get(header::RETRY_AFTER)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.trim().parse::<u64>().ok())
-    });
+/// A header's value, when it is there and is text.
+/// The body of `response`, refused past `max` bytes: by its length first,
+/// then in chunks as it arrives, since a gzip answer has no length to check
+/// and a few kilobytes of it can inflate to gigabytes.
+/// What is at the https address `url`, of at most `max` bytes. For what Matty
+/// itself publishes: nothing about the user or their servers goes with it.
+#[cfg(not(target_family = "wasm"))]
+pub async fn download(url: &str, max: u64) -> Result<Bytes> {
+    let http = http_builder()?
+        .https_only(true)
+        .build()
+        .map_err(ApiError::from_transport)?;
+    let response = http
+        .get(url)
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(ApiError::from_transport)?;
+    read_capped(response, max, "download too large").await
+}
+
+async fn read_capped(response: reqwest::Response, max: u64, refusal: &str) -> Result<Bytes> {
+    let too_large = || ApiError::Decode(refusal.to_owned());
+    if response.content_length().is_some_and(|length| length > max) {
+        return Err(too_large());
+    }
+    #[cfg(not(target_family = "wasm"))]
+    let bytes = {
+        let mut response = response;
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(ApiError::from_transport)? {
+            if (bytes.len() + chunk.len()) as u64 > max {
+                return Err(too_large());
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        Bytes::from(bytes)
+    };
+    #[cfg(target_family = "wasm")]
+    let bytes = response.bytes().await.map_err(ApiError::from_transport)?;
+    if bytes.len() as u64 > max {
+        return Err(too_large());
+    }
+    Ok(bytes)
+}
+
+fn text(headers: &header::HeaderMap, name: &str) -> Option<String> {
+    headers.get(name)?.to_str().ok().map(str::to_owned)
+}
+
+pub(crate) fn encode(body: &(impl Serialize + ?Sized)) -> Result<Vec<u8>> {
+    serde_json::to_vec(body).map_err(|e| ApiError::Decode(e.to_string()))
+}
+
+/// The JSON in an answer.
+pub(crate) async fn decode<T: DeserializeOwned>(response: reqwest::Response) -> Result<T> {
+    let bytes = response.bytes().await.map_err(ApiError::from_transport)?;
+    serde_json::from_slice(&bytes).map_err(|e| ApiError::Decode(e.to_string()))
+}
+
+/// Keeps the browser's cookies off a request. When Matty is hosted at
+/// Mattermost's own address, the browser would otherwise add the session
+/// cookie of Mattermost's web app, which the server puts before the
+/// `Authorization` header: Matty would act as that session, and signing out
+/// of Matty would end it. Off the web there are no cookies.
+fn without_cookies(request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+    #[cfg(target_family = "wasm")]
+    let request = request.fetch_credentials_omit();
+    request
+}
+
+/// What a request gets instead of an answer when the browser's own
+/// session ([`crate::browser_session`]) is no longer there to run on.
+#[cfg(target_family = "wasm")]
+pub(crate) fn browser_session_over() -> ApiError {
+    ApiError::Server {
+        status: 401,
+        id: SESSION_EXPIRED.into(),
+        message: "The browser's session ended.".into(),
+        request_id: None,
+    }
+}
+
+fn backoff(attempt: u32, headers: &header::HeaderMap) -> Duration {
+    let named = ["x-ratelimit-reset", "retry-after"]
+        .iter()
+        .find_map(|name| text(headers, name)?.trim().parse::<u64>().ok());
     let wait = match named {
         Some(seconds) => Duration::from_secs(seconds.max(1)),
         None => Duration::from_secs(1 << (attempt - 1)),
@@ -871,33 +1112,45 @@ mod tests {
     }
 
     #[test]
-    fn debug_never_shows_the_token() {
+    fn redirects_stay_on_the_server_and_on_https() {
+        let follows = |from: &str, to: &str| {
+            stays_on_server(&Url::parse(from).unwrap(), &Url::parse(to).unwrap())
+        };
+        let from = "https://chat.example.com:8443/a";
+        assert!(follows(from, "https://chat.example.com:8443/b"));
+        assert!(!follows(from, "https://chat.example.com/b"));
+        assert!(!follows(from, "https://elsewhere.example:8443/b"));
+        assert!(!follows(from, "http://chat.example.com:8443/b"));
+        assert!(follows("http://chat.example.com:8443/a", from));
+    }
+
+    #[test]
+    fn debug_never_shows_the_token_or_the_secret() {
         let client = Client::new("https://chat.example.com")
             .unwrap()
+            .with_preauth_secret("sekrit-proxy-456")
             .with_token("sekrit-token-123");
         let printed = format!("{client:?} {client:#?}");
-        assert!(!printed.contains("sekrit-token-123"), "{printed}");
+        assert!(!printed.contains("sekrit"), "{printed}");
         assert!(printed.contains("[redacted]"));
     }
 
     #[test]
     fn backoff_prefers_the_server_reset() {
-        let mut headers = header::HeaderMap::new();
-        let limit = RateLimit {
-            limit: Some(10),
-            remaining: Some(0),
-            reset: Some(3),
+        let headers = |named: &[(&'static str, &str)]| {
+            let named = named.iter().map(|(name, value)| {
+                let name = header::HeaderName::from_static(name);
+                (name, value.parse().unwrap())
+            });
+            named.collect::<header::HeaderMap>()
         };
-        assert_eq!(backoff(1, Some(limit), &headers), Duration::from_secs(3));
-        headers.insert(header::RETRY_AFTER, "5".parse().unwrap());
-        assert_eq!(backoff(1, None, &headers), Duration::from_secs(5));
-        let none = header::HeaderMap::new();
-        assert_eq!(backoff(1, None, &none), Duration::from_secs(1));
-        assert_eq!(backoff(2, None, &none), Duration::from_secs(2));
-        let huge = RateLimit {
-            reset: Some(600),
-            ..limit
-        };
-        assert_eq!(backoff(1, Some(huge), &none), MAX_BACKOFF);
+        let both = headers(&[("x-ratelimit-reset", "3"), ("retry-after", "5")]);
+        assert_eq!(backoff(1, &both), Duration::from_secs(3));
+        let later = headers(&[("retry-after", "5")]);
+        assert_eq!(backoff(1, &later), Duration::from_secs(5));
+        assert_eq!(backoff(1, &headers(&[])), Duration::from_secs(1));
+        assert_eq!(backoff(2, &headers(&[])), Duration::from_secs(2));
+        let huge = headers(&[("x-ratelimit-reset", "600")]);
+        assert_eq!(backoff(1, &huge), MAX_BACKOFF);
     }
 }

@@ -12,7 +12,8 @@
 //! `window.mattyDemo`, so the app's own download stays small. IBM Plex
 //! comes the same way, as `window.mattyFonts`. On a `demo.`
 //! host it also sets `window.mattyConnectUrl`, where the demo's "Connect
-//! your server" goes. Off the web this binary does nothing.
+//! your server" goes. A copy hosted elsewhere may have a `config.json`
+//! (docs/self-hosting.md), handed over as `window.mattySite`. Off the web this binary does nothing.
 
 // The linker's constructors (the `inventory` registrations behind every
 // GPUI action). Calling them here, once, tells the linker this module runs
@@ -47,17 +48,30 @@ fn main() {
         }
         let webgl = get("backend").as_deref() == Some("webgl");
         let threads = get("threads").as_deref() == Some("1");
-        matty_app::run_web(webgl, threads, demo_snapshot(), connect_url(), fonts());
+        matty_app::run_web(
+            webgl,
+            threads,
+            demo_snapshot(),
+            connect_url(),
+            fonts(),
+            site(),
+        );
     }
+}
+
+/// What the page left at `window[key]`.
+#[cfg(target_family = "wasm")]
+fn page_value(key: &str) -> Option<wasm_bindgen::JsValue> {
+    js_sys::Reflect::get(&web_sys::window()?.into(), &key.into()).ok()
 }
 
 /// The demo snapshot the page fetched, kept for the life of the page.
 #[cfg(target_family = "wasm")]
 fn demo_snapshot() -> Option<&'static [u8]> {
     use wasm_bindgen::JsCast as _;
-    let window = web_sys::window()?;
-    let value = js_sys::Reflect::get(&window, &"mattyDemo".into()).ok()?;
-    let bytes = value.dyn_into::<js_sys::ArrayBuffer>().ok()?;
+    let bytes = page_value("mattyDemo")?
+        .dyn_into::<js_sys::ArrayBuffer>()
+        .ok()?;
     Some(js_sys::Uint8Array::new(&bytes).to_vec().leak())
 }
 
@@ -66,13 +80,8 @@ fn demo_snapshot() -> Option<&'static [u8]> {
 #[cfg(target_family = "wasm")]
 fn fonts() -> Vec<&'static [u8]> {
     use wasm_bindgen::JsCast as _;
-    let Some(window) = web_sys::window() else {
-        return Vec::new();
-    };
-    let Ok(fonts) = js_sys::Reflect::get(&window, &"mattyFonts".into()) else {
-        return Vec::new();
-    };
-    let Ok(fonts) = fonts.dyn_into::<js_sys::Array>() else {
+    let fonts = page_value("mattyFonts").and_then(|fonts| fonts.dyn_into::<js_sys::Array>().ok());
+    let Some(fonts) = fonts else {
         return Vec::new();
     };
     fonts
@@ -82,11 +91,14 @@ fn fonts() -> Vec<&'static [u8]> {
         .collect()
 }
 
+/// The text of the host's `config.json`, when it has one.
+#[cfg(target_family = "wasm")]
+fn site() -> Option<String> {
+    page_value("mattySite")?.as_string()
+}
+
 /// Where the demo's "Connect your server" goes, when the page set one.
 #[cfg(target_family = "wasm")]
 fn connect_url() -> Option<String> {
-    let window = web_sys::window()?;
-    js_sys::Reflect::get(&window, &"mattyConnectUrl".into())
-        .ok()?
-        .as_string()
+    page_value("mattyConnectUrl")?.as_string()
 }

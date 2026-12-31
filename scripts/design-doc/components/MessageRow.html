@@ -1,0 +1,17 @@
+<!-- MessageRow | Author, words, then what hangs off them
+
+Shows one message. The words are the loudest thing in it; everything else is quieter.
+
+- 20px gutters, a 32px avatar, the author in SemiBold and the time in `meta`. Messages by one person within five minutes share one header.
+- Under the words, in this order: pictures and files, reactions, then the replies line.
+- The toolbar shows on hover or with the keyboard: three quick reactions, add reaction, reply, save and More.
+- A message being sent is at 60%. One that failed keeps its text, says "Not sent." and offers Retry and Delete.
+- A code block is `muted` with a hairline and names its language.
+-->
+<div class="msg"><b class="av">PN</b><div><span><b class="ui_strong">Priya Nair</b> <span class="meta quiet">08:05</span></span>
+  <span class="body"><mark class="mention">@arya</mark> could you take a look at the title bar on Windows when you get a minute?</span>
+  <span class="line"><span class="react">🙏 1</span><span class="react mine">👍 2</span></span>
+  <span class="line"><b class="av xs">SO</b><b class="ui_strong quiet">2 replies</b><span class="meta quiet">Last reply 08:12</span><button class="btn follow xs">Following</button></span></div></div>
+<div class="msg hov"><b class="av">SO</b><div><span><b class="ui_strong">Sam Okafor</b> <span class="meta quiet">08:31</span></span>
+  <span class="body">On it. Code blocks render like this now:</span><span class="code">let theme = UiTheme::read(cx);<em class="meta quiet">Rust</em></span></div>
+  <span class="bar">👍 😄 👋 {{icon:face-slightly-smiling-plus}}{{icon:message-square-text}}{{icon:bookmark}}{{icon:ellipsis}}</span></div>

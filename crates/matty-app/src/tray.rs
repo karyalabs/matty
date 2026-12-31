@@ -23,6 +23,24 @@ pub enum TrayEvent {
     Quit,
 }
 
+/// A pick from the tray icon.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Picked {
+    pub event: TrayEvent,
+    /// What the panel handed over for the window to come forward with.
+    /// Wayland refuses the focus to a background window without one.
+    pub activation_token: Option<String>,
+}
+
+impl From<TrayEvent> for Picked {
+    fn from(event: TrayEvent) -> Self {
+        Self {
+            event,
+            activation_token: None,
+        }
+    }
+}
+
 /// The icon's width and height, in pixels.
 const ICON_SIZE: u32 = 64;
 
@@ -133,11 +151,24 @@ impl Tray {
             tracing::info!(%error, "could not badge the tray icon");
         }
     }
+
+    /// Whether the screen is locked in a way that takes the tray away.
+    #[cfg(target_os = "linux")]
+    pub async fn screen_locked(&self) -> bool {
+        self.platform.screen_locked().await
+    }
+
+    /// Keeps the icon in the tray for as long as this runs, and tells `up`
+    /// whether a panel shows it, first right away. A panel can start after
+    /// Matty, stop, or restart and forget its icons.
+    pub async fn follow(&self, up: Sender<bool>) {
+        self.platform.follow(up).await;
+    }
 }
 
-/// Puts the icon in the tray. Picks from it arrive on `events`. Fails when
-/// the desktop has nowhere to show it.
-pub async fn show(events: Sender<TrayEvent>) -> Result<Tray, String> {
+/// Makes the icon. Picks from it arrive on `events`. It is in the tray once
+/// [`Tray::follow`] says so. Fails when this desktop can't have one at all.
+pub async fn show(events: Sender<Picked>) -> Result<Tray, String> {
     platform::show(events)
         .await
         .map(|handle| Tray { platform: handle })
@@ -149,20 +180,49 @@ mod platform {
     //! with a com.canonical.dbusmenu menu, both served on the session bus.
 
     use std::collections::HashMap;
+    use std::sync::{Arc, Mutex, PoisonError};
 
     use async_channel::Sender;
-    use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
+    use futures_lite::StreamExt as _;
+    use zbus::{OwnedObjectPath, OwnedVariant, Variant};
 
     use matty_notify::Badge;
 
-    use super::{ICON_SIZE, MENU, TrayEvent, argb, badged_icon, tool_tip};
+    use super::{ICON_SIZE, MENU, Picked, TrayEvent, argb, badged_icon, tool_tip};
 
     const ITEM_PATH: &str = "/StatusNotifierItem";
     const MENU_PATH: &str = "/MenuBar";
+    /// What keeps the list of icons for the panels.
+    const WATCHER: &str = "org.kde.StatusNotifierWatcher";
+    const WATCHER_PATH: &str = "/StatusNotifierWatcher";
 
     /// The bus connection that serves the icon; closing it removes it.
     pub struct Handle {
         connection: zbus::Connection,
+    }
+
+    /// Where the icon and its menu send picks. The panel hands over the
+    /// activation token in a call of its own, before the click.
+    #[derive(Clone)]
+    struct Picks {
+        events: Sender<Picked>,
+        activation_token: Arc<Mutex<Option<String>>>,
+    }
+
+    impl Picks {
+        fn token(&self) -> std::sync::MutexGuard<'_, Option<String>> {
+            self.activation_token
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+        }
+
+        fn send(&self, event: TrayEvent) {
+            let activation_token = self.token().take();
+            let _ = self.events.try_send(Picked {
+                event,
+                activation_token,
+            });
+        }
     }
 
     impl Handle {
@@ -183,47 +243,148 @@ mod platform {
         }
     }
 
-    pub async fn show(events: Sender<TrayEvent>) -> Result<Handle, String> {
-        let connection = zbus::connection::Builder::session()
-            .and_then(|builder| {
-                builder.serve_at(
-                    ITEM_PATH,
-                    Item {
-                        events: events.clone(),
-                        badge: Badge::Clear,
-                        detail: String::new(),
-                    },
+    impl Handle {
+        pub async fn follow(&self, up: Sender<bool>) {
+            if let Err(error) = self.keep_registered(&up).await {
+                tracing::warn!(%error, "lost sight of the tray");
+                let _ = up.try_send(false);
+            }
+        }
+
+        /// Whether GNOME's screen is locked. Its tray is an extension that
+        /// GNOME turns off until the screen is unlocked.
+        pub async fn screen_locked(&self) -> bool {
+            self.connection
+                .call_method(
+                    Some("org.gnome.ScreenSaver"),
+                    "/org/gnome/ScreenSaver",
+                    Some("org.gnome.ScreenSaver"),
+                    "GetActive",
+                    &(),
                 )
-            })
-            .and_then(|builder| builder.serve_at(MENU_PATH, Menu { events }))
-            .map_err(|error| error.to_string())?
+                .await
+                .and_then(|reply| reply.body().deserialize())
+                .unwrap_or(false)
+        }
+
+        async fn keep_registered(&self, up: &Sender<bool>) -> zbus::Result<()> {
+            let signal = zbus::message::Type::Signal;
+            let owners = zbus::MatchRule::builder()
+                .msg_type(signal)
+                .sender("org.freedesktop.DBus")
+                .interface("org.freedesktop.DBus")
+                .member("NameOwnerChanged")
+                .arg(0, WATCHER)
+                .build()?;
+            let hosts = zbus::MatchRule::builder()
+                .msg_type(signal)
+                .interface(WATCHER)
+                .path(WATCHER_PATH)
+                .build()?;
+            let changes = futures_lite::stream::or(
+                zbus::MessageStream::for_match_rule(owners, &self.connection, None).await?,
+                zbus::MessageStream::for_match_rule(hosts, &self.connection, None).await?,
+            );
+            let mut changes = std::pin::pin!(changes);
+            // Nobody listening any more means the switch went off.
+            let mut listening = up.try_send(self.register().await).is_ok();
+            while listening && let Some(change) = changes.next().await {
+                let change = change?;
+                let header = change.header();
+                let member = header.member().map(|member| member.as_str());
+                let shown = match member {
+                    Some("NameOwnerChanged") => {
+                        let (_, _, owner): (String, String, String) =
+                            change.body().deserialize()?;
+                        !owner.is_empty() && self.register().await
+                    }
+                    Some("StatusNotifierHostRegistered" | "StatusNotifierHostUnregistered") => {
+                        self.has_panel().await
+                    }
+                    _ => continue,
+                };
+                listening = up.try_send(shown).is_ok();
+            }
+            // The bus is gone, and the icon with it.
+            let _ = up.try_send(false);
+            Ok(())
+        }
+
+        /// Puts the icon on the watcher's list. Returns whether a panel
+        /// shows it.
+        async fn register(&self) -> bool {
+            // The item goes by the connection's unique name, which the panels
+            // accept and which needs no name of its own, so Flatpak's sandbox
+            // only has to let Matty talk to the watcher.
+            let Some(name) = self.connection.unique_name() else {
+                return false;
+            };
+            let registered = self
+                .connection
+                .call_method(
+                    Some(WATCHER),
+                    WATCHER_PATH,
+                    Some(WATCHER),
+                    "RegisterStatusNotifierItem",
+                    &(name.as_str(),),
+                )
+                .await;
+            match registered {
+                Ok(_) => self.has_panel().await,
+                Err(error) => {
+                    tracing::info!(%error, "no tray on this desktop now; closing quits");
+                    false
+                }
+            }
+        }
+
+        /// Whether a panel draws what is on the watcher's list. KDE's
+        /// watcher also runs without one, once a KDE app is open on
+        /// another desktop. One that doesn't say is taken to have one.
+        async fn has_panel(&self) -> bool {
+            let reply = self
+                .connection
+                .call_method(
+                    Some(WATCHER),
+                    WATCHER_PATH,
+                    Some("org.freedesktop.DBus.Properties"),
+                    "Get",
+                    &(WATCHER, "IsStatusNotifierHostRegistered"),
+                )
+                .await;
+            reply
+                .ok()
+                .and_then(|reply| reply.body().deserialize::<OwnedVariant>().ok())
+                .and_then(|value| bool::try_from(value).ok())
+                .unwrap_or(true)
+        }
+    }
+
+    pub async fn show(events: Sender<Picked>) -> Result<Handle, String> {
+        let picks = Picks {
+            events,
+            activation_token: Arc::default(),
+        };
+        let connection = zbus::connection::Builder::session()
+            .serve_at(
+                ITEM_PATH,
+                Item {
+                    picks: picks.clone(),
+                    badge: Badge::Clear,
+                    detail: String::new(),
+                },
+            )
+            .serve_at(MENU_PATH, Menu { picks })
             .build()
             .await
             .map_err(|error| format!("no session bus: {error}"))?;
-        // The item goes by the connection's unique name, which the panels
-        // accept and which needs no name of its own, so Flatpak's sandbox
-        // only has to let Matty talk to the watcher.
-        let name = connection
-            .unique_name()
-            .map(ToString::to_string)
-            .ok_or("no unique name on the session bus")?;
-        connection
-            .call_method(
-                Some("org.kde.StatusNotifierWatcher"),
-                "/StatusNotifierWatcher",
-                Some("org.kde.StatusNotifierWatcher"),
-                "RegisterStatusNotifierItem",
-                &(name.as_str(),),
-            )
-            .await
-            .map_err(|error| format!("no tray on this desktop: {error}"))?;
         Ok(Handle { connection })
     }
 
     type Pixmap = (i32, i32, Vec<u8>);
 
     struct Item {
-        events: Sender<TrayEvent>,
+        picks: Picks,
         badge: Badge,
         detail: String,
     }
@@ -295,11 +456,16 @@ mod platform {
         }
 
         fn activate(&self, _x: i32, _y: i32) {
-            let _ = self.events.try_send(TrayEvent::Open);
+            self.picks.send(TrayEvent::Open);
         }
 
         fn secondary_activate(&self, _x: i32, _y: i32) {
-            let _ = self.events.try_send(TrayEvent::Open);
+            self.picks.send(TrayEvent::Open);
+        }
+
+        /// Comes before the click the token is for.
+        fn provide_xdg_activation_token(&self, token: String) {
+            *self.picks.token() = Some(token);
         }
 
         fn context_menu(&self, _x: i32, _y: i32) {}
@@ -308,7 +474,7 @@ mod platform {
     }
 
     struct Menu {
-        events: Sender<TrayEvent>,
+        picks: Picks,
     }
 
     /// A menu entry's id: 0 is the root, entries count from 1.
@@ -319,19 +485,19 @@ mod platform {
             .and_then(|index| MENU.get(index).copied())
     }
 
-    fn properties(id: i32) -> HashMap<String, OwnedValue> {
+    fn properties(id: i32) -> HashMap<String, OwnedVariant> {
         let mut properties = HashMap::new();
         if id == 0 {
-            properties.insert("children-display".into(), owned(Value::from("submenu")));
+            properties.insert("children-display".into(), owned(Variant::from("submenu")));
         } else if let Some((_, id)) = entry(id) {
-            properties.insert("label".into(), owned(Value::from(super::label(id))));
-            properties.insert("enabled".into(), owned(Value::from(true)));
-            properties.insert("visible".into(), owned(Value::from(true)));
+            properties.insert("label".into(), owned(Variant::from(super::label(id))));
+            properties.insert("enabled".into(), owned(Variant::from(true)));
+            properties.insert("visible".into(), owned(Variant::from(true)));
         }
         properties
     }
 
-    fn owned(value: Value<'_>) -> OwnedValue {
+    fn owned(value: Variant<'_>) -> OwnedVariant {
         value
             .try_to_owned()
             .expect("plain values have no file descriptors")
@@ -339,9 +505,9 @@ mod platform {
 
     /// One menu node as dbusmenu's `(ia{sv}av)`; children come wrapped
     /// in variants.
-    type Node = (i32, HashMap<String, OwnedValue>, Vec<OwnedValue>);
+    type Node = (i32, HashMap<String, OwnedVariant>, Vec<OwnedVariant>);
 
-    fn node(id: i32, children: Vec<OwnedValue>) -> Node {
+    fn node(id: i32, children: Vec<OwnedVariant>) -> Node {
         (id, properties(id), children)
     }
 
@@ -379,7 +545,7 @@ mod platform {
         ) -> (u32, Node) {
             let children = if parent_id == 0 {
                 ids()
-                    .map(|id| owned(Value::from(node(id, Vec::new()))))
+                    .map(|id| owned(Variant::from(node(id, Vec::new()))))
                     .collect()
             } else {
                 Vec::new()
@@ -391,7 +557,7 @@ mod platform {
             &self,
             ids: Vec<i32>,
             _property_names: Vec<String>,
-        ) -> Vec<(i32, HashMap<String, OwnedValue>)> {
+        ) -> Vec<(i32, HashMap<String, OwnedVariant>)> {
             let ids = if ids.is_empty() {
                 std::iter::once(0).chain(self::ids()).collect()
             } else {
@@ -400,21 +566,21 @@ mod platform {
             ids.into_iter().map(|id| (id, properties(id))).collect()
         }
 
-        fn get_property(&self, id: i32, name: String) -> zbus::fdo::Result<OwnedValue> {
+        fn get_property(&self, id: i32, name: String) -> zbus::fdo::Result<OwnedVariant> {
             properties(id)
                 .remove(&name)
                 .ok_or_else(|| zbus::fdo::Error::InvalidArgs(format!("no {name} on {id}")))
         }
 
-        fn event(&self, id: i32, event_id: String, _data: OwnedValue, _timestamp: u32) {
+        fn event(&self, id: i32, event_id: String, _data: OwnedVariant, _timestamp: u32) {
             if event_id == "clicked"
                 && let Some((event, _)) = entry(id)
             {
-                let _ = self.events.try_send(event);
+                self.picks.send(event);
             }
         }
 
-        fn event_group(&self, events: Vec<(i32, String, OwnedValue, u32)>) -> Vec<i32> {
+        fn event_group(&self, events: Vec<(i32, String, OwnedVariant, u32)>) -> Vec<i32> {
             for (id, event_id, data, timestamp) in events {
                 self.event(id, event_id, data, timestamp);
             }
@@ -451,7 +617,7 @@ mod platform {
 
     use matty_notify::Badge;
 
-    use super::{ICON_RGBA, ICON_SIZE, MENU, TrayEvent, badged_icon, label, tool_tip};
+    use super::{ICON_RGBA, ICON_SIZE, MENU, Picked, TrayEvent, badged_icon, label, tool_tip};
 
     pub struct Handle {
         icon: TrayIcon,
@@ -469,6 +635,12 @@ mod platform {
                 .set_tooltip(Some(super::windows_tip(&tool_tip(badge), &detail)))
                 .map_err(|error| error.to_string())
         }
+
+        /// Windows always has its notification area.
+        pub async fn follow(&self, up: Sender<bool>) {
+            let _ = up.try_send(true);
+            std::future::pending::<()>().await;
+        }
     }
 
     /// The menu item ids, fixed so the handlers, which `tray-icon` takes
@@ -477,7 +649,7 @@ mod platform {
         format!("matty-tray-{index}")
     }
 
-    pub async fn show(events: Sender<TrayEvent>) -> Result<Handle, String> {
+    pub async fn show(events: Sender<Picked>) -> Result<Handle, String> {
         let menu = Menu::new();
         let items: Vec<MenuItem> = MENU
             .iter()
@@ -504,7 +676,7 @@ mod platform {
                 .find(|(index, _)| menu_event.id == item_id(*index))
                 .map(|(_, (event, _))| *event);
             if let Some(event) = event {
-                let _ = picked.try_send(event);
+                let _ = picked.try_send(event.into());
             }
         }));
         TrayIconEvent::set_event_handler(Some(move |icon_event: TrayIconEvent| {
@@ -514,7 +686,7 @@ mod platform {
                 ..
             } = icon_event
             {
-                let _ = events.try_send(TrayEvent::Open);
+                let _ = events.try_send(TrayEvent::Open.into());
             }
         }));
         Ok(Handle {

@@ -3,20 +3,17 @@
 //! is gone for them. The author sees their words with a way to delete
 //! the message for everyone. Wording follows the official client.
 
-use gpui_icons::{LucideIcon, lucide};
+use gpui_icons::LucideIcon;
+use gpui_kit::base::v_flex;
 use gpui_kit::{
     AnyElement, App, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 
 use crate::channel::{Burn, Post};
-use crate::style::{self, TypeStyleExt as _, metrics, scaled};
+use crate::style::{self, TypeStyleExt as _, glyph, metrics, muted_icon, outline_sm, row};
 use crate::t;
-use crate::ui::{
-    button::{Button, ButtonSize, ButtonVariant},
-    embed::MessageEmbed,
-    theme::UiTheme,
-};
+use crate::ui::{embed::MessageEmbed, menu::MenuItem, theme::UiTheme};
 
 /// What a pane asks the window to do about a burn-on-read post.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -129,40 +126,20 @@ pub fn composer_label(secs: u32) -> SharedString {
     }
 }
 
-/// The composer's flame button, which turns burn-on-read on or off for
+/// Burn-on-read in the composer's menu, which turns it on or off for
 /// the next message.
-pub fn composer_button(
+pub fn menu_item(
     id: &'static str,
     on: bool,
     secs: u32,
     toggle: impl Fn(&mut Window, &mut App) + 'static,
-    cx: &App,
-) -> AnyElement {
-    let theme = UiTheme::read(cx);
-    let tip = format!(
-        "{}\n{}",
-        t!("burn-button-title"),
-        t!("burn-button-hint", minutes = (secs / 60).max(1))
-    );
-    style::tipped(
-        gpui_kit::ElementId::Name(format!("{id}.tip").into()),
-        SharedString::from(tip),
-        Button::new(id)
-            .variant(ButtonVariant::Ghost)
-            .size(ButtonSize::IconSm)
-            .aria_label(t!("burn-button-title"))
-            .child(
-                lucide(LucideIcon::Flame)
-                    .size(scaled(theme, metrics::ICON_SMALL))
-                    .text_color(if on {
-                        theme.colors.destructive
-                    } else {
-                        theme.colors.muted_foreground
-                    }),
-            )
-            .on_click(move |_, window, cx| toggle(window, cx)),
-    )
-    .into_any_element()
+) -> MenuItem {
+    crate::menu_commands::act(id, t!("burn-button-title"), move |_, window, cx| {
+        toggle(window, cx)
+    })
+    .icon(LucideIcon::Flame)
+    .description(t!("burn-button-hint", minutes = (secs / 60).max(1)))
+    .checked(on)
 }
 
 /// Above the composer while burn-on-read is on: "BURN ON READ (5m)",
@@ -192,6 +169,7 @@ pub fn concealed(
     button_id: impl Into<gpui_kit::ElementId>,
     author: &SharedString,
     duration: Option<u32>,
+    density: crate::ui::embed::MessageDensity,
     reveal: impl Fn(&mut Window, &mut App) + 'static,
     cx: &App,
 ) -> AnyElement {
@@ -203,46 +181,28 @@ pub fn concealed(
         )
     });
     MessageEmbed::new(id)
-        .density(crate::channel::message_density(cx))
+        .density(density)
         .mt(theme.space(1.))
         .body(
-            div()
-                .flex()
-                .items_center()
+            row(&theme, 3.)
                 .justify_between()
-                .gap(theme.space(3.))
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(theme.space(2.))
+                    row(&theme, 2.)
+                        .child(muted_icon(LucideIcon::Flame, metrics::ICON, &theme))
                         .child(
-                            lucide(LucideIcon::Flame)
-                                .size(scaled(&theme, metrics::ICON))
-                                .text_color(theme.colors.muted_foreground),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
+                            v_flex()
                                 .child(
                                     div()
                                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                         .child(t!("burn-concealed-title")),
                                 )
-                                .children(subtitle.map(|subtitle| {
-                                    div()
-                                        .type_style(style::META, &theme)
-                                        .text_color(theme.colors.muted_foreground)
-                                        .child(subtitle)
-                                })),
+                                .children(
+                                    subtitle.map(|subtitle| div().muted(&theme).child(subtitle)),
+                                ),
                         ),
                 )
                 .child(
-                    Button::new(button_id)
-                        .variant(ButtonVariant::Outline)
-                        .size(ButtonSize::Sm)
-                        .label(t!("burn-view-message"))
+                    outline_sm(button_id, t!("burn-view-message"))
                         .aria_label(t!("burn-concealed-aria", author = author.to_string()))
                         .on_click(move |_, window, cx| {
                             cx.stop_propagation();
@@ -280,20 +240,13 @@ pub fn chip(
     };
     let muted = theme.colors.muted_foreground;
     let hover = theme.colors.destructive;
-    let marker = div()
-        .flex()
-        .items_center()
-        .gap(theme.space(1.))
-        .type_style(style::META, &theme)
-        .text_color(muted)
-        .child(
-            lucide(LucideIcon::Flame)
-                .size(scaled(&theme, metrics::ICON_TINY))
-                .text_color(muted),
-        )
+    let marker = row(&theme, 1.)
+        .text(style::META, muted, &theme)
+        .child(glyph(LucideIcon::Flame, metrics::ICON_TINY, muted, &theme))
         .children(label);
     Some(
-        style::tipped(id, SharedString::from(tip), marker)
+        style::tipped(SharedString::from(tip), marker)
+            .id(id)
             .cursor_pointer()
             .hover(move |this| this.text_color(hover))
             .on_click(move |_, window, cx| {

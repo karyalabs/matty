@@ -100,6 +100,25 @@ pub(crate) fn open_at(
     });
 }
 
+/// The keys that open the menu of what has focus: the Menu key and
+/// Shift+F10.
+pub(crate) fn is_menu_key(keys: &gpui_kit::Keystroke) -> bool {
+    let mods = &keys.modifiers;
+    if mods.control || mods.alt || mods.platform {
+        return false;
+    }
+    // The web's name for the Menu key is "contextmenu".
+    matches!(keys.key.as_str(), "menu" | "contextmenu") || (keys.key == "f10" && mods.shift)
+}
+
+/// Where a key opens the menu of the row painted at `row`: just under its
+/// first line, in from its edge.
+pub(crate) fn at_row(row: gpui_kit::Bounds<Pixels>, cx: &App) -> Point<Pixels> {
+    let theme = crate::ui::theme::UiTheme::read(cx);
+    let down = theme.space(8.).min(row.size.height);
+    row.origin + gpui_kit::point(theme.space(14.), down)
+}
+
 /// Whether [`open_at`] for `target` now would leave `menu` closed: the
 /// press the pointer is releasing closed it while it was open for `target`.
 pub(crate) fn closes(menu: &Entity<MenuState>, target: &str, window: &Window, cx: &App) -> bool {
@@ -191,10 +210,9 @@ mod tests {
     fn a_closed_windows_menu_leaves_no_target(cx: &mut gpui_kit::TestAppContext) {
         cx.update(crate::ui::theme::init);
         for _ in 0..3 {
-            let window = cx.add_window(|_, cx| Rows {
+            let (_, cx) = cx.add_window_view(|_, cx| Rows {
                 menu: cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press()),
             });
-            let cx = &mut VisualTestContext::from_window(window.into(), cx);
             cx.update(|window, cx| window.draw(cx).clear(cx));
             let at = point(px(20.), px(20.));
             cx.simulate_mouse_move(at, None, Default::default());

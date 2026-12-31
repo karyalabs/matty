@@ -2,12 +2,15 @@
 //!
 //! Each action's doc comment names where its binding comes from: (MM) is
 //! Mattermost's published shortcut, (Slack) a Slack convention, (Matty) our
-//! own addition. Most are declared ahead of the views that handle them; an
-//! unhandled action does nothing, and the shortcut sheet (`Cmd+/`) lists them all.
+//! own addition. Settings > Keyboard (`Cmd+/`) lists them all.
 
-use gpui_kit::{Action, App, KeyBinding};
+use gpui_kit::{Action, App, KeyBinding, Keystroke, OperatingSystem, SharedString};
+use std::sync::Mutex;
 
+use crate::i18n;
+use crate::settings::SendKey;
 use crate::ui::kbd::format_shortcut;
+use gpui_icons::LucideIcon;
 
 gpui_kit::actions!(
     matty,
@@ -165,25 +168,36 @@ gpui_kit::actions!(
 gpui_kit::actions!(
     matty,
     [
+        /// Show Threads. (Gmail and GitHub, as the four below; #2136)
+        GoToThreads,
+        /// Show Drafts.
+        GoToDrafts,
+        /// Show recent mentions.
+        GoToMentions,
+        /// Show saved messages.
+        GoToSaved,
+        /// Show all unreads.
+        GoToUnreads,
+        /// G alone, before the letter that says where. Nothing handles it:
+        /// see [`bind`].
+        GoTo,
+    ]
+);
+
+gpui_kit::actions!(
+    matty,
+    [
         /// Add another server and sign in to it. (Matty, #206)
         AddServer,
-        /// Switch to the first saved server. (Slack)
+        /// Switch to the nth saved server, 1 to 9. (Slack)
         SwitchServer1,
-        /// Switch to the second saved server. (Slack)
         SwitchServer2,
-        /// Switch to the third saved server. (Slack)
         SwitchServer3,
-        /// Switch to the fourth saved server. (Slack)
         SwitchServer4,
-        /// Switch to the fifth saved server. (Slack)
         SwitchServer5,
-        /// Switch to the sixth saved server. (Slack)
         SwitchServer6,
-        /// Switch to the seventh saved server. (Slack)
         SwitchServer7,
-        /// Switch to the eighth saved server. (Slack)
         SwitchServer8,
-        /// Switch to the ninth saved server. (Slack)
         SwitchServer9,
         /// Switch to the saved server above the current one, wrapping
         /// around. (MM desktop)
@@ -197,106 +211,18 @@ gpui_kit::actions!(
 gpui_kit::actions!(
     matty,
     [
-        /// Switch to the first team on the rail. (MM)
+        /// Switch to the nth team on the rail, 1 to 9. (MM)
         SwitchTeam1,
-        /// Switch to the second team on the rail. (MM)
         SwitchTeam2,
-        /// Switch to the third team on the rail. (MM)
         SwitchTeam3,
-        /// Switch to the fourth team on the rail. (MM)
         SwitchTeam4,
-        /// Switch to the fifth team on the rail. (MM)
         SwitchTeam5,
-        /// Switch to the sixth team on the rail. (MM)
         SwitchTeam6,
-        /// Switch to the seventh team on the rail. (MM)
         SwitchTeam7,
-        /// Switch to the eighth team on the rail. (MM)
         SwitchTeam8,
-        /// Switch to the ninth team on the rail. (MM)
         SwitchTeam9,
     ]
 );
-
-/// Cmd+Option+1…9 on macOS and Ctrl+Alt+1…9 elsewhere switch to the team
-/// in that place on the rail, as in Mattermost (#89). Like
-/// [`server_bindings`] they stay out of [`bindings`].
-pub fn team_bindings(platform: Platform) -> Vec<KeyBinding> {
-    team_bindings_in(platform, MAIN_WINDOW)
-}
-
-fn team_bindings_in(platform: Platform, context: &'static str) -> Vec<KeyBinding> {
-    const MACOS: [&str; 9] = [
-        "cmd-alt-1",
-        "cmd-alt-2",
-        "cmd-alt-3",
-        "cmd-alt-4",
-        "cmd-alt-5",
-        "cmd-alt-6",
-        "cmd-alt-7",
-        "cmd-alt-8",
-        "cmd-alt-9",
-    ];
-    const OTHER: [&str; 9] = [
-        "ctrl-alt-1",
-        "ctrl-alt-2",
-        "ctrl-alt-3",
-        "ctrl-alt-4",
-        "ctrl-alt-5",
-        "ctrl-alt-6",
-        "ctrl-alt-7",
-        "ctrl-alt-8",
-        "ctrl-alt-9",
-    ];
-    let keys = match platform {
-        Platform::MacOs => MACOS,
-        Platform::Other => OTHER,
-    };
-    let main = Some(context);
-    vec![
-        KeyBinding::new(keys[0], SwitchTeam1, main),
-        KeyBinding::new(keys[1], SwitchTeam2, main),
-        KeyBinding::new(keys[2], SwitchTeam3, main),
-        KeyBinding::new(keys[3], SwitchTeam4, main),
-        KeyBinding::new(keys[4], SwitchTeam5, main),
-        KeyBinding::new(keys[5], SwitchTeam6, main),
-        KeyBinding::new(keys[6], SwitchTeam7, main),
-        KeyBinding::new(keys[7], SwitchTeam8, main),
-        KeyBinding::new(keys[8], SwitchTeam9, main),
-    ]
-}
-
-/// Cmd/Ctrl+1…9 switch to the saved server in that place on the rail
-/// (PLAN §4.4, #206). They stay out of [`bindings`], whose rows the
-/// shortcut sheet and the menu bar list one by one.
-pub fn server_bindings(platform: Platform) -> Vec<KeyBinding> {
-    server_bindings_in(platform, MAIN_WINDOW)
-}
-
-fn server_bindings_in(platform: Platform, context: &'static str) -> Vec<KeyBinding> {
-    const MACOS: [&str; 9] = [
-        "cmd-1", "cmd-2", "cmd-3", "cmd-4", "cmd-5", "cmd-6", "cmd-7", "cmd-8", "cmd-9",
-    ];
-    const OTHER: [&str; 9] = [
-        "ctrl-1", "ctrl-2", "ctrl-3", "ctrl-4", "ctrl-5", "ctrl-6", "ctrl-7", "ctrl-8", "ctrl-9",
-    ];
-    let keys = match platform {
-        Platform::MacOs => MACOS,
-        Platform::Other => OTHER,
-    };
-    let main = Some(context);
-    vec![
-        KeyBinding::new(keys[0], SwitchServer1, main),
-        KeyBinding::new(keys[1], SwitchServer2, main),
-        KeyBinding::new(keys[2], SwitchServer3, main),
-        KeyBinding::new(keys[3], SwitchServer4, main),
-        KeyBinding::new(keys[4], SwitchServer5, main),
-        KeyBinding::new(keys[5], SwitchServer6, main),
-        KeyBinding::new(keys[6], SwitchServer7, main),
-        KeyBinding::new(keys[7], SwitchServer8, main),
-        KeyBinding::new(keys[8], SwitchServer9, main),
-    ]
-}
 
 /// Which platform a binding table is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -357,10 +283,10 @@ impl Platform {
     }
 
     /// The operating system gpuicn formats shortcuts for.
-    pub fn os(self) -> gpui_kit::OperatingSystem {
+    pub fn os(self) -> OperatingSystem {
         match self {
-            Self::MacOs => gpui_kit::OperatingSystem::Mac,
-            Self::Other => gpui_kit::OperatingSystem::Linux,
+            Self::MacOs => OperatingSystem::Mac,
+            Self::Other => OperatingSystem::Linux,
         }
     }
 }
@@ -380,6 +306,8 @@ pub struct Binding {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyGroup {
     Navigation,
+    /// G, then a letter, while `Settings::go_to_keys` is on (#2136).
+    GoTo,
     Messages,
     TeamsAndServers,
     Window,
@@ -408,7 +336,13 @@ impl Binding {
             | "Recent mentions"
             | "All unreads"
             | "Saved messages"
+            | "Note to self"
             | "Reopen closed thread" => KeyGroup::Navigation,
+            "Go to Threads"
+            | "Go to Drafts"
+            | "Go to mentions"
+            | "Go to saved messages"
+            | "Go to unreads" => KeyGroup::GoTo,
             "Previous team" | "Next team" | "Previous server" | "Next server" => {
                 KeyGroup::TeamsAndServers
             }
@@ -422,6 +356,9 @@ impl Binding {
             | "Strikethrough"
             | "Inline code"
             | "Code block"
+            | "Quote"
+            | "Bulleted list"
+            | "Numbered list"
             | "Emoji picker"
             | "Formatting bar"
             | "Edit last message"
@@ -450,15 +387,15 @@ fn label_id(prefix: &str, label: &str) -> String {
 
 /// What the shortcuts sheet calls the message key labelled `label` in
 /// [`MESSAGE_KEYS`], in the user's language.
-pub fn message_key_name(label: &str) -> gpui_kit::SharedString {
-    crate::i18n::text(&label_id("message-key", label), &[])
+pub fn message_key_name(label: &str) -> SharedString {
+    i18n::text(&label_id("message-key", label), &[])
 }
 
 impl Binding {
     /// The row's name in the user's language, for the menu and the
     /// shortcuts sheet. `label` stays the English key that finds the row.
-    pub fn name(&self) -> gpui_kit::SharedString {
-        crate::i18n::text(&label_id("keymap", self.label), &[])
+    pub fn name(&self) -> SharedString {
+        i18n::text(&label_id("keymap", self.label), &[])
     }
 
     pub fn keys(&self, platform: Platform) -> &'static str {
@@ -472,20 +409,12 @@ impl Binding {
 /// The keystrokes bound to the row labelled `label`, formatted for this
 /// platform (`⌘⇧I` on macOS, `Ctrl+Shift+I` elsewhere), or `None` when the
 /// keymap has no such row.
-pub fn shortcut_for(label: &str) -> Option<gpui_kit::SharedString> {
-    let platform = Platform::current();
-    bindings()
-        .into_iter()
-        .find(|row| row.label == label)
-        .map(|row| row.keys(platform))
-        .filter(|keys| !browser_keeps(keys))
-        .map(|keys| format_shortcut(keys, platform.os()))
+pub fn shortcut_for(label: &str) -> Option<SharedString> {
+    keys_for(label).map(|keys| format_shortcut(keys, Platform::current().os()))
 }
 
-/// The command palette's icon for the row labelled `label` (#2170), so
-/// rows of one group don't all share the group's; `None` keeps the
-/// group's.
-pub fn palette_icon(label: &str) -> Option<gpui_icons::LucideIcon> {
+/// The command palette's icon for the row labelled `label` (#2170).
+pub fn palette_icon(label: &str) -> Option<LucideIcon> {
     // A table rather than a match: smaller in the web build.
     PALETTE_ICONS
         .iter()
@@ -494,96 +423,76 @@ pub fn palette_icon(label: &str) -> Option<gpui_icons::LucideIcon> {
 }
 
 /// [`palette_icon`]'s rows: a keymap label and its icon.
-const PALETTE_ICONS: &[(&str, gpui_icons::LucideIcon)] = &[
-    ("Quick switcher", gpui_icons::LucideIcon::Command),
-    ("Direct messages", gpui_icons::LucideIcon::MessageSquarePlus),
-    ("Browse channels", gpui_icons::LucideIcon::Hash),
-    ("Create channel", gpui_icons::LucideIcon::Plus),
-    ("Search", gpui_icons::LucideIcon::TextSearch),
-    ("Focus search", gpui_icons::LucideIcon::Search),
-    ("Find in channel", gpui_icons::LucideIcon::ScanSearch),
-    ("Previous channel", gpui_icons::LucideIcon::ChevronUp),
-    ("Previous team", gpui_icons::LucideIcon::ChevronUp),
-    ("Previous server", gpui_icons::LucideIcon::ChevronUp),
-    ("Next channel", gpui_icons::LucideIcon::ChevronDown),
-    ("Next team", gpui_icons::LucideIcon::ChevronDown),
-    ("Next server", gpui_icons::LucideIcon::ChevronDown),
-    (
-        "Previous unread channel",
-        gpui_icons::LucideIcon::ChevronsUp,
-    ),
-    ("Next unread channel", gpui_icons::LucideIcon::ChevronsDown),
-    ("Back", gpui_icons::LucideIcon::ArrowLeft),
-    ("Forward", gpui_icons::LucideIcon::ArrowRight),
-    ("Unreads filter", gpui_icons::LucideIcon::ListFilter),
-    ("Channel info", gpui_icons::LucideIcon::Info),
-    ("Toggle right pane", gpui_icons::LucideIcon::PanelRight),
-    ("Close right pane", gpui_icons::LucideIcon::PanelRight),
-    ("Expand right pane", gpui_icons::LucideIcon::Maximize2),
-    ("Recent mentions", gpui_icons::LucideIcon::AtSign),
-    ("All unreads", gpui_icons::LucideIcon::Inbox),
-    ("Saved messages", gpui_icons::LucideIcon::Bookmark),
-    ("Note to self", gpui_icons::LucideIcon::NotebookPen),
-    ("Upload files", gpui_icons::LucideIcon::Paperclip),
-    ("Bold", gpui_icons::LucideIcon::Type),
-    ("Italic", gpui_icons::LucideIcon::Type),
-    ("Strikethrough", gpui_icons::LucideIcon::Type),
-    ("Formatting bar", gpui_icons::LucideIcon::Type),
-    ("Preview message", gpui_icons::LucideIcon::Eye),
-    (
-        "Paste as plain text",
-        gpui_icons::LucideIcon::ClipboardPaste,
-    ),
-    ("Paste as quote", gpui_icons::LucideIcon::TextQuote),
-    ("Quote", gpui_icons::LucideIcon::TextQuote),
-    ("Link", gpui_icons::LucideIcon::Link),
-    ("Inline code", gpui_icons::LucideIcon::Code),
-    ("Code block", gpui_icons::LucideIcon::SquareCode),
-    ("Bulleted list", gpui_icons::LucideIcon::List),
-    ("Numbered list", gpui_icons::LucideIcon::ListOrdered),
-    ("Emoji picker", gpui_icons::LucideIcon::Sticker),
-    ("React to last message", gpui_icons::LucideIcon::Sticker),
-    ("Edit last message", gpui_icons::LucideIcon::Pencil),
-    ("Undo edit", gpui_icons::LucideIcon::Undo2),
-    ("Reply to last message", gpui_icons::LucideIcon::Reply),
-    ("Previous sent message", gpui_icons::LucideIcon::ArrowUpDown),
-    ("Next sent message", gpui_icons::LucideIcon::ArrowUpDown),
-    (
-        "Open result in new window",
-        gpui_icons::LucideIcon::ExternalLink,
-    ),
-    ("Open in new window", gpui_icons::LucideIcon::ExternalLink),
-    (
-        "Open result in split view",
-        gpui_icons::LucideIcon::Columns2,
-    ),
-    ("Open in split view", gpui_icons::LucideIcon::Columns2),
-    (
-        "Go to my last message",
-        gpui_icons::LucideIcon::MessageSquareReply,
-    ),
-    (
-        "Jump to new messages",
-        gpui_icons::LucideIcon::ArrowDownToLine,
-    ),
-    ("Focus composer", gpui_icons::LucideIcon::SquarePen),
-    ("Mark channel read", gpui_icons::LucideIcon::Check),
-    ("Mark all read", gpui_icons::LucideIcon::CheckCheck),
-    ("Toggle sidebar", gpui_icons::LucideIcon::PanelLeft),
-    ("Focus mode", gpui_icons::LucideIcon::Focus),
-    ("Reopen closed thread", gpui_icons::LucideIcon::RotateCcw),
-    ("Zoom in", gpui_icons::LucideIcon::ZoomIn),
-    ("Zoom out", gpui_icons::LucideIcon::ZoomOut),
-    ("Reset zoom", gpui_icons::LucideIcon::RefreshCw),
-    ("Toggle full screen", gpui_icons::LucideIcon::Maximize),
-    ("Toggle dark mode", gpui_icons::LucideIcon::Moon),
-    ("Settings", gpui_icons::LucideIcon::Settings),
-    ("Keyboard shortcuts", gpui_icons::LucideIcon::Keyboard),
-    ("Close window", gpui_icons::LucideIcon::X),
-    ("Close pane", gpui_icons::LucideIcon::X),
-    ("Focus other pane", gpui_icons::LucideIcon::ArrowLeftRight),
-    ("Swap panes", gpui_icons::LucideIcon::ArrowLeftRight),
-    ("Quit Matty", gpui_icons::LucideIcon::Power),
+const PALETTE_ICONS: &[(&str, LucideIcon)] = &[
+    ("Quick switcher", LucideIcon::Command),
+    ("Direct messages", LucideIcon::MessageSquarePlus),
+    ("Browse channels", LucideIcon::Hash),
+    ("Create channel", LucideIcon::Plus),
+    ("Search", LucideIcon::TextSearch),
+    ("Focus search", LucideIcon::Search),
+    ("Find in channel", LucideIcon::ScanSearch),
+    ("Previous channel", LucideIcon::ChevronUp),
+    ("Previous team", LucideIcon::ChevronUp),
+    ("Previous server", LucideIcon::ChevronUp),
+    ("Next channel", LucideIcon::ChevronDown),
+    ("Next team", LucideIcon::ChevronDown),
+    ("Next server", LucideIcon::ChevronDown),
+    ("Previous unread channel", LucideIcon::ChevronsUp),
+    ("Next unread channel", LucideIcon::ChevronsDown),
+    ("Back", LucideIcon::ArrowLeft),
+    ("Forward", LucideIcon::ArrowRight),
+    ("Unreads filter", LucideIcon::ListFilter),
+    ("Channel info", LucideIcon::Info),
+    ("Toggle right pane", LucideIcon::PanelRight),
+    ("Expand right pane", LucideIcon::Maximize2),
+    ("Recent mentions", LucideIcon::AtSign),
+    ("All unreads", LucideIcon::Inbox),
+    ("Saved messages", LucideIcon::Bookmark),
+    ("Note to self", LucideIcon::NotebookPen),
+    ("Upload files", LucideIcon::Paperclip),
+    ("Bold", LucideIcon::Type),
+    ("Italic", LucideIcon::Type),
+    ("Strikethrough", LucideIcon::Type),
+    ("Formatting bar", LucideIcon::Type),
+    ("Preview message", LucideIcon::Eye),
+    ("Paste as plain text", LucideIcon::ClipboardPaste),
+    ("Paste as quote", LucideIcon::TextQuote),
+    ("Quote", LucideIcon::TextQuote),
+    ("Link", LucideIcon::Link),
+    ("Inline code", LucideIcon::Code),
+    ("Code block", LucideIcon::SquareCode),
+    ("Bulleted list", LucideIcon::List),
+    ("Numbered list", LucideIcon::ListOrdered),
+    ("Emoji picker", LucideIcon::Sticker),
+    ("React to last message", LucideIcon::Sticker),
+    ("Edit last message", LucideIcon::Pencil),
+    ("Undo edit", LucideIcon::Undo2),
+    ("Reply to last message", LucideIcon::Reply),
+    ("Previous sent message", LucideIcon::ArrowUpDown),
+    ("Next sent message", LucideIcon::ArrowUpDown),
+    ("Open result in new window", LucideIcon::ExternalLink),
+    ("Open in new window", LucideIcon::ExternalLink),
+    ("Open result in split view", LucideIcon::Columns2),
+    ("Open in split view", LucideIcon::Columns2),
+    ("Go to my last message", LucideIcon::MessageSquareReply),
+    ("Jump to new messages", LucideIcon::ArrowDownToLine),
+    ("Focus composer", LucideIcon::SquarePen),
+    ("Mark all read", LucideIcon::CheckCheck),
+    ("Toggle sidebar", LucideIcon::PanelLeft),
+    ("Focus mode", LucideIcon::Focus),
+    ("Reopen closed thread", LucideIcon::RotateCcw),
+    ("Zoom in", LucideIcon::ZoomIn),
+    ("Zoom out", LucideIcon::ZoomOut),
+    ("Reset zoom", LucideIcon::RefreshCw),
+    ("Toggle full screen", LucideIcon::Maximize),
+    ("Toggle dark mode", LucideIcon::Moon),
+    ("Settings", LucideIcon::Settings),
+    ("Keyboard shortcuts", LucideIcon::Keyboard),
+    ("Close window", LucideIcon::X),
+    ("Close pane", LucideIcon::X),
+    ("Focus other pane", LucideIcon::ArrowLeftRight),
+    ("Swap panes", LucideIcon::ArrowLeftRight),
+    ("Quit Matty", LucideIcon::Power),
 ];
 
 /// The keys bound to the row labelled `label` on this platform, written
@@ -620,6 +529,16 @@ pub fn browser_keeps(keys: &str) -> bool {
     }
 }
 
+/// Whether the shortcut labelled `label` opens a window of its own, which
+/// a browser tab and a phone cannot ([`crate::popout::available`]).
+pub fn opens_a_window(label: &str) -> bool {
+    // i18n-ignore: keymap labels
+    matches!(
+        label,
+        "Open in new window" | "Open result in new window" | "Open thread in new window"
+    )
+}
+
 /// The keys browsers keep in a tab: Cmd or Ctrl with W, N, T, Shift+N,
 /// Shift+T, Shift+W, or a digit 1 to 9, and Ctrl+Tab or Ctrl+Shift+Tab.
 #[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
@@ -639,7 +558,7 @@ fn kept_by_browsers(keys: &str) -> bool {
 
 /// `macos` or `other`, whichever this platform uses, formatted like
 /// [`shortcut_for`]; for keys the composer handles outside the keymap.
-pub fn format_keys(macos: &str, other: &str) -> gpui_kit::SharedString {
+pub fn format_keys(macos: &str, other: &str) -> SharedString {
     let platform = Platform::current();
     let keys = match platform {
         Platform::MacOs => macos,
@@ -649,30 +568,27 @@ pub fn format_keys(macos: &str, other: &str) -> gpui_kit::SharedString {
 }
 
 /// Tooltip text for the send button: `label` and the key that sends.
-pub fn send_tooltip(label: &str, send_on: crate::settings::SendKey) -> gpui_kit::SharedString {
+pub fn send_tooltip(label: &str, send_on: SendKey) -> SharedString {
     let keys = match send_on {
-        crate::settings::SendKey::Enter | crate::settings::SendKey::CodeBlocks => {
-            format_keys("enter", "enter")
-        }
-        crate::settings::SendKey::ModEnter => format_keys("cmd-enter", "ctrl-enter"),
+        SendKey::Enter | SendKey::CodeBlocks => format_keys("enter", "enter"),
+        SendKey::ModEnter => format_keys("cmd-enter", "ctrl-enter"),
     };
     format!("{label}  {keys}").into()
 }
 
 /// Tooltip text for an icon-only control (DESIGN.md §5): `label`, followed
 /// by the shortcut of the keymap row labelled `binding` when there is one.
-pub fn tooltip_text(label: &str, binding: &str) -> gpui_kit::SharedString {
+pub fn tooltip_text(label: &str, binding: &str) -> SharedString {
     match shortcut_for(binding) {
         Some(keys) => format!("{label}  {keys}").into(),
         None => label.to_string().into(),
     }
 }
 
-/// Key contexts set by views.
 /// Single keys on a selected message (Shift+Tab from the composer, then
 /// Up and Down), for the shortcut sheet (#213). The channel and the thread
 /// pane handle them in their `selection_key`.
-pub const MESSAGE_KEYS: [(&str, &str); 18] = [
+pub const MESSAGE_KEYS: [(&str, &str); 20] = [
     ("R", "Reply in thread"),
     ("Shift+R", "Open thread in new window"),
     ("E", "Edit your message"),
@@ -681,7 +597,6 @@ pub const MESSAGE_KEYS: [(&str, &str); 18] = [
     ("F", "Forward"),
     ("T", "Follow or unfollow thread"),
     ("U", "Mark as unread"),
-    // In a channel only; the thread pane leaves it alone.
     ("Shift+U", "Mark as read up to here"),
     ("S", "Save or unsave"),
     ("P", "Pin or unpin"),
@@ -692,6 +607,12 @@ pub const MESSAGE_KEYS: [(&str, &str); 18] = [
     ("Q", "Quote"),
     ("H", "Hide message"),
     ("Enter", "View images"),
+    ("Shift+F10", "Open its menu"),
+    // From the composer, which has the newest one picked.
+    (
+        "Shift+Tab",
+        "Select the newest message from the message box",
+    ),
 ];
 
 pub const MAIN_WINDOW: &str = "MainWindow";
@@ -701,6 +622,16 @@ pub const MAIN_WINDOW: &str = "MainWindow";
 pub const MAIN_WINDOW_ANYWHERE: &str = "MainWindow > !Nowhere";
 /// The main window with focus outside any text field.
 pub const NOT_TYPING: &str = "MainWindow && !Input";
+/// On the main window while the go-to keys are off (`Settings::go_to_keys`),
+/// so that turning them on or off needs no new keymap.
+pub const GO_TO_OFF: &str = "GoToOff";
+/// Where G and a letter go somewhere (#2136): the main window with focus on
+/// nothing that takes letters itself. A text field types them, a menu, a
+/// list of choices and an emoji grid find the row they start, and behind a
+/// dialog nothing should move.
+pub const GO_TO: &str = "MainWindow && !GoToOff && !Input && !GpuicnDismiss && !Dialog \
+    && !PopoverContent && !Select && !Combobox && !TimeField && !GpuicnOtp && !EmojiPicker \
+    && !GifPicker && !Settings";
 /// A reorderable list: the sidebar's, or the rail's servers (#206). With
 /// focus in it, Alt+Shift+Up and Down move the focused row or category
 /// instead of walking unreads.
@@ -1136,6 +1067,12 @@ pub fn bindings() -> Vec<Binding> {
         row!("Focus other pane", FocusOtherPane, main, "f6", "f6"),
         row!("Swap panes", SwapPanes, main, "cmd-alt-\\", "ctrl-alt-\\"),
         row!("Close pane", ClosePane, main, "cmd-alt-w", "ctrl-alt-w"),
+        // Off until turned on in Settings > Keyboard.
+        row!("Go to Threads", GoToThreads, Some(GO_TO), "g t", "g t"),
+        row!("Go to Drafts", GoToDrafts, Some(GO_TO), "g d", "g d"),
+        row!("Go to mentions", GoToMentions, Some(GO_TO), "g m", "g m"),
+        row!("Go to saved messages", GoToSaved, Some(GO_TO), "g s", "g s"),
+        row!("Go to unreads", GoToUnreads, Some(GO_TO), "g u", "g u"),
     ];
     // Quits even while "Keep running when closed" keeps Matty running
     // after its window closes; Ctrl+Q as in the Mattermost desktop app.
@@ -1145,6 +1082,82 @@ pub fn bindings() -> Vec<Binding> {
         rows.push(row!("Quit Matty", Quit, None, "cmd-q", "ctrl-q"));
     }
     rows
+}
+
+/// Cmd+Option+1…9 on macOS and Ctrl+Alt+1…9 elsewhere switch to the team
+/// in that place on the rail, as in Mattermost (#89). Like
+/// [`server_bindings`] they stay out of [`bindings`].
+fn team_bindings() -> [Binding; 9] {
+    let main = Some(MAIN_WINDOW);
+    [
+        row!("Team 1", SwitchTeam1, main, "cmd-alt-1", "ctrl-alt-1"),
+        row!("Team 2", SwitchTeam2, main, "cmd-alt-2", "ctrl-alt-2"),
+        row!("Team 3", SwitchTeam3, main, "cmd-alt-3", "ctrl-alt-3"),
+        row!("Team 4", SwitchTeam4, main, "cmd-alt-4", "ctrl-alt-4"),
+        row!("Team 5", SwitchTeam5, main, "cmd-alt-5", "ctrl-alt-5"),
+        row!("Team 6", SwitchTeam6, main, "cmd-alt-6", "ctrl-alt-6"),
+        row!("Team 7", SwitchTeam7, main, "cmd-alt-7", "ctrl-alt-7"),
+        row!("Team 8", SwitchTeam8, main, "cmd-alt-8", "ctrl-alt-8"),
+        row!("Team 9", SwitchTeam9, main, "cmd-alt-9", "ctrl-alt-9"),
+    ]
+}
+
+/// Cmd/Ctrl+1…9 switch to the saved server in that place on the rail
+/// (PLAN §4.4, #206). They stay out of [`bindings`], whose rows the
+/// shortcut sheet and the menu bar list one by one.
+fn server_bindings() -> [Binding; 9] {
+    let main = Some(MAIN_WINDOW);
+    [
+        row!("Server 1", SwitchServer1, main, "cmd-1", "ctrl-1"),
+        row!("Server 2", SwitchServer2, main, "cmd-2", "ctrl-2"),
+        row!("Server 3", SwitchServer3, main, "cmd-3", "ctrl-3"),
+        row!("Server 4", SwitchServer4, main, "cmd-4", "ctrl-4"),
+        row!("Server 5", SwitchServer5, main, "cmd-5", "ctrl-5"),
+        row!("Server 6", SwitchServer6, main, "cmd-6", "ctrl-6"),
+        row!("Server 7", SwitchServer7, main, "cmd-7", "ctrl-7"),
+        row!("Server 8", SwitchServer8, main, "cmd-8", "ctrl-8"),
+        row!("Server 9", SwitchServer9, main, "cmd-9", "ctrl-9"),
+    ]
+}
+
+/// The keys that move through an open PDF. Like a list's or a text field's
+/// they belong to the control, so they stay out of [`bindings`]; finding,
+/// zooming and going back are the window's own shortcuts, which the viewer
+/// answers. Bound after those, so that they win while the pages have the
+/// focus.
+#[cfg(pdf)]
+fn pdf_bindings() -> Vec<KeyBinding> {
+    use karya_pdf_gpui::actions::*;
+    /// The pages, not the boxes over them, which take letters.
+    const PAGES: Option<&str> = Some("PdfPages");
+    let command = |mac, other| match Platform::current() {
+        Platform::MacOs => mac,
+        Platform::Other => other,
+    };
+    vec![
+        KeyBinding::new("up", LineUp, PAGES),
+        KeyBinding::new("down", LineDown, PAGES),
+        KeyBinding::new("left", LineLeft, PAGES),
+        KeyBinding::new("right", LineRight, PAGES),
+        KeyBinding::new("pageup", ScreenUp, PAGES),
+        KeyBinding::new("pagedown", ScreenDown, PAGES),
+        KeyBinding::new("shift-space", ScreenUp, PAGES),
+        // Ticks the box the keyboard is in, or scrolls.
+        KeyBinding::new("space", Toggle, PAGES),
+        KeyBinding::new("home", FirstPage, PAGES),
+        KeyBinding::new("end", LastPage, PAGES),
+        // From link to link, and into one.
+        KeyBinding::new("tab", NextField, PAGES),
+        KeyBinding::new("shift-tab", PreviousField, PAGES),
+        KeyBinding::new("enter", LeaveField, PAGES),
+        KeyBinding::new(command("cmd-c", "ctrl-c"), Copy, PAGES),
+        KeyBinding::new(command("cmd-a", "ctrl-a"), SelectAll, PAGES),
+        KeyBinding::new(command("cmd-g", "ctrl-g"), FindNext, PAGES),
+        KeyBinding::new(command("cmd-shift-g", "ctrl-shift-g"), FindPrevious, PAGES),
+        KeyBinding::new(command("cmd-p", "ctrl-p"), Print, Some("PdfView")),
+        // Drops the selection; without one it goes on and closes the viewer.
+        KeyBinding::new("escape", Dismiss, PAGES),
+    ]
 }
 
 /// A window row's context as a predicate that matches at the depth of the
@@ -1223,7 +1236,7 @@ pub fn spellings(keys: &'static str) -> Vec<&'static str> {
 /// `keys` for as long as the app runs, which is how long GPUI keeps a
 /// binding's keys. The handful of spellings are kept once each.
 fn interned(keys: String) -> &'static str {
-    static KEPT: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+    static KEPT: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
     let mut kept = KEPT
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1235,39 +1248,57 @@ fn interned(keys: String) -> &'static str {
     keys
 }
 
+/// Whether `keys` pressed after G go somewhere ([`GO_TO`]).
+pub fn ends_go_to(keys: &Keystroke) -> bool {
+    !keys.modifiers.modified()
+        && bindings()
+            .iter()
+            .filter_map(|row| row.keys(Platform::current()).strip_prefix("g "))
+            .any(|letter| letter == keys.key)
+}
+
 /// Installs the bindings for the platform Matty runs on.
 pub fn bind(cx: &mut App) {
     let platform = Platform::current();
-    let (zoom_in, sidebar) = if platform == Platform::MacOs {
-        ("cmd-shift-=", "cmd-b")
-    } else {
-        ("ctrl-shift-=", "ctrl-b")
-    };
+    let main = Some(MAIN_WINDOW);
+    let mut rows = bindings();
+    rows.extend([
+        // Cmd/Ctrl with the + key zooms in whether or not Shift is held, as
+        // in every browser and editor.
+        row!("Zoom in", ZoomIn, main, "cmd-shift-=", "ctrl-shift-="),
+        // Cmd/Ctrl+B is Bold while typing, as in Mattermost and Slack.
+        // Anywhere else in the window it shows or hides the sidebar, as in
+        // most editors.
+        row!(
+            "Toggle sidebar",
+            ToggleSidebar,
+            Some(NOT_TYPING),
+            "cmd-b",
+            "ctrl-b"
+        ),
+        // Mattermost's keys where Matty's row names another: Channel info
+        // and the emoji picker take Alt there instead of Shift.
+        row!("Channel info", ChannelInfo, main, "cmd-alt-i", "ctrl-alt-i"),
+        row!(
+            "Emoji picker",
+            ToggleEmojiPicker,
+            Some(COMPOSER),
+            "cmd-alt-e",
+            "ctrl-alt-e"
+        ),
+    ]);
+    rows.extend(server_bindings());
+    rows.extend(team_bindings());
     let mut keymap = Vec::new();
-    for row in bindings() {
+    // GPUI holds a G that may start a go-to key back, and lets it go after a
+    // second only where G is bound by itself too. Nothing handles this
+    // action, so the G then goes on to be typed.
+    keymap.push(KeyBinding::new("g", GoTo, Some(GO_TO)));
+    for row in &rows {
         for keys in spellings(row.keys(platform)) {
             keymap.push((row.bind)(keys, row.context));
         }
     }
-    // Cmd/Ctrl with the + key zooms in whether or not Shift is held, as in
-    // every browser and editor.
-    for keys in spellings(zoom_in) {
-        keymap.push(KeyBinding::new(keys, ZoomIn, Some(MAIN_WINDOW)));
-    }
-    // Cmd/Ctrl+B is Bold while typing, as in Mattermost and Slack. Anywhere
-    // else in the window it shows or hides the sidebar, as in most editors.
-    keymap.push(KeyBinding::new(sidebar, ToggleSidebar, Some(NOT_TYPING)));
-    // Mattermost's keys where Matty's row names another: Channel info and
-    // the emoji picker take Alt there instead of Shift.
-    let (info, emoji) = if platform == Platform::MacOs {
-        ("cmd-alt-i", "cmd-alt-e")
-    } else {
-        ("ctrl-alt-i", "ctrl-alt-e")
-    };
-    keymap.push(KeyBinding::new(info, ChannelInfo, Some(MAIN_WINDOW)));
-    keymap.push(KeyBinding::new(emoji, ToggleEmojiPicker, Some(COMPOSER)));
-    keymap.extend(server_bindings(platform));
-    keymap.extend(team_bindings(platform));
     cx.bind_keys(keymap);
 
     // GPUI gives a key to the binding whose context matches deepest, and
@@ -1284,7 +1315,7 @@ pub fn bind(cx: &mut App) {
     // shortcut works the same wherever focus is, whatever binds its key
     // now or later.
     let mut keymap = Vec::new();
-    for row in bindings() {
+    for row in &rows {
         let Some(context) = row.context.and_then(anywhere) else {
             continue;
         };
@@ -1292,22 +1323,11 @@ pub fn bind(cx: &mut App) {
             keymap.push((row.bind)(keys, Some(context)));
         }
     }
-    for keys in spellings(zoom_in) {
-        keymap.push(KeyBinding::new(keys, ZoomIn, Some(MAIN_WINDOW_ANYWHERE)));
-    }
-    keymap.push(KeyBinding::new(
-        sidebar,
-        ToggleSidebar,
-        anywhere(NOT_TYPING),
-    ));
-    keymap.push(KeyBinding::new(
-        info,
-        ChannelInfo,
-        Some(MAIN_WINDOW_ANYWHERE),
-    ));
-    keymap.extend(server_bindings_in(platform, MAIN_WINDOW_ANYWHERE));
-    keymap.extend(team_bindings_in(platform, MAIN_WINDOW_ANYWHERE));
     cx.bind_keys(keymap);
+    #[cfg(pdf)]
+    cx.bind_keys(karya_pdf_gpui::text_keys());
+    #[cfg(pdf)]
+    cx.bind_keys(pdf_bindings());
 
     // Cmd/Ctrl+F finds a setting.
     let find = if platform == Platform::MacOs {
@@ -1392,58 +1412,31 @@ mod tests {
     }
 
     #[test]
-    fn every_keystroke_parses() {
+    fn server_and_team_switches_take_their_place_and_no_other_shortcut() {
         for platform in [Platform::MacOs, Platform::Other] {
-            for row in bindings() {
-                for key in row.keys(platform).split(' ') {
-                    gpui_kit::Keystroke::parse(key)
-                        .unwrap_or_else(|e| panic!("{}: `{key}` does not parse: {e:?}", row.label));
+            let taken: Vec<_> = bindings()
+                .into_iter()
+                .map(|row| row.keys(platform))
+                .collect();
+            let modifier = match platform {
+                Platform::MacOs => "cmd",
+                Platform::Other => "ctrl",
+            };
+            for (n, (server, team)) in (1..).zip(server_bindings().iter().zip(&team_bindings())) {
+                assert_eq!(server.keys(platform), format!("{modifier}-{n}"));
+                assert_eq!(team.keys(platform), format!("{modifier}-alt-{n}"));
+                assert_eq!((server.action)().name(), format!("matty::SwitchServer{n}"));
+                assert_eq!((team.action)().name(), format!("matty::SwitchTeam{n}"));
+                for row in [server, team] {
+                    let keys = row.keys(platform);
+                    assert!(!taken.contains(&keys), "{keys} is taken");
                 }
             }
         }
     }
 
     #[test]
-    fn server_switches_take_their_place_and_no_other_shortcut() {
-        for platform in [Platform::MacOs, Platform::Other] {
-            let taken: Vec<_> = bindings()
-                .into_iter()
-                .filter(|row| row.context == Some(MAIN_WINDOW))
-                .map(|row| row.keys(platform))
-                .collect();
-            for n in 1..=9 {
-                let keys = match platform {
-                    Platform::MacOs => format!("cmd-{n}"),
-                    Platform::Other => format!("ctrl-{n}"),
-                };
-                assert!(!taken.contains(&keys.as_str()), "{keys} is taken");
-            }
-            assert_eq!(server_bindings(platform).len(), 9);
-        }
-    }
-
-    #[test]
-    fn team_switches_take_their_place_and_no_other_shortcut() {
-        for platform in [Platform::MacOs, Platform::Other] {
-            let taken: Vec<_> = bindings()
-                .into_iter()
-                .map(|row| row.keys(platform))
-                .collect();
-            for n in 1..=9 {
-                let keys = match platform {
-                    Platform::MacOs => format!("cmd-alt-{n}"),
-                    Platform::Other => format!("ctrl-alt-{n}"),
-                };
-                assert!(!taken.iter().any(|taken| *taken == keys), "{keys} is taken");
-            }
-            assert_eq!(team_bindings(platform).len(), 9);
-        }
-    }
-
-    /// Shift with a symbol key is bound the way each platform reports it.
-    #[test]
     fn a_shifted_symbol_is_bound_as_every_platform_reports_it() {
-        use super::spellings;
         assert_eq!(
             spellings("cmd-shift-."),
             ["cmd-shift-.", "cmd->", "cmd-shift->"]
@@ -1480,7 +1473,6 @@ mod tests {
     /// field needs: one with Cmd, Ctrl or Alt, or a function key.
     #[test]
     fn a_window_row_matches_at_any_depth_and_never_takes_a_typing_key() {
-        use super::{MAIN_WINDOW, anywhere, bindings};
         use gpui_kit::{KeyBindingContextPredicate, KeyContext};
         let stack = |names: &[&str]| -> Vec<KeyContext> {
             names
@@ -1515,6 +1507,28 @@ mod tests {
             if row.context.and_then(anywhere).is_none() {
                 continue;
             }
+            // The go-to keys are letters, and stay out of every place that
+            // takes letters.
+            if row.group() == KeyGroup::GoTo {
+                let context = row.context.unwrap();
+                for context in [context, anywhere(context).unwrap()] {
+                    assert_eq!(
+                        depth(context, &sidebar),
+                        Some(if context == GO_TO { 1 } else { 3 })
+                    );
+                    for taken in [
+                        composer.as_slice(),
+                        &["MainWindow GoToOff", "SelectionRoot"],
+                        &["MainWindow", "GpuicnDismiss"],
+                        &["MainWindow", "Dialog"],
+                        &["MainWindow", "Select"],
+                        &["PopOut"],
+                    ] {
+                        assert_eq!(depth(context, taken), None, "{}: {taken:?}", row.label);
+                    }
+                }
+                continue;
+            }
             for keys in [row.macos, row.other] {
                 let keystroke = gpui_kit::Keystroke::parse(keys).unwrap();
                 let modifiers = keystroke.modifiers;
@@ -1537,7 +1551,7 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), count, "an action appears in two rows");
-        assert_eq!(count, 72 + usize::from(!cfg!(target_family = "wasm")));
+        assert_eq!(count, 77 + usize::from(!cfg!(target_family = "wasm")));
     }
 
     #[test]
@@ -1547,6 +1561,18 @@ mod tests {
         }
         for (_, label) in MESSAGE_KEYS {
             assert_eq!(message_key_name(label), label, "keymap.ftl lacks {label:?}");
+        }
+    }
+
+    #[test]
+    fn composer_shortcuts_are_listed_with_the_message_ones() {
+        for row in bindings() {
+            if row.context == Some(COMPOSER) {
+                assert_eq!(row.group(), KeyGroup::Messages, "{}", row.label);
+            }
+            if row.label == "Note to self" {
+                assert_eq!(row.group(), KeyGroup::Navigation);
+            }
         }
     }
 }

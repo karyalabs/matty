@@ -27,7 +27,9 @@ jobs:
   build:
     name: build
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
-    runs-on: ${{ fromJSON(vars.KARYA_LINUX_RUNNER || '"ubuntu-latest"') }}
+    # Node only, no Rust: GitHub's machines start it at once, where ours
+    # can be busy for 20 minutes with the wasm build and tests after a merge.
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -36,12 +38,26 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      # The guide describes the version people have, not what is on master
+      # for the next one: it changes with a release. A pull request builds
+      # its own.
+      - name: Take the guide of the latest release
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          git fetch --depth 1 origin "refs/tags/$tag"
+          rm -r site/guide
+          git checkout FETCH_HEAD -- site/guide
+          echo "The guide is $tag's."
       - name: Build
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           node site/build.mjs
           node --check site/worker.js
+          node --test site/*.test.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: site-dist
@@ -54,7 +70,7 @@ jobs:
     name: deploy karyalabs.dev/matty
     needs: build
     if: github.event_name != 'pull_request'
-    runs-on: ${{ fromJSON(vars.KARYA_LINUX_RUNNER || '"ubuntu-latest"') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: release
     env:

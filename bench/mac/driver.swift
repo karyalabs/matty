@@ -103,7 +103,6 @@ let keycodes: [String: CGKeyCode] = [
     "`": 50, " ": 49,
     "return": 36, "enter": 36, "tab": 48, "space": 49, "delete": 51, "backspace": 51,
     "escape": 53, "esc": 53, "left": 123, "right": 124, "down": 125, "up": 126,
-    "pageup": 116, "pagedown": 121, "home": 115, "end": 119, "f5": 96,
 ]
 let shifted: [Character: Character] = [
     "!": "1", "@": "2", "#": "3", "$": "4", "%": "5", "^": "6", "&": "7", "*": "8",
@@ -231,7 +230,13 @@ func handle(_ raw: String) -> String {
         words.removeFirst()
         if words.isEmpty { return "ok \(now())" }
     }
-    if ["key", "char", "type", "move", "click", "scroll"].contains(words[0]) { ensureFront() }
+    if ["key", "char", "type", "move", "click", "scroll"].contains(words[0]) {
+        // Without the target, the input would go to whatever is in front.
+        if targetPid > 0, NSRunningApplication(processIdentifier: targetPid)?.isTerminated ?? true {
+            return "err \(targetPid) is not running"
+        }
+        ensureFront()
+    }
     let t = now()
     let args = Array(words.dropFirst())
     func num(_ i: Int) -> Double { i < args.count ? Double(args[i]) ?? 0 : 0 }
@@ -250,9 +255,6 @@ func handle(_ raw: String) -> String {
         panel.setFrame(cocoaRect(x: num(0), y: num(1), w: num(2), h: num(3)), display: true)
         panel.orderFrontRegardless()
         setMarker(markerView.value)
-        return "ok"
-    case "markhide":
-        panel.orderOut(nil)
         return "ok"
     case "key":
         guard let name = args.first, let code = keycodes[name.lowercased()] else { return "err unknown key" }
@@ -304,8 +306,6 @@ func handle(_ raw: String) -> String {
         return "ok \(steals)"
     case "front":
         NSRunningApplication(processIdentifier: pid_t(num(0)))?.activate(options: [.activateAllWindows])
-    case "sleep":
-        usleep(UInt32(num(0) * 1000))
     case "quit":
         print("ok"); exit(0)
     default:

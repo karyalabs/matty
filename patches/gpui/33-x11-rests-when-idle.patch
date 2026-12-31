@@ -1,0 +1,306 @@
+diff --git a/crates/gpui_platform_linux/src/linux/x11/client.rs b/crates/gpui_platform_linux/src/linux/x11/client.rs
+index b1b48627142df670f02b1cfb28e35ec1c31d4702..6aa8be1ce2e1c4599ad966c69feec86329e9d277 100644
+--- a/crates/gpui_platform_linux/src/linux/x11/client.rs
++++ b/crates/gpui_platform_linux/src/linux/x11/client.rs
+@@ -234,6 +234,9 @@ pub struct X11ClientState {
+     /// A weak pointer to this state, for event-loop callbacks registered by its methods.
+     this: X11ClientStatePtr,
+     pub(crate) loop_handle: LoopHandle<'static, ()>,
++    /// Wakes the loop for a window whose refresh timer has slowed down.
++    frame_ping: calloop::ping::Ping,
++    frame_ping_source: Option<calloop::ping::PingSource>,
+     /// Long-lived sources this client registered on the loop, removed when its
+     /// [`X11Connection`] drops.
+     registrations: Vec<RegistrationToken>,
+@@ -548,6 +551,9 @@ impl X11Connection {
+             None
+         };
+ 
++        let (frame_ping, frame_ping_source) =
++            calloop::ping::make_ping().context("Failed to create the frame ping")?;
++
+         let background_executor = common.borrow().background_executor.clone();
+         let connection = X11Connection(X11Client(Rc::new_cyclic(|this| {
+             RefCell::new(X11ClientState {
+@@ -562,6 +568,8 @@ impl X11Connection {
+                 last_modifiers_changed_event: Modifiers::default(),
+                 last_capslock_changed_event: Capslock::default(),
+                 loop_handle: handle.clone(),
++                frame_ping,
++                frame_ping_source: Some(frame_ping_source),
+                 common,
+                 last_click: Instant::now(),
+                 last_mouse_button: None,
+@@ -627,6 +635,21 @@ impl X11Client {
+         let this = self.0.borrow().this.clone();
+         let xcb_connection = self.0.borrow().xcb_connection.clone();
+ 
++        let frame_ping_source = self.0.borrow_mut().frame_ping_source.take();
++        if let Some(source) = frame_ping_source {
++            let token = handle
++                .insert_source(source, {
++                    let this = this.clone();
++                    move |(), _, _| {
++                        if let Some(client) = this.get_client() {
++                            client.0.borrow_mut().hurry_refresh_loops();
++                        }
++                    }
++                })
++                .map_err(|err| anyhow!("Failed to initialize the frame ping: {err:?}"))?;
++            self.0.borrow_mut().registrations.push(token);
++        }
++
+         // Safety: Safe if xcb::Connection always returns a valid fd
+         let fd = unsafe { FdWrapper::new(Rc::clone(&xcb_connection)) };
+         let token = handle
+@@ -1813,6 +1836,7 @@ impl X11Client {
+             parent_window,
+             supports_xinput_gestures,
+             is_bgr,
++            state.frame_ping.clone(),
+         )?;
+         check_reply(
+             || "Failed to set XdndAware property",
+@@ -2060,6 +2084,33 @@ impl X11ClientState {
+         self.xim_handler = Some(xim_handler);
+     }
+ 
++    /// Restarts the refresh timer of each window that wants a frame before its slowed timer is due.
++    fn hurry_refresh_loops(&mut self) {
++        let hurried: Vec<_> = self
++            .windows
++            .iter()
++            .filter_map(|(&x_window, window)| match window.refresh_state {
++                Some(RefreshState::PeriodicRefresh {
++                    refresh_rate,
++                    event_loop_token,
++                }) if window.window.frame_demand.take_hurried() => {
++                    Some((x_window, refresh_rate, event_loop_token))
++                }
++                _ => None,
++            })
++            .collect();
++        for (x_window, refresh_rate, slow_timer) in hurried {
++            self.loop_handle.remove(slow_timer);
++            let event_loop_token = self.start_refresh_loop(x_window, refresh_rate);
++            if let Some(window) = self.windows.get_mut(&x_window) {
++                window.refresh_state = Some(RefreshState::PeriodicRefresh {
++                    refresh_rate,
++                    event_loop_token,
++                });
++            }
++        }
++    }
++
+     fn update_refresh_loop(&mut self, x_window: xproto::Window) {
+         let Some(window_ref) = self.windows.get_mut(&x_window) else {
+             return;
+@@ -2153,12 +2204,15 @@ impl X11ClientState {
+                     let Some(client) = this.get_client() else {
+                         return calloop::timer::TimeoutAction::Drop;
+                     };
+-                    let xcb_connection = {
++                    let (xcb_connection, frame_demand) = {
+                         let mut state = client.0.borrow_mut();
+                         let xcb_connection = state.xcb_connection.clone();
++                        let mut frame_demand = None;
+                         if let Some(window) = state.windows.get_mut(&x_window) {
+                             let window = window.window.clone();
+                             drop(state);
++                            window.frame_demand.start_tick();
++                            frame_demand = Some(window.frame_demand.clone());
+                             window.refresh(RequestFrameOptions {
+                                 require_presentation: false,
+                                 force_render: false,
+@@ -2166,10 +2220,16 @@ impl X11ClientState {
+                                 signal_source: FrameRequestSource::LocalSchedule,
+                             });
+                         }
+-                        xcb_connection
++                        (xcb_connection, frame_demand)
+                     };
+                     client.process_x11_events(&xcb_connection).log_err();
+ 
++                    if let Some(wait) =
++                        frame_demand.and_then(|demand| demand.end_tick(refresh_rate))
++                    {
++                        return calloop::timer::TimeoutAction::ToDuration(wait);
++                    }
++
+                     // Take into account that some frames have been skipped
+                     let now = Instant::now();
+                     while instant < now {
+diff --git a/crates/gpui_platform_linux/src/linux/x11/window.rs b/crates/gpui_platform_linux/src/linux/x11/window.rs
+index e08fd6b28aaba9b669fd2e76ec7e611ec9afbc3a..b5c4ff44503dca7736f8f99c97ee76d85d13a118 100644
+--- a/crates/gpui_platform_linux/src/linux/x11/window.rs
++++ b/crates/gpui_platform_linux/src/linux/x11/window.rs
+@@ -29,7 +29,14 @@ use x11rb::{
+ };
+ 
+ use std::{
+-    cell::RefCell, ffi::c_void, fmt::Display, num::NonZeroU32, ptr::NonNull, rc::Rc, sync::Arc,
++    cell::{Cell, RefCell},
++    ffi::c_void,
++    fmt::Display,
++    num::NonZeroU32,
++    ptr::NonNull,
++    rc::Rc,
++    sync::Arc,
++    time::Duration,
+ };
+ 
+ use super::{X11Display, XINPUT_ALL_DEVICE_GROUPS, XINPUT_ALL_DEVICES};
+@@ -318,6 +325,73 @@ pub(crate) struct X11WindowStatePtr {
+     pub(crate) callbacks: Rc<RefCell<Callbacks>>,
+     xcb: Rc<XCBConnection>,
+     pub(crate) x_window: xproto::Window,
++    pub(crate) frame_demand: Rc<FrameDemand>,
++}
++
++/// Refresh ticks in a row that find nothing to draw before the timer slows down.
++const IDLE_TICKS_AT_FULL_RATE: u32 = 3;
++
++/// The longest a window with nothing to draw goes without a tick. The timer slows down instead of
++/// stopping because a graphics driver's own thread can read an event into xcb's queue, where it
++/// doesn't wake the loop until the next tick. That happens around a frame, when ticks are close.
++const SLOWEST_TICK: Duration = Duration::from_secs(1);
++
++/// Whether GPUI wants a frame, shared by a window's refresh timer and its frame waker. Each tick
++/// that finds nothing to draw makes the next one later, and the waker brings it forward.
++pub(crate) struct FrameDemand {
++    wanted: Cell<bool>,
++    /// The next tick is more than a frame away.
++    slowed: Cell<bool>,
++    idle_ticks: Cell<u32>,
++    ping: calloop::ping::Ping,
++}
++
++impl FrameDemand {
++    pub(crate) fn new(ping: calloop::ping::Ping) -> Self {
++        Self {
++            wanted: Cell::new(false),
++            slowed: Cell::new(false),
++            idle_ticks: Cell::new(0),
++            ping,
++        }
++    }
++
++    fn wake(&self) {
++        let was_wanted = self.wanted.replace(true);
++        if self.slowed.get() && !was_wanted {
++            self.ping.ping();
++        }
++    }
++
++    /// Whether a frame was asked for while the timer was slow.
++    pub(crate) fn take_hurried(&self) -> bool {
++        self.wanted.get() && self.slowed.replace(false)
++    }
++
++    pub(crate) fn start_tick(&self) {
++        self.wanted.set(false);
++        self.slowed.set(false);
++    }
++
++    /// Returns how long to wait for the next tick, or `None` for the next frame.
++    pub(crate) fn end_tick(&self, refresh_rate: Duration) -> Option<Duration> {
++        if self.wanted.get() {
++            self.idle_ticks.set(0);
++            return None;
++        }
++        let idle_ticks = self.idle_ticks.get().saturating_add(1);
++        self.idle_ticks.set(idle_ticks);
++        let doublings = idle_ticks.saturating_sub(IDLE_TICKS_AT_FULL_RATE);
++        if doublings == 0 {
++            return None;
++        }
++        self.slowed.set(true);
++        Some(
++            refresh_rate
++                .saturating_mul(1u32.checked_shl(doublings).unwrap_or(u32::MAX))
++                .min(SLOWEST_TICK),
++        )
++    }
+ }
+ 
+ impl rwh::HasWindowHandle for RawWindow {
+@@ -940,6 +1014,7 @@ impl X11Window {
+         parent_window: Option<X11WindowStatePtr>,
+         supports_xinput_gestures: bool,
+         is_bgr: bool,
++        frame_ping: calloop::ping::Ping,
+     ) -> anyhow::Result<Self> {
+         let ptr = X11WindowStatePtr {
+             state: Rc::new(RefCell::new(X11WindowState::new(
+@@ -963,6 +1038,7 @@ impl X11Window {
+             callbacks: Rc::new(RefCell::new(Callbacks::default())),
+             xcb: xcb.clone(),
+             x_window,
++            frame_demand: Rc::new(FrameDemand::new(frame_ping)),
+         };
+ 
+         let state = ptr.state.borrow_mut();
+@@ -1793,7 +1869,22 @@ impl PlatformWindow for X11Window {
+         self.0.callbacks.borrow_mut().button_layout_changed = Some(callback);
+     }
+ 
++    fn schedule_frame(&self) {
++        self.0.frame_demand.wake();
++    }
++
++    fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {
++        let demand = Rc::downgrade(&self.0.frame_demand);
++        Some(Rc::new(move || {
++            if let Some(demand) = demand.upgrade() {
++                demand.wake();
++            }
++        }))
++    }
++
+     fn draw(&self, scene: &Scene) {
++        // Frames come in runs, and a failed one is drawn again on the next tick.
++        self.0.frame_demand.wake();
+         let mut inner = self.0.state.borrow_mut();
+         let inner = &mut *inner;
+         let Some(renderer) = &mut inner.renderer else {
+@@ -2110,3 +2201,40 @@ impl accesskit::DeactivationHandler for TrivialDeactivationHandler {
+         (self.callback)();
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn idle_ticks_slow_down_until_a_frame_is_wanted() {
++        const FRAME: Duration = Duration::from_millis(16);
++        let (ping, _source) = calloop::ping::make_ping().unwrap();
++        let demand = FrameDemand::new(ping);
++        let idle_tick = || {
++            demand.start_tick();
++            demand.end_tick(FRAME)
++        };
++
++        for _ in 0..IDLE_TICKS_AT_FULL_RATE {
++            assert_eq!(idle_tick(), None);
++        }
++        assert_eq!(idle_tick(), Some(FRAME * 2));
++        assert_eq!(idle_tick(), Some(FRAME * 4));
++        for _ in 0..100 {
++            idle_tick();
++        }
++        assert_eq!(idle_tick(), Some(SLOWEST_TICK));
++
++        assert!(!demand.take_hurried());
++        demand.wake();
++        assert!(demand.take_hurried());
++        assert!(!demand.take_hurried());
++
++        demand.start_tick();
++        demand.wake();
++        assert_eq!(demand.end_tick(FRAME), None);
++        assert!(!demand.take_hurried());
++        assert_eq!(idle_tick(), None);
++    }
++}

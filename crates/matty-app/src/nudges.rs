@@ -13,7 +13,8 @@ use gpui_kit::{App, Global, SharedString};
 use serde::{Deserialize, Serialize};
 
 use crate::channel::{Post, PostStatus};
-use crate::settings::SettingsStore;
+use crate::menu_commands;
+use crate::style::id;
 use crate::t;
 use crate::ui::menu::MenuItem;
 
@@ -40,7 +41,7 @@ pub struct Nudge {
     pub awaited: Vec<String>,
 }
 
-/// At most this many messages wait at once; the soonest due stay.
+/// At most this many messages wait at once.
 pub const MAX: usize = 50;
 
 /// When a nudge comes due.
@@ -133,6 +134,7 @@ pub fn watched_throughout(nudge: &Nudge) -> bool {
 }
 
 /// What the menu knows of the post a nudge is for.
+#[derive(Clone)]
 pub struct Request {
     pub post: SharedString,
     /// Its root; empty for a root.
@@ -141,6 +143,18 @@ pub struct Request {
     pub channel: SharedString,
     pub body: SharedString,
     pub due_ms: i64,
+}
+
+impl Request {
+    fn of(post: &Post, channel: &SharedString, due_ms: i64) -> Self {
+        Self {
+            post: post.id.clone(),
+            root: post.root_id.clone(),
+            channel: channel.clone(),
+            body: post.body.clone(),
+            due_ms,
+        }
+    }
 }
 
 /// Arms a nudge.
@@ -157,17 +171,14 @@ pub fn send_menu_items(
     let mut items = Vec::new();
     if heading {
         items.push(MenuItem::label(
-            gpui_kit::ElementId::Name(format!("{prefix}.send-remind.heading").into()),
+            id!("{prefix}.send-remind.heading"),
             t!("nudge-send-and-remind"),
         ));
     }
     items.extend(After::offered(&now).into_iter().map(|after| {
         let send = send.clone();
-        MenuItem::new(
-            gpui_kit::ElementId::Name(format!("{prefix}.send-remind.{after:?}").into()),
-            after.label(&now),
-        )
-        .on_click(move |_, window, cx| send(after.due_ms(&crate::clock::now()), window, cx))
+        MenuItem::new(id!("{prefix}.send-remind.{after:?}"), after.label(&now))
+            .on_click(move |_, window, cx| send(after.due_ms(&crate::clock::now()), window, cx))
     }));
     items
 }
@@ -188,10 +199,7 @@ pub fn arm_pending(
     due_ms: i64,
     cx: &mut App,
 ) {
-    if let Some(arm) = cx
-        .try_global::<Nudges>()
-        .and_then(|nudges| nudges.arm.clone())
-    {
+    if let Some(arm) = arm(cx) {
         let request = Request {
             post: pending.to_string().into(),
             root: root.to_string().into(),
@@ -201,6 +209,11 @@ pub fn arm_pending(
         };
         arm(request, cx);
     }
+}
+
+/// How to arm a nudge, while signed in.
+fn arm(cx: &App) -> Option<Arm> {
+    cx.try_global::<Nudges>()?.arm.clone()
 }
 
 /// Moves a reminder armed on the pending id `pending` to `post_id`, the
@@ -239,10 +252,7 @@ impl Nudges {
 
 /// When the reminder waiting on this post is due, if one is.
 pub fn due(post_id: &str, cx: &App) -> Option<i64> {
-    let store = SettingsStore::try_global(cx)?;
-    store
-        .read(cx)
-        .get()
+    crate::settings::get(cx)
         .nudges
         .iter()
         .find(|nudge| nudge.post_id == post_id)
@@ -251,28 +261,16 @@ pub fn due(post_id: &str, cx: &App) -> Option<i64> {
 
 /// Whether `post_id` waits for a reply.
 pub fn armed(post_id: &str, cx: &App) -> bool {
-    SettingsStore::try_global(cx).is_some_and(|store| {
-        store
-            .read(cx)
-            .get()
-            .nudges
-            .iter()
-            .any(|nudge| nudge.post_id == post_id)
-    })
+    due(post_id, cx).is_some()
 }
 
 /// Stops waiting for a reply to `post_id`.
 pub fn cancel(post_id: &str, cx: &mut App) {
-    let Some(store) = SettingsStore::try_global(cx) else {
-        return;
-    };
     if !armed(post_id, cx) {
         return;
     }
     let post_id = post_id.to_string();
-    store.update(cx, |store, cx| {
-        store.update(cx, |s| s.nudges.retain(|nudge| nudge.post_id != post_id))
-    });
+    crate::settings::change(cx, |s| s.nudges.retain(|nudge| nudge.post_id != post_id));
 }
 
 /// Whether a message from `author_id` in `channel_id`, in the thread
@@ -285,20 +283,23 @@ pub fn answers(nudge: &Nudge, channel_id: &str, root_id: &str, author_id: &str) 
         && (nudge.awaited.is_empty() || nudge.awaited.iter().any(|id| id == author_id))
 }
 
-/// Adds `nudge`, replacing one for the same post, keeping at most [`MAX`].
-pub fn add(nudges: &mut Vec<Nudge>, nudge: Nudge) {
+/// Adds `nudge`, replacing one for the same post. Returns whether there was
+/// room for it.
+pub fn add(nudges: &mut Vec<Nudge>, nudge: Nudge) -> bool {
     nudges.retain(|kept| kept.post_id != nudge.post_id);
+    if nudges.len() >= MAX {
+        return false;
+    }
     nudges.push(nudge);
     nudges.sort_by_key(|nudge| nudge.due_ms);
-    nudges.truncate(MAX);
+    true
 }
 
 /// The user's default reminder time (#1625), tomorrow at 9:00 unless they
 /// chose another; one not on offer `now` (Monday, on a Sunday) is tomorrow.
 pub fn default_after(now: &jiff::Zoned, cx: &App) -> After {
-    let chosen = SettingsStore::try_global(cx)
-        .and_then(|store| After::from_key(&store.read(cx).get().nudge_default))
-        .unwrap_or(After::TomorrowMorning);
+    let chosen =
+        After::from_key(&crate::settings::get(cx).nudge_default).unwrap_or(After::TomorrowMorning);
     if After::offered(now).contains(&chosen) {
         chosen
     } else {
@@ -317,18 +318,10 @@ pub fn toggle_default(post: &Post, channel: &SharedString, cx: &mut App) -> Opti
         cancel(&post.id, cx);
         return Some(false);
     }
-    let arm = cx.try_global::<Nudges>()?.arm.clone()?;
+    let arm = arm(cx)?;
     let now = crate::clock::now();
-    arm(
-        Request {
-            post: post.id.clone(),
-            root: post.root_id.clone(),
-            channel: channel.clone(),
-            body: post.body.clone(),
-            due_ms: default_after(&now, cx).due_ms(&now),
-        },
-        cx,
-    );
+    let due_ms = default_after(&now, cx).due_ms(&now);
+    arm(Request::of(post, channel, due_ms), cx);
     Some(true)
 }
 
@@ -341,46 +334,33 @@ pub fn menu_item(prefix: &str, post: &Post, channel: &SharedString, cx: &App) ->
     if armed(&post.id, cx) {
         let id = post.id.clone();
         return Some(
-            MenuItem::new(
-                gpui_kit::ElementId::Name(format!("{prefix}.nudge.cancel").into()),
+            menu_commands::act(
+                format!("{prefix}.nudge.cancel"),
                 t!("nudge-cancel"),
+                move |_, _, cx| cancel(&id, cx),
             )
-            .icon(gpui_icons::LucideIcon::BellOff)
-            .on_click(move |_, _, cx| cancel(&id, cx)),
+            .icon(gpui_icons::LucideIcon::BellOff),
         );
     }
-    let arm = cx.try_global::<Nudges>()?.arm.clone()?;
+    let arm = arm(cx)?;
     let now = crate::clock::now();
+    let menu = t!("nudge-menu");
     let items = After::offered(&now).into_iter().map(|after| {
-        let (arm, id, root, body, channel) = (
-            arm.clone(),
-            post.id.clone(),
-            post.root_id.clone(),
-            post.body.clone(),
-            channel.clone(),
-        );
-        MenuItem::new(
-            gpui_kit::ElementId::Name(format!("{prefix}.nudge.{after:?}").into()),
+        let (arm, request) = (arm.clone(), Request::of(post, channel, 0));
+        menu_commands::act_in(
+            &menu,
+            format!("{prefix}.nudge.{after:?}"),
             after.label(&now),
+            move |_, _, cx| {
+                let due_ms = after.due_ms(&crate::clock::now());
+                let request = request.clone();
+                arm(Request { due_ms, ..request }, cx)
+            },
         )
-        .on_click(move |_, _, cx| {
-            let request = Request {
-                post: id.clone(),
-                root: root.clone(),
-                channel: channel.clone(),
-                body: body.clone(),
-                due_ms: after.due_ms(&crate::clock::now()),
-            };
-            arm(request, cx)
-        })
     });
     Some(
-        MenuItem::submenu(
-            gpui_kit::ElementId::Name(format!("{prefix}.nudge").into()),
-            t!("nudge-menu"),
-            items,
-        )
-        .icon(gpui_icons::LucideIcon::BellRing),
+        MenuItem::submenu(id!("{prefix}.nudge"), menu.clone(), items)
+            .icon(gpui_icons::LucideIcon::BellRing),
     )
 }
 
@@ -481,16 +461,19 @@ mod tests {
     }
 
     #[test]
-    fn adding_replaces_and_keeps_the_soonest() {
+    fn adding_replaces_and_stops_when_full() {
         let mut nudges = Vec::new();
         add(&mut nudges, nudge("a", "a", false, 5));
         add(&mut nudges, nudge("a", "a", false, 9));
         assert_eq!(nudges.len(), 1);
         assert_eq!(nudges[0].due_ms, 9);
         for at in 0..MAX as i64 + 5 {
-            add(&mut nudges, nudge(&format!("p{at}"), "x", false, 100 - at));
+            let kept = add(&mut nudges, nudge(&format!("p{at}"), "x", false, 100 - at));
+            assert_eq!(kept, at + 1 < MAX as i64);
         }
         assert_eq!(nudges.len(), MAX);
+        assert!(nudges.iter().any(|nudge| nudge.post_id == "a"));
+        assert!(add(&mut nudges, nudge("a", "a", false, 7)));
         assert!(
             nudges
                 .windows(2)

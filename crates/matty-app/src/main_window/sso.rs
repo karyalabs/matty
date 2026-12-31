@@ -9,6 +9,7 @@ use gpui_kit::{AppContext as _, Context, Entity, SharedString, Task, WeakEntity,
 
 use super::MainWindow;
 use crate::deeplink::{self, DeepLink};
+use crate::later::Later as _;
 use crate::login::{LoginStep, LoginView, SsoProvider};
 use crate::url_handler;
 
@@ -35,7 +36,12 @@ pub(super) struct PendingSso {
 impl MainWindow {
     /// Handles a link the OS or a second launch opened (#84); an empty one
     /// only brings the window forward.
-    pub(crate) fn open_link(&mut self, link: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_deep_link(
+        &mut self,
+        link: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // A second launch without a link only brings the window forward.
         if link.is_empty() {
             return;
@@ -46,23 +52,29 @@ impl MainWindow {
         };
         match parsed {
             // On the server shown, another saved one, or one to add (#206).
-            DeepLink::Page { host, path } => self.open_page(&host, &path, window, cx),
-            DeepLink::Entity(url) => self.go_to_link(&url, false, window, cx),
+            DeepLink::Page { host, path } => {
+                let outcome = self.open_page(&host, &path, window, cx);
+                super::link_line(link, outcome, "");
+            }
+            DeepLink::WebPage { host, path, url } => {
+                self.open_web_page(&host, &path, &url, window, cx)
+            }
+            DeepLink::Entity(url) => {
+                let outcome = self.go_to_link(&url, false, window, cx);
+                super::link_line(&url, outcome, "");
+            }
             DeepLink::SsoCallback {
                 client_token,
                 server_token,
             } => {
-                let expected = self.sso.as_ref().map(|p| p.client_token.as_str());
-                let (Some(view), true) = (self.login.clone(), expected == Some(&*client_token))
-                else {
+                let waiting = self.sso.is_some();
+                let pending = self.sso.take_if(|p| p.client_token == client_token);
+                let (Some(view), Some(pending)) = (self.login.clone(), pending) else {
                     tracing::info!(
                         link = %deeplink::redacted(link),
-                        waiting = expected.is_some(),
+                        waiting,
                         "ignored an SSO hand-off that does not match the sign-in in progress"
                     );
-                    return;
-                };
-                let Some(pending) = self.sso.take() else {
                     return;
                 };
                 tracing::info!("finishing SSO sign-in");
@@ -72,8 +84,11 @@ impl MainWindow {
                     model.error = None;
                     view.set_model(model, window, cx);
                 });
-                let signing_in =
-                    crate::live::sign_in_with_desktop_token(pending.server.clone(), server_token);
+                let signing_in = crate::live::sign_in_with_desktop_token(
+                    pending.server.clone(),
+                    self.login_secret.clone(),
+                    server_token,
+                );
                 self.finish_sign_in(pending.server, signing_in, &view, window, cx);
             }
         }
@@ -89,46 +104,124 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        #[cfg(target_os = "linux")]
+        cx.background_spawn(async { url_handler::take_free() })
+            .detach();
+        // Hosted at the server's own address, the sign-in ends in the
+        // browser's own session, which this tab waits for (`web_sso`).
+        #[cfg(target_family = "wasm")]
+        if let Some(sign_in) = crate::web_sso::start(&server, provider) {
+            return self.start_web_sso(server, &sign_in, view, window, cx);
+        }
         let client_token = deeplink::new_client_token();
-        cx.open_url(&deeplink::sso_login_url(&server, provider, &client_token));
+        crate::browser::open(
+            &deeplink::sso_login_url(&server, provider, &client_token),
+            cx,
+        );
         tracing::info!(provider = provider.label(), "opened the browser for SSO");
         let view = view.downgrade();
         self.check_scheme_owner(view.clone(), 1, Duration::ZERO, window, cx);
         let token = client_token.clone();
         let offer_view = view.clone();
         let offer_token = token.clone();
-        cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(HAND_OFF_WAIT).await;
-            let _ = this.update(cx, |this, cx| {
-                if this.sso.as_ref().map(|p| &p.client_token) == Some(&offer_token) {
-                    let _ = offer_view.update(cx, |view, cx| view.offer_token(cx));
-                }
-            });
+        cx.after(HAND_OFF_WAIT, move |this, cx| {
+            if this.sso.as_ref().map(|p| &p.client_token) == Some(&offer_token) {
+                let _ = offer_view.update(cx, |view, cx| view.offer_token(cx));
+            }
         })
         .detach();
-        let timeout = cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(SSO_TIMEOUT).await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                if this.sso.as_ref().map(|p| &p.client_token) != Some(&token) {
-                    return;
+        let timeout = cx.after_in(SSO_TIMEOUT, window, move |this, window, cx| {
+            if this.sso.as_ref().map(|p| &p.client_token) != Some(&token) {
+                return;
+            }
+            this.sso = None;
+            tracing::info!("SSO sign-in timed out");
+            let _ = view.update(cx, |view, cx| {
+                let mut model = view.model().clone();
+                if matches!(model.step, LoginStep::Browser(..)) {
+                    model.busy = false;
+                    model.error = Some(
+                        "Sign-in timed out: the browser did not finish within three minutes."
+                            .into(),
+                    );
+                    view.set_model(model, window, cx);
                 }
-                this.sso = None;
-                tracing::info!("SSO sign-in timed out");
-                let _ = view.update(cx, |view, cx| {
-                    let mut model = view.model().clone();
-                    if matches!(model.step, LoginStep::Browser { .. }) {
-                        model.busy = false;
-                        model.error = Some(
-                            "Sign-in timed out: the browser did not finish within three minutes."
-                                .into(),
-                        );
-                        view.set_model(model, window, cx);
-                    }
-                });
             });
         });
         self.sso = Some(PendingSso {
             client_token,
+            server,
+            _timeout: timeout,
+        });
+    }
+
+    /// Opens `sign_in` in another tab and waits, as long as the desktop
+    /// flow does, for the server to leave a new session in the browser's
+    /// cookies; then signs in on it. A session that was there before does
+    /// not count: the person asked to sign in, perhaps as someone else.
+    #[cfg(target_family = "wasm")]
+    fn start_web_sso(
+        &mut self,
+        server: String,
+        sign_in: &str,
+        view: &Entity<LoginView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        /// How often this tab looks at the cookies.
+        const LOOK: Duration = Duration::from_millis(500);
+
+        let before = matty_api::browser_session::mark();
+        crate::browser::open(sign_in, cx);
+        tracing::info!("opened a tab for SSO on this address");
+        let token = deeplink::new_client_token();
+        let weak = view.downgrade();
+        let waiting = token.clone();
+        let timeout = cx.spawn_in(window, async move |this, cx| {
+            let started = web_time::Instant::now();
+            loop {
+                cx.background_executor().timer(LOOK).await;
+                let arrived = matty_api::browser_session::mark().filter(|now| Some(now) != before.as_ref());
+                let timed_out = started.elapsed() >= SSO_TIMEOUT;
+                if arrived.is_none() && !timed_out {
+                    continue;
+                }
+                let _ = this.update_in(cx, |this, window, cx| {
+                    if this.sso.as_ref().map(|p| &p.client_token) != Some(&waiting) {
+                        return;
+                    }
+                    let Some(pending) = this.sso.take() else {
+                        return;
+                    };
+                    let Some(view) = weak.upgrade() else {
+                        return;
+                    };
+                    view.update(cx, |view, cx| {
+                        let mut model = view.model().clone();
+                        if arrived.is_some() {
+                            model.busy = true;
+                            model.error = None;
+                        } else if matches!(model.step, LoginStep::Browser(..)) {
+                            model.busy = false;
+                            model.error = Some(
+                                "Sign-in timed out: the browser did not finish within three minutes."
+                                    .into(),
+                            );
+                        }
+                        view.set_model(model, window, cx);
+                    });
+                    if arrived.is_some() {
+                        tracing::info!("finishing SSO sign-in on the browser's session");
+                        let signing_in =
+                            crate::live::sign_in_with_browser_session(pending.server.clone());
+                        this.finish_sign_in(pending.server, signing_in, &view, window, cx);
+                    }
+                });
+                return;
+            }
+        });
+        self.sso = Some(PendingSso {
+            client_token: token,
             server,
             _timeout: timeout,
         });
@@ -149,10 +242,7 @@ impl MainWindow {
             for _ in 0..checks {
                 cx.background_executor().timer(every).await;
                 let owner = cx.background_spawn(async { url_handler::owner() }).await;
-                let other = match owner {
-                    url_handler::Owner::Other(app) => Some(SharedString::from(app)),
-                    url_handler::Owner::Matty | url_handler::Owner::Nobody => None,
-                };
+                let other = owner.map(SharedString::from);
                 let done = other.is_none();
                 let waiting = this
                     .update(cx, |this, cx| {

@@ -11,22 +11,17 @@ use std::time::Duration;
 mod idle_notify;
 
 pub(super) async fn idle() -> Option<Duration> {
-    if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-        if let Some(idle) = mutter().await {
-            return Some(idle);
-        }
-        if let Some(idle) = idle_notify::idle() {
-            return Some(idle);
-        }
-        return screen_saver().await;
-    }
-    if let Some(idle) = x11() {
+    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+    if !wayland && let Some(idle) = x11() {
         return Some(idle);
     }
-    match mutter().await {
-        Some(idle) => Some(idle),
-        None => screen_saver().await,
+    if let Some(idle) = mutter().await {
+        return Some(idle);
     }
+    if wayland && let Some(idle) = idle_notify::idle() {
+        return Some(idle);
+    }
+    screen_saver().await
 }
 
 fn x11() -> Option<Duration> {

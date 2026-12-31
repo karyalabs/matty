@@ -16,7 +16,6 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use block2::{DynBlock, RcBlock};
@@ -109,7 +108,7 @@ impl Delegate {
 pub struct Center {
     /// What is on screen per channel, to take it away when the channel is
     /// read.
-    shown: Mutex<HashMap<String, Vec<String>>>,
+    shown: RefCell<HashMap<String, Vec<String>>>,
     /// The center holds its delegate weakly; this keeps it alive.
     _delegate: Retained<Delegate>,
 }
@@ -143,7 +142,7 @@ impl Center {
             &answered,
         );
         Some(Self {
-            shown: Mutex::new(HashMap::new()),
+            shown: RefCell::new(HashMap::new()),
             _delegate: delegate,
         })
     }
@@ -172,27 +171,30 @@ impl Notifier for Center {
         UNUserNotificationCenter::currentNotificationCenter()
             .addNotificationRequest_withCompletionHandler(&request, Some(&added));
         self.shown
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .borrow_mut()
             .entry(notification.channel_id.clone())
             .or_default()
             .push(id);
     }
 
     fn withdraw(&self, channel_id: &str) {
-        let Some(ids) = self
-            .shown
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(channel_id)
-        else {
-            return;
+        if let Some(ids) = self.shown.borrow_mut().remove(channel_id) {
+            remove(&ids);
+        }
+    }
+
+    fn withdraw_post(&self, post_id: &str) {
+        let about = |id: &mut String| {
+            Clicked::from_identifier(id).is_some_and(|clicked| clicked.post_id == post_id)
         };
-        let ids: Vec<_> = ids.iter().map(|id| NSString::from_str(id)).collect();
-        let ids = NSArray::from_retained_slice(&ids);
-        let center = UNUserNotificationCenter::currentNotificationCenter();
-        center.removeDeliveredNotificationsWithIdentifiers(&ids);
-        center.removePendingNotificationRequestsWithIdentifiers(&ids);
+        let mut gone = Vec::new();
+        self.shown.borrow_mut().retain(|_, ids| {
+            gone.extend(ids.extract_if(.., about));
+            !ids.is_empty()
+        });
+        if !gone.is_empty() {
+            remove(&gone);
+        }
     }
 
     fn set_badge(&self, badge: Badge) {
@@ -202,6 +204,15 @@ impl Notifier for Center {
     fn set_sound_style(&self, style: SoundStyle) {
         set_style(style);
     }
+}
+
+/// Takes the notifications `ids` off the screen and out of the list.
+fn remove(ids: &[String]) {
+    let ids: Vec<_> = ids.iter().map(|id| NSString::from_str(id)).collect();
+    let ids = NSArray::from_retained_slice(&ids);
+    let center = UNUserNotificationCenter::currentNotificationCenter();
+    center.removeDeliveredNotificationsWithIdentifiers(&ids);
+    center.removePendingNotificationRequestsWithIdentifiers(&ids);
 }
 
 fn set_style(style: SoundStyle) {

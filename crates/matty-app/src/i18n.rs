@@ -95,14 +95,18 @@ pub fn init() -> &'static str {
 
 /// Hands gpuicn's built-in strings ("Close", "Search emoji"…) to the
 /// current locale. English is the only language so far, so only the
-/// pseudo-locale changes them; a translation would look up
-/// `UiText::key()` here.
+/// pseudo-locale changes them all; a translation would look up
+/// `UiText::key()` here. A message that failed reads "Not sent." as
+/// everywhere else in Matty, with the reason under it (`post_row`).
 pub fn install_builtin(cx: &mut gpui_kit::App) {
     let pseudo = STRINGS.with(|cell| cell.borrow().as_ref().is_some_and(|s| s.pseudo));
     if pseudo {
         gpuicn::locale::set_strings(cx, |text| Some(self::pseudo(&text.english()).into()));
     } else {
-        gpuicn::locale::clear_strings(cx);
+        gpuicn::locale::set_strings(cx, |text| {
+            matches!(text, gpuicn::locale::UiText::MessageFailed)
+                .then(|| crate::t!("chan-not-sent-row"))
+        });
     }
 }
 
@@ -150,11 +154,6 @@ pub fn text(id: &str, args: &[(&str, FluentValue<'_>)]) -> SharedString {
     })
 }
 
-/// A value for [`t!`](crate::t)'s named arguments.
-pub fn arg<'a>(value: impl Into<FluentValue<'a>>) -> FluentValue<'a> {
-    value.into()
-}
-
 /// `text` in the pseudo-locale: accented letters, a third longer, in
 /// brackets, so clipping and untranslated text both show.
 pub fn pseudo(text: &str) -> String {
@@ -192,7 +191,7 @@ macro_rules! t {
         $crate::i18n::text($id, &[])
     };
     ($id:literal, $($name:ident = $value:expr),+ $(,)?) => {
-        $crate::i18n::text($id, &[$((stringify!($name), $crate::i18n::arg($value))),+])
+        $crate::i18n::text($id, &[$((stringify!($name), ::std::convert::Into::into($value))),+])
     };
 }
 

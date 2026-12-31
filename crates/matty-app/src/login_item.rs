@@ -63,6 +63,22 @@ pub fn linux_exec(flatpak_id: Option<&str>, appimage: Option<&str>, exe: &Path) 
     desktop_quote(&path)
 }
 
+/// [`linux_exec`] of the copy that runs now.
+#[cfg(target_os = "linux")]
+pub fn this_exec() -> std::io::Result<String> {
+    Ok(linux_exec(
+        std::env::var("FLATPAK_ID").ok().as_deref(),
+        std::env::var("APPIMAGE").ok().as_deref(),
+        &std::env::current_exe()?,
+    ))
+}
+
+/// Whether Matty can register itself here. A Flatpak cannot: the desktop
+/// does not read the autostart folder inside its sandbox.
+pub fn is_supported() -> bool {
+    std::env::var_os("FLATPAK_ID").is_none_or(|id| id.is_empty())
+}
+
 /// Whether `exe` runs from somewhere it won't be at the next login: a
 /// mounted disk image or macOS's translocated copy of a quarantined app.
 pub fn is_transient(exe: &Path) -> bool {
@@ -77,7 +93,7 @@ fn xml_escape(text: &str) -> String {
 }
 
 fn desktop_quote(path: &str) -> String {
-    if path
+    let quoted = if path
         .chars()
         .any(|c| c.is_whitespace() || "\"'\\$`".contains(c))
     {
@@ -86,10 +102,14 @@ fn desktop_quote(path: &str) -> String {
             .replace('"', "\\\"")
             .replace('$', "\\$")
             .replace('`', "\\`");
-        format!("\"{escaped}\"")
+        // The file's own escapes are read before the quotes, and take half
+        // the backslashes.
+        format!("\"{}\"", escaped.replace('\\', "\\\\"))
     } else {
         path.to_owned()
-    }
+    };
+    // A lone % starts a field code.
+    quoted.replace('%', "%%")
 }
 
 /// Registers or removes the login item. It writes files or starts `reg`,
@@ -137,7 +157,7 @@ mod platform {
 mod platform {
     use std::io;
 
-    use super::{LINUX_ID, autostart_entry, linux_exec};
+    use super::{LINUX_ID, autostart_entry, this_exec};
 
     /// The autostart file releases before the Linux app id changed wrote.
     const OLD_LINUX_ID: &str = "dev.arya.matty";
@@ -152,12 +172,7 @@ mod platform {
         if !enabled {
             return remove(&entry);
         }
-        let exe = std::env::current_exe()?;
-        let exec = linux_exec(
-            std::env::var("FLATPAK_ID").ok().as_deref(),
-            std::env::var("APPIMAGE").ok().as_deref(),
-            &exe,
-        );
+        let exec = this_exec()?;
         std::fs::create_dir_all(&dir)?;
         std::fs::write(&entry, autostart_entry(&exec))
     }
@@ -261,7 +276,11 @@ mod tests {
                 Some("/home/ada/My Apps/Matty $1.AppImage"),
                 Path::new("/x")
             ),
-            r#""/home/ada/My Apps/Matty \$1.AppImage""#
+            r#""/home/ada/My Apps/Matty \\$1.AppImage""#
+        );
+        assert_eq!(
+            linux_exec(None, Some(r"/home/ada/a\b/50%.AppImage"), Path::new("/x")),
+            r#""/home/ada/a\\\\b/50%%.AppImage""#
         );
     }
 

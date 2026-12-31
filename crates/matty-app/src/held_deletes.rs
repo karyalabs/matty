@@ -40,7 +40,6 @@ pub fn set(ids: &[String], cx: &mut App) -> bool {
     true
 }
 
-/// Whether `post`'s delete is held.
 pub fn held(post: &str, cx: &App) -> bool {
     cx.try_global::<HeldDeletes>()
         .is_some_and(|held| held.ids.contains(post))
@@ -81,10 +80,7 @@ pub fn delete_now(post: &str, cx: &mut App) {
 /// asks for it and the post is the user's own, else at once. An admin
 /// removing someone else's post wants it gone now.
 pub fn delete_command(post: &str, mine: bool, cx: &App) -> matty_sync::Command {
-    let seconds = crate::settings::SettingsStore::global(cx)
-        .read(cx)
-        .get()
-        .undo_delete;
+    let seconds = crate::settings::get(cx).undo_delete;
     if !waits(mine, cx) {
         matty_sync::Command::DeletePost {
             post_id: post.to_string(),
@@ -100,9 +96,5 @@ pub fn delete_command(post: &str, mine: bool, cx: &App) -> matty_sync::Command {
 /// Whether deleting the user's own sent post waits for Undo, so the view
 /// keeps it on screen until sync lets it go.
 pub fn waits(mine: bool, cx: &App) -> bool {
-    mine && crate::settings::SettingsStore::global(cx)
-        .read(cx)
-        .get()
-        .undo_delete
-        > 0
+    mine && crate::settings::get(cx).undo_delete > 0
 }

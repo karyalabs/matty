@@ -1,10 +1,16 @@
 """Offline release boundary tests. No credentials, network or real refs."""
 import json
 import os
+import re
+import tomllib
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import train
+import train_files
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 class ReleaseTests(unittest.TestCase):
@@ -53,6 +59,26 @@ class ReleaseTests(unittest.TestCase):
     def test_matty_only_skips_library_and_pin(self):
         self.assertFalse(train.reconcile(dict(self.plan, gpuicn="")))
         self.assertEqual(self.pending, [("matty", "m")])
+
+
+class FilesTests(unittest.TestCase):
+    def test_a_matty_release_bumps_every_crate_of_the_workspace(self):
+        def read(path):
+            text = (ROOT / path).read_text()
+            # The train takes its notes from the plan and wants this section empty.
+            return re.sub(r"(?s)(## \[Unreleased\]\n\n).*?(?=## \[)", r"\1", text, count=1)
+
+        files = train_files.matty(read, "999.0.0", "Notes", "2026-12-24")
+        crates = {tomllib.loads(path.read_text())["package"]["name"]
+                  for path in ROOT.glob("crates/*/Cargo.toml")}
+        bumped = {package["name"] for package in tomllib.loads(files["Cargo.lock"])["package"]
+                  if package["version"] == "999.0.0"}
+        self.assertEqual(bumped, crates)
+
+    def test_a_gpuicn_pin_moves_the_component_source_too(self):
+        files = train_files.pin(lambda path: (ROOT / path).read_text(), "999.0.0", "a" * 64, "2026-12-24")
+        config = tomllib.loads(files["crates/matty-app/gpuicn.toml"])
+        self.assertIn("/gpuicn/v999.0.0/", config["registry"])
 
 
 if __name__ == "__main__":

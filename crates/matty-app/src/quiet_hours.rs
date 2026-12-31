@@ -3,8 +3,8 @@
 //! Do not disturb, which the user sets and clears by hand, so the
 //! schedule is this computer's own setting and works with any server.
 //! While it holds, notifications wait as they do under Do not disturb:
-//! people on the Do not disturb list still get through, and badges and
-//! unread counts carry on.
+//! people on the Do not disturb list and urgent words (#2047) still get
+//! through, and badges and unread counts carry on.
 
 use jiff::civil::Weekday;
 use serde::{Deserialize, Serialize};
@@ -70,7 +70,6 @@ impl QuietHours {
         self.off_days() & day_bit(day) != 0
     }
 
-    /// The schedule with `day` turned on or off as a day off.
     pub fn with_day_off(self, day: Weekday, off: bool) -> Self {
         let days = self.off_days();
         let days_off = if off {
@@ -88,19 +87,17 @@ impl QuietHours {
     /// How many minutes after `minute` on `day` it stops holding, looked
     /// for over the next week; `None` when it doesn't hold then, or never
     /// stops.
-    pub fn ends_in(self, minute: u16, day: Weekday) -> Option<u32> {
+    pub fn ends_in(self, minute: u16, mut day: Weekday) -> Option<u32> {
         if !self.holds(minute, day) {
             return None;
         }
-        let mut at = u32::from(minute);
-        let mut day = day;
+        let mut at = minute;
         for elapsed in 1..=7 * 24 * 60 {
             at += 1;
             if at >= 24 * 60 {
                 at -= 24 * 60;
                 day = day.next();
             }
-            let at = u16::try_from(at).unwrap_or_default();
             if !self.holds(at, day) {
                 return Some(elapsed);
             }
@@ -110,18 +107,27 @@ impl QuietHours {
 
     /// When quiet hours started now end, as a Unix time in seconds.
     pub fn end_now(self) -> Option<i64> {
-        let now = crate::clock::now();
-        let minute =
-            u16::try_from(i32::from(now.hour()) * 60 + i32::from(now.minute())).unwrap_or_default();
+        self.end_from(&crate::clock::now())
+    }
+
+    fn end_from(self, now: &jiff::Zoned) -> Option<i64> {
+        let minute = now.hour() as u16 * 60 + now.minute() as u16;
         let minutes = self.ends_in(minute, now.weekday())?;
-        Some(now.timestamp().as_second() - i64::from(now.second()) + i64::from(minutes) * 60)
+        // Counted on the clock, so a clock change doesn't move it.
+        let end = now
+            .date()
+            .at(now.hour(), now.minute(), 0, 0)
+            .checked_add(jiff::Span::new().minutes(minutes))
+            .ok()?
+            .to_zoned(now.time_zone().clone())
+            .ok()?;
+        Some(end.timestamp().as_second())
     }
 
     /// Whether notifications pause now, on the user's clock.
     pub fn holds_now(self) -> bool {
         let now = crate::clock::now();
-        let minute =
-            u16::try_from(i32::from(now.hour()) * 60 + i32::from(now.minute())).unwrap_or_default();
+        let minute = now.hour() as u16 * 60 + now.minute() as u16;
         self.holds(minute, now.weekday())
     }
 }
@@ -214,6 +220,33 @@ mod tests {
     fn every_hour_is_offered() {
         for (hour, value) in HOURS.iter().enumerate() {
             assert_eq!(value.parse::<usize>().ok(), Some(hour * 60));
+        }
+    }
+
+    /// They end at their hour on the clock, also over a clock change.
+    #[test]
+    fn a_clock_change_does_not_move_the_end() {
+        let night = quiet(22, 8, false);
+        for (now, end) in [
+            (
+                "2026-03-28T22:00[Europe/Berlin]",
+                "2026-03-29T08:00[Europe/Berlin]",
+            ),
+            (
+                "2026-10-24T22:00[Europe/Berlin]",
+                "2026-10-25T08:00[Europe/Berlin]",
+            ),
+            (
+                "2026-11-05T23:30:20[Europe/Berlin]",
+                "2026-11-06T08:00[Europe/Berlin]",
+            ),
+        ] {
+            let at = |text: &str| text.parse::<jiff::Zoned>().unwrap();
+            assert_eq!(
+                night.end_from(&at(now)),
+                Some(at(end).timestamp().as_second()),
+                "{now}"
+            );
         }
     }
 }

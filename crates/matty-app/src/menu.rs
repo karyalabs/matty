@@ -3,8 +3,9 @@
 //! from the keymap row in [`actions::bindings`], so the menu and the
 //! shortcut always do the same thing and macOS shows the keys beside the
 //! item. Linux and Windows have no app menu bar; GPUI keeps the menus there
-//! without drawing them, and the sidebar's server menu offers the app's
-//! own items instead (`teams::app_items`).
+//! without drawing them, so the account menu has Settings and Help (with
+//! About, the logs and updates) and the server menu has Quit
+//! (`teams::app_items`).
 
 use gpui_kit::base::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::{Action, App, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType};
@@ -17,15 +18,12 @@ gpui_kit::actions!(
     [
         /// Sign out of the server and return to the sign-in card.
         SignOut,
-        /// Quit Matty.
         Quit,
         /// Hide Matty.
         Hide,
-        /// Hide the other apps.
         HideOthers,
         /// Show the hidden apps again.
         ShowAll,
-        /// Minimize the window.
         Minimize,
         /// Zoom the window, as double-clicking the title bar does.
         ZoomWindow,
@@ -219,15 +217,6 @@ fn keymap_item(keymap: &[Binding], action: &dyn Action, dialog: bool) -> MenuIte
     }
 }
 
-/// The name of the action `item` dispatches, if it dispatches one.
-#[cfg(test)]
-fn action_name(item: &MenuItem) -> Option<(&str, &'static str)> {
-    match item {
-        MenuItem::Action { name, action, .. } => Some((name.as_ref(), action.name())),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
@@ -238,8 +227,10 @@ mod tests {
         menus()
             .iter()
             .flat_map(|menu| menu.items.iter())
-            .filter_map(action_name)
-            .map(|(name, action)| (name.to_owned(), action))
+            .filter_map(|item| match item {
+                MenuItem::Action { name, action, .. } => Some((name.to_string(), action.name())),
+                _ => None,
+            })
             .collect()
     }
 

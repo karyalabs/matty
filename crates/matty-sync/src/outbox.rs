@@ -1,15 +1,29 @@
 //! Sending posts through the outbox (#38, PLAN §6.5).
 
 use matty_api::models::Post;
-use matty_api::{ApiError, Client, NewPost};
+use matty_api::{ApiError, Client, NewPost, PostsQuery};
 use matty_store::outbox::{self, Outgoing};
 use matty_store::sidebar::{self, NewPost as Counted};
 use matty_store::{StoreError, posts};
 use rusqlite::Connection;
 use tokio::sync::mpsc::UnboundedSender;
+use web_time::Instant;
 
 use crate::engine::Dirty;
 use crate::load::Loaded;
+
+/// An id for a send made at `now`, moved on past the ids of sends made in the
+/// same millisecond.
+pub(crate) fn pending_id(conn: &Connection, me: &str, now: i64) -> Result<String, StoreError> {
+    let mut at = now;
+    loop {
+        let id = format!("{me}:{at}");
+        if outbox::get(conn, &id)?.is_none() {
+            return Ok(id);
+        }
+        at += 1;
+    }
+}
 
 /// Queues a send and writes its optimistic row, just after the channel's
 /// newest post so it shows at the bottom.
@@ -68,6 +82,7 @@ pub(crate) fn confirm(
     if !counted {
         if !post.root_id.is_empty() {
             posts::add_replies(conn, &post.root_id, 1)?;
+            posts::note_reply(conn, &post.root_id, &post.user_id, post.create_at)?;
         }
         if let Some(me) = me {
             sidebar::count_post(
@@ -83,14 +98,9 @@ pub(crate) fn confirm(
             )?;
         }
     }
-    dirty.channels.insert(post.channel_id.clone());
     dirty.outbox.insert(post.channel_id.clone());
-    dirty.all_teams = true;
-    dirty.unreads = true;
-    if !post.root_id.is_empty() {
-        dirty.threads.insert(post.root_id.clone());
-    }
-    Ok(())
+    crate::events::touch_posts(post, dirty);
+    crate::events::touch_channel(conn, &post.channel_id, dirty)
 }
 
 /// Marks a send failed; its row and text stay for a retry.
@@ -133,10 +143,64 @@ pub(crate) fn touch(outgoing: &Outgoing, dirty: &mut Dirty) {
     }
 }
 
+/// What tells whether an earlier try of a send reached the server.
+pub(crate) struct Earlier {
+    pub(crate) user_id: String,
+    /// The oldest the post can be, on the server's clock.
+    pub(crate) since: i64,
+    /// Posts that are other sends, though the text may be the same.
+    pub(crate) not: Vec<String>,
+}
+
+impl Earlier {
+    /// The post an earlier try made. The server forgets a send's own id soon
+    /// after it answers, and channel fetches don't carry it, so the post is
+    /// known by its author, thread, text and files.
+    async fn post(&self, client: &Client, sent: &Outgoing) -> Result<Option<Post>, ApiError> {
+        let query = PostsQuery::since(self.since);
+        let page = client.channel_posts(&sent.channel_id, &query).await?;
+        Ok(page
+            .posts
+            .into_values()
+            .filter(|post| {
+                post.user_id == self.user_id
+                    && post.create_at >= self.since
+                    && post.delete_at == 0
+                    && post.root_id == sent.root_id
+                    && post.message == sent.message
+                    && post.file_ids == sent.file_ids
+                    && !self.not.contains(&post.id)
+            })
+            .min_by_key(|post| post.create_at))
+    }
+}
+
 /// Sends one queued post: first its offline files, one by one, each
 /// reported as it lands so a retry skips it (#194), then the post with
 /// every file id.
-pub(crate) async fn send(client: Client, mut outgoing: Outgoing, results: UnboundedSender<Loaded>) {
+pub(crate) async fn send(
+    client: Client,
+    mut outgoing: Outgoing,
+    earlier: Option<Earlier>,
+    results: UnboundedSender<Loaded>,
+) {
+    if let Some(earlier) = earlier {
+        match earlier.post(&client, &outgoing).await {
+            Ok(Some(post)) => {
+                let _ = results.send(Loaded::Sent {
+                    pending_post_id: outgoing.pending_post_id,
+                    post: Box::new(post),
+                });
+                return;
+            }
+            Err(error) if transient(&error) => {
+                let _ = results.send(NotSent::by_server(&error).of(outgoing.pending_post_id));
+                return;
+            }
+            // Not there, or the server doesn't let the user look.
+            Ok(None) | Err(_) => {}
+        }
+    }
     for path in std::mem::take(&mut outgoing.local_files) {
         match upload_local(&client, &outgoing, &path).await {
             Ok(file_id) => {
@@ -147,12 +211,8 @@ pub(crate) async fn send(client: Client, mut outgoing: Outgoing, results: Unboun
                 });
                 outgoing.file_ids.push(file_id);
             }
-            Err((error, transient)) => {
-                let _ = results.send(Loaded::SendFailed {
-                    pending_post_id: outgoing.pending_post_id,
-                    transient,
-                    error,
-                });
+            Err(failed) => {
+                let _ = results.send(failed.of(outgoing.pending_post_id));
                 return;
             }
         }
@@ -169,53 +229,85 @@ pub(crate) async fn send(client: Client, mut outgoing: Outgoing, results: Unboun
             .filter(matty_api::models::PostPriority::is_set),
         kind: outgoing.kind,
     };
-    let result: Result<Post, ApiError> = client.create_post(&request).await;
-    let _ = results.send(match result {
+    let _ = results.send(match client.create_post(&request).await {
         Ok(post) => Loaded::Sent {
             pending_post_id: outgoing.pending_post_id,
             post: Box::new(post),
         },
-        Err(error) => Loaded::SendFailed {
-            pending_post_id: outgoing.pending_post_id,
-            transient: transient(&error),
-            error: error.to_string(),
-        },
+        Err(error) => NotSent::by_server(&error).of(outgoing.pending_post_id),
     });
 }
 
-/// Reads and uploads one file attached while offline. A file no longer on
+/// Why a post or one of its offline files did not go, as
+/// [`Loaded::SendFailed`] says it.
+struct NotSent {
+    /// For the "Not sent" row.
+    error: String,
+    transient: bool,
+    server_fault: bool,
+}
+
+impl NotSent {
+    /// The whole error goes to the log.
+    fn by_server(error: &ApiError) -> Self {
+        tracing::warn!(%error, "a send failed");
+        Self {
+            error: if error.is_forbidden() {
+                "You don't have permission to post here.".into()
+            } else {
+                error.user_reason()
+            },
+            transient: transient(error),
+            server_fault: server_fault(error),
+        }
+    }
+
+    fn of(self, pending_post_id: String) -> Loaded {
+        Loaded::SendFailed {
+            pending_post_id,
+            error: self.error,
+            transient: self.transient,
+            server_fault: self.server_fault,
+        }
+    }
+
+    fn here(error: String, transient: bool) -> Self {
+        Self {
+            error,
+            transient,
+            server_fault: false,
+        }
+    }
+}
+
+/// Uploads one file attached while offline. A file no longer on
 /// disk, or one the server refuses, fails the send for the user to see;
 /// a network or server failure is transient.
-async fn upload_local(
-    client: &Client,
-    outgoing: &Outgoing,
-    path: &str,
-) -> Result<String, (String, bool)> {
+async fn upload_local(client: &Client, outgoing: &Outgoing, path: &str) -> Result<String, NotSent> {
     let file_name = local_file_name(path);
-    let read = {
-        let path = path.to_owned();
-        tokio::task::spawn_blocking(move || std::fs::read(path)).await
-    };
-    let bytes = match read {
-        Ok(Ok(bytes)) => bytes,
-        Ok(Err(error)) => {
-            return Err((format!("could not read {file_name}: {error}"), false));
-        }
-        Err(error) => return Err((error.to_string(), true)),
-    };
     let upload = matty_api::Upload {
         channel_id: outgoing.channel_id.clone(),
         client_id: format!("{}:{path}", outgoing.pending_post_id),
-        file_name,
-        bytes,
+        file_name: file_name.clone(),
+        contents: matty_api::Contents::Path(path.into()),
     };
     let progress: matty_api::Progress = std::sync::Arc::new(|_, _| {});
     match client.upload_file(upload, progress).await {
         Ok(uploaded) => match uploaded.file_infos.into_iter().next() {
             Some(file) => Ok(file.id),
-            None => Err(("the server kept no file".into(), false)),
+            None => Err(NotSent::here(
+                "The server didn't keep the file.".into(),
+                false,
+            )),
         },
-        Err(error) => Err((error.to_string(), transient(&error))),
+        Err(ApiError::Unreadable(error)) => {
+            tracing::warn!(%error, "could not read a file to upload");
+            Err(NotSent::here(
+                format!("Matty couldn't read {file_name}."),
+                false,
+            ))
+        }
+        Err(error) => Err(NotSent::by_server(&error)),
     }
 }
 
@@ -228,13 +320,25 @@ pub(crate) fn local_file_name(path: &str) -> String {
 }
 
 /// Whether a failed send should go again by itself: the server was not
-/// reached, was busy, or failed on its side. A refusal (4xx) needs the user.
+/// reached, was busy, or failed on its side, or the session is over and the
+/// user has to sign in first. Another refusal (4xx) needs the user.
 pub(crate) fn transient(error: &ApiError) -> bool {
     match error {
         ApiError::Network(_) | ApiError::Timeout | ApiError::RateLimited => true,
-        ApiError::Server { status, .. } => *status >= 500,
-        _ => false,
+        _ => server_fault(error) || error.session_over(),
     }
+}
+
+/// How often a post goes to a connected server that answers with a fault
+/// of its own before it reads as not sent, so the ones after it can go.
+pub(crate) const SERVER_FAULT_TRIES: u32 = 4;
+/// And for how long: writing on tries the queue again at once, which must
+/// not spend every try on a fault of a second or two.
+pub(crate) const SERVER_FAULT_FOR: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Whether the server answered, but failed on its side.
+fn server_fault(error: &ApiError) -> bool {
+    matches!(error, ApiError::Server { status, .. } if *status >= 500)
 }
 
 /// How long to wait before trying again after `attempts` tries: doubling
@@ -244,11 +348,18 @@ pub(crate) fn backoff(attempts: i64) -> std::time::Duration {
     std::time::Duration::from_secs(2u64.pow(exponent))
 }
 
-/// Sends a file, reporting progress in steps of at least 5% so the views
-/// redraw a few dozen times, not once per chunk.
+/// When an upload last got further, and whether all of it was handed to the
+/// connection then: what is left is the system sending it and the server's
+/// answer, which say nothing on the way.
+pub(crate) type Moved = std::sync::Arc<std::sync::Mutex<(Instant, bool)>>;
+
+/// Sends a file, noting in `moved` when it gets further. Reports progress in
+/// steps of at least 5% so the views redraw a few dozen times, not once per
+/// chunk.
 pub(crate) async fn upload(
     client: Client,
     upload: matty_api::Upload,
+    moved: Moved,
     results: UnboundedSender<Loaded>,
 ) {
     use std::sync::Arc;
@@ -262,6 +373,8 @@ pub(crate) async fn upload(
         let results = results.clone();
         let upload_id = upload_id.clone();
         Arc::new(move |sent, total| {
+            *moved.lock().unwrap_or_else(|error| error.into_inner()) =
+                (Instant::now(), sent >= total);
             let percent =
                 u32::try_from((sent * 100).checked_div(total).unwrap_or(100)).unwrap_or(100);
             let last = reported.load(Ordering::Relaxed);
@@ -277,9 +390,12 @@ pub(crate) async fn upload(
     let state = match client.upload_file(upload, progress).await {
         Ok(uploaded) => match uploaded.file_infos.into_iter().next() {
             Some(file) => UploadState::Done { file_id: file.id },
-            None => UploadState::Failed("the server kept no file".into()),
+            None => UploadState::Failed("The server didn't keep the file.".into()),
         },
-        Err(error) => UploadState::Failed(error.to_string()),
+        Err(error) => {
+            tracing::warn!(%error, "an upload failed");
+            UploadState::Failed(error.user_reason())
+        }
     };
     let _ = results.send(Loaded::Upload { upload_id, state });
 }
@@ -298,7 +414,20 @@ mod tests {
 
     const ME: &str = "me";
 
+    /// A store with two channels: a copy of one made once, since running
+    /// every migration again took most of the time of a test that wants a
+    /// fresh store for each of its cases.
     fn setup() -> Store {
+        static MADE: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+        let made = MADE.get_or_init(|| {
+            let mut made = with_channels();
+            let conn = made.conn_mut();
+            conn.serialize(rusqlite::MAIN_DB).unwrap().to_vec()
+        });
+        Store::open_snapshot(made).unwrap()
+    }
+
+    fn with_channels() -> Store {
         let store = Store::open_in_memory().unwrap();
         let conn = store.conn();
         for id in ["c", "d"] {
@@ -340,11 +469,44 @@ mod tests {
         }
     }
 
-    proptest! {
-        /// However the REST response and any number of `posted` echoes
-        /// interleave, one row remains, under the server's id, counted once.
-        #[test]
-        fn any_interleaving_leaves_exactly_one_row(echoes in 0usize..=3, rest_at in 0usize..=3) {
+    /// A sent post moves its own team's sidebar and no other's.
+    #[test]
+    fn a_confirmed_send_touches_its_team_only() {
+        let store = setup();
+        let mut dirty = Dirty::default();
+        confirm(store.conn(), "me:1", &server_post(), Some(ME), &mut dirty).unwrap();
+        assert!(dirty.teams.iter().eq(["t"]) && !dirty.all_teams);
+        assert!(dirty.unreads && dirty.channels.contains("c") && dirty.outbox.contains("c"));
+    }
+
+    /// A reply confirmed before its event still moves the root's reply
+    /// footer: the count, the last reply's time and who replied.
+    #[test]
+    fn a_confirmed_reply_shows_in_its_threads_footer() {
+        let store = setup();
+        let conn = store.conn();
+        let root = Post {
+            id: "root".into(),
+            pending_post_id: String::new(),
+            create_at: 50,
+            ..server_post()
+        };
+        posts::insert_posts(conn, &[root]).unwrap();
+        let reply = Post {
+            root_id: "root".into(),
+            ..server_post()
+        };
+        confirm(conn, "me:1", &reply, Some(ME), &mut Dirty::default()).unwrap();
+        let root = posts::post(conn, "root").unwrap().unwrap();
+        assert_eq!((root.reply_count, root.last_reply_at), (1, 100));
+        assert_eq!(root.participants[0].id, ME);
+    }
+
+    /// However the REST response and any number of `posted` echoes
+    /// interleave, one row remains, under the server's id, counted once.
+    #[test]
+    fn any_interleaving_leaves_exactly_one_row() {
+        for (echoes, rest_at) in (0..=3).flat_map(|n| (0..=n).map(move |at| (n, at))) {
             let store = setup();
             let conn = store.conn();
             let mut dirty = Dirty::default();
@@ -356,7 +518,6 @@ mod tests {
                 ..Outgoing::default()
             };
             queue(conn, &outgoing, ME, &mut dirty).unwrap();
-            let rest_at = rest_at.min(echoes);
             for step in 0..=echoes {
                 if step == rest_at {
                     confirm(conn, "me:1", &server_post(), Some(ME), &mut dirty).unwrap();
@@ -376,11 +537,13 @@ mod tests {
                 .unwrap()
                 .collect::<rusqlite::Result<_>>()
                 .unwrap();
-            prop_assert_eq!(ids, vec!["server".to_owned()]);
-            prop_assert!(outbox::get(conn, "me:1").unwrap().is_none());
+            let case = format!("{echoes} echoes, the response after {rest_at}");
+            assert_eq!(ids, ["server"], "{case}");
+            assert!(outbox::get(conn, "me:1").unwrap().is_none(), "{case}");
             let channel = sidebar::channel(conn, "c").unwrap().unwrap();
             let member = sidebar::channel_member(conn, "c", ME).unwrap().unwrap();
-            prop_assert_eq!((channel.total_msg_count, member.msg_count), (1, 1));
+            let counts = (channel.total_msg_count, member.msg_count);
+            assert_eq!(counts, (1, 1), "{case}");
         }
     }
 

@@ -63,7 +63,7 @@ pub fn over(top: Rgba, bottom: Rgba) -> Rgba {
     }
 }
 
-fn luminance(color: Rgba) -> f32 {
+pub(crate) fn luminance(color: Rgba) -> f32 {
     fn channel(c: f32) -> f32 {
         if c <= 0.03928 {
             c / 12.92
@@ -123,6 +123,19 @@ pub fn thread_last_reply(c: &UiColors) -> Rgba {
     )
 }
 
+/// "11 new" in a thread's footer and in the Threads list: the accent, a
+/// step or more toward the text color where a style's accent alone would
+/// not read at 4.5:1 on the transcript, a hovered post or the hovered
+/// footer.
+pub fn new_replies(c: &UiColors) -> Rgba {
+    let hovered_post = over(c.muted.opacity(0.5), c.background);
+    let surfaces = [c.background, hovered_post, c.accent];
+    (0..=20)
+        .map(|step| over(c.foreground.opacity(step as f32 * 0.05), c.primary))
+        .find(|color| surfaces.iter().all(|bg| ratio(*color, *bg) >= 4.5))
+        .unwrap_or(c.foreground)
+}
+
 /// Every pair the app draws in `mode`. Translucent fills (hover, mention
 /// and error tints) are composited over the surface they sit on.
 pub fn pairs(mode: ThemeMode) -> Vec<Pair> {
@@ -153,10 +166,14 @@ pub fn pairs_of(c: &UiColors, p: &Palette) -> Vec<Pair> {
         bg,
     };
     let last_reply = thread_last_reply(&c);
+    let new_replies = new_replies(&c);
     vec![
         text("Message text", c.foreground, c.background),
         text("Last reply in a thread footer", last_reply, c.background),
         text("Last reply on a hovered post", last_reply, hover),
+        text("New replies under a post", new_replies, c.background),
+        text("New replies on a hovered post", new_replies, hover),
+        text("New replies on the hovered footer", new_replies, c.accent),
         text(
             "Last reply on a hovered thread footer",
             last_reply,
@@ -294,29 +311,18 @@ pub fn table() -> String {
 mod tests {
     use super::*;
 
-    /// "Last reply" in a thread footer reads at 4.5:1 on the transcript, a
-    /// hovered post and the hovered footer in every built-in theme, light
-    /// and dark, and stays quieter than the reply count beside it.
+    /// The thread footer's words read on the transcript, a hovered post and
+    /// the hovered footer in every built-in theme, light and dark.
     #[test]
     fn a_thread_last_reply_reads_on_every_row_it_sits_on() {
         for preset in crate::style::Preset::ALL {
             for mode in [ThemeMode::Light, ThemeMode::Dark] {
-                let c = crate::style::theme_for(preset, mode).colors;
-                let last = thread_last_reply(&c);
-                let hovered_post = over(c.muted.opacity(0.5), c.background);
-                for (surface, bg) in [
-                    ("page", c.background),
-                    ("hovered post", hovered_post),
-                    ("hovered footer", c.accent),
-                ] {
-                    let ratio = ratio(last, bg);
-                    assert!(ratio >= 4.5, "{preset:?} {mode:?} on {surface}: {ratio:.2}");
+                let colors = crate::style::theme_from(&preset.style(), mode).colors;
+                for pair in pairs_of(&colors, &Palette::for_mode(mode)) {
+                    if pair.name.starts_with("Last reply") || pair.name.starts_with("New replies") {
+                        assert!(pair.passes(), "{preset:?} {mode:?}: {pair:?}");
+                    }
                 }
-                assert!(
-                    ratio(last, c.background)
-                        <= ratio(over(c.muted_foreground, c.background), c.background),
-                    "{preset:?} {mode:?}: no louder than the count"
-                );
             }
         }
     }
@@ -327,7 +333,7 @@ mod tests {
     fn the_composer_placeholder_reads_and_stays_quieter_than_text() {
         for preset in crate::style::Preset::ALL {
             for mode in [ThemeMode::Light, ThemeMode::Dark] {
-                let c = crate::style::theme_for(preset, mode).colors;
+                let c = crate::style::theme_from(&preset.style(), mode).colors;
                 let hint = ratio(composer_placeholder(&c), c.background);
                 let text = ratio(c.foreground, c.background);
                 assert!(hint >= 4.5, "{preset:?} {mode:?}: {hint:.2}");

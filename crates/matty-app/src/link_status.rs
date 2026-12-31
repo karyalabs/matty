@@ -8,6 +8,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
+use gpui_kit::base::h_flex;
 use gpui_kit::{
     AnyView, App, AppContext as _, Context, Entity, Global, Hitbox, HitboxBehavior,
     InteractiveElement as _, IntoElement, MouseExitEvent, MouseMoveEvent, ParentElement as _,
@@ -235,15 +236,13 @@ impl Render for LinkStatus {
         // From where the typing text starts ([`over_line`]), in the line's
         // type; the pane's background hides the typing text under it. The
         // right of the line stays clear for what ends it there.
-        div()
+        h_flex()
             .absolute()
             .top_0()
             .bottom_0()
             .left_0()
             .max_w(relative(0.7))
             .debug_selector(|| "link-status".into())
-            .flex()
-            .items_center()
             .bg(theme.colors.background)
             .text_color(theme.colors.muted_foreground)
             .truncate()

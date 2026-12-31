@@ -2,19 +2,46 @@
 //! dialog, so a hidden `<input type="file">` asks the browser, and each
 //! chosen file is read into memory: the page has no paths to read later.
 
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 
 use wasm_bindgen::JsCast as _;
 
 use crate::attachments::{PickedFile, UploadSource};
 
-/// Reads a browser `FileList` into uploads.
-async fn read(files: web_sys::FileList) -> Vec<UploadSource> {
+/// The largest file any server signed in to takes. A larger one is not
+/// read: the page would hold all of it in memory, twice, only for the tray
+/// to refuse it, and a file of a few gigabytes ends the page instead.
+static LARGEST: AtomicU64 = AtomicU64::new(crate::attachments::DEFAULT_MAX_FILE_SIZE);
+
+/// Notes a server's `MaxFileSize`.
+pub fn allow_up_to(bytes: u64) {
+    LARGEST.fetch_max(bytes, Ordering::Relaxed);
+}
+
+/// The files of `list`, taken out while it has them: Firefox empties the
+/// list of a drop or a paste as soon as the event is over, before anything
+/// that waits can read it.
+fn files_of(list: &web_sys::FileList) -> Vec<web_sys::File> {
+    (0..list.length())
+        .filter_map(|index| list.get(index))
+        .collect()
+}
+
+async fn read(files: Vec<web_sys::File>) -> Vec<UploadSource> {
     let mut picked = Vec::new();
-    for index in 0..files.length() {
-        let Some(file) = files.get(index) else {
+    for file in files {
+        // A browser counts a file's bytes as a float.
+        let size = file.size() as u64;
+        if size > LARGEST.load(Ordering::Relaxed) {
+            picked.push(UploadSource::Picked(Arc::new(PickedFile::unread(
+                file.name(),
+                size,
+            ))));
             continue;
-        };
+        }
         match wasm_bindgen_futures::JsFuture::from(file.array_buffer()).await {
             Ok(buffer) => picked.push(UploadSource::Picked(Arc::new(PickedFile::new(
                 file.name(),
@@ -36,7 +63,8 @@ pub fn incoming() -> async_channel::Receiver<Vec<UploadSource>> {
         return receiver;
     };
     let forward = move |files: web_sys::FileList, event: &web_sys::Event| {
-        if files.length() == 0 {
+        let files = files_of(&files);
+        if files.is_empty() {
             return;
         }
         event.prevent_default();
@@ -94,7 +122,7 @@ pub fn pick(multiple: bool) -> async_channel::Receiver<Vec<UploadSource>> {
     input.set_multiple(multiple);
     let chosen = input.clone();
     let on_change = wasm_bindgen::closure::Closure::once_into_js(move |_: web_sys::Event| {
-        let Some(files) = chosen.files() else {
+        let Some(files) = chosen.files().as_ref().map(files_of) else {
             return;
         };
         wasm_bindgen_futures::spawn_local(async move {

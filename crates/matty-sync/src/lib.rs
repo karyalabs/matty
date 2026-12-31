@@ -13,11 +13,13 @@
 mod apps;
 mod bookmarks;
 mod bridge;
+mod catch_up;
 mod change;
 mod commands;
 mod download;
 mod engine;
 mod events;
+mod images;
 pub mod io;
 mod load;
 mod muted;
@@ -26,7 +28,8 @@ mod netwatch;
 mod outbox;
 mod presence;
 mod priority;
-mod search_terms;
+mod request;
+pub mod slash;
 mod typing;
 #[cfg(not(target_family = "wasm"))]
 mod wake;
@@ -34,28 +37,23 @@ mod wake;
 mod web;
 
 pub use apps::{AppAnswer, AppCommand, DIALOG_URL as APP_DIALOG_URL, DYNAMIC as APP_LOOKUP_SOURCE};
-pub use bookmarks::{BookmarkCommand, MAX_BOOKMARKS};
+pub use bookmarks::BookmarkCommand;
 pub use bridge::{SyncHandle, spawn, spawn_at, spawn_demo};
 pub use change::{
-    Arrived, ChangeSet, CommandError, Connection, DownloadState, ImageSize, LinkAnswer, LinkQuery,
-    Listing, POSTS_WINDOW, Picture, Reacted, UploadState,
+    Answered, Arrived, ChangeSet, CommandError, Connection, DownloadState, ImageSize, LinkAnswer,
+    LinkQuery, Listing, POSTS_WINDOW, Picture, Reacted, UploadState,
 };
-pub use engine::{Command, GroupChange, IntegrationChange};
-/// Where an account's database lives.
-pub use matty_store::default_path as database_path;
-/// Whose workspace the web demo's snapshot is.
-pub use matty_store::demo::DemoAccount;
+pub use commands::{LISTING_PAGE, MOST_PEOPLE};
+pub use engine::Command;
 /// Deletes an account's database and media cache after sign out.
 pub use matty_store::forget as forget_account;
-/// Where an account's media cache lives.
-pub use matty_store::media::default_dir as media_dir;
 pub use matty_store::outbox::Outgoing;
-pub use matty_store::posts::ThreadSummary;
-/// The snapshot types change sets carry, so the app needs no store crate.
-pub use matty_store::sidebar::{SidebarChannel, SidebarSection, TeamWithUnreads, Unreads};
+/// Where an account's copies of files attached while offline live.
+pub use matty_store::outbox::copies_dir as outbox_dir;
 /// The key that names one account's files, and where those files live
 /// for a saved key (#206).
 pub use matty_store::{
     account_key, is_account_key, media::dir_for_key as media_dir_for_key,
     path_for_key as database_path_for_key,
 };
+pub use request::{GroupChange, IntegrationChange, Request};

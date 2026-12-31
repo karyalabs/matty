@@ -31,10 +31,10 @@ So the rules for a change in this area:
 
 1. Test it the way it is used: move the pointer and click
    (`simulate_mouse_move`, `simulate_mouse_down`), press keys with focus
-   where a user has it. `crates/matty-app/tests/first_minutes.rs` is the
+   where a user has it. `crates/matty-app/tests/suite/first_minutes.rs` is the
    pattern.
 2. A new shortcut is a row in `actions::bindings()`. Then
-   `tests/keymap_reach.rs` presses it from the window, the composer, a
+   `tests/suite/keymap_reach.rs` presses it from the window, the composer, a
    draft, a reply and the sidebar, in every spelling a platform sends, with
    no further work. Never bind a key anywhere else.
 3. Run the app and do the walk below before opening the pull request.

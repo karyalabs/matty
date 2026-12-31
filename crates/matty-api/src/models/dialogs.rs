@@ -7,13 +7,14 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{PostActionOption, null_as_default};
+use super::{PostActionOption, null_as_default, text_or_default};
 
 /// What the `open_dialog` event carries: the dialog and where it goes.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct OpenDialogRequest {
-    /// The trigger the integration answered with.
+    /// That of the button press or slash command it answers, which the
+    /// server told whoever sent it.
     pub trigger_id: String,
     /// The integration's URL; the server posts the submission there.
     pub url: String,
@@ -32,8 +33,6 @@ pub struct Dialog {
     pub title: String,
     /// Markdown shown above the fields.
     pub introduction_text: String,
-    /// A picture beside the title.
-    pub icon_url: String,
     /// The fields, in order.
     #[serde(deserialize_with = "null_as_default")]
     pub elements: Vec<DialogElement>,
@@ -101,18 +100,6 @@ pub struct DialogElement {
     /// See [`min_date`](Self::min_date): the latest day.
     #[serde(deserialize_with = "text_or_default")]
     pub max_date: String,
-}
-
-/// A `default` the integration may send as a string, a number or a bool.
-fn text_or_default<'de, D>(deserializer: D) -> Result<String, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    Ok(match Option::<Value>::deserialize(deserializer)? {
-        None | Some(Value::Null) => String::new(),
-        Some(Value::String(text)) => text,
-        Some(other) => other.to_string(),
-    })
 }
 
 /// `POST actions/dialogs/submit`'s body.

@@ -1,0 +1,161 @@
+diff --git a/src/scrollbar.rs b/src/scrollbar.rs
+index 670508e04c952ece5888b210ff98122e97367139..927c6b421aebc4397b8bcda93a20a520d6901276 100644
+--- a/src/scrollbar.rs
++++ b/src/scrollbar.rs
+@@ -12,8 +12,9 @@ use gpui::{
+     Anchor, App, Axis, Background, BorderStyle, Bounds, ContentMask, CursorStyle, Edges, Element,
+     ElementId, EntityId, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IsZero,
+     LayoutId, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
+-    Pixels, Point, Position, ScrollEvent, ScrollHandle, Size, Style, TouchDragEvent, TouchPhase,
+-    UniformListScrollHandle, Window, fill, point, prelude::FluentBuilder, px, relative, size,
++    Pixels, Point, Position, QuadPose, ScrollEvent, ScrollHandle, Size, Style, TouchDragEvent,
++    TouchPhase, UniformListScrollHandle, Window, fill, point, prelude::FluentBuilder, px, relative,
++    size,
+ };
+ use schemars::JsonSchema;
+ use serde::{Deserialize, Serialize};
+@@ -428,6 +429,12 @@ impl VisibilityAnimation {
+         }
+     }
+ 
++    /// How long until a running transition ends.
++    fn remaining(&self, now: Instant) -> Duration {
++        // Opacity and position start together and take as long.
++        (self.opacity.started_at + self.opacity.duration).saturating_duration_since(now)
++    }
++
+     /// Reverse or start a transition toward `visible`.
+     ///
+     /// The leg runs for `enter` or `exit` scaled by the distance still to cover,
+@@ -1264,7 +1271,6 @@ pub struct AxisPrepaintState {
+     active_geometry: ThumbGeometry,
+     track_width: Pixels,
+     visibility_opacity: f32,
+-    visibility_position: f32,
+     visibility_requested: bool,
+ }
+ 
+@@ -1423,9 +1429,6 @@ impl Element for Scrollbar {
+             now,
+         );
+         let visibility = inner.visibility.sample(now);
+-        if visibility.running {
+-            window.request_animation_frame();
+-        }
+ 
+         if !is_hovered && !is_dragging {
+             if let Some(last_time) = inner.last_scroll_time {
+@@ -1656,7 +1659,6 @@ impl Element for Scrollbar {
+                 active_geometry,
+                 track_width,
+                 visibility_opacity: visibility.opacity,
+-                visibility_position: visibility.position,
+                 visibility_requested: visible,
+             })
+         }
+@@ -1701,27 +1703,46 @@ impl Element for Scrollbar {
+                     let geometry = state.geometry;
+                     let active_geometry = state.active_geometry;
+                     let is_vertical = axis.is_vertical();
+-                    let visibility_opacity = state.visibility_opacity;
+-                    let is_visible = state.visibility_requested || visibility_opacity > 0.0;
+-                    let translation = visibility_translation(
+-                        axis,
+-                        self.placement,
+-                        state.track_width,
+-                        state.visibility_position,
+-                    );
+-                    let painted_bounds = state.bounds + translation;
+-                    let painted_thumb_bounds = state.thumb_fill_bounds + translation;
+-                    let painted_track_bg = state.bg.opacity(visibility_opacity);
+-                    let painted_border = state.border.opacity(visibility_opacity);
+-                    let painted_thumb_bg = state.thumb_bg.clone().opacity(visibility_opacity);
++                    let is_visible = state.visibility_requested || state.visibility_opacity > 0.0;
++                    // The window plays the visibility transition on the painted
++                    // quads, so the view around the scrollbar isn't drawn again.
++                    let now = Instant::now();
++                    let visibility = scrollbar_state.get().visibility;
++                    let placement = self.placement;
++                    let track_width = state.track_width;
++                    let pose = Rc::new(move |elapsed| {
++                        let sample = visibility.sample(now + elapsed);
++                        QuadPose {
++                            opacity: sample.opacity,
++                            offset: visibility_translation(
++                                axis,
++                                placement,
++                                track_width,
++                                sample.position,
++                            ),
++                        }
++                    });
++                    let running = visibility.sample(now).running;
++                    let paint_quad = |window: &mut Window, mut quad: PaintQuad| {
++                        if running {
++                            let remaining = visibility.remaining(now);
++                            window.paint_animated_quad(quad, remaining, pose.clone(), cx);
++                        } else {
++                            let pose = pose(Duration::ZERO);
++                            quad.bounds = quad.bounds + pose.offset;
++                            quad.background = quad.background.opacity(pose.opacity);
++                            quad.border_color = quad.border_color.opacity(pose.opacity);
++                            window.paint_quad(quad);
++                        }
++                    };
+ 
+                     window.set_cursor_style(CursorStyle::default(), &state.bar_hitbox);
+ 
+                     let paint = |cx: &mut Window| {
+-                        cx.paint_quad(fill(painted_bounds, painted_track_bg));
++                        paint_quad(cx, fill(state.bounds, state.bg));
+ 
+                         cx.paint_quad(PaintQuad {
+-                            bounds: painted_bounds,
++                            bounds: state.bounds,
+                             corner_radii: (0.).into(),
+                             background: gpui::transparent_black().into(),
+                             border_widths: if is_vertical {
+@@ -1739,12 +1760,14 @@ impl Element for Scrollbar {
+                                     left: px(0.),
+                                 }
+                             },
+-                            border_color: painted_border,
++                            border_color: state.border,
+                             border_style: BorderStyle::default(),
+                         });
+ 
+-                        cx.paint_quad(
+-                            fill(painted_thumb_bounds, painted_thumb_bg).corner_radii(radius),
++                        paint_quad(
++                            cx,
++                            fill(state.thumb_fill_bounds, state.thumb_bg.clone())
++                                .corner_radii(radius),
+                         );
+                     };
+                     // GPUI Fast keeps the layer bounds to record scroll layers.
+@@ -1781,7 +1804,7 @@ impl Element for Scrollbar {
+                                 return;
+                             }
+                             if event.phase == TouchPhase::Started {
+-                                if !is_visible
++                                if !state.get().is_scrollbar_visible()
+                                     || window.default_prevented()
+                                     || !thumb_bounds.contains(&event.start_position)
+                                 {
+@@ -1836,6 +1859,7 @@ impl Element for Scrollbar {
+                                 if phase.bubble()
+                                     && event.button == MouseButton::Left
+                                     && bar_hitbox.is_hovered(window)
++                                    && state.get().is_scrollbar_visible()
+                                 {
+                                     cx.stop_propagation();
+ 
+@@ -1880,6 +1904,8 @@ impl Element for Scrollbar {
+ 
+                         move |event: &MouseMoveEvent, _, window, cx| {
+                             let mut notify = false;
++                            // The scrollbar fades without being painted again.
++                            let is_visible = state.get().is_scrollbar_visible();
+                             // When is hover to show mode or it was visible,
+                             // we need to update the hovered state and increase the last_scroll_time.
+                             let need_hover_to_update = is_hover_to_show || is_visible;

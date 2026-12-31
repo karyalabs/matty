@@ -4,13 +4,21 @@
 //! over the same engine, so a switch shows the other server at once, from
 //! what its watch kept, with no new connection.
 
-use gpui_kit::{Context, Task, Window};
-use matty_sync::{ChangeSet, Command};
+use crate::window_host::WindowHost as _;
+use gpui_kit::{App, Context, Task, Window};
+use matty_sync::{ChangeSet, Command, SyncHandle};
 
-use super::MainWindow;
+use super::{ConnectionState, MainWindow};
 use crate::live::Live;
+use crate::people_lists::{DndAllow, Kind as _, Vip, names_in};
+use crate::secrets::Saved;
 use crate::settings::SavedAccount;
+use crate::switcher::ServerChannels;
 use crate::watch::{Heard, ServerWatch};
+use crate::why_notified::Reason;
+use crate::{hidden_users, live, preview, secrets, settings};
+use jiff::Timestamp;
+use matty_notify::AppState;
 
 /// The saved servers' engines.
 #[derive(Default)]
@@ -19,6 +27,9 @@ pub(super) struct Watches {
     /// Saved servers with no session to connect with, left alone until
     /// they sign in again.
     idle: std::collections::HashSet<String>,
+    /// Saved servers that show their cache until the credential store hands
+    /// out their session. Dropping one stops its waiting.
+    locked: std::collections::HashMap<String, Task<()>>,
     /// The latest notifications from servers not shown, by post id, with
     /// the server each came from, so a click switches to it.
     notified: std::collections::VecDeque<(String, String)>,
@@ -48,9 +59,20 @@ impl Watches {
             .find(|watch| watch.data_key() == data_key)
     }
 
+    /// Whether the server still waits for its session.
+    pub(super) fn is_locked(&self, data_key: &str) -> bool {
+        self.locked.contains_key(data_key)
+    }
+
+    /// The server has its session, or needs none any more.
+    pub(super) fn unlocked(&mut self, data_key: &str) {
+        self.locked.remove(data_key);
+    }
+
     /// Stops following the server; its engine stops once no window shows
     /// it either, closing its database.
     pub(super) fn stop(&mut self, data_key: &str) {
+        self.unlocked(data_key);
         self.running
             .retain(|running| running.watch.data_key() != data_key);
     }
@@ -68,14 +90,14 @@ impl Watches {
 /// that server.
 struct EarlySync {
     key: String,
-    sync: matty_sync::SyncHandle,
+    sync: SyncHandle,
 }
 
 impl gpui_kit::Global for EarlySync {}
 
 /// Starts the engine of the server the window will open at launch.
-pub(crate) fn start_early(cx: &mut gpui_kit::App) {
-    if crate::preview::enabled() || cx.has_global::<EarlySync>() {
+pub(crate) fn start_early(cx: &mut App) {
+    if preview::enabled() || cx.has_global::<EarlySync>() {
         return;
     }
     let Some(account) = crate::settings::SettingsStore::global(cx)
@@ -83,8 +105,8 @@ pub(crate) fn start_early(cx: &mut gpui_kit::App) {
     else {
         return;
     };
-    let path = crate::live::database_path(&account);
-    match matty_sync::spawn_at(path, crate::live::media_dir(&account)) {
+    let path = live::database_path(&account);
+    match matty_sync::spawn_at(path, live::media_dir(&account)) {
         Ok(sync) => cx.set_global(EarlySync {
             key: account.data_key(),
             sync,
@@ -95,7 +117,7 @@ pub(crate) fn start_early(cx: &mut gpui_kit::App) {
 }
 
 /// The engine [`start_early`] started for `key`, once.
-fn take_early(key: &str, cx: &mut gpui_kit::App) -> Option<matty_sync::SyncHandle> {
+fn take_early(key: &str, cx: &mut App) -> Option<SyncHandle> {
     if cx.try_global::<EarlySync>()?.key != key {
         return None;
     }
@@ -115,10 +137,10 @@ impl MainWindow {
         let key = account.data_key();
         self.watches.idle.remove(&key);
         if self.watches.get(&key).is_none() {
-            let path = crate::live::database_path(account);
+            let path = live::database_path(account);
             let started = match take_early(&key, cx) {
                 Some(sync) => Ok(sync),
-                None => matty_sync::spawn_at(path, crate::live::media_dir(account)),
+                None => matty_sync::spawn_at(path, live::media_dir(account)),
             };
             match started {
                 Ok(sync) => self.follow(sync, account, cx),
@@ -134,14 +156,12 @@ impl MainWindow {
         let started = watch.started();
         let replay = if started { watch.replay() } else { Vec::new() };
         let sync = watch.sync();
-        self.run_live(account, Ok(Live::start_with(sync, account)), window, cx);
+        self.run_live(account, Live::start_with(sync, account), window, cx);
         if started {
             for change in &replay {
                 self.apply(change, window, cx);
             }
-            if let Some(live) = &self.live {
-                live.send(Command::ShowCache);
-            }
+            self.send(Command::ShowCache);
         }
         started
     }
@@ -149,10 +169,10 @@ impl MainWindow {
     /// Starts an engine for each saved server that has none and a session
     /// to connect with, and stops those of servers no longer saved.
     pub(super) fn watch_servers(&mut self, cx: &mut Context<Self>) {
-        if crate::preview::enabled() || crate::demo() {
+        if preview::enabled() || crate::demo() {
             return;
         }
-        let servers = self.settings.read(cx).get().servers.clone();
+        let servers = settings::get(cx).servers.clone();
         let saved = |key: &str| servers.iter().any(|server| server.data_key() == key);
         self.watches
             .running
@@ -176,16 +196,17 @@ impl MainWindow {
         let client = if crate::offline() {
             None
         } else {
-            let Some(token) = crate::secrets::load(account) else {
+            let saved = secrets::load(account);
+            if matches!(saved, Saved::Now(None)) {
                 return false;
-            };
+            }
             let Ok(client) = matty_api::Client::new(&account.server) else {
                 return false;
             };
-            Some(client.with_token(token))
+            Some((client, saved))
         };
-        let path = crate::live::database_path(account);
-        let sync = match matty_sync::spawn_at(path, crate::live::media_dir(account)) {
+        let path = live::database_path(account);
+        let sync = match matty_sync::spawn_at(path, live::media_dir(account)) {
             Ok(sync) => sync,
             Err(error) => {
                 tracing::warn!(%error, "could not start a saved server's sync");
@@ -194,7 +215,13 @@ impl MainWindow {
         };
         self.follow(sync, account, cx);
         let command = match client {
-            Some(client) => Command::Connect { client },
+            Some((client, Saved::Now(Some(session)))) => Command::Connect {
+                client: session.sign_in(&client),
+            },
+            Some((client, saved)) => {
+                self.connect_later(account, client, None, saved, cx);
+                Command::ShowCache
+            }
             None => Command::ShowCache,
         };
         if let Some(watch) = self.watches.get(&account.data_key()) {
@@ -203,9 +230,56 @@ impl MainWindow {
         true
     }
 
-    fn follow(
+    /// Connects `account`, whose cache shows already, once the credential
+    /// store hands out its session. Without one it asks to sign in again if
+    /// it is shown, as at launch.
+    pub(super) fn connect_later(
         &mut self,
-        sync: matty_sync::SyncHandle,
+        account: &SavedAccount,
+        client: matty_api::Client,
+        prefetch: Option<String>,
+        saved: Saved,
+        cx: &mut Context<Self>,
+    ) {
+        let key = account.data_key();
+        let window = self.window_handle;
+        let task = cx.spawn({
+            let key = key.clone();
+            async move |this, cx| {
+                let client = saved.wait().await.map(|session| session.sign_in(&client));
+                let _ = window.update(cx, |_, window, cx| {
+                    let _ = this.update(cx, |this, cx| {
+                        let shown = this.is_shown(&key, cx);
+                        if shown {
+                            this.set_connection(ConnectionState::Online, cx);
+                        }
+                        if let Some(client) = client {
+                            if let Some(watch) = this.watches.get(&key) {
+                                watch.send(Command::Connect { client });
+                                if let Some(channel_id) = prefetch {
+                                    watch.send(Command::Prefetch { channel_id });
+                                }
+                            }
+                            // Last: it drops this task.
+                            this.watches.unlocked(&key);
+                        } else {
+                            this.watches.idle.insert(key.clone());
+                            if shown {
+                                this.sign_in_again(window, cx);
+                            }
+                            this.show_servers(cx);
+                            this.watches.stop(&key);
+                        }
+                    });
+                });
+            }
+        });
+        self.watches.locked.insert(key, task);
+    }
+
+    pub(super) fn follow(
+        &mut self,
+        sync: SyncHandle,
         account: &SavedAccount,
         cx: &mut Context<Self>,
     ) {
@@ -225,9 +299,9 @@ impl MainWindow {
     }
 
     /// Shows a notification for a post on a server that is not shown, as
-    /// its preferences say, its title naming the server. No channel of it
-    /// is on screen, so only its own Do not disturb holds it back.
-    fn notify_from(
+    /// its preferences and this computer's settings say, its title naming
+    /// the server. No channel of it is on screen.
+    pub(super) fn notify_from(
         &mut self,
         data_key: &str,
         arrival: &crate::live::Arrival,
@@ -236,25 +310,37 @@ impl MainWindow {
         let Some(watch) = self.watches.get(data_key) else {
             return;
         };
-        let app = matty_notify::AppState {
-            dnd: watch.dnd(jiff::Timestamp::now().as_second())
-                || self.settings.read(cx).get().quiet_hours.holds_now()
-                || self
-                    .settings
-                    .read(cx)
-                    .get()
-                    .server_paused(data_key, jiff::Timestamp::now().as_millisecond()),
-            dnd_allowed: crate::dnd_allow::people(cx),
-            show_preview: self.settings.read(cx).get().notification_text
-                && !crate::user_notes::sharing(cx),
-            quiet_bots: self.settings.read(cx).get().quiet_bots,
-            keywords_ignored: self.settings.read(cx).get().keywords_ignored.clone(),
-            ..matty_notify::AppState::default()
+        let event = &arrival.event;
+        let preferences = watch.account_preferences();
+        if hidden_users::hides(preferences, &event.author_id, &event.message) {
+            return;
+        }
+        // The people the user picked on that server, not on the shown one.
+        let vips = names_in(preferences, Vip::CATEGORY);
+        let vip = vips.contains(&event.author_id);
+        let raised = vip.then(|| arrival.raised(false, false));
+        let arrival = raised.as_ref().unwrap_or(arrival);
+        let app = AppState {
+            dnd: watch.dnd(Timestamp::now().as_second())
+                || settings::get(cx).quiet_hours.holds_now()
+                || settings::get(cx).server_paused(data_key, Timestamp::now().as_millisecond()),
+            dnd_allowed: names_in(preferences, DndAllow::CATEGORY)
+                .into_iter()
+                .collect(),
+            urgent_words: settings::get(cx).urgent_words.clone(),
+            show_preview: super::shows_text(cx),
+            quiet_bots: settings::get(cx).quiet_bots,
+            keywords_ignored: settings::get(cx).keywords_ignored.clone(),
+            channel_keywords: settings::get(cx).channel_keywords.clone(),
+            ..AppState::default()
         };
-        let app = super::sounds::with_local_sounds(app, cx);
+        let app = AppState {
+            vips: vips.into_iter().collect(),
+            ..super::sounds::with_local_sounds(app, cx)
+        };
         // Only quiet hours, which the summary watches for its end; this
         // server's own Do not disturb isn't.
-        if self.settings.read(cx).get().quiet_hours.holds_now()
+        if settings::get(cx).quiet_hours.holds_now()
             && let Some(held) = crate::paused_summary::held(arrival, &app, data_key)
         {
             self.paused.hold(held);
@@ -262,13 +348,31 @@ impl MainWindow {
         let Some(mut notification) = arrival.decide(app) else {
             return;
         };
-        let settings = self.settings.read(cx).get();
+        let held = self.quieted_here(arrival, &notification, vip, false, cx);
+        let settings = settings::get(cx);
         if let Some(server) = settings
             .servers
             .iter()
             .find(|server| server.data_key() == data_key)
         {
-            notification.title = server_title(&notification.title, server.label());
+            notification.title = format!("{} · {}", notification.title, server.label());
+        }
+        // As for the shown server.
+        if let Some(reason) = held {
+            if reason != Reason::MutedTeam {
+                self.remember_notification(&notification);
+            }
+            return;
+        }
+        // As for the shown server (#1813): the summary counts it.
+        if self.sharing_holds(cx) {
+            self.paused.hold(crate::paused_summary::shown(
+                arrival,
+                &notification,
+                data_key,
+            ));
+            self.remember_notification(&notification);
+            return;
         }
         self.notifier.show(&notification);
         self.remember_notification(&notification);
@@ -283,11 +387,8 @@ impl MainWindow {
 
     /// The channels the other saved servers' caches hold, for the
     /// switcher's "Search all servers" (#206), keyed as the rail keys them.
-    pub(super) fn other_server_channels(
-        &self,
-        cx: &Context<Self>,
-    ) -> Vec<crate::switcher::ServerChannels> {
-        let settings = self.settings.read(cx).get();
+    pub(super) fn other_server_channels(&self, cx: &Context<Self>) -> Vec<ServerChannels> {
+        let settings = settings::get(cx);
         let current = settings.current_server();
         settings
             .servers
@@ -297,7 +398,7 @@ impl MainWindow {
             .filter_map(|(_, server)| {
                 let key = server.data_key();
                 let watch = self.watches.get(&key)?;
-                Some(crate::switcher::ServerChannels {
+                Some(ServerChannels {
                     key: key.into(),
                     name: server.label().to_owned().into(),
                     channels: watch.switcher_channels(),
@@ -328,10 +429,7 @@ impl MainWindow {
         if self.is_shown(&data_key, cx) {
             return true;
         }
-        let index = self
-            .settings
-            .read(cx)
-            .get()
+        let index = settings::get(cx)
             .servers
             .iter()
             .position(|server| server.data_key() == data_key);
@@ -346,41 +444,43 @@ impl MainWindow {
     /// for its automatic Away: the shown one through the window's sync,
     /// the rest through their watches.
     pub(super) fn report_activity(&self, active: bool, cx: &Context<Self>) {
-        if let Some(live) = &self.live {
-            live.send(matty_sync::Command::Activity { active });
-        }
+        self.send(Command::Activity { active });
         for running in &self.watches.running {
             if !self.is_shown(running.watch.data_key(), cx) {
-                running.watch.send(matty_sync::Command::Activity { active });
+                running.watch.send(Command::Activity { active });
             }
         }
     }
 
-    /// Sends what `command` makes to every signed-in server but the shown
-    /// one: "Use my status on all my servers" (#1785).
-    pub(super) fn tell_other_servers(
+    /// Sends what `change` makes to the shown server, and to every other
+    /// signed-in one with "Use my status on all my servers" on (#1785).
+    pub(super) fn change_status(
         &self,
-        command: impl Fn() -> matty_sync::Command,
+        change: impl Fn() -> matty_sync::Request,
         cx: &Context<Self>,
     ) {
+        self.send(change());
+        if !settings::get(cx).status_everywhere {
+            return;
+        }
         for running in &self.watches.running {
             if !self.is_shown(running.watch.data_key(), cx) {
-                running.watch.send(command());
+                running.watch.send(change());
             }
         }
     }
 
     /// Whether `data_key` names the server the window shows.
     pub(super) fn is_shown(&self, data_key: &str, cx: &Context<Self>) -> bool {
-        self.settings
-            .read(cx)
-            .get()
-            .account
-            .as_ref()
-            .is_some_and(|account| account.data_key() == data_key)
+        self.account_key(cx).as_deref() == Some(data_key)
     }
 
-    fn heard(&mut self, data_key: &str, change: &ChangeSet, cx: &mut Context<Self>) {
+    pub(super) fn heard(&mut self, data_key: &str, change: &ChangeSet, cx: &mut Context<Self>) {
+        // The shown server's go as the window hears of them, after what it
+        // showed.
+        if !self.is_shown(data_key, cx) {
+            self.take_back_deleted(change);
+        }
         let Some(watch) = self.watches.get_mut(data_key) else {
             return;
         };
@@ -402,35 +502,18 @@ impl MainWindow {
                 // The shown server's own sync asks to sign in again; another
                 // asks when the user switches to it.
                 if !self.is_shown(data_key, cx) {
-                    let settings = self.settings.read(cx).get();
+                    let settings = settings::get(cx);
                     if let Some(account) = settings
                         .servers
                         .iter()
                         .find(|server| server.data_key() == data_key)
                     {
-                        crate::secrets::delete(account);
+                        secrets::delete(account);
                     }
                     self.watches.idle.insert(data_key.to_owned());
                 }
                 self.show_servers(cx);
             }
         }
-    }
-}
-
-/// A notification's title with the server it came from, which another
-/// server's notifications would otherwise not say.
-fn server_title(title: &str, server: &str) -> String {
-    format!("{title} · {server}")
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn a_background_notification_names_its_server() {
-        assert_eq!(
-            super::server_title("town-square", "Acme Corp"),
-            "town-square · Acme Corp"
-        );
     }
 }

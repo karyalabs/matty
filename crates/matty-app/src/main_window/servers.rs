@@ -3,13 +3,71 @@
 //! window shows one at a time, and switching shows another over its
 //! running sync.
 
-use gpui_kit::{AppContext as _, Context, Entity, Window};
+use crate::window_host::WindowHost as _;
+use gpui_kit::base::AlertDialog;
+use gpui_kit::{App, AppContext as _, Context, Div, Entity, IntoElement, SharedString, Window};
+use std::path::PathBuf;
+use std::time::Duration;
 
+use super::settings_pages::field_dialog;
+use super::settings_view::NameField;
 use super::{ConnectionState, MainWindow};
+use crate::confirm::Confirm;
+use crate::directory::AddMembersEvent;
 use crate::login::{LoginEvent, LoginModel, LoginView};
+use crate::secrets::Saved;
 use crate::settings::SavedAccount;
-use crate::sidebar::SidebarModel;
+use crate::sidebar::{ChannelKind, SidebarModel};
 use crate::teams::{Server, TeamsEvent};
+use crate::ui::dialog::DialogHandle;
+use crate::{live, preview, secrets, settings, t};
+use matty_api::Client;
+use matty_sync::{Command, Request};
+
+/// The dialog with the authentication secret of `account`'s server, filled
+/// with the one saved.
+pub(super) fn secret_dialog(
+    field: &mut NameField,
+    handle: &DialogHandle,
+    server: String,
+    account: Option<SavedAccount>,
+    id: &'static str,
+    window: &mut Window,
+    cx: &mut Context<MainWindow>,
+) -> AlertDialog {
+    let saved = match &account {
+        Some(account) if handle.is_open() && !field.filled => {
+            match secrets::load_preauth(account) {
+                Saved::Now(secret) => secret.unwrap_or_default(),
+                Saved::Later(_) => String::new(),
+            }
+        }
+        _ => String::new(),
+    };
+    let confirm = Confirm {
+        id: id.into(),
+        host: Some(format!("{id}.dialog").into()),
+        title: t!("prefs-server-secret-title", server = server),
+        detail: t!("prefs-server-secret-detail"),
+        cancel: t!("prefs-cancel"),
+        action: t!("prefs-server-secret-save"),
+        ..Default::default()
+    };
+    field_dialog(
+        field,
+        handle,
+        saved,
+        confirm,
+        t!("login-secret"),
+        move |this, secret, cx| {
+            if let Some(account) = &account {
+                this.set_server_secret(account, &secret, cx);
+            }
+        },
+        window,
+        cx,
+    )
+}
 
 impl MainWindow {
     /// Opens `account` at launch or after a switch: its cache alone with
@@ -27,41 +85,43 @@ impl MainWindow {
             self.start_live(account, window, cx);
             // Tells the views too, so they refuse what needs the server (#163).
             self.set_connection(ConnectionState::Offline, cx);
-            if let Some(live) = &self.live {
-                live.send(matty_sync::Command::ShowCache);
-            }
+            self.send(Command::ShowCache);
             return true;
         }
-        let Some(token) = crate::secrets::load(account) else {
+        let saved = secrets::load(account);
+        if matches!(saved, Saved::Now(None)) {
             return false;
-        };
-        let Ok(client) = matty_api::Client::new(&account.server) else {
+        }
+        let Ok(client) = Client::new(&account.server) else {
             return false;
         };
         self.login = None;
         if self.start_live(account, window, cx) {
+            if self.watches.is_locked(&account.data_key()) {
+                self.set_connection(ConnectionState::Locked, cx);
+            }
             return true;
         }
-        let opens_on = self
-            .settings
-            .read(cx)
-            .get()
-            .opens_on
-            .get(&account.data_key())
-            .cloned();
+        let opens_on = settings::get(cx).opens_on.get(&account.data_key()).cloned();
         if let Some(live) = &mut self.live {
             // Opened before the cached sidebar is published, so its cached
             // posts come with it, not a round trip later (#791).
             if let Some(channel_id) = &opens_on {
                 live.open_early(channel_id.clone());
             }
-            live.send(matty_sync::Command::Connect {
-                client: client.with_token(token),
-            });
-            if let Some(channel_id) = opens_on {
-                live.send(matty_sync::Command::Prefetch { channel_id });
+            if let Saved::Now(Some(session)) = saved {
+                live.send(Command::Connect {
+                    client: session.sign_in(&client),
+                });
+                if let Some(channel_id) = opens_on {
+                    live.send(Command::Prefetch { channel_id });
+                }
+                return true;
             }
+            live.send(Command::ShowCache);
         }
+        self.set_connection(ConnectionState::Locked, cx);
+        self.connect_later(account, client, opens_on, saved, cx);
         true
     }
 
@@ -78,6 +138,7 @@ impl MainWindow {
         self._view_task = None;
         cx.set_global(crate::avatars::Avatars::default());
         cx.set_global(crate::composer_draft::DraftBook::default());
+        cx.set_global(crate::scheduled::Scheduled::default());
         self.forget_server_about(cx);
         self.selected_channel = None;
         self.history.clear();
@@ -87,12 +148,13 @@ impl MainWindow {
         self.link_join_offer = None;
         self.link_jump = None;
         self.right_pane_open = false;
+        self.right_pane.update(cx, |pane, _| pane.forget_filters());
         self.threads_open = false;
         self.drafts_open = false;
-        self.queued = 0;
         self.notify_props = None;
         self.collapsed_threads = None;
         self.highlight_keys = false;
+        self.test_notification_sent = false;
         self.set_connection(ConnectionState::Online, cx);
         self.sidebar.update(cx, |sidebar, cx| {
             sidebar.set_model(SidebarModel::loading(), cx)
@@ -138,6 +200,7 @@ impl MainWindow {
             return;
         }
         self.cancel_sso();
+        self.signing_in = None;
         self.login = None;
         self.login_server = None;
         self.pending_page = None;
@@ -159,10 +222,7 @@ impl MainWindow {
     }
 
     /// The sign-in card up, if any: whether it adds a server, and its error.
-    pub(crate) fn login_card_for_tests(
-        &self,
-        cx: &gpui_kit::App,
-    ) -> Option<(bool, Option<String>)> {
+    pub(crate) fn login_card_for_tests(&self, cx: &App) -> Option<(bool, Option<String>)> {
         let login = self.login.as_ref()?.read(cx).model();
         Some((login.adding, login.error.as_ref().map(ToString::to_string)))
     }
@@ -178,29 +238,27 @@ impl MainWindow {
         if self.login.is_some() {
             return;
         }
-        if crate::preview::enabled() {
+        if preview::enabled() {
             let servers = self.teams_model.read(cx).servers().len();
             if index < servers {
                 self.teams_model.update(cx, |rail, cx| {
-                    rail.set_servers(crate::preview::servers(), Some(index), cx)
+                    rail.set_servers(preview::servers(), Some(index), cx)
                 });
             }
             return;
         }
-        let settings = self.settings.read(cx).get();
+        let settings = settings::get(cx);
         if settings.current_server() == Some(index) {
             return;
         }
         let Some(account) = settings.servers.get(index).cloned() else {
             return;
         };
-        if !crate::offline() && crate::secrets::load(&account).is_none() {
+        if !crate::offline() && matches!(secrets::load(&account), Saved::Now(None)) {
             return self.add_server(Some(account.server), window, cx);
         }
-        self.settings.update(cx, |settings, cx| {
-            settings.update(cx, |s| {
-                s.select_server(index);
-            })
+        settings::change(cx, |s| {
+            s.select_server(index);
         });
         self.open_server(&account, window, cx);
         window.focus(&self.focus, cx);
@@ -235,42 +293,35 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if crate::preview::enabled() {
+        if preview::enabled() {
             return;
         }
-        let settings = self.settings.read(cx).get();
+        let settings = settings::get(cx);
         let Some(account) = settings.servers.get(index).cloned() else {
             return;
         };
         if settings.current_server() == Some(index) {
             return self.sign_out(window, cx);
         }
-        if let Some(token) = crate::secrets::load(&account)
-            && let Ok(client) = matty_api::Client::new(&account.server)
-        {
-            let client = client.with_token(token);
+        let saved = secrets::load(&account);
+        if let Ok(client) = Client::new(&account.server) {
             drop(matty_sync::io::run(async move {
-                if let Err(error) = client.logout().await {
+                let Some(session) = saved.wait().await else {
+                    return;
+                };
+                if let Err(error) = session.sign_in(&client).logout().await {
                     tracing::info!(%error, "could not end a removed server's session");
                 }
             }));
         }
-        crate::secrets::delete(&account);
+        secrets::forget(&account);
         self.watches.stop(&account.data_key());
-        self.settings.update(cx, |settings, cx| {
-            settings.update(cx, |s| {
-                s.remove_server(&account.data_key());
-            })
+        settings::change(cx, |s| {
+            s.remove_server(&account.data_key());
         });
-        forget_files(
-            crate::live::database_path(&account),
-            crate::live::media_dir(&account),
-            cx,
-        );
+        forget_files(live::database_path(&account), live::media_dir(&account), cx);
     }
 
-    /// Saves the servers' new order after a move or a drag; the preview
-    /// saves none, so it reorders its own list.
     /// Pauses desktop notifications from the server `data_key` names
     /// until `until` (milliseconds), or resumes them with `None` (#1661).
     pub(super) fn pause_server(
@@ -280,52 +331,88 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) {
         let now = jiff::Timestamp::now().as_millisecond();
-        self.settings.update(cx, |store, cx| {
-            store.update(cx, |settings| {
-                settings.paused_servers.retain(|_, at| *at > now);
-                match until {
-                    Some(until) => {
-                        settings.paused_servers.insert(data_key.to_owned(), until);
-                    }
-                    None => {
-                        settings.paused_servers.remove(data_key);
-                    }
+        settings::change(cx, |settings| {
+            settings.paused_servers.retain(|_, at| *at > now);
+            match until {
+                Some(until) => {
+                    settings.paused_servers.insert(data_key.to_owned(), until);
                 }
-            })
+                None => {
+                    settings.paused_servers.remove(data_key);
+                }
+            }
         });
         cx.notify();
     }
 
+    /// Saves the servers' new order after a move or a drag; the preview
+    /// saves none, so it reorders its own list.
     pub(super) fn move_server(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
-        if crate::preview::enabled() {
+        if preview::enabled() {
             self.teams_model.update(cx, |model, cx| {
                 let mut servers = model.servers().to_vec();
                 if from >= servers.len() || to >= servers.len() {
                     return;
                 }
-                let current = model.current_server().map(|shown| {
-                    let key = servers[shown].key.clone();
-                    let server = servers.remove(from);
-                    servers.insert(to, server);
-                    servers.iter().position(|s| s.key == key).unwrap_or(shown)
-                });
-                if current.is_none() {
-                    let server = servers.remove(from);
-                    servers.insert(to, server);
-                }
+                let shown = model.current_server().map(|at| servers[at].key.clone());
+                let server = servers.remove(from);
+                servers.insert(to, server);
+                let current = shown.and_then(|key| servers.iter().position(|s| s.key == key));
                 model.set_servers(servers, current, cx);
             });
             return;
         }
-        self.settings.update(cx, |settings, cx| {
-            settings.update(cx, |s| s.move_server(from, to))
-        });
+        settings::change(cx, |s| s.move_server(from, to));
+    }
+
+    /// Saves `secret` as the authentication secret of `account`'s server, or
+    /// none if it is empty, and connects with it.
+    pub(super) fn set_server_secret(
+        &mut self,
+        account: &SavedAccount,
+        secret: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let secret = secret.trim();
+        // A store that is still locked could not fill the field, so an empty
+        // one says nothing.
+        if secret.is_empty() && matches!(secrets::load_preauth(account), Saved::Later(_)) {
+            return;
+        }
+        secrets::save_preauth(account, secret);
+        if !crate::offline()
+            && self.watches.get(&account.data_key()).is_some()
+            && let Ok(client) = Client::new(&account.server)
+        {
+            self.connect_later(account, client, None, secrets::load(account), cx);
+        }
+    }
+
+    /// The shown server's authentication secret, asked for from the banner.
+    pub(super) fn banner_secret_dialog(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let account = settings::get(cx).account.clone();
+        let server = account.as_ref().map_or("", |account| account.label());
+        let server = server.to_owned();
+        let handle = self.secret_dialog.clone();
+        secret_dialog(
+            &mut self.secret_field,
+            &handle,
+            server,
+            account,
+            "banner.secret",
+            window,
+            cx,
+        )
     }
 
     /// Names the `index`th saved server on this computer; the preview
     /// saves none, so it renames its own list.
     pub(super) fn rename_server(&mut self, index: usize, name: &str, cx: &mut Context<Self>) {
-        if crate::preview::enabled() {
+        if preview::enabled() {
             let name = name.trim().to_owned();
             self.teams_model.update(cx, |model, cx| {
                 let mut servers = model.servers().to_vec();
@@ -341,9 +428,7 @@ impl MainWindow {
             });
             return;
         }
-        self.settings.update(cx, |settings, cx| {
-            settings.update(cx, |s| s.rename_server(index, name))
-        });
+        settings::change(cx, |s| s.rename_server(index, name));
     }
 
     /// After signing out of the shown server, opens the next saved one;
@@ -363,12 +448,12 @@ impl MainWindow {
 
     /// The rail's servers, with the unreads and mentions of those not shown.
     pub(super) fn show_servers(&mut self, cx: &mut Context<Self>) {
-        let (servers, current) = if crate::preview::enabled() {
-            let servers = crate::preview::servers();
+        let (servers, current) = if preview::enabled() {
+            let servers = preview::servers();
             let current = self.teams_model.read(cx).current_server().or(Some(0));
             (servers, current)
         } else {
-            let settings = self.settings.read(cx).get();
+            let settings = settings::get(cx);
             let count_wide = settings.badge_muted_channel_wide;
             let current = settings.current_server();
             let servers = settings
@@ -378,7 +463,7 @@ impl MainWindow {
                 .map(|(index, server)| {
                     let rail = Server::new(server.label().to_owned())
                         .key(server.data_key())
-                        .host(crate::live::url_host(&server.server).to_owned());
+                        .host(live::url_host(&server.server).to_owned());
                     match self.watches.unreads(&server.data_key(), count_wide) {
                         Some((mentions, unread)) if current != Some(index) => {
                             rail.unread(unread).mentions(mentions)
@@ -419,11 +504,9 @@ impl MainWindow {
                     view.open(id.clone(), name.clone(), *manage, window, cx);
                     view.set_group_synced(group_synced, cx);
                 });
-                if let Some(live) = &self.live {
-                    live.send(matty_sync::Command::TeamPeople {
-                        team_id: id.to_string(),
-                    });
-                }
+                self.send(Request::TeamPeople {
+                    team_id: id.to_string(),
+                });
             }
             TeamsEvent::Leave { id, name } => {
                 self.ask_leave_team(id.clone(), name.clone(), window, cx)
@@ -433,18 +516,15 @@ impl MainWindow {
             }
             TeamsEvent::Muted { name, muted } => {
                 let text = if *muted {
-                    crate::t!("teams-muted", team = name.to_string())
+                    t!("teams-muted", team = name.to_string())
                 } else {
-                    crate::t!("teams-unmuted", team = name.to_string())
+                    t!("teams-unmuted", team = name.to_string())
                 };
-                self.toasts.update(cx, |toasts, cx| {
-                    toasts.push(
-                        "team-muted",
-                        crate::ui::toast::Notice::new(text)
-                            .timeout(std::time::Duration::from_secs(4)),
-                        cx,
-                    );
-                });
+                self.show_notice(
+                    "team-muted",
+                    crate::ui::toast::Notice::new(text).timeout(Duration::from_secs(4)),
+                    cx,
+                );
                 self.update_badge(cx);
             }
         }
@@ -455,7 +535,7 @@ impl MainWindow {
     /// link. From Settings, Settings closes so the dialog is in front.
     pub(super) fn join_team(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let url = {
-            let settings = self.settings.read(cx).get();
+            let settings = settings::get(cx);
             settings
                 .current_server()
                 .and_then(|index| settings.servers.get(index))
@@ -471,17 +551,18 @@ impl MainWindow {
                 .map(|server| server.name.clone())
                 .unwrap_or_else(|| "Matty".into()) // i18n-ignore
         };
+        let site_url = self.live.as_ref().and_then(|live| live.site_url());
         if self.settings_host.view.is_some() {
             self.close_settings(window, cx);
         }
         window.activate_window();
         self.join_team_view
-            .update(cx, |view, cx| view.open(name, url, window, cx));
+            .update(cx, |view, cx| view.open(name, url, site_url, window, cx));
         if let Some(live) = &self.live {
-            live.send(matty_sync::Command::BrowseTeams);
-        } else if crate::preview::enabled() {
+            live.send(Request::BrowseTeams);
+        } else if preview::enabled() {
             let mine = self.teams_model.read(cx).teams().to_vec();
-            let teams = crate::preview::joinable_teams()
+            let teams = preview::joinable_teams()
                 .into_iter()
                 .filter(|team| !mine.iter().any(|joined| joined.id == team.id))
                 .collect();
@@ -503,20 +584,16 @@ impl MainWindow {
             // Sync joins and loads the team; the window switches to it once
             // it is in the team list.
             match event {
-                JoinTeamEvent::Join(id) => live.send(matty_sync::Command::JoinTeam {
+                JoinTeamEvent::Join(id) => live.send(Request::JoinTeam {
                     team_id: id.to_string(),
                 }),
-                JoinTeamEvent::Invite(invite_id) => {
-                    live.send(matty_sync::Command::JoinTeamByInvite {
-                        invite_id: invite_id.to_string(),
-                    })
-                }
-                JoinTeamEvent::Create { display_name, name } => {
-                    live.send(matty_sync::Command::CreateTeam {
-                        display_name: display_name.to_string(),
-                        name: name.clone(),
-                    })
-                }
+                JoinTeamEvent::Invite(invite_id) => live.send(Request::JoinTeamByInvite {
+                    invite_id: invite_id.to_string(),
+                }),
+                JoinTeamEvent::Create { display_name, name } => live.send(Request::CreateTeam {
+                    display_name: display_name.to_string(),
+                    name: name.clone(),
+                }),
             }
             return;
         }
@@ -548,13 +625,7 @@ impl MainWindow {
         let Some(id) = self.joining.clone() else {
             return;
         };
-        if self
-            .teams_model
-            .read(cx)
-            .teams()
-            .iter()
-            .any(|team| team.id == id)
-        {
+        if self.teams_model.read(cx).team(&id).is_some() {
             self.joining = None;
             self.switch_team(id, window, cx);
         }
@@ -567,13 +638,7 @@ impl MainWindow {
             return;
         }
         let team = self.current_team(cx).and_then(|id| {
-            let teams = self.teams_model.read(cx);
-            let name = teams
-                .teams()
-                .iter()
-                .find(|team| team.id == id)?
-                .name
-                .clone();
+            let name = self.teams_model.read(cx).team(&id)?.name.clone();
             Some((id, name))
         });
         if let Some((id, name)) = team {
@@ -583,26 +648,24 @@ impl MainWindow {
 
     pub(super) fn invite_to_team(
         &mut self,
-        id: gpui_kit::SharedString,
-        name: gpui_kit::SharedString,
+        id: SharedString,
+        name: SharedString,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let people = crate::preview::enabled().then(crate::preview::profiles);
+        let people = preview::enabled().then(preview::profiles);
         let channels = match self.live.as_ref() {
             Some(live) => live.team_channels(&id),
             // The preview lets guests into the sidebar's channels.
-            None if crate::preview::enabled() => self
+            None if preview::enabled() => self
                 .sidebar
                 .read(cx)
                 .model()
-                .categories
-                .iter()
-                .flat_map(|category| category.rows.iter())
+                .rows()
                 .filter_map(|row| {
                     let private = match row.kind {
-                        crate::sidebar::ChannelKind::Public => false,
-                        crate::sidebar::ChannelKind::Private => true,
+                        ChannelKind::Public => false,
+                        ChannelKind::Private => true,
                         _ => return None,
                     };
                     Some(crate::directory::GuestChannel {
@@ -622,22 +685,20 @@ impl MainWindow {
         self.team_invite_view.update(cx, |view, cx| {
             view.open_for_team(name, people, channels, group_synced, window, cx)
         });
-        if let Some(live) = &self.live {
-            live.send(matty_sync::Command::TeamNonMembers {
-                team_id: id.to_string(),
-                group_constrained: group_synced,
-            });
-        }
+        self.send(Request::TeamNonMembers {
+            team_id: id.to_string(),
+            group_constrained: group_synced,
+        });
     }
 
     pub(super) fn on_team_invite_event(
         &mut self,
         _: &Entity<crate::directory::AddMembersView>,
-        event: &crate::directory::AddMembersEvent,
+        event: &AddMembersEvent,
         _: &mut Window,
         _: &mut Context<Self>,
     ) {
-        let crate::directory::AddMembersEvent::InviteToTeam {
+        let AddMembersEvent::InviteToTeam {
             people,
             emails,
             guest_channels,
@@ -650,7 +711,7 @@ impl MainWindow {
             return;
         };
         if !people.is_empty() {
-            live.send(matty_sync::Command::AddTeamMembers {
+            live.send(Request::AddTeamMembers {
                 team_id: team_id.to_string(),
                 user_ids: people
                     .iter()
@@ -659,7 +720,7 @@ impl MainWindow {
             });
         }
         if !emails.is_empty() {
-            live.send(matty_sync::Command::InviteByEmail {
+            live.send(Request::InviteByEmail {
                 team_id: team_id.to_string(),
                 emails: emails.clone(),
                 guest_channels: guest_channels.clone(),
@@ -672,43 +733,38 @@ impl MainWindow {
     /// once, then the server's answer with the description and invite link.
     pub(super) fn open_team_settings(
         &mut self,
-        id: gpui_kit::SharedString,
+        id: SharedString,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let name = self
+        let (name, icon) = self
             .teams_model
             .read(cx)
-            .teams()
-            .iter()
-            .find(|team| team.id == id)
+            .team(&id)
             .map(|team| (team.name.clone(), team.icon))
             .unwrap_or_default();
-        let (name, icon) = name;
         let team = crate::team_settings::TeamSettings {
             id: id.clone(),
             name,
-            description: gpui_kit::SharedString::default(),
+            description: SharedString::default(),
             open: false,
-            domains: gpui_kit::SharedString::default(),
+            domains: SharedString::default(),
             icon,
             link: None,
             group_synced: false,
         };
         self.team_settings
             .update(cx, |view, cx| view.open(team, window, cx));
-        if let Some(live) = &self.live {
-            live.send(matty_sync::Command::TeamSettings {
-                team_id: id.to_string(),
-            });
-        }
+        self.send(Request::TeamSettings {
+            team_id: id.to_string(),
+        });
     }
 
     /// Integrations (#1071) for the shown team, with its channels from the
     /// sidebar for a webhook's channel.
     pub(super) fn open_integrations(
         &mut self,
-        id: gpui_kit::SharedString,
+        id: SharedString,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -716,7 +772,7 @@ impl MainWindow {
             return;
         };
         let server = live.server().to_owned();
-        live.send(matty_sync::Command::Integrations {
+        live.send(Request::Integrations {
             team_id: id.to_string(),
         });
         let channels = self.sidebar.read(cx).channel_choices();
@@ -739,19 +795,6 @@ impl MainWindow {
         use crate::team_members::TeamMembersEvent;
         match event {
             TeamMembersEvent::Message(profile) => self.message(profile, window, cx),
-            TeamMembersEvent::SetAdmin {
-                team_id,
-                user_id,
-                admin,
-            } => {
-                if let Some(live) = &self.live {
-                    live.send(matty_sync::Command::TeamAdmin {
-                        team_id: team_id.to_string(),
-                        user_id: user_id.to_string(),
-                        admin: *admin,
-                    });
-                }
-            }
             TeamMembersEvent::EditGroup { group_id, people } => {
                 let group = crate::user_groups::UserGroups::read(cx)
                     .iter()
@@ -761,66 +804,18 @@ impl MainWindow {
                     self.edit_group(group, people.clone(), window, cx);
                 }
             }
-            TeamMembersEvent::Remove { team_id, user_id } => {
-                if let Some(live) = &self.live {
-                    live.send(matty_sync::Command::RemoveFromTeam {
-                        team_id: team_id.to_string(),
-                        user_id: user_id.to_string(),
-                    });
-                }
-            }
-        }
-    }
-
-    pub(super) fn on_team_settings_event(
-        &mut self,
-        _: &Entity<crate::team_settings::TeamSettingsView>,
-        event: &crate::team_settings::TeamSettingsEvent,
-        _: &mut Window,
-        _: &mut Context<Self>,
-    ) {
-        let Some(live) = &self.live else {
-            return;
-        };
-        match event {
-            crate::team_settings::TeamSettingsEvent::Save {
-                team_id,
-                name,
-                description,
-                open,
-                domains,
-            } => live.send(matty_sync::Command::PatchTeam {
-                team_id: team_id.to_string(),
-                patch: matty_api::TeamPatch {
-                    display_name: name.clone(),
-                    description: description.clone(),
-                    allow_open_invite: *open,
-                    allowed_domains: domains.clone(),
-                },
-            }),
-            crate::team_settings::TeamSettingsEvent::Icon { team_id, icon } => {
-                live.send(matty_sync::Command::SetTeamIcon {
-                    team_id: team_id.to_string(),
-                    icon: icon.clone(),
-                })
-            }
-            crate::team_settings::TeamSettingsEvent::RegenerateInvite { team_id } => {
-                live.send(matty_sync::Command::RegenerateInvite {
-                    team_id: team_id.to_string(),
-                })
-            }
         }
     }
 
     /// Asks "Leave {team}?" over this window, from a team tab's menu.
     pub(super) fn ask_leave_team(
         &mut self,
-        id: gpui_kit::SharedString,
-        name: gpui_kit::SharedString,
+        id: SharedString,
+        name: SharedString,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.leaving.replace(Some((id, name)));
+        self.leaving = Some((id, name));
         self.leave_team_dialog.open(window, cx);
         cx.notify();
     }
@@ -830,16 +825,16 @@ impl MainWindow {
     /// screen moves the window to the next one.
     pub(super) fn leave_team(
         &mut self,
-        team: gpui_kit::SharedString,
+        team: SharedString,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if let Some(live) = &self.live {
-            return live.send(matty_sync::Command::LeaveTeam {
+            return live.send(Request::LeaveTeam {
                 team_id: team.to_string(),
             });
         }
-        if crate::preview::enabled() {
+        if preview::enabled() {
             let teams: Vec<_> = self
                 .teams_model
                 .read(cx)
@@ -862,7 +857,7 @@ impl MainWindow {
     }
 
     /// Cmd/Ctrl+1…9 and Add server, on the window's root.
-    pub(super) fn on_server_actions(root: gpui_kit::Div, cx: &mut Context<Self>) -> gpui_kit::Div {
+    pub(super) fn on_server_actions(root: Div, cx: &mut Context<Self>) -> Div {
         use crate::actions::*;
         use gpui_kit::InteractiveElement as _;
         macro_rules! switch {
@@ -900,20 +895,18 @@ impl MainWindow {
 /// Deletes an account's database and media folder in the background. Its
 /// sync may still be closing the database, so a failed delete is tried
 /// again for a few seconds.
-pub(super) fn forget_files(
-    database: std::path::PathBuf,
-    media: Option<std::path::PathBuf>,
-    cx: &mut gpui_kit::App,
-) {
+pub(super) fn forget_files(database: PathBuf, media: Option<PathBuf>, cx: &mut App) {
     let executor = cx.background_executor().clone();
     cx.background_executor()
         .spawn(async move {
+            // Copies of files whose messages never went.
+            std::fs::remove_dir_all(matty_sync::outbox_dir(&database)).ok();
             for _ in 0..20 {
                 match matty_sync::forget_account(&database, media.as_deref()) {
                     Ok(()) => return,
                     Err(error) => {
                         tracing::debug!(%error, "the cache is still in use");
-                        executor.timer(std::time::Duration::from_millis(250)).await;
+                        executor.timer(Duration::from_millis(250)).await;
                     }
                 }
             }

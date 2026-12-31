@@ -307,7 +307,7 @@ DESIGN_CRIT = [
 WAR_ROOM = [
     {"by": "aiko", "at": (2, "15:00"), "pin": True,
      "text": "Go/no-go checklist:\n\n- [x] Billing migration verified\n- [x] Status page ready\n- [x] Support macros updated\n- [ ] Final store screenshots\n- [ ] Launch email scheduled"},
-    {"by": "marcus", "at": (2, "15:20"), "text": "We're a go from my side. :green_circle:"},
+    {"by": "marcus", "at": (2, "15:20"), "text": "We're a go from my side. :large_green_circle:"},
 ]
 
 STANDUP_LINES = {

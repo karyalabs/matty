@@ -1,0 +1,199 @@
+diff --git a/crates/gpui_platform_linux/src/linux/wayland/client.rs b/crates/gpui_platform_linux/src/linux/wayland/client.rs
+index 4e362c4372eac2b26568ff852604e37534f1a80f..c4185e953d3902268ee201ae047a5ec36cc09288 100644
+--- a/crates/gpui_platform_linux/src/linux/wayland/client.rs
++++ b/crates/gpui_platform_linux/src/linux/wayland/client.rs
+@@ -424,6 +424,10 @@ pub(crate) struct WaylandClientState {
+ 
+ struct DragState<DataOffer = wl_data_offer::WlDataOffer, Window = WaylandWindowStatePtr> {
+     data_offer: Option<DataOffer>,
++    /// The offer of a drag over a window that has no files in it, such as text.
++    /// Destroying it here would be too early: wlroots ends the whole drag when an
++    /// offer goes before the pointer left, so it couldn't be dropped anywhere else.
++    refused_offer: Option<DataOffer>,
+     window: Option<Window>,
+     position: Point<Pixels>,
+     uri_read_generation: u64,
+@@ -445,11 +449,18 @@ impl<DataOffer, Window> DragState<DataOffer, Window> {
+ }
+ 
+ trait FileDragDataOffer {
++    /// Tells the source that nothing is taken here.
++    fn refuse(&self, serial: u32);
+     fn finish(&self);
+     fn destroy(&self);
+ }
+ 
+ impl FileDragDataOffer for wl_data_offer::WlDataOffer {
++    fn refuse(&self, serial: u32) {
++        self.accept(serial, None);
++        self.set_actions(DndAction::empty(), DndAction::empty());
++    }
++
+     fn finish(&self) {
+         wl_data_offer::WlDataOffer::finish(self);
+     }
+@@ -464,8 +475,15 @@ where
+     DataOffer: FileDragDataOffer + Clone,
+     Window: Clone,
+ {
++    fn destroy_refused_offer(&mut self) {
++        if let Some(data_offer) = self.refused_offer.take() {
++            data_offer.destroy();
++        }
++    }
++
+     fn handle_leave(&mut self) -> Option<(Window, PlatformInput)> {
+         self.invalidate_uri_read();
++        self.destroy_refused_offer();
+         let window = self.window.clone()?;
+         let data_offer = self.data_offer.clone()?;
+         data_offer.destroy();
+@@ -476,6 +494,8 @@ where
+ 
+     fn handle_drop(&mut self) -> Option<(Window, PlatformInput)> {
+         self.invalidate_uri_read();
++        // Only an accepted offer may be finished.
++        self.destroy_refused_offer();
+         let window = self.window.clone()?;
+         let data_offer = self.data_offer.clone()?;
+         data_offer.finish();
+@@ -493,6 +513,7 @@ where
+     fn complete_uri_read(
+         &mut self,
+         generation: u64,
++        serial: u32,
+         data_offer: DataOffer,
+         window: Window,
+         position: Point<Pixels>,
+@@ -502,6 +523,12 @@ where
+             data_offer.destroy();
+             return None;
+         }
++        if paths.paths().is_empty() {
++            data_offer.refuse(serial);
++            self.destroy_refused_offer();
++            self.refused_offer = Some(data_offer);
++            return None;
++        }
+ 
+         self.data_offer = Some(data_offer);
+         self.window = Some(window.clone());
+@@ -1093,6 +1120,7 @@ impl WaylandConnection {
+             compose_state: None,
+             drag: DragState {
+                 data_offer: None,
++                refused_offer: None,
+                 window: None,
+                 position: Point::default(),
+                 uri_read_generation: 0,
+@@ -2962,7 +2990,7 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
+                                 Ok(list) => list,
+                                 Err(err) => {
+                                     log::error!("error reading drag and drop pipe: {err:?}");
+-                                    return;
++                                    String::new()
+                                 }
+                             };
+ 
+@@ -2979,11 +3007,6 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
+                                 .collect();
+                             let position = Point::new(x.into(), y.into());
+ 
+-                            // Prevent dropping text from other programs.
+-                            if paths.is_empty() {
+-                                data_offer.destroy();
+-                                return;
+-                            }
+                             let Some(client) = this.0.upgrade() else {
+                                 data_offer.destroy();
+                                 return;
+@@ -2991,6 +3014,7 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
+                             let mut state = client.borrow_mut();
+                             let input = state.drag.complete_uri_read(
+                                 uri_read_generation,
++                                serial,
+                                 data_offer,
+                                 drag_window,
+                                 position,
+@@ -3303,6 +3327,7 @@ mod tests {
+     #[derive(Clone)]
+     struct FakeDataOffer {
+         name: &'static str,
++        refused: Rc<Cell<bool>>,
+         finished: Rc<Cell<bool>>,
+         destroyed: Rc<Cell<bool>>,
+     }
+@@ -3311,6 +3336,7 @@ mod tests {
+         fn new(name: &'static str) -> Self {
+             Self {
+                 name,
++                refused: Rc::new(Cell::new(false)),
+                 finished: Rc::new(Cell::new(false)),
+                 destroyed: Rc::new(Cell::new(false)),
+             }
+@@ -3318,6 +3344,10 @@ mod tests {
+     }
+ 
+     impl FileDragDataOffer for FakeDataOffer {
++        fn refuse(&self, _serial: u32) {
++            self.refused.set(true);
++        }
++
+         fn finish(&self) {
+             self.finished.set(true);
+         }
+@@ -3330,6 +3360,7 @@ mod tests {
+     fn drag_state() -> DragState<FakeDataOffer, &'static str> {
+         DragState {
+             data_offer: None,
++            refused_offer: None,
+             window: None,
+             position: Point::default(),
+             uri_read_generation: 0,
+@@ -3344,6 +3375,7 @@ mod tests {
+     ) -> Option<(&'static str, PlatformInput)> {
+         drag.complete_uri_read(
+             generation,
++            1,
+             data_offer,
+             window,
+             Point::default(),
+@@ -3360,6 +3392,38 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn a_drag_without_files_keeps_its_offer_until_it_leaves_or_drops() {
++        for drops in [false, true] {
++            let mut drag = drag_state();
++            let data_offer = FakeDataOffer::new("text");
++            let generation = drag.begin_uri_read();
++            let input = drag.complete_uri_read(
++                generation,
++                1,
++                data_offer.clone(),
++                "window A",
++                Point::default(), gpui::ExternalPaths(SmallVec::new()),
++            );
++            assert!(input.is_none(), "the window doesn't hear of it");
++            assert!(data_offer.refused.get());
++            assert!(
++                !data_offer.destroyed.get(),
++                "the drag goes on to other windows"
++            );
++
++            let input = if drops {
++                drag.handle_drop()
++            } else {
++                drag.handle_leave()
++            };
++            assert!(input.is_none());
++            assert!(data_offer.destroyed.get());
++            assert!(!data_offer.finished.get(), "it was never accepted");
++            assert!(drag.refused_offer.is_none());
++        }
++    }
++
+     #[test]
+     fn leave_discards_pending_drag_uri_read() {
+         let mut drag = drag_state();

@@ -15,17 +15,17 @@ use std::collections::HashMap;
 use gpui_kit::{App, EntityId, Global, SharedString, WeakEntity};
 use matty_api::models::{AppBinding, location};
 
-use crate::channel::{ChannelEvent, ChannelView};
+use crate::channel::ChannelView;
+use crate::menu_commands;
+use crate::surface::PostEvent;
 use crate::ui::menu::MenuItem;
 
 /// One binding as a menu item or button: its label, where it is (the full
 /// location, which finds it again), and its sub-bindings.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AppItem {
-    pub app_id: SharedString,
     pub label: SharedString,
     pub location: SharedString,
-    pub description: SharedString,
     pub children: Vec<AppItem>,
 }
 
@@ -33,7 +33,6 @@ pub struct AppItem {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ChannelApps {
     pub channel_id: SharedString,
-    /// Items for each post's menu.
     pub post_menu: Vec<AppItem>,
     /// Buttons for the channel header.
     pub channel_header: Vec<AppItem>,
@@ -51,22 +50,15 @@ pub struct AppAsk {
     pub root_id: Option<SharedString>,
 }
 
-fn items(bindings: &[AppBinding], parent: &str, app_id: &str) -> Vec<AppItem> {
+fn items(bindings: &[AppBinding], parent: &str) -> Vec<AppItem> {
     bindings
         .iter()
         .filter(|binding| !binding.label.trim().is_empty() || !binding.bindings.is_empty())
         .map(|binding| {
             let location = format!("{parent}/{}", binding.name());
-            let app_id = if binding.app_id.is_empty() {
-                app_id
-            } else {
-                &binding.app_id
-            };
             AppItem {
-                app_id: app_id.to_owned().into(),
                 label: binding.label.clone().into(),
-                description: binding.description.clone().into(),
-                children: items(&binding.bindings, &location, app_id),
+                children: items(&binding.bindings, &location),
                 location: location.into(),
             }
         })
@@ -79,7 +71,7 @@ pub fn channel_apps(channel_id: &str, bindings: &[AppBinding]) -> ChannelApps {
         bindings
             .iter()
             .filter(|binding| binding.location == place)
-            .flat_map(|binding| items(&binding.bindings, place, &binding.app_id))
+            .flat_map(|binding| items(&binding.bindings, place))
             .collect::<Vec<_>>()
     };
     ChannelApps {
@@ -123,8 +115,8 @@ pub fn find<'a>(bindings: &'a [AppBinding], full: &str) -> Option<(&'a AppBindin
     })
 }
 
-/// The bindings of every channel view, by the view, so a post's menu,
-/// built while its row renders, can add the post menu ones.
+/// The bindings of every channel view, by the view, so a post's menu can
+/// add the post menu ones, in the channel and in its threads.
 #[derive(Default)]
 struct PostMenus(HashMap<EntityId, ChannelApps>);
 
@@ -150,48 +142,57 @@ pub fn forget(view: EntityId, cx: &mut App) {
     }
 }
 
+/// What a binding's item does with the ask.
+type Run = std::rc::Rc<dyn Fn(AppAsk, &mut gpui_kit::Window, &mut App)>;
+
 fn menu_items(
     items: &[AppItem],
-    view: &WeakEntity<ChannelView>,
+    run: &Run,
     ask: &AppAsk,
     prefix: &str,
+    menu: Option<&SharedString>,
 ) -> Vec<MenuItem> {
     items
         .iter()
         .map(|item| {
-            let id = gpui_kit::ElementId::Name(format!("{prefix}{}", item.location).into());
+            let id = SharedString::from(format!("{prefix}{}", item.location));
             if !item.children.is_empty() {
                 return MenuItem::submenu(
                     id,
                     item.label.clone(),
-                    menu_items(&item.children, view, ask, prefix),
+                    menu_items(&item.children, run, ask, prefix, Some(&item.label)),
                 );
             }
-            let view = view.clone();
+            let run = run.clone();
             let ask = AppAsk {
                 location: item.location.clone(),
                 ..ask.clone()
             };
-            MenuItem::new(id, item.label.clone()).on_click(move |_, _, cx| {
-                let event = ChannelEvent::App(ask.clone());
-                view.update(cx, |_, cx| cx.emit(event)).ok();
-            })
+            let run = move |_: &gpui_kit::ClickEvent,
+                            window: &mut gpui_kit::Window,
+                            cx: &mut App| { run(ask.clone(), window, cx) };
+            match menu {
+                Some(menu) => menu_commands::act_in(menu, id, item.label.clone(), run),
+                None => menu_commands::act(id, item.label.clone(), run),
+            }
         })
         .collect()
 }
 
-/// The App items for a post's menu, after a separator; none when no App
-/// adds any in the view's channel.
+/// The App items for the menu of a post in `channel`, under ids that start
+/// with `prefix`; none when no App adds any there, or no view shows the
+/// channel.
 pub fn post_menu_items(
-    view: &WeakEntity<ChannelView>,
-    view_id: EntityId,
+    channel: &SharedString,
     post_id: &SharedString,
     root_id: Option<&SharedString>,
+    prefix: &str,
+    run: impl Fn(AppAsk, &mut gpui_kit::Window, &mut App) + 'static,
     cx: &App,
 ) -> Vec<MenuItem> {
     let Some(apps) = cx
         .try_global::<PostMenus>()
-        .and_then(|menus| menus.0.get(&view_id))
+        .and_then(|menus| menus.0.values().find(|apps| apps.channel_id == *channel))
     else {
         return Vec::new();
     };
@@ -201,14 +202,9 @@ pub fn post_menu_items(
         post_id: Some(post_id.clone()),
         root_id: root_id.cloned(),
     };
-    let mut out = vec![MenuItem::separator()];
-    out.extend(menu_items(
-        &apps.post_menu,
-        view,
-        &ask,
-        &format!("post.menu.app.{post_id}"),
-    ));
-    out
+    let run: Run = std::rc::Rc::new(run);
+    let prefix = format!("{prefix}.{post_id}");
+    menu_items(&apps.post_menu, &run, &ask, &prefix, None)
 }
 
 /// The channel header's App items, for its Apps menu.
@@ -219,7 +215,12 @@ pub fn header_items(apps: &ChannelApps, view: &WeakEntity<ChannelView>) -> Vec<M
         post_id: None,
         root_id: None,
     };
-    menu_items(&apps.channel_header, view, &ask, "channel.apps.")
+    let view = view.clone();
+    let run: Run = std::rc::Rc::new(move |ask, _, cx| {
+        view.update(cx, |_, cx| cx.emit(PostEvent::App(ask).into()))
+            .ok();
+    });
+    menu_items(&apps.channel_header, &run, &ask, "channel.apps.", None)
 }
 
 #[cfg(test)]
@@ -252,7 +253,6 @@ mod tests {
         assert_eq!(labels, ["Send hello", "Jira"]);
         let create = &apps.post_menu[1].children[0];
         assert_eq!(create.location.as_ref(), "/post_menu/jira/create");
-        assert_eq!(create.app_id.as_ref(), "jira");
         assert_eq!(
             apps.channel_header[0].location.as_ref(),
             "/channel_header/Wave"
@@ -266,5 +266,21 @@ mod tests {
         let (found, _) = find(&bindings, "/channel_header/Wave").unwrap();
         assert_eq!(found.submit.as_ref().unwrap().path, "/wave");
         assert!(find(&bindings, "/post_menu/nope").is_none());
+    }
+
+    #[gpui_kit::test]
+    fn a_closed_channel_view_leaves_no_menu_items_behind(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(crate::init_for_tests);
+        let (view, cx) = cx
+            .add_window_view(|window, cx| crate::channel::ChannelView::new(None, "me", window, cx));
+        cx.update(|window, cx| {
+            remember(view.entity_id(), &channel_apps("c", &bindings()), cx);
+            window.remove_window();
+        });
+        drop(view);
+        // The next effect cycle releases it.
+        cx.cx.update(|_| {});
+        cx.cx
+            .update(|cx| assert!(cx.global::<PostMenus>().0.is_empty()));
     }
 }

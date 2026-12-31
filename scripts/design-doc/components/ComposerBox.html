@@ -1,0 +1,12 @@
+<!-- ComposerBox | One bordered box, the text on top and the tools under it
+
+Writes a message, and is the same box in a channel, a thread and when editing.
+
+- A `card` with an `input` outline and 10px corners. The text is `body`, the same size it will be once sent.
+- Formatting is on the left of the bar; attach, emoji, schedule and Send are on the right.
+- Send fills with `primary` once there is something to send. Enter sends, Shift+Enter starts a line.
+- `@`, `~`, `:` and `/` open a list above the box. Up in an empty box edits your last message.
+- A counter shows only in the last tenth of the server's limit.
+-->
+<div class="compose"><span class="body quiet">Write to general</span><span class="tools">{{icon:letter-b}}{{icon:italic}}{{icon:strikethrough}}{{icon:letter-h}}<i></i>{{icon:link}}{{icon:code}}{{icon:text-quote}}<i></i>{{icon:list}}{{icon:list-ordered}}<i></i>{{icon:circle-exclamation-point}}{{icon:ellipsis}}<em></em>{{icon:paperclip}}{{icon:face-slightly-smiling}}{{icon:calendar-clock}}<b class="send off">{{icon:send-horizontal}}</b></span></div>
+<div class="compose"><span class="body">Ship it on **Thursday**, see `notes.md`</span><span class="tools">{{icon:letter-b}}{{icon:italic}}{{icon:strikethrough}}{{icon:letter-h}}<i></i>{{icon:link}}{{icon:code}}{{icon:text-quote}}<i></i>{{icon:list}}{{icon:list-ordered}}<i></i>{{icon:circle-exclamation-point}}{{icon:ellipsis}}<em></em>{{icon:paperclip}}{{icon:face-slightly-smiling}}{{icon:calendar-clock}}<b class="send">{{icon:send-horizontal}}</b></span></div>

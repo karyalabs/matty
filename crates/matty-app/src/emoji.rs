@@ -1,19 +1,19 @@
 //! Matty's emoji catalog for gpuicn's picker (PLAN §3 M1 "Reactions"):
-//! the Mattermost webapp's own list (`emoji.tsv`, from
-//! `scripts/import-emoji.py`), so every name, alias and skin tone the
-//! official client sends means the same emoji here. Custom emoji join once
+//! the standard ones, from [`matty_model::emoji`]. Custom emoji join once
 //! sync loads them from the server.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use gpui_icons::LucideIcon;
-use gpui_kit::{App, Context, Global, Image, ImageSource, SharedString};
+use gpui_kit::{App, Context, Global, Image, ImageSource, SharedString, Window};
+use matty_model::emoji::{Entry, entries, untoned};
+pub use matty_model::emoji::{glyph as lookup, name_of};
 
 use crate::avatars::EmojiImages;
-use crate::settings::SettingsStore;
+use crate::decoded_images::{self, Fit};
 use crate::t;
 use crate::ui::emoji_picker::{Emoji, EmojiCategory, EmojiPickerState};
 use crate::ui::message::Reaction;
@@ -21,84 +21,8 @@ use crate::ui::message::Reaction;
 /// How many recently picked emoji the picker remembers.
 pub const RECENT_LIMIT: usize = 27;
 
-/// One emoji of the picker, as the webapp lists it.
-struct Entry {
-    category: &'static str,
-    glyph: &'static str,
-    /// Mattermost's names for it; the first is the one reactions use.
-    names: Vec<&'static str>,
-    /// Its Unicode name, which the picker's search also matches.
-    label: &'static str,
-    /// Its five single-tone versions' names, lightest first, or none.
-    tones: Vec<&'static str>,
-}
-
-struct Catalog {
-    entries: Vec<Entry>,
-    /// Every name, toned ones included, to its glyph.
-    glyphs: HashMap<&'static str, &'static str>,
-    /// Every glyph, without its variation selectors, to its first name.
-    names: HashMap<String, &'static str>,
-    /// A toned version's name to the name of its default-tone emoji.
-    untoned: HashMap<&'static str, &'static str>,
-}
-
-fn catalog() -> &'static Catalog {
-    static CATALOG: OnceLock<Catalog> = OnceLock::new();
-    CATALOG.get_or_init(|| parse(include_str!("emoji.tsv")))
-}
-
-fn parse(source: &'static str) -> Catalog {
-    let mut catalog = Catalog {
-        entries: Vec::new(),
-        glyphs: HashMap::new(),
-        names: HashMap::new(),
-        untoned: HashMap::new(),
-    };
-    for line in source.lines().filter(|line| !line.starts_with('#')) {
-        let fields: Vec<&'static str> = line.split('\t').collect();
-        let (glyph, names) = match fields.as_slice() {
-            ["E", category, glyph, names, label, tones] => {
-                let names: Vec<&'static str> = names.split(' ').collect();
-                let tones: Vec<&'static str> = tones.split(' ').filter(|t| !t.is_empty()).collect();
-                if let Some(first) = names.first() {
-                    for tone in &tones {
-                        catalog.untoned.insert(tone, first);
-                    }
-                }
-                catalog.entries.push(Entry {
-                    category,
-                    glyph,
-                    names: names.clone(),
-                    label,
-                    tones,
-                });
-                (*glyph, names)
-            }
-            ["T", glyph, names] => (*glyph, names.split(' ').collect()),
-            _ => continue,
-        };
-        for name in &names {
-            catalog.glyphs.entry(name).or_insert(glyph);
-        }
-        if let Some(first) = names.first() {
-            catalog.names.entry(plain(glyph)).or_insert(first);
-        }
-    }
-    catalog
-}
-
-/// `glyph` without variation selectors, which some clients send and
-/// others leave out (❤️ and ❤ are the same heart).
-fn plain(glyph: &str) -> String {
-    glyph
-        .chars()
-        .filter(|c| *c != '\u{fe0f}' && *c != '\u{fe0e}')
-        .collect()
-}
-
 /// The picker's categories, in tab order.
-pub fn categories() -> Vec<EmojiCategory> {
+fn categories() -> Vec<EmojiCategory> {
     let groups = [
         (
             "smileys-emotion",
@@ -122,12 +46,10 @@ pub fn categories() -> Vec<EmojiCategory> {
         ("symbols", t!("emoji-group-symbols"), LucideIcon::Heart),
         ("flags", t!("emoji-group-flags"), LucideIcon::Flag),
     ];
-    let catalog = catalog();
     groups
         .into_iter()
         .map(|(group, name, icon)| {
-            let emoji = catalog
-                .entries
+            let emoji = entries()
                 .iter()
                 .filter(|entry| entry.category == group)
                 .filter_map(convert);
@@ -146,45 +68,19 @@ pub fn suggest(
     frequent: &[SharedString],
     custom: &[String],
 ) -> Vec<(SharedString, Option<SharedString>)> {
-    let query = query.to_lowercase();
-    if query.len() < 2 {
-        return Vec::new();
-    }
-    let mut found: Vec<(SharedString, Option<SharedString>)> = frequent
-        .iter()
-        .filter(|name| name.contains(&query))
-        .filter_map(|name| match glyph(name) {
-            Some(glyph) => Some((name.clone(), Some(glyph))),
-            None => custom
-                .iter()
-                .any(|known| known == name.as_ref())
-                .then(|| (name.clone(), None)),
-        })
-        .collect();
-    let used = found.len();
-    let system = catalog().entries.iter().filter_map(|entry| {
-        let name = entry.names.iter().find(|name| name.contains(&query))?;
-        Some((
-            SharedString::from(*name),
-            Some(SharedString::from(entry.glyph)),
-        ))
-    });
-    let custom = custom
-        .iter()
-        .filter(|name| name.contains(&query))
-        .map(|name| (SharedString::from(name.clone()), None));
-    let mut rest: Vec<_> = system
-        .chain(custom)
-        .filter(|(name, _)| !found[..used].iter().any(|(seen, _)| seen == name))
-        .collect();
-    rest.sort_by(|(a, _), (b, _)| {
-        b.starts_with(&query)
-            .cmp(&a.starts_with(&query))
-            .then_with(|| a.cmp(b))
-    });
-    found.extend(rest);
-    found.truncate(limit);
-    found
+    let frequent = frequent.iter().map(SharedString::as_ref);
+    let known = |name: &&str| lookup(name).is_some() || custom.iter().any(|known| known == name);
+    let entries = entries();
+    matty_model::mentions::matching_emoji(
+        query,
+        limit,
+        frequent.filter(known),
+        entries.iter().map(|entry| entry.names.as_slice()),
+        custom.iter().map(String::as_str),
+    )
+    .into_iter()
+    .map(|name| (SharedString::from(name.to_owned()), glyph(name)))
+    .collect()
 }
 
 /// The glyph behind a shortcode, for reactions and the composer.
@@ -192,34 +88,9 @@ pub fn glyph(name: &str) -> Option<SharedString> {
     lookup(name).map(SharedString::from)
 }
 
-/// `text` with each `:shortcode:` it knows replaced by its glyph, as a
-/// notification shows a message; unknown names, such as custom emoji, stay.
-pub fn with_glyphs(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(start) = rest.find(':') {
-        out.push_str(&rest[..start]);
-        let after = &rest[start + 1..];
-        let name_end = after.find(|c: char| !(c.is_alphanumeric() || "_+-".contains(c)));
-        match name_end {
-            Some(end) if end > 0 && after[end..].starts_with(':') => match lookup(&after[..end]) {
-                Some(glyph) => {
-                    out.push_str(glyph);
-                    rest = &after[end + 1..];
-                }
-                None => {
-                    out.push(':');
-                    rest = after;
-                }
-            },
-            _ => {
-                out.push(':');
-                rest = after;
-            }
-        }
-    }
-    out.push_str(rest);
-    out
+/// [`glyph`], or `:name:` for a custom emoji.
+pub fn glyph_or_code(name: &str) -> SharedString {
+    glyph(name).unwrap_or_else(|| format!(":{name}:").into())
 }
 
 /// The Mattermost name behind a reaction value: a glyph's shortcode, or
@@ -239,24 +110,10 @@ pub fn shortcode(emoji: &str) -> String {
     }
 }
 
-/// The glyph a Mattermost name stands for, `+1_medium_skin_tone` and
-/// aliases such as `thumbsup` included.
-pub fn lookup(name: &str) -> Option<&'static str> {
-    catalog().glyphs.get(name).copied()
-}
-
-/// The Mattermost name for a glyph, with its skin tone's suffix when it
-/// has one.
-pub fn name_of(glyph: &str) -> Option<&'static str> {
-    catalog().names.get(&plain(glyph)).copied()
-}
-
 /// The emoji picked most, for the picker's first row and the top of the
 /// `:` autocomplete (#209).
 pub fn frequent(cx: &App) -> Vec<SharedString> {
-    SettingsStore::global(cx)
-        .read(cx)
-        .get()
+    crate::settings::get(cx)
         .emoji_usage
         .iter()
         .take(RECENT_LIMIT)
@@ -267,37 +124,41 @@ pub fn frequent(cx: &App) -> Vec<SharedString> {
 /// Counts a pick of `name` for [`frequent`], under its default tone.
 pub fn record_pick(name: &str, cx: &mut App) {
     let name = base_name(name);
-    SettingsStore::global(cx).update(cx, |store, cx| {
-        store.update(cx, |settings| settings.count_emoji(&name))
-    });
+    crate::settings::change(cx, |settings| settings.count_emoji(&name));
 }
 
 /// Keeps the tone the user chose in a picker, for every picker.
 pub fn save_skin_tone(tone: Option<usize>, cx: &mut App) {
-    SettingsStore::global(cx).update(cx, |store, cx| {
-        store.update(cx, |settings| settings.skin_tone = tone)
-    });
+    crate::settings::change(cx, |settings| settings.skin_tone = tone);
 }
 
-/// Brings a picker up to date as it opens: the saved skin tone, the most
-/// used emoji first and the server's custom emoji.
+/// A picker with nothing in it until [`prepare_picker`] fills it. The
+/// window makes one for each conversation pane and the status dialog, and
+/// listing 1,800 emoji for each would slow down every launch.
+pub fn new_picker(window: &mut Window, cx: &mut Context<EmojiPickerState>) -> EmojiPickerState {
+    EmojiPickerState::new([], window, cx)
+}
+
+/// Brings a picker up to date as it opens: the catalog the first time, the
+/// saved skin tone, the most used emoji first and the server's custom emoji.
 pub fn prepare_picker(picker: &mut EmojiPickerState, cx: &mut Context<EmojiPickerState>) {
-    let tone = SettingsStore::global(cx).read(cx).get().skin_tone;
+    if picker.visible_count() == 0 {
+        picker.set_categories(categories(), cx);
+    }
+    let tone = crate::settings::get(cx).skin_tone;
     picker.set_skin_tone(tone, cx);
     picker.set_recents(frequent(cx), cx);
-    custom_tab(picker, cx);
+    let custom = custom_names(cx)
+        .into_iter()
+        .map(|name| (SharedString::from(name.clone()), lazy_source(&name)));
+    picker.set_custom(custom, cx);
 }
 
 /// `name` in the default tone: `+1_medium_skin_tone` counts as `+1`.
 fn base_name(name: &str) -> String {
     // An alias counts as the name reactions use.
     let name = lookup(name).and_then(name_of).unwrap_or(name);
-    catalog()
-        .untoned
-        .get(name)
-        .copied()
-        .unwrap_or(name)
-        .to_owned()
+    untoned(name).unwrap_or(name).to_owned()
 }
 
 /// The server's custom emoji, name to id and creator (#153), as an app
@@ -364,7 +225,7 @@ pub fn custom_names(cx: &App) -> Vec<String> {
 /// The image for the custom emoji called `name`, asking sync for it the
 /// first time. `None` until it lands, and for names that are not custom
 /// emoji, so the view shows `:name:` meanwhile.
-pub fn custom_image(name: &str, cx: &App) -> Option<Arc<Image>> {
+fn custom_image(name: &str, cx: &App) -> Option<Arc<Image>> {
     let id = cx.try_global::<CustomEmoji>()?.id(name)?;
     cx.try_global::<EmojiImages>()?.image(&id)
 }
@@ -374,26 +235,17 @@ pub fn custom_image(name: &str, cx: &App) -> Option<Arc<Image>> {
 pub fn lazy_source(name: &str) -> ImageSource {
     let name = name.to_owned();
     ImageSource::Custom(Arc::new(move |window, cx| {
-        custom_image(&name, cx)?
-            .use_render_image(window, cx)
-            .map(Ok)
+        let image = custom_image(&name, cx)?;
+        match decoded_images::source(&image, Fit::Icon) {
+            ImageSource::Custom(load) => load(window, cx),
+            _ => image.use_render_image(window, cx).map(Ok),
+        }
     }))
-}
-
-/// Puts the server's custom emoji in `picker`'s Custom tab (#209).
-pub fn custom_tab(picker: &mut EmojiPickerState, cx: &mut Context<EmojiPickerState>) {
-    let names = custom_names(cx);
-    picker.set_custom(
-        names
-            .into_iter()
-            .map(|name| (SharedString::from(name.clone()), lazy_source(&name))),
-        cx,
-    );
 }
 
 /// [`custom_image`] as a source for gpuicn's views.
 pub fn custom_source(name: &str, cx: &App) -> Option<ImageSource> {
-    custom_image(name, cx).map(ImageSource::Image)
+    custom_image(name, cx).map(|image| decoded_images::source(&image, Fit::Icon))
 }
 
 /// A reaction chip for `emoji` (a glyph, or `:name:` for a custom emoji),
@@ -403,7 +255,7 @@ pub fn reaction(emoji: &SharedString, count: usize, mine: bool, cx: &App) -> Rea
     let custom = emoji
         .strip_prefix(':')
         .and_then(|name| name.strip_suffix(':'))
-        .and_then(|name| custom_image(name, cx));
+        .and_then(|name| custom_source(name, cx));
     match custom {
         Some(image) => chip.image(image),
         None => chip,
@@ -536,17 +388,5 @@ mod tests {
             "one letter is too little to go on"
         );
         assert_eq!(glyph("not-an-emoji"), None);
-    }
-
-    #[test]
-    fn shortcodes_become_glyphs_and_the_rest_stays() {
-        assert_eq!(with_glyphs("ship it :tada: now"), "ship it 🎉 now");
-        assert_eq!(with_glyphs(":+1::+1:"), "👍👍");
-        assert_eq!(
-            with_glyphs("at 10:30: :party_parrot:"),
-            "at 10:30: :party_parrot:"
-        );
-        assert_eq!(with_glyphs("a: b"), "a: b");
-        assert_eq!(with_glyphs("ends with :"), "ends with :");
     }
 }

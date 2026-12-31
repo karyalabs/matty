@@ -8,7 +8,7 @@ order: 5
 
 ## Search
 
-Press [[Ctrl+Shift+F]], or [[Ctrl+F]] when you're not typing, and type what you're looking for. Results open in the right pane with the words highlighted; click one to jump to it in its channel. Search runs on your server, so it needs a connection.
+Press [[Ctrl+Shift+F]], or [[Ctrl+F]] when you're not typing, or choose **Search or jump…** in the sidebar and then **Search messages**, and type what you're looking for. Results open in the right pane with the words highlighted; click one to jump to it in its channel. Search runs on your server, so it needs a connection.
 
 Narrow a search with:
 
@@ -22,7 +22,7 @@ From the quick switcher ([[Ctrl+K]]), "Search all servers" looks on every server
 
 ## Recent mentions
 
-[[Ctrl+Shift+M]], or the **@** button at the top of the window, lists messages that mention you or one of your keywords. Filter them by date or mention type. Your keywords are in **Settings › Notifications › Keywords**.
+[[Ctrl+Shift+M]], or the **@** button at the top of the window, lists messages that mention you or one of your keywords. **Mark handled** or **Later** puts one aside; **Mark all handled** is in the **…** menu beside the filter. Filter them by date or mention type. Your keywords are in **Settings › Notifications › Keywords**.
 
 ## Saved and pinned messages
 

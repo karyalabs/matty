@@ -13,6 +13,9 @@ pub trait Notifier {
     fn show(&self, notification: &Notification);
     /// Removes the notifications for `channel_id`, as the user is reading it.
     fn withdraw(&self, channel_id: &str);
+    /// Removes the notification for `post_id`, deleted since. Where the
+    /// platform can't take one back, it stays.
+    fn withdraw_post(&self, _post_id: &str) {}
     /// Shows `badge` on the app icon: the dock on macOS (#141).
     fn set_badge(&self, badge: Badge);
     /// Plays notification sounds in `style` from now on. Where the
@@ -98,6 +101,10 @@ pub struct Clicked {
     /// is not a reply. With collapsed threads on, a reply is only in its
     /// thread, so the click opens it there (#141).
     pub root_id: String,
+    /// What lets the window take the focus on Wayland, whose compositors
+    /// refuse a window that asks by itself (`xdg_activation_v1`); `None`
+    /// where the service sent none, and on other systems.
+    pub activation_token: Option<String>,
 }
 
 impl Clicked {
@@ -112,6 +119,7 @@ impl Clicked {
             channel_id: channel_id.to_owned(),
             post_id: post_id.to_owned(),
             root_id: root_id.to_owned(),
+            activation_token: None,
         })
     }
 
@@ -133,6 +141,17 @@ impl Clicked {
             &notification.post_id,
             &notification.root_id,
         )
+    }
+}
+
+impl From<&Notification> for Clicked {
+    fn from(notification: &Notification) -> Self {
+        Self {
+            channel_id: notification.channel_id.clone(),
+            post_id: notification.post_id.clone(),
+            root_id: notification.root_id.clone(),
+            activation_token: None,
+        }
     }
 }
 
@@ -185,6 +204,7 @@ mod tests {
                 channel_id: "c1".into(),
                 post_id: "p1".into(),
                 root_id: String::new(),
+                activation_token: None,
             })
         );
         assert_eq!(Clicked::from_identifier("no-colon"), None);
@@ -199,6 +219,7 @@ mod tests {
             channel_id: "c1".into(),
             post_id: "reply".into(),
             root_id: "root".into(),
+            activation_token: None,
         };
         let id = Clicked::identifier(&clicked.channel_id, &clicked.post_id, &clicked.root_id);
         assert_eq!(id, "c1:reply:root");
@@ -207,11 +228,7 @@ mod tests {
             channel_id: "c1".into(),
             post_id: "reply".into(),
             root_id: "root".into(),
-            title: "town".into(),
-            body: "Ada: on it".into(),
-            image: None,
-            mention: false,
-            sound: None,
+            ..Notification::default()
         };
         assert_eq!(Clicked::identifier_of(&notification), id);
     }

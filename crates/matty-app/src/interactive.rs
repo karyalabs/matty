@@ -8,6 +8,7 @@
 //! stores and Matty keeps in memory only, marked "Only visible to you" until
 //! dismissed.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -19,21 +20,18 @@ use gpui_kit::{
 use matty_api::models::{Post as ApiPost, PostAction, User};
 
 use crate::embeds::Embed;
+use crate::style::{id, row};
 use crate::ui::button::{Button, ButtonSize, ButtonVariant};
 use crate::ui::select::{Select, SelectEvent, SelectItem, SelectState};
 use crate::ui::spinner::Spinner;
 use crate::ui::theme::UiTheme;
 
-/// The post type of an ephemeral message.
-pub const EPHEMERAL: &str = "system_ephemeral";
-
-/// Whether `post` is an ephemeral message.
-pub fn is_ephemeral(post: &ApiPost) -> bool {
-    post.kind == EPHEMERAL
-}
+pub use matty_model::ephemeral::{
+    EPHEMERAL, is_ephemeral, take_ephemeral, with_ephemeral, with_thread_ephemeral,
+};
 
 /// A button or menu on an attachment.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ActionCard {
     pub id: SharedString,
     /// The button's label, or the menu's placeholder.
@@ -191,7 +189,7 @@ pub fn people(
 /// user is in, from the sidebar's `sections`, as `(channel id, name)`, by
 /// name.
 pub fn channels<'a>(
-    sections: impl Iterator<Item = &'a matty_sync::SidebarSection>,
+    sections: impl Iterator<Item = &'a matty_model::sidebar::SidebarSection>,
 ) -> Vec<(SharedString, SharedString)> {
     let mut channels: Vec<(SharedString, SharedString)> = Vec::new();
     for channel in sections
@@ -207,68 +205,6 @@ pub fn channels<'a>(
     }
     channels.sort_by_key(|(_, name)| name.to_lowercase());
     channels
-}
-
-/// `posts` with the ephemeral messages for `channel_id` among them, by
-/// time; `None` when there are none, so the caller keeps its own slice.
-pub fn with_ephemeral(
-    posts: Option<&[ApiPost]>,
-    ephemeral: &[ApiPost],
-    channel_id: &str,
-) -> Option<Vec<ApiPost>> {
-    let posts = posts?;
-    let mine: Vec<&ApiPost> = ephemeral
-        .iter()
-        .filter(|post| post.channel_id == channel_id)
-        .collect();
-    if mine.is_empty() {
-        return None;
-    }
-    let mut merged: Vec<ApiPost> = posts.to_vec();
-    merged.extend(mine.into_iter().cloned());
-    merged.sort_by_key(|post| post.create_at);
-    Some(merged)
-}
-
-/// A thread's posts, root first, with the ephemeral replies under its root
-/// among them by time: with collapsed reply threads on, the channel leaves
-/// them out, so the thread is where they show.
-pub fn with_thread_ephemeral(
-    posts: &std::sync::Arc<[ApiPost]>,
-    ephemeral: &[ApiPost],
-) -> std::sync::Arc<[ApiPost]> {
-    let Some(root) = posts.first() else {
-        return posts.clone();
-    };
-    let replies: Vec<&ApiPost> = ephemeral
-        .iter()
-        .filter(|post| post.root_id == root.id && !posts.iter().any(|kept| kept.id == post.id))
-        .collect();
-    if replies.is_empty() {
-        return posts.clone();
-    }
-    let mut merged: Vec<ApiPost> = posts[1..].to_vec();
-    merged.extend(replies.into_iter().cloned());
-    merged.sort_by_key(|post| post.create_at);
-    std::iter::once(root.clone()).chain(merged).collect()
-}
-
-/// Keeps the ephemeral messages up to date with one from the server: a new
-/// or changed one replaces any with its id, and a removed one (`delete_at`
-/// set) goes. Returns whether anything changed.
-pub fn take_ephemeral(ephemeral: &mut Vec<ApiPost>, post: &ApiPost) -> bool {
-    let before = ephemeral.len();
-    ephemeral.retain(|kept| kept.id != post.id);
-    if post.delete_at == 0 {
-        let mut post = post.clone();
-        // The server does not always stamp one; it shows now.
-        if post.create_at == 0 {
-            post.create_at = jiff::Timestamp::now().as_millisecond();
-        }
-        ephemeral.push(post);
-        return true;
-    }
-    ephemeral.len() != before
 }
 
 /// What the session keeps for interactive messages: the ephemeral
@@ -309,7 +245,7 @@ impl Session {
         posts: &mut [crate::channel::Post],
         users: &HashMap<String, User>,
         names: crate::settings::NameFormat,
-        sections: impl Iterator<Item = &'a matty_sync::SidebarSection>,
+        sections: impl Iterator<Item = &'a matty_model::sidebar::SidebarSection>,
     ) {
         let sources: HashSet<MenuSource> = posts
             .iter()
@@ -352,7 +288,9 @@ impl Session {
                 applied.redraw =
                     take_ephemeral(&mut self.ephemeral, post) && open == Some(&post.channel_id);
             }
-            ChangeSet::PostActionDone { post_id, action_id } => {
+            ChangeSet::PostActionDone {
+                post_id, action_id, ..
+            } => {
                 applied.redraw = self.pending.remove(&(post_id.clone(), action_id.clone()));
             }
             ChangeSet::Failed(CommandError::Server {
@@ -385,7 +323,15 @@ impl Session {
 /// The menus' retained states, by post and action, for one view.
 #[derive(Default)]
 pub struct Menus {
-    states: HashMap<(SharedString, SharedString), (Vec<SharedString>, Entity<SelectState>)>,
+    states: HashMap<(SharedString, SharedString), KnownMenu>,
+}
+
+struct KnownMenu {
+    options: Vec<(SharedString, SharedString)>,
+    /// The server gives a new one with each update of the post; a pick
+    /// goes with the latest.
+    cookie: Rc<RefCell<SharedString>>,
+    state: Entity<SelectState>,
 }
 
 impl Menus {
@@ -397,7 +343,7 @@ impl Menus {
     ) -> Option<&Entity<SelectState>> {
         self.states
             .get(&(post_id.clone(), action_id.clone()))
-            .map(|(_, state)| state)
+            .map(|known| &known.state)
     }
 
     /// Makes a state for each menu in `posts` that has none, or whose
@@ -418,17 +364,11 @@ impl Menus {
             for action in actions_of(&post.embeds) {
                 let Some(menu) = &action.menu else { continue };
                 let key = (post.id.clone(), action.id.clone());
-                let values: Vec<SharedString> = menu
-                    .options
-                    .iter()
-                    .map(|(value, _)| value.clone())
-                    .collect();
                 seen.insert(key.clone());
-                if self
-                    .states
-                    .get(&key)
-                    .is_some_and(|(known, _)| *known == values)
+                if let Some(known) = self.states.get(&key)
+                    && known.options == menu.options
                 {
+                    known.cookie.replace(action.cookie.clone());
                     continue;
                 }
                 let items: Vec<SelectItem> = menu
@@ -442,25 +382,30 @@ impl Menus {
                     state.set_value(default, window, cx);
                     state
                 });
-                let choice = ActionChoice {
-                    post_id: post.id.clone(),
-                    action_id: action.id.clone(),
-                    selected: None,
-                    cookie: action.cookie.clone(),
-                };
+                let (post_id, action_id) = key.clone();
+                let cookie = Rc::new(RefCell::new(action.cookie.clone()));
+                let latest = cookie.clone();
                 let on_choice = on_choice.clone();
                 cx.subscribe(&state, move |this, _, event: &SelectEvent, cx| {
                     let SelectEvent::Change(Some(value)) = event else {
                         return;
                     };
                     let choice = ActionChoice {
+                        post_id: post_id.clone(),
+                        action_id: action_id.clone(),
                         selected: Some(value.clone()),
-                        ..choice.clone()
+                        cookie: latest.borrow().clone(),
                     };
                     on_choice(this, choice, cx);
                 })
                 .detach();
-                self.states.insert(key, (values, state));
+                let options = menu.options.clone();
+                let known = KnownMenu {
+                    options,
+                    cookie,
+                    state,
+                };
+                self.states.insert(key, known);
             }
         }
         self.states.retain(|key, _| seen.contains(key));
@@ -479,7 +424,7 @@ pub fn actions(
     let theme = UiTheme::read(cx).clone();
     let post_id: SharedString = post_id.to_owned().into();
     let controls = actions.iter().filter_map(|action| {
-        let id = ElementId::Name(format!("{element_id}.action.{}", action.id).into());
+        let id = id!("{element_id}.action.{}", action.id);
         let off = action.disabled || action.pending;
         match &action.menu {
             Some(menu) => {
@@ -541,13 +486,11 @@ pub fn actions(
                         on_action(choice.clone(), window, cx)
                     })
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(theme.space(1.5))
+                        row(&theme, 1.5)
                             .when(action.pending, |label| {
-                                label.child(Spinner::new(ElementId::Name(
-                                    format!("{element_id}.action.{}.spinner", action.id).into(),
+                                label.child(Spinner::new(id!(
+                                    "{element_id}.action.{}.spinner",
+                                    action.id
                                 )))
                             })
                             .child(action.name.clone()),
@@ -613,10 +556,7 @@ mod tests {
             id: "a".into(),
             name: "Go".into(),
             style: style.into(),
-            disabled: false,
-            cookie: "".into(),
-            menu: None,
-            pending: false,
+            ..Default::default()
         };
         let tint = |style: &str| action(style).tint(&theme);
         assert_eq!(tint("#3f51b5"), gpui_kit::Rgba::try_from("#3f51b5").ok());
@@ -673,78 +613,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn ephemeral_messages_join_their_channel_by_time() {
-        let posts = [
-            ApiPost {
-                id: "a".into(),
-                channel_id: "c1".into(),
-                create_at: 10,
-                ..ApiPost::default()
-            },
-            ApiPost {
-                id: "b".into(),
-                channel_id: "c1".into(),
-                create_at: 30,
-                ..ApiPost::default()
-            },
-        ];
-        let kept = [ephemeral("e1", "c1", 20), ephemeral("e2", "c2", 25)];
-        let merged = with_ephemeral(Some(&posts), &kept, "c1").unwrap();
-        let ids: Vec<&str> = merged.iter().map(|p| p.id.as_str()).collect();
-        assert_eq!(ids, ["a", "e1", "b"]);
-        assert!(with_ephemeral(Some(&posts), &kept, "c3").is_none());
-        assert!(with_ephemeral(None, &kept, "c1").is_none(), "still loading");
-    }
-
-    /// With collapsed reply threads on, an ephemeral reply shows in its
-    /// thread, by time, and in no other.
-    #[test]
-    fn ephemeral_replies_join_their_thread() {
-        let post = |id: &str, root: &str, at: i64| ApiPost {
-            id: id.into(),
-            channel_id: "c1".into(),
-            root_id: root.into(),
-            create_at: at,
-            ..ApiPost::default()
-        };
-        let thread: std::sync::Arc<[ApiPost]> = vec![
-            post("root", "", 1),
-            post("r1", "root", 10),
-            post("r2", "root", 30),
-        ]
-        .into();
-        let reply = ApiPost {
-            kind: EPHEMERAL.into(),
-            ..post("e1", "root", 20)
-        };
-        let elsewhere = ApiPost {
-            kind: EPHEMERAL.into(),
-            ..post("e2", "other", 25)
-        };
-        let merged = with_thread_ephemeral(&thread, &[reply, elsewhere.clone()]);
-        let ids: Vec<&str> = merged.iter().map(|p| p.id.as_str()).collect();
-        assert_eq!(ids, ["root", "r1", "e1", "r2"]);
-        let alone = with_thread_ephemeral(&thread, &[elsewhere]);
-        assert!(std::sync::Arc::ptr_eq(&alone, &thread), "nothing to add");
-    }
-
-    #[test]
-    fn ephemeral_messages_are_replaced_and_removed() {
-        let mut kept = Vec::new();
-        assert!(take_ephemeral(&mut kept, &ephemeral("e1", "c1", 20)));
-        let mut changed = ephemeral("e1", "c1", 20);
-        changed.message = "Done".into();
-        assert!(take_ephemeral(&mut kept, &changed));
-        assert_eq!(kept.len(), 1);
-        assert_eq!(kept[0].message, "Done");
-        let mut gone = ephemeral("e1", "c1", 20);
-        gone.delete_at = 99;
-        assert!(take_ephemeral(&mut kept, &gone));
-        assert!(kept.is_empty());
-        assert!(!take_ephemeral(&mut kept, &gone), "nothing left to remove");
-    }
-
     struct Probe {
         embeds: Vec<Embed>,
         menus: Menus,
@@ -764,9 +632,11 @@ mod tests {
                     "p1",
                     &self.embeds,
                     false,
+                    crate::channel::message_density(cx),
                     Rc::new(|_, _, _| {}),
                     Rc::new(|_, _, _| {}),
                     Rc::new(|_, _, _, _| {}),
+                    |_, _, _| {},
                     None,
                     (
                         &self.menus,
@@ -781,10 +651,7 @@ mod tests {
     /// turned off, or already waiting for the server, takes no press.
     #[gpui_kit::test]
     fn buttons_send_their_choice_unless_off_or_waiting(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
-        });
+        cx.update(crate::init_for_tests);
         let mut embeds = crate::embeds::from_post(&interactive_post());
         let Embed::Attachment(card) = &mut embeds[0] else {
             panic!("an attachment");
@@ -800,7 +667,7 @@ mod tests {
             ..card.actions[0].clone()
         });
         let chosen = Rc::new(std::cell::RefCell::new(Vec::new()));
-        let window = cx.add_window({
+        let (_, cx) = cx.add_window_view({
             let chosen = chosen.clone();
             move |_, _| Probe {
                 embeds,
@@ -808,7 +675,6 @@ mod tests {
                 chosen,
             }
         });
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         cx.update(|window, cx| window.draw(cx).clear(cx));
         for id in ["off", "busy", "go"] {
             let bounds = cx
@@ -843,6 +709,7 @@ mod tests {
             &ChangeSet::PostActionDone {
                 post_id: "p1".into(),
                 action_id: "go".into(),
+                trigger_id: String::new(),
             },
             None,
         );
@@ -932,5 +799,42 @@ mod tests {
             model.posts[2].author_id.is_empty(),
             "no picture for the system"
         );
+    }
+
+    /// The server gives a message's menu a new cookie with each update: a
+    /// pick goes with the latest, and renamed options show their new names.
+    #[gpui_kit::test]
+    fn a_menu_follows_its_updated_message(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(crate::init_for_tests);
+        let chosen = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let (probe, cx) = cx.add_window_view({
+            let chosen = chosen.clone();
+            move |_, _| Probe {
+                embeds: Vec::new(),
+                menus: Menus::default(),
+                chosen,
+            }
+        });
+        let sync = |cookie: &str, label: &str, cx: &mut gpui_kit::VisualTestContext| {
+            let mut api = interactive_post();
+            let mut attachments = api.props["attachments"].clone();
+            attachments[0]["actions"][3]["cookie"] = cookie.into();
+            attachments[0]["actions"][3]["options"][0]["text"] = label.into();
+            api.props.insert("attachments".into(), attachments);
+            let post = listed(&api);
+            probe.update_in(cx, |probe, window, cx| {
+                probe.menus.sync(&[post], window, cx, |probe, choice, _| {
+                    probe.chosen.borrow_mut().push(choice)
+                });
+                let state = probe.menus.get(&"p1".into(), &"where".into());
+                state.expect("a state for the menu").clone()
+            })
+        };
+        let first = sync("k1", "EU", cx);
+        let same = sync("k2", "EU", cx);
+        assert!(first == same, "the pick stays");
+        same.update(cx, |_, cx| cx.emit(SelectEvent::Change(Some("eu".into()))));
+        assert_eq!(chosen.borrow()[0].cookie.as_ref(), "k2");
+        assert!(sync("k2", "Europe", cx) != same, "the new name shows");
     }
 }

@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Builds target/release/matty for Linux tuned to how Matty is used, with
+# rustc's profile-guided optimization (docs/releasing.md). It builds Matty
+# twice: once with counters in it, for a training run that switches channels,
+# scrolls and types in the preview (scripts/perf-run), and once more with what
+# that run counted.
+#
+#   scripts/linux-tuned-build
+#
+# When any of that fails it warns and builds Matty the plain way, so that this
+# alone never costs a release. The training run needs Xvfb, xdotool and a
+# software Vulkan driver (mesa-vulkan-drivers).
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
+python3 scripts/prepare-gpui.py
+
+work="$root/target/tuned"
+host="$(rustc -vV | sed -n 's/^host: //p')"
+flags="CARGO_TARGET_$(tr a-z- A-Z_ <<<"$host")_RUSTFLAGS"
+
+# With --target, build scripts and macros are built without the flags.
+build() {
+	env "$flags=$1" timeout 30m cargo build --release --locked --bin matty --target "$host"
+}
+
+tuned() (
+	set -euo pipefail
+	for tool in Xvfb xdotool; do
+		command -v "$tool" >/dev/null || { echo "no $tool here"; exit 1; }
+	done
+	profdata="$(rustc --print sysroot)/lib/rustlib/$host/bin/llvm-profdata"
+	[[ -x "$profdata" ]] || rustup component add llvm-tools
+	rm -rf "$work"
+	mkdir -p "$work"
+
+	build "-Cprofile-generate=$work"
+	install -m755 "target/$host/release/matty" "$work/training-matty"
+	# perf-run also fails over an idle frame, which does not matter here:
+	# with a summary, the whole journey ran.
+	LLVM_PROFILE_FILE="$work/%p.profraw" timeout 5m scripts/perf-run --xvfb \
+		--bin "$work/training-matty" --out "$work/run" --idle 1 --idle-focused 1 ||
+		[[ -s "$work/run/summary.json" ]]
+	"$profdata" merge -o "$work/matty.profdata" "$work"/*.profraw
+
+	build "-Cprofile-use=$work/matty.profdata"
+	"target/$host/release/matty" --version
+	# Not cp: cargo keeps a hard link to the file that is there.
+	install -Dm755 "target/$host/release/matty" target/release/matty
+)
+
+# Not `if tuned`, which would turn off set -e inside it.
+set +e
+tuned
+code=$?
+set -e
+rm -rf "$work"
+if ((code == 0)); then
+	echo "Built target/release/matty, tuned by the training run"
+else
+	echo "::warning::the tuned Linux build failed; building Matty the plain way"
+	cargo build --release --locked --bin matty
+fi

@@ -1,0 +1,235 @@
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index 9411824941494053d94ec6eb168712b84f954840..3f315b61746c2116f1ca4a2bd4945f3aa4ad7eb5 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -527,9 +527,11 @@ impl FocusId {
+     /// Obtains whether the element associated with this handle contains the focused
+     /// element or is itself focused.
+     pub fn contains_focused(&self, window: &Window, cx: &App) -> bool {
+-        window
+-            .focused(cx)
+-            .is_some_and(|focused| self.contains(focused.id, window))
++        let contains = window
++            .focused_handle(cx)
++            .is_some_and(|focused| self.contains(focused.id, window));
++        window.record_focus_within_dependency(*self, contains);
++        contains
+     }
+ 
+     /// Obtains whether the element associated with this handle is contained within the
+@@ -1847,6 +1849,9 @@ pub struct Window {
+     /// Views that checked whether a specific focus handle is focused while
+     /// they were drawn. Only the handles losing or gaining focus redraw them.
+     focus_id_dependent_views: RefCell<FxHashMap<FocusId, FxHashSet<EntityId>>>,
++    /// Views that asked whether a given focus handle contains the focus, with the
++    /// answer they drew. A focus change only affects those whose answer changes.
++    focus_within_dependent_views: RefCell<FxHashMap<FocusId, FxHashMap<EntityId, bool>>>,
+     /// Views whose appearance depended on whether the last input was keyboard.
+     keyboard_modality_dependent_views: RefCell<FxHashSet<EntityId>>,
+     /// Views whose appearance depended on whether the last input was touch.
+@@ -3080,6 +3085,7 @@ impl Window {
+             transact_generation: 0,
+             focus_dependent_views: RefCell::default(),
+             focus_id_dependent_views: RefCell::default(),
++            focus_within_dependent_views: RefCell::default(),
+             keyboard_modality_dependent_views: RefCell::default(),
+             touch_modality_dependent_views: RefCell::default(),
+             activation_observers: SingleSubscriberSet::new(),
+@@ -3350,16 +3356,28 @@ impl Window {
+         }
+     }
+ 
++    fn record_focus_within_dependency(&self, focus_id: FocusId, contains_focus: bool) {
++        if let Some(view_id) = self.rendered_entity_stack.last() {
++            self.focus_within_dependent_views
++                .borrow_mut()
++                .entry(focus_id)
++                .or_default()
++                .insert(*view_id, contains_focus);
++        }
++    }
++
+     /// Forgets the views waiting on focus handles that have since been
+     /// released, such as a row's handle once the row is gone. Their ids are
+     /// never reused, so nothing could redraw those views through them.
+     fn prune_focus_id_dependencies(&self, cx: &App) {
+         let mut by_focus = self.focus_id_dependent_views.borrow_mut();
+-        if by_focus.is_empty() {
++        let mut within_focus = self.focus_within_dependent_views.borrow_mut();
++        if by_focus.is_empty() && within_focus.is_empty() {
+             return;
+         }
+         let focus_handles = cx.focus_handles.read();
+         by_focus.retain(|focus_id, _| focus_handles.handles.contains_key(*focus_id));
++        within_focus.retain(|focus_id, _| focus_handles.handles.contains_key(*focus_id));
+     }
+ 
+     fn record_keyboard_modality_dependency(&self) {
+@@ -3396,18 +3414,39 @@ impl Window {
+             for view_id in views {
+                 self.invalidator.redraw_view(view_id);
+             }
+-            let mut by_focus = self.focus_id_dependent_views.borrow_mut();
+-            for focus_id in [previous_focus, next_focus].into_iter().flatten() {
+-                if let Some(views) = by_focus.remove(&focus_id) {
+-                    for view_id in views {
+-                        self.invalidator.redraw_view(view_id);
+-                    }
+-                }
+-            }
++            self.redraw_views_of_moved_focus(previous_focus, next_focus);
+             self.invalidator.set_dirty(true);
+         }
+     }
+ 
++    /// Schedules a redraw of the views that checked either focus handle, or
++    /// that asked whether one contains the focus and would now be told otherwise.
++    fn redraw_views_of_moved_focus(
++        &mut self,
++        previous_focus: Option<FocusId>,
++        next_focus: Option<FocusId>,
++    ) {
++        let by_focus = self.focus_id_dependent_views.get_mut();
++        for focus_id in [previous_focus, next_focus].into_iter().flatten() {
++            for view_id in by_focus.remove(&focus_id).into_iter().flatten() {
++                self.invalidator.redraw_view(view_id);
++            }
++        }
++        let dispatch_tree = &self.rendered_frame.dispatch_tree;
++        let next_path = next_focus
++            .map(|next| dispatch_tree.focus_path(next))
++            .unwrap_or_default();
++        for (focus_id, views) in self.focus_within_dependent_views.get_mut() {
++            let contains = next_focus == Some(*focus_id) || next_path.contains(focus_id);
++            views.retain(|view_id, contained| {
++                if *contained != contains {
++                    self.invalidator.redraw_view(*view_id);
++                }
++                *contained == contains
++            });
++        }
++    }
++
+     fn input_modality_changed(&mut self, keyboard_changed: bool, touch_changed: bool) {
+         if self.invalidator.not_drawing() {
+             if keyboard_changed {
+@@ -3433,6 +3472,10 @@ impl Window {
+     /// Obtain the currently focused [`FocusHandle`]. If no elements are focused, returns `None`.
+     pub fn focused(&self, cx: &App) -> Option<FocusHandle> {
+         self.record_focus_dependency();
++        self.focused_handle(cx)
++    }
++
++    fn focused_handle(&self, cx: &App) -> Option<FocusHandle> {
+         self.focus
+             .and_then(|id| FocusHandle::for_id(id, &cx.focus_handles))
+     }
+@@ -4613,6 +4656,7 @@ impl Window {
+         }
+         self.invalidate_entities();
+         self.prune_focus_id_dependencies(cx);
++        let focus_before_draw = self.focus;
+         self.frame_number += 1;
+         cx.entities.clear_accessed();
+         debug_assert!(self.rendered_entity_stack.is_empty());
+@@ -4717,6 +4761,7 @@ impl Window {
+         self.image_shrinks.finish_frame();
+         let current_focus_path = self.rendered_frame.focus_path();
+         let current_window_active = self.rendered_frame.window_active;
++        let focus_after_draw = self.focus;
+         let mut focus_before_listeners = self.focus;
+ 
+         if previous_focus_path != current_focus_path
+@@ -4757,6 +4802,12 @@ impl Window {
+         self.reset_cursor_style(cx);
+         self.refreshing = false;
+         self.invalidator.set_phase(DrawPhase::None);
++        // Drawing may move focus too (e.g. a dialog that takes it as it mounts), after
++        // a view was drawn or reused with the focus from before. The focus events have
++        // gone out already, so only the views that show the old focus need a frame.
++        if focus_before_draw != focus_after_draw {
++            self.redraw_views_of_moved_focus(focus_before_draw, focus_after_draw);
++        }
+         // Focus listeners may move focus (e.g. a dock forwarding focus to its active
+         // panel). `Window::focus` suppresses `refresh` while a draw is in progress, so
+         // schedule another frame here to render the new focus state and dispatch the
+@@ -14150,6 +14201,79 @@ mod tests {
+         assert_eq!(settle(cx), unhovered);
+     }
+ 
++    #[gpui::test]
++    fn focus_moved_while_drawing_redraws_the_views_that_checked_it(cx: &mut TestAppContext) {
++        struct FocusRing {
++            outer: FocusHandle,
++            focus: FocusHandle,
++            focused: bool,
++            within: bool,
++            renders: usize,
++        }
++        impl Render for FocusRing {
++            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
++                self.renders += 1;
++                self.focused = self.focus.is_focused(window);
++                self.within = self.outer.contains_focused(window, cx);
++                div()
++                    .size_full()
++                    .track_focus(&self.outer)
++                    .child(div().size_full().track_focus(&self.focus))
++            }
++        }
++        /// Takes focus as it draws, after its panes were rendered or reused.
++        struct Root {
++            panes: [crate::Entity<FocusRing>; 2],
++            taker: FocusHandle,
++            takes_focus: bool,
++        }
++        impl Render for Root {
++            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++                let style = crate::StyleRefinement::default().size(px(50.));
++                let taker = self.taker.clone();
++                let takes_focus = self.takes_focus;
++                div()
++                    .children(self.panes.clone().map(|pane| pane.cached(style.clone())))
++                    .child(div().track_focus(&self.taker))
++                    .child(crate::canvas(
++                        move |_, window, cx| {
++                            if takes_focus {
++                                taker.focus(window, cx);
++                            }
++                        },
++                        |_, _, _, _| {},
++                    ))
++            }
++        }
++        let (root, cx) = cx.add_window_view(|_, cx| Root {
++            panes: [(), ()].map(|_| {
++                cx.new(|cx| FocusRing {
++                    outer: cx.focus_handle(),
++                    focus: cx.focus_handle(),
++                    focused: false,
++                    within: false,
++                    renders: 0,
++                })
++            }),
++            taker: cx.focus_handle(),
++            takes_focus: false,
++        });
++        let [ring, other] = root.read_with(cx, |root, _| root.panes.clone());
++        cx.update(|window, cx| ring.read(cx).focus.clone().focus(window, cx));
++        cx.run_until_parked();
++        assert!(ring.read_with(cx, |ring, _| ring.focused && ring.within));
++
++        let before = other.read_with(cx, |other, _| other.renders);
++        root.update(cx, |root, cx| {
++            root.takes_focus = true;
++            cx.notify();
++        });
++        // The frame after the one that moved the focus.
++        cx.update(|_, _| {});
++        assert!(!ring.read_with(cx, |ring, _| ring.focused || ring.within));
++        assert_eq!(other.read_with(cx, |other, _| other.renders), before);
++    }
++
+     #[gpui::test]
+     fn released_focus_handles_leave_no_focus_dependencies(cx: &mut TestAppContext) {
+         struct FocusableBox {

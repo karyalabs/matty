@@ -1,8 +1,24 @@
 ## Offline refusals and empty panes (offline.rs)
 
 offline-title = You're offline
+# The server answers but the account did not load; Matty tries again by itself.
+offline-load-failed = Can't load your channels. Trying again…
+# The computer's password store (keyring, wallet) that holds the session is locked or doesn't answer.
+offline-locked = Matty connects once your password store is unlocked. Until then it shows what it has.
+# A proxy in front of the server refused the authentication secret, usually because it was changed.
+offline-needs-secret = This server needs a new authentication secret. Your server's administrator has it.
+offline-enter-secret = Enter secret
 # A refused action's toast: what did not happen, then when it can work again.
 offline-notice = { $refused } Try again when you're back online.
+# In a dialog that says itself what went wrong, such as Security.
+offline-dialog = You're offline. Try again when you're back online.
+# The same when the server refused it: what did not happen, then why.
+refused-notice = { $refused } { $reason }
+# $names is a list of people, such as "Ada and Sam"; everyone else was added.
+refused-add-members = Couldn't add { $names }. { $reason }
+# On the notice for an edit the server refused: copies what the user wrote.
+refused-copy-text = Copy my text
+refused-dismiss = Dismiss
 
 offline-add-reaction = Couldn't add the reaction.
 offline-remove-reaction = Couldn't remove the reaction.
@@ -29,6 +45,11 @@ offline-open-direct-message = Couldn't open the conversation.
 offline-join-channel = Couldn't join the channel.
 offline-leave-channel = Couldn't leave the channel.
 offline-join-team = Couldn't join the team.
+offline-create-team = Couldn't create the team.
+offline-create-group = Couldn't create the group.
+offline-change-group = Couldn't change the group.
+offline-convert-group-message = Couldn't convert the group message.
+offline-test-notification = Couldn't send the test notification.
 offline-leave-team = Couldn't leave the team.
 offline-archive-channel = Couldn't archive the channel.
 offline-unarchive-channel = Couldn't unarchive the channel.
@@ -44,6 +65,24 @@ offline-set-status = Couldn't change your status.
 offline-save-your-profile = Couldn't save your profile.
 offline-change-your-picture = Couldn't change your picture.
 offline-remove-your-picture = Couldn't remove your picture.
+offline-move-thread = Couldn't move the thread.
+offline-report-message = Couldn't report the message.
+offline-reveal-message = Couldn't show the message.
+offline-jump-to-date = Couldn't go to that date.
+offline-channel-admin = Couldn't change the member's role.
+offline-add-to-team = Couldn't add people to the team.
+offline-invite-by-email = Couldn't send the invites.
+offline-mark-threads-read = Couldn't mark the threads as read.
+offline-change-sidebar = Couldn't change your sidebar.
+offline-notification-settings = Couldn't save your notification settings.
+offline-sign-out-session = Couldn't sign out that session.
+offline-deauthorize-app = Couldn't remove that app's access.
+offline-add-emoji = Couldn't add the emoji.
+offline-delete-emoji = Couldn't delete the emoji.
+offline-add-bookmark = Couldn't add the bookmark.
+offline-change-bookmark = Couldn't change the bookmark.
+offline-delete-bookmark = Couldn't delete the bookmark.
+offline-answer-terms = Couldn't send your answer to the terms.
 
 # The right pane while offline, by what it lists.
 offline-empty-search = Search runs on the server. Try again when you're back online.
@@ -60,13 +99,17 @@ outbox-count = { $count ->
     [one] 1 message waiting to send
    *[other] { $count } messages waiting to send
 }
+outbox-count-failed = { $count ->
+    [one] 1 message not sent
+   *[other] { $count } messages not sent
+}
 outbox-title = Messages waiting to send
+outbox-title-failed = Messages not sent
 outbox-waiting = Waiting to send
 outbox-uploading = { $count ->
     [one] Waiting to upload 1 file
    *[other] Waiting to upload { $count } files
 }
-outbox-failed = Couldn't send
 outbox-files = { $count ->
     [one] 1 file
    *[other] { $count } files

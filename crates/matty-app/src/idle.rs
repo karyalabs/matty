@@ -248,11 +248,10 @@ mod tests {
     fn pointer_input_counts_in_the_active_window_and_any_click(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::{Modifiers, MouseButton, ScrollDelta, point, px};
         let count = Rc::new(std::cell::Cell::new(0));
-        let window = cx.add_window({
+        let (_, cx) = cx.add_window_view({
             let count = count.clone();
             move |_, _| Pointed(count)
         });
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         cx.update(|window, _| window.activate_window());
         cx.run_until_parked();
         assert!(cx.update(|window, _| window.is_window_active()));

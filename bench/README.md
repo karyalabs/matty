@@ -8,7 +8,7 @@ machine with a real GPU, with nothing else running.
 
 ```sh
 bench/setup                       # checks tools, makes bench/.venv (numpy, Pillow)
-bench/corpus.py                   # ~480,000 posts + 320 photos → bench/out/corpus/corpus.zip (1 min)
+bench/corpus.py                   # ~490,000 posts + 320 photos → bench/out/corpus/corpus.zip (1 min)
 bench/server up                   # Mattermost 10.5 + Postgres on http://localhost:8075
 bench/server import               # loads the corpus (20–40 min at full size)
 bench/.venv/bin/python bench/run.py check   # input + screen-recording permissions
@@ -67,12 +67,13 @@ Releases never carry the feature.
 ## The corpus
 
 `bench/corpus.py` writes a Mattermost bulk-import archive, deterministic for
-a given `--seed` and `--scale`, so runs months apart look at the same data.
+a given `--seed` and `--scale`, so runs months apart look at the same data
+(only the dates move: they count back from the day it is made).
 At `--scale 1`:
 
 | Channel | Content | Used by |
 | --- | --- | --- |
-| `firehose` | 100,000 posts over two years plus ~25,000 thread replies: chat lines, paragraphs, Markdown, code, mentions, emoji | huge history scroll, switching |
+| `firehose` | 100,000 posts over two years plus ~75,000 thread replies: chat lines, paragraphs, Markdown, code, mentions, emoji | huge history scroll, switching |
 | `megathread` | Some ordinary threads, then one root with 3,000 replies | large thread |
 | `emoji-storm` | 6,000 posts of mostly emoji (Unicode, shortcodes, 120 custom), 3–14 reactions each | emoji and reactions |
 | `gallery` | 2,500 posts with 1–4 JPEGs each, from 320 distinct images between 640×400 and 4000×2500 | images |
@@ -133,8 +134,9 @@ app region with the one before it:
 - *first change*: the first frame after the input where more than 0.15% of the
   window changed (for the quick switcher, usually the switcher closing);
 - *ready*: the end of the last such change before the window stayed still for
-  600ms (1s for launches). Spinners, placeholders and images popping in all
-  push "ready" later, as they should;
+  600ms (1s for launches; for the large thread, the last change before the
+  next input, since a thread can sit still on "Loading" for seconds). Spinners,
+  placeholders and images popping in all push "ready" later, as they should;
 - *frames shown per second* while scrolling: frames in which the picture moved,
   per second of input. The capture rate (60 by default) is perfect. *Longest freeze* is
   the longest stretch without a new picture while input kept coming;

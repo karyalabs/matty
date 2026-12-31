@@ -38,6 +38,8 @@ body:
         - Linux
         - Windows
         - Web
+        - iPhone
+        - Android
     validations:
       required: true
   - type: input

@@ -1,18 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { registerHooks } from "node:module";
+import { worker } from "./load-worker.mjs";
 
 test("download redirects work with or without the browser opt-out", async () => {
-  const hooks = registerHooks({
-    resolve(specifier, context, next) {
-      if (specifier === "cloudflare:workers") {
-        return { url: "data:text/javascript,export class DurableObject {}", shortCircuit: true };
-      }
-      return next(specifier, context);
-    },
-  });
-  const { default: worker } = await import("./worker.js");
-  hooks.deregister();
   const file = "https://example.org/matty.dmg";
   let added = 0;
   const env = {
@@ -26,4 +16,17 @@ test("download redirects work with or without the browser opt-out", async () => 
     assert.equal(response.headers.get("location"), file);
     assert.equal(added, expected);
   }
+});
+
+test("an address that names no file shows the downloads and counts nothing", async () => {
+  const added = [];
+  const env = {
+    ASSETS: { fetch: () => Response.json({ files: { mac: { url: "https://example.org/matty.dmg" } } }) },
+    DOWNLOADS: { idFromName: () => "all", get: () => ({ add: (...row) => added.push(row) }) },
+  };
+  for (const kind of ["nope", "constructor"]) {
+    const response = await worker.fetch(new Request(`https://karyalabs.dev/matty/download/${kind}`), env, { waitUntil() {} });
+    assert.equal(response.headers.get("location"), "https://karyalabs.dev/matty/#download", kind);
+  }
+  assert.deepEqual(added, []);
 });

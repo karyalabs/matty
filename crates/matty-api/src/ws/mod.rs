@@ -25,14 +25,16 @@ use tokio_tungstenite::tungstenite::{self, Message, client::IntoClientRequest, h
 use crate::rt::{Instant, MaybeSend};
 #[cfg(not(target_family = "wasm"))]
 use crate::tls;
-use crate::{ApiError, Client, models::null_as_default};
+use crate::{ApiError, Client};
 
 #[cfg(target_family = "wasm")]
 mod browser;
+#[cfg(not(target_family = "wasm"))]
+mod dial;
 mod events;
 mod reconnect;
 mod seq;
-pub use events::{Event, PostUnread, Posted, ThreadReadChanged, WsEvent};
+pub use events::{Posted, ThreadReadChanged, WsEvent};
 pub use reconnect::{
     Backoff, ClientDialer, ConnectionState, Dialed, Dialer, Jitter, WsClient, WsSignal,
 };
@@ -50,6 +52,8 @@ pub struct Resume {
 /// How long [`WsConnection::connect`] waits for the upgrade, the
 /// authentication reply and `hello`, together.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+/// How a socket the server closed before its `hello` reads.
+const CLOSED_EARLY: &str = "the server closed the WebSocket";
 /// How long [`WsConnection::send`] waits for a reply.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -71,10 +75,6 @@ impl Default for WsConfig {
         }
     }
 }
-
-/// A byte stream a WebSocket can run over.
-pub trait Transport: AsyncRead + AsyncWrite + Unpin + Send + 'static {}
-impl<T: AsyncRead + AsyncWrite + Unpin + Send + 'static> Transport for T {}
 
 /// An open WebSocket, in tungstenite's frames: tokio-tungstenite's stream on
 /// the desktop, the browser's `WebSocket` on the web.
@@ -99,9 +99,6 @@ impl<T> Socket for T where
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Broadcast {
-    /// Users the event is not sent to, by id.
-    #[serde(deserialize_with = "null_as_default")]
-    pub omit_users: HashMap<String, bool>,
     /// Set when the event is for one user.
     pub user_id: String,
     /// Set when the event is for a channel's members.
@@ -186,8 +183,6 @@ pub struct Hello {
     /// Identifies this connection; a reconnect that sends it back resumes
     /// the event stream (PLAN §6.4).
     pub connection_id: String,
-    /// Server version and build, such as `10.5.14.13836...`.
-    pub server_version: String,
 }
 
 enum Command {
@@ -195,6 +190,9 @@ enum Command {
         action: String,
         data: Value,
         reply: oneshot::Sender<Result<WsReply, ApiError>>,
+    },
+    Check {
+        within: Duration,
     },
     Close,
 }
@@ -220,20 +218,12 @@ impl WsConnection {
     pub async fn connect(
         client: &Client,
     ) -> Result<(Self, mpsc::UnboundedReceiver<WsMessage>), ApiError> {
-        Self::connect_with(client, WsConfig::default()).await
+        Self::resume(client, WsConfig::default(), None).await
     }
 
-    /// [`WsConnection::connect`] with liveness settings.
-    pub async fn connect_with(
-        client: &Client,
-        config: WsConfig,
-    ) -> Result<(Self, mpsc::UnboundedReceiver<WsMessage>), ApiError> {
-        Self::resume(client, config, None).await
-    }
-
-    /// [`WsConnection::connect_with`], asking the server to resume the event
-    /// stream `resume` names. The server either replays what was missed
-    /// under the same `connection_id`, or starts over with a new one.
+    /// [`WsConnection::connect`] with liveness settings, asking the server to
+    /// resume the event stream `resume` names. The server either replays what
+    /// was missed under the same `connection_id`, or starts over with a new one.
     pub async fn resume(
         client: &Client,
         config: WsConfig,
@@ -245,26 +235,41 @@ impl WsConnection {
         // `authentication_challenge` in the handshake signs it in instead.
         #[cfg(target_family = "wasm")]
         return crate::rt::timeout(CONNECT_TIMEOUT, async move {
-            let socket = browser::open(&url).await?;
+            // On the browser's own session the cookie signs the socket in,
+            // and there is no token to send.
+            let token = match crate::browser_session::user_of(&token) {
+                Some(user) => {
+                    crate::browser_session::csrf_for(user, client.base_url())
+                        .ok_or_else(crate::client::browser_session_over)?;
+                    None
+                }
+                None => Some(token),
+            };
+            let socket = browser::open(&url, token.as_deref()).await?;
             Self::handshake(socket, token, config, resume).await
         })
         .await
         .map_err(|_| ApiError::Timeout)?;
         #[cfg(not(target_family = "wasm"))]
         crate::rt::timeout(CONNECT_TIMEOUT, async move {
-            let request = upgrade_request(&url, &token)?;
+            let request = upgrade_request(client, &url, &token)?;
             let connector = Connector::Rustls(std::sync::Arc::new(tls::client_config(
                 tls::WEBSOCKET_ALPN,
             )?));
-            let (socket, _) = tokio_tungstenite::connect_async_tls_with_config(
+            let stream = dial::dial(&url)
+                .await
+                .map_err(|error| from_tungstenite(error.into()))?;
+            let open = tokio_tungstenite::client_async_tls_with_config(
                 request,
+                stream,
                 None,
-                false,
                 Some(connector),
-            )
-            .await
-            .map_err(from_tungstenite)?;
-            Self::handshake(socket, token, config, resume).await
+            );
+            let (socket, _) = crate::aside::aside(open)
+                .await
+                .ok_or(ApiError::Timeout)?
+                .map_err(from_tungstenite)?;
+            Self::handshake(socket, Some(token), config, resume).await
         })
         .await
         .map_err(|_| ApiError::Timeout)?
@@ -273,18 +278,18 @@ impl WsConnection {
     /// Runs the WebSocket protocol for `client`'s server over a stream that
     /// is already open, such as an in-memory pipe in tests or a proxy tunnel.
     pub async fn connect_over(
-        stream: impl Transport,
+        stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
         client: &Client,
         config: WsConfig,
         resume: Option<&Resume>,
     ) -> Result<(Self, mpsc::UnboundedReceiver<WsMessage>), ApiError> {
         let token = session_token(client)?;
-        let request = upgrade_request(&websocket_url(client, resume)?, &token)?;
+        let request = upgrade_request(client, &websocket_url(client, resume)?, &token)?;
         crate::rt::timeout(CONNECT_TIMEOUT, async move {
             let (socket, _) = tokio_tungstenite::client_async(request, stream)
                 .await
                 .map_err(from_tungstenite)?;
-            Self::handshake(socket, token, config, resume).await
+            Self::handshake(socket, Some(token), config, resume).await
         })
         .await
         .map_err(|_| ApiError::Timeout)?
@@ -292,21 +297,23 @@ impl WsConnection {
 
     async fn handshake(
         mut socket: impl Socket,
-        token: String,
+        token: Option<String>,
         config: WsConfig,
         resume: Option<&Resume>,
     ) -> Result<(Self, mpsc::UnboundedReceiver<WsMessage>), ApiError> {
         // seq 1 is the authentication challenge; requests count up from 2.
-        let challenge = json!({
-            "seq": 1,
-            "action": "authentication_challenge",
-            "data": { "token": token },
-        });
-        socket
-            .send(Message::text(challenge.to_string()))
-            .await
-            .map_err(from_tungstenite)?;
-        drop(token);
+        // A socket the browser's cookie signed in has none to answer.
+        if let Some(token) = token {
+            let challenge = json!({
+                "seq": 1,
+                "action": "authentication_challenge",
+                "data": { "token": token },
+            });
+            socket
+                .send(Message::text(challenge.to_string()))
+                .await
+                .map_err(from_tungstenite)?;
+        }
 
         let (events, receiver) = mpsc::unbounded_channel();
         let (commands, command_rx) = mpsc::unbounded_channel();
@@ -316,7 +323,6 @@ impl WsConnection {
         if let Some(resume) = resume.filter(|r| !r.connection_id.is_empty()) {
             let hello = Hello {
                 connection_id: resume.connection_id.clone(),
-                server_version: String::new(),
             };
             crate::rt::spawn(run(socket, command_rx, events, config));
             return Ok((Self { hello, commands }, receiver));
@@ -327,7 +333,7 @@ impl WsConnection {
             let frame = socket
                 .next()
                 .await
-                .ok_or_else(|| ApiError::Network("the server closed the WebSocket".into()))?
+                .ok_or_else(|| ApiError::Network(CLOSED_EARLY.into()))?
                 .map_err(from_tungstenite)?;
             match parse(&frame) {
                 Some(Incoming::Reply(reply)) if reply.seq_reply == 1 && !reply.is_ok() => {
@@ -340,14 +346,11 @@ impl WsConnection {
                 }
                 Some(Incoming::Event(event)) => early.push(event),
             }
+            // A server or proxy closes like this while it restarts, so it
+            // says nothing about the token.
             if let Message::Close(close) = frame {
                 let reason = close.map(|c| c.reason.to_string()).unwrap_or_default();
-                return Err(ApiError::Server {
-                    status: 401,
-                    id: String::new(),
-                    message: format!("the server closed the WebSocket: {reason}"),
-                    request_id: None,
-                });
+                return Err(ApiError::Network(format!("{CLOSED_EARLY}: {reason}")));
             }
         };
 
@@ -359,8 +362,7 @@ impl WsConnection {
     }
 
     /// The `hello` the server sent on connecting. For a resumed connection,
-    /// which gets no `hello`, the resumed `connection_id` and an empty
-    /// version.
+    /// which gets no `hello`, the resumed `connection_id`.
     pub fn hello(&self) -> &Hello {
         &self.hello
     }
@@ -379,6 +381,13 @@ impl WsConnection {
             .await
             .map_err(|_| ApiError::Timeout)?
             .map_err(|_| closed())?
+    }
+
+    /// Pings now rather than at the next [`WsConfig::ping_interval`], and
+    /// gives up on the connection when nothing at all arrives `within` this
+    /// time. For when something else makes it look dead.
+    pub fn check(&self, within: Duration) {
+        let _ = self.commands.send(Command::Check { within });
     }
 
     /// Tells the channel's members the user is typing; `parent_id` is the
@@ -551,6 +560,15 @@ async fn run(
                         }
                     }
                 }
+                Some(Command::Check { within }) => {
+                    let request = json!({ "seq": next_seq, "action": "ping" });
+                    next_seq += 1;
+                    if let Err(error) = socket.send(Message::text(request.to_string())).await {
+                        break DisconnectReason::Lost(error.to_string());
+                    }
+                    let soon = Instant::now() + within;
+                    deadline = Some(deadline.map_or(soon, |before| before.min(soon)));
+                }
                 Some(Command::Close) | None => {
                     // Sends a close frame and waits for the socket to shut.
                     let _ = socket.close().await;
@@ -579,6 +597,7 @@ fn session_token(client: &Client) -> Result<String, ApiError> {
 /// which still works behind a proxy that strips the header).
 #[cfg_attr(target_family = "wasm", allow(dead_code))]
 fn upgrade_request(
+    client: &Client,
     url: &url::Url,
     token: &str,
 ) -> Result<tungstenite::handshake::client::Request, ApiError> {
@@ -592,6 +611,7 @@ fn upgrade_request(
         .map_err(|_| ApiError::InvalidUrl("the session token is not a valid header".into()))?;
     bearer.set_sensitive(true);
     headers.insert("Authorization", bearer);
+    headers.extend(client.preauth_header());
     Ok(request)
 }
 
@@ -633,6 +653,11 @@ fn closed() -> ApiError {
 fn from_tungstenite(error: tungstenite::Error) -> ApiError {
     use tungstenite::Error;
     match error {
+        Error::Http(response)
+            if crate::client::wants_preauth(response.status(), response.headers()) =>
+        {
+            ApiError::PreauthRequired
+        }
         Error::Http(response) => ApiError::Server {
             status: response.status().as_u16(),
             id: String::new(),

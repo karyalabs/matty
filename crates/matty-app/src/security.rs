@@ -5,16 +5,21 @@
 use std::sync::Arc;
 
 use base64::Engine as _;
+use gpui_kit::base::v_flex;
 use gpui_kit::{
-    AppContext as _, Context, Entity, EventEmitter, Focusable as _, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _,
+    AppContext as _, Context, Div, Entity, EventEmitter, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Rgba, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window, div, prelude::FluentBuilder as _,
 };
 use matty_api::{
     AccessToken, MfaSecret,
     models::{OAuthApp, Session},
 };
 
+use crate::fields::{FocusSoon as _, TextEntity as _};
+use crate::style::{
+    self, TypeStyleExt as _, closes, col, ghost, ghost_sm, id, outline, outline_sm, primary, row,
+};
 use crate::t;
 use crate::ui::{
     button::{Button, ButtonSize, ButtonVariant},
@@ -23,40 +28,7 @@ use crate::ui::{
     input::{InputEvent, InputState},
     theme::UiTheme,
 };
-
-/// What the Security dialog asks the server for.
-pub enum SecurityEvent {
-    ChangePassword {
-        current: String,
-        new: String,
-    },
-    SignOut {
-        session_id: String,
-    },
-    /// A new secret to set up multi-factor authentication with.
-    MfaSecret,
-    /// Turn multi-factor authentication on with `code`, or off.
-    SetMfa {
-        activate: bool,
-        code: String,
-    },
-    CreateToken {
-        description: String,
-    },
-    SetTokenActive {
-        token_id: String,
-        active: bool,
-    },
-    DeleteToken {
-        token_id: String,
-    },
-    /// Deactivate the user's own account, once they confirmed.
-    Deactivate,
-    /// Take back an OAuth 2.0 app's permission to act for the user.
-    Deauthorize {
-        client_id: String,
-    },
-}
+use matty_sync::Request;
 
 /// Where Deactivate account stands.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -102,7 +74,7 @@ enum Mfa {
     On,
 }
 
-impl EventEmitter<SecurityEvent> for SecurityView {}
+impl EventEmitter<Request> for SecurityView {}
 
 pub struct SecurityView {
     dialog: DialogHandle,
@@ -144,7 +116,6 @@ pub struct SecurityView {
     _subscriptions: Vec<Subscription>,
 }
 
-/// Why the typed passwords can't be sent yet, if they can't.
 /// The server's password rules in a sentence, as the web app spells them
 /// out under New password.
 fn rules_text(rules: &matty_api::PasswordRules) -> SharedString {
@@ -177,6 +148,7 @@ fn rules_text(rules: &matty_api::PasswordRules) -> SharedString {
     }
 }
 
+/// Why the typed passwords can't be sent yet, if they can't.
 fn password_problem(
     current: &str,
     new: &str,
@@ -283,6 +255,11 @@ impl SecurityView {
         }
     }
 
+    /// Whether the dialog is open.
+    pub fn is_open(&self) -> bool {
+        self.dialog.is_open()
+    }
+
     /// Opens the dialog; `password` says whether the account has a
     /// Mattermost password to change rather than single sign-on, and `mfa`
     /// whether multi-factor authentication is on and whether the server
@@ -305,11 +282,9 @@ impl SecurityView {
         self.mfa_required = mfa.is_some_and(|(_, required)| required);
         self.mfa_error = None;
         self.mfa_busy = false;
-        self.mfa_code
-            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.mfa_code.set_text("", window, cx);
         self.tokens = tokens.then(Tokens::default);
-        self.token_description
-            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.token_description.set_text("", window, cx);
         self.deactivation = Deactivation::Idle;
         self.mfa_only = false;
         self.clear(window, cx);
@@ -367,12 +342,7 @@ impl SecurityView {
     /// then a warning with Cancel and Deactivate.
     fn deactivate_section(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        let note = |text: SharedString, color| {
-            div()
-                .text_size(theme.text(13.))
-                .text_color(color)
-                .child(text)
-        };
+        let note = |text: SharedString, color| note(text, color, &theme);
         let asking = matches!(
             self.deactivation,
             Deactivation::Confirming | Deactivation::Busy
@@ -383,9 +353,7 @@ impl SecurityView {
                 .flex()
                 .gap(theme.space(2.))
                 .child(
-                    Button::new("security.deactivate.cancel")
-                        .variant(ButtonVariant::Ghost)
-                        .label(t!("security-mfa-cancel"))
+                    ghost("security.deactivate.cancel", t!("security-mfa-cancel"))
                         .disabled(busy)
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.deactivation = Deactivation::Idle;
@@ -399,29 +367,25 @@ impl SecurityView {
                         .disabled(busy)
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.deactivation = Deactivation::Busy;
-                            cx.emit(SecurityEvent::Deactivate);
+                            cx.emit(Request::DeactivateAccount);
                             cx.notify();
                         })),
                 )
         } else {
             div().flex().child(
-                Button::new("security.deactivate")
-                    .variant(ButtonVariant::Outline)
-                    .label(t!("security-deactivate-button"))
-                    .on_click(cx.listener(|this, _, _, cx| {
+                outline("security.deactivate", t!("security-deactivate-button")).on_click(
+                    cx.listener(|this, _, _, cx| {
                         this.deactivation = Deactivation::Confirming;
                         cx.notify();
-                    })),
+                    }),
+                ),
             )
         };
         let error = match &self.deactivation {
             Deactivation::Failed(said) => Some(note(said.clone(), theme.colors.destructive)),
             _ => None,
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(1.))
+        col(&theme, 1.)
             .child(section_heading(t!("security-deactivate"), &theme))
             .child(if asking {
                 note(t!("security-deactivate-ask"), theme.colors.destructive)
@@ -451,8 +415,7 @@ impl SecurityView {
             .map(|png| Arc::new(gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, png)));
         self.mfa = Some(Mfa::SettingUp { secret, qr });
         self.mfa_busy = false;
-        let focus = self.mfa_code.read(cx).focus_handle(cx);
-        window.on_next_frame(move |window, cx| window.focus(&focus, cx));
+        self.mfa_code.focus_soon(window, cx);
         cx.notify();
     }
 
@@ -472,8 +435,7 @@ impl SecurityView {
             Ok(on) => {
                 self.mfa = Some(if on { Mfa::On } else { Mfa::Off });
                 self.mfa_error = None;
-                self.mfa_code
-                    .update(cx, |input, cx| input.set_value("", window, cx));
+                self.mfa_code.set_text("", window, cx);
                 // Set up as the server required: nothing more to do here.
                 if on && self.mfa_only {
                     self.dialog.close(window, cx);
@@ -503,14 +465,23 @@ impl SecurityView {
         tokens.busy = false;
         match result {
             Ok(answer) => {
-                tokens.list = Some(answer.tokens);
+                let mut list = answer.tokens.to_vec();
+                // The rest of the list may not have come with a new token.
+                if answer.created.is_some() {
+                    let old = tokens.list.iter().flat_map(|old| old.iter());
+                    for one in old {
+                        if !list.iter().any(|new| new.id == one.id) {
+                            list.push(one.clone());
+                        }
+                    }
+                }
+                tokens.list = Some(list.into());
                 tokens.confirm_delete = None;
                 tokens.error = None;
                 if let Some(created) = answer.created {
                     tokens.created = Some(created);
                     tokens.creating = false;
-                    self.token_description
-                        .update(cx, |input, cx| input.set_value("", window, cx));
+                    self.token_description.set_text("", window, cx);
                 }
             }
             Err(error) => tokens.error = Some(error),
@@ -525,13 +496,12 @@ impl SecurityView {
         tokens.creating = true;
         tokens.created = None;
         tokens.error = None;
-        let focus = self.token_description.read(cx).focus_handle(cx);
-        window.on_next_frame(move |window, cx| window.focus(&focus, cx));
+        self.token_description.focus_soon(window, cx);
         cx.notify();
     }
 
     fn create_token(&mut self, cx: &mut Context<Self>) {
-        let description = self.token_description.read(cx).value().trim().to_string();
+        let description = self.token_description.typed(cx);
         let Some(tokens) = self.tokens.as_mut() else {
             return;
         };
@@ -540,7 +510,7 @@ impl SecurityView {
         }
         tokens.busy = true;
         tokens.error = None;
-        cx.emit(SecurityEvent::CreateToken { description });
+        cx.emit(Request::CreateAccessToken { description });
         cx.notify();
     }
 
@@ -549,12 +519,11 @@ impl SecurityView {
             tokens.creating = false;
             tokens.error = None;
         }
-        self.token_description
-            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.token_description.set_text("", window, cx);
         cx.notify();
     }
 
-    fn token_action(&mut self, event: SecurityEvent, cx: &mut Context<Self>) {
+    fn token_action(&mut self, request: Request, cx: &mut Context<Self>) {
         let Some(tokens) = self.tokens.as_mut() else {
             return;
         };
@@ -563,25 +532,17 @@ impl SecurityView {
         }
         tokens.busy = true;
         tokens.error = None;
-        cx.emit(event);
+        cx.emit(request);
         cx.notify();
     }
 
     fn tokens_section(&self, tokens: &Tokens, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         let muted = theme.colors.muted_foreground;
-        let note = |text: SharedString, color| {
-            div()
-                .text_size(theme.text(13.))
-                .text_color(color)
-                .child(text)
-        };
+        let note = |text: SharedString, color| note(text, color, &theme);
         let created = tokens.created.clone().map(|created| {
             let secret = created.token.clone();
-            div()
-                .flex()
-                .flex_col()
-                .gap(theme.space(2.))
+            col(&theme, 2.)
                 .p(theme.space(3.))
                 .rounded(theme.radius.md)
                 .border_1()
@@ -601,21 +562,16 @@ impl SecurityView {
                         .justify_end()
                         .gap(theme.space(2.))
                         .child(
-                            Button::new("security.token.copy")
-                                .variant(ButtonVariant::Outline)
-                                .size(ButtonSize::Sm)
-                                .label(t!("security-token-copy"))
-                                .on_click(move |_, _, cx| {
+                            outline_sm("security.token.copy", t!("security-token-copy")).on_click(
+                                move |_, _, cx| {
                                     cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
                                         secret.clone(),
                                     ));
-                                }),
+                                },
+                            ),
                         )
                         .child(
-                            Button::new("security.token.dismiss")
-                                .variant(ButtonVariant::Ghost)
-                                .size(ButtonSize::Sm)
-                                .label(t!("security-token-copied"))
+                            ghost_sm("security.token.dismiss", t!("security-token-copied"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     if let Some(tokens) = this.tokens.as_mut() {
                                         tokens.created = None;
@@ -636,25 +592,18 @@ impl SecurityView {
                 .map(|(index, token)| {
                     let id = token.id.clone();
                     let confirming = tokens.confirm_delete.as_deref() == Some(id.as_str());
-                    let element = |name: &str| {
-                        gpui_kit::ElementId::Name(format!("security.token.{name}.{id}").into())
-                    };
+                    let element = |name: &str| id!("security.token.{name}.{id}");
                     let actions = if confirming {
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(theme.space(2.))
+                        style::row(&theme, 2.)
                             .child(
-                                Button::new(element("keep"))
-                                    .variant(ButtonVariant::Ghost)
-                                    .size(ButtonSize::Sm)
-                                    .label(t!("security-mfa-cancel"))
-                                    .on_click(cx.listener(|this, _, _, cx| {
+                                ghost_sm(element("keep"), t!("security-mfa-cancel")).on_click(
+                                    cx.listener(|this, _, _, cx| {
                                         if let Some(tokens) = this.tokens.as_mut() {
                                             tokens.confirm_delete = None;
                                         }
                                         cx.notify();
-                                    })),
+                                    }),
+                                ),
                             )
                             .child(
                                 Button::new(element("confirm"))
@@ -666,7 +615,7 @@ impl SecurityView {
                                         let id = id.clone();
                                         move |this, _, _, cx| {
                                             this.token_action(
-                                                SecurityEvent::DeleteToken {
+                                                Request::RevokeAccessToken {
                                                     token_id: id.clone(),
                                                 },
                                                 cx,
@@ -676,38 +625,32 @@ impl SecurityView {
                             )
                     } else {
                         let active = token.is_active;
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(theme.space(2.))
+                        style::row(&theme, 2.)
                             .child(
-                                Button::new(element("toggle"))
-                                    .variant(ButtonVariant::Outline)
-                                    .size(ButtonSize::Sm)
-                                    .label(if active {
+                                outline_sm(
+                                    element("toggle"),
+                                    if active {
                                         t!("security-mfa-turn-off")
                                     } else {
                                         t!("security-mfa-turn-on")
-                                    })
-                                    .disabled(tokens.busy)
-                                    .on_click(cx.listener({
-                                        let id = id.clone();
-                                        move |this, _, _, cx| {
-                                            this.token_action(
-                                                SecurityEvent::SetTokenActive {
-                                                    token_id: id.clone(),
-                                                    active: !active,
-                                                },
-                                                cx,
-                                            )
-                                        }
-                                    })),
+                                    },
+                                )
+                                .disabled(tokens.busy)
+                                .on_click(cx.listener({
+                                    let id = id.clone();
+                                    move |this, _, _, cx| {
+                                        this.token_action(
+                                            Request::SetAccessTokenActive {
+                                                token_id: id.clone(),
+                                                active: !active,
+                                            },
+                                            cx,
+                                        )
+                                    }
+                                })),
                             )
                             .child(
-                                Button::new(element("delete"))
-                                    .variant(ButtonVariant::Ghost)
-                                    .size(ButtonSize::Sm)
-                                    .label(t!("security-token-delete"))
+                                ghost_sm(element("delete"), t!("security-token-delete"))
                                     .disabled(tokens.busy)
                                     .on_click(cx.listener({
                                         let id = id.clone();
@@ -725,25 +668,16 @@ impl SecurityView {
                     } else {
                         token.description.clone().into()
                     };
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(theme.space(3.))
+                    style::row(&theme, 3.)
                         .py(theme.space(2.))
                         .when(index > 0, |row| {
                             row.border_t_1().border_color(theme.colors.border)
                         })
                         .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
+                            v_flex()
+                                .fill_w()
                                 .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(theme.space(2.))
+                                    style::row(&theme, 2.)
                                         .child(
                                             div()
                                                 .min_w_0()
@@ -793,15 +727,11 @@ impl SecurityView {
                     ),
                 )
                 .child(
-                    Button::new("security.token.cancel")
-                        .variant(ButtonVariant::Ghost)
-                        .label(t!("security-mfa-cancel"))
+                    ghost("security.token.cancel", t!("security-mfa-cancel"))
                         .on_click(cx.listener(|this, _, window, cx| this.cancel_token(window, cx))),
                 )
                 .child(
-                    Button::new("security.token.create")
-                        .variant(ButtonVariant::Default)
-                        .label(t!("security-token-create"))
+                    primary("security.token.create", t!("security-token-create"))
                         .disabled(tokens.busy || !description_typed)
                         .on_click(cx.listener(|this, _, _, cx| this.create_token(cx))),
                 )
@@ -811,21 +741,16 @@ impl SecurityView {
                 .flex()
                 .pt(theme.space(1.))
                 .child(
-                    Button::new("security.token.new")
-                        .variant(ButtonVariant::Outline)
-                        .label(t!("security-token-new"))
+                    outline("security.token.new", t!("security-token-new"))
                         .on_click(cx.listener(|this, _, window, cx| this.start_token(window, cx))),
                 )
                 .into_any_element()
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(1.))
+        col(&theme, 1.)
             .child(section_heading(t!("security-tokens"), &theme))
             .child(note(t!("security-tokens-hint"), muted))
             .children(created)
-            .child(div().flex().flex_col().children(rows))
+            .child(v_flex().children(rows))
             .child(create)
             .children(
                 tokens
@@ -839,17 +764,17 @@ impl SecurityView {
         self.mfa = Some(Mfa::Starting);
         self.mfa_error = None;
         self.mfa_busy = true;
-        cx.emit(SecurityEvent::MfaSecret);
+        cx.emit(Request::MfaSecret);
         cx.notify();
     }
 
     fn turn_on_mfa(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        let code = self.mfa_code.read(cx).value().trim().to_string();
+        let code = self.mfa_code.typed(cx);
         if self.mfa_busy || code.is_empty() || !matches!(self.mfa, Some(Mfa::SettingUp { .. })) {
             return;
         }
         self.mfa_busy = true;
-        cx.emit(SecurityEvent::SetMfa {
+        cx.emit(Request::SetMfa {
             activate: true,
             code,
         });
@@ -862,7 +787,7 @@ impl SecurityView {
         }
         self.mfa_busy = true;
         self.mfa_error = None;
-        cx.emit(SecurityEvent::SetMfa {
+        cx.emit(Request::SetMfa {
             activate: false,
             code: String::new(),
         });
@@ -873,39 +798,27 @@ impl SecurityView {
         self.mfa = Some(Mfa::Off);
         self.mfa_error = None;
         self.mfa_busy = false;
-        self.mfa_code
-            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.mfa_code.set_text("", window, cx);
         cx.notify();
     }
 
     fn mfa_section(&self, mfa: &Mfa, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        let note = |text: SharedString, color| {
-            div()
-                .text_size(theme.text(13.))
-                .text_color(color)
-                .child(text)
-        };
+        let note = |text: SharedString, color| note(text, color, &theme);
         let error = self
             .mfa_error
             .clone()
             .map(|error| note(error, theme.colors.destructive));
         let body = match mfa {
-            Mfa::Off | Mfa::Starting => div()
-                .flex()
-                .items_center()
-                .gap(theme.space(3.))
+            Mfa::Off | Mfa::Starting => style::row(&theme, 3.)
                 .child(
                     div()
-                        .flex_1()
-                        .min_w_0()
+                        .fill_w()
                         .child(note(t!("security-mfa-off"), theme.colors.muted_foreground)),
                 )
                 .child(
                     div().flex_none().child(
-                        Button::new("security.mfa.set-up")
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("security-mfa-set-up"))
+                        outline("security.mfa.set-up", t!("security-mfa-set-up"))
                             .disabled(self.mfa_busy)
                             .on_click(cx.listener(|this, _, _, cx| this.start_mfa(cx))),
                     ),
@@ -929,12 +842,8 @@ impl SecurityView {
                             })),
                     )
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(theme.space(2.))
+                        col(&theme, 2.)
+                            .fill_w()
                             .child(note(t!("security-mfa-scan"), theme.colors.muted_foreground))
                             .child(
                                 div()
@@ -953,17 +862,13 @@ impl SecurityView {
                                     .justify_end()
                                     .gap(theme.space(2.))
                                     .child(
-                                        Button::new("security.mfa.cancel")
-                                            .variant(ButtonVariant::Ghost)
-                                            .label(t!("security-mfa-cancel"))
+                                        ghost("security.mfa.cancel", t!("security-mfa-cancel"))
                                             .on_click(cx.listener(|this, _, window, cx| {
                                                 this.cancel_mfa(window, cx)
                                             })),
                                     )
                                     .child(
-                                        Button::new("security.mfa.turn-on")
-                                            .variant(ButtonVariant::Default)
-                                            .label(t!("security-mfa-turn-on"))
+                                        primary("security.mfa.turn-on", t!("security-mfa-turn-on"))
                                             .disabled(self.mfa_busy || !code_typed)
                                             .on_click(cx.listener(|this, _, window, cx| {
                                                 this.turn_on_mfa(window, cx)
@@ -973,16 +878,10 @@ impl SecurityView {
                     )
                     .into_any_element()
             }
-            Mfa::On => div()
-                .flex()
-                .items_center()
-                .gap(theme.space(3.))
+            Mfa::On => style::row(&theme, 3.)
                 .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
+                    v_flex()
+                        .fill_w()
                         .child(note(t!("security-mfa-on"), theme.colors.muted_foreground))
                         .when(self.mfa_required, |column| {
                             column.child(note(
@@ -994,9 +893,7 @@ impl SecurityView {
                 .when(!self.mfa_required, |row| {
                     row.child(
                         div().flex_none().child(
-                            Button::new("security.mfa.turn-off")
-                                .variant(ButtonVariant::Outline)
-                                .label(t!("security-mfa-turn-off"))
+                            outline("security.mfa.turn-off", t!("security-mfa-turn-off"))
                                 .disabled(self.mfa_busy)
                                 .on_click(cx.listener(|this, _, _, cx| this.turn_off_mfa(cx))),
                         ),
@@ -1004,10 +901,7 @@ impl SecurityView {
                 })
                 .into_any_element(),
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(2.))
+        col(&theme, 2.)
             .child(section_heading(t!("security-mfa"), &theme))
             .child(body)
             .children(error)
@@ -1015,7 +909,7 @@ impl SecurityView {
 
     fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for input in [&self.current, &self.new, &self.confirm] {
-            input.update(cx, |input, cx| input.set_value("", window, cx));
+            input.set_text("", window, cx);
         }
     }
 
@@ -1032,7 +926,7 @@ impl SecurityView {
                 &current,
                 &new,
                 &confirm,
-                &crate::priority::Features::read(cx).password,
+                &crate::priority::Features::read(cx).password_rules,
             )
             .is_none()
     }
@@ -1042,13 +936,13 @@ impl SecurityView {
             return;
         }
         let (current, new, _) = self.typed(cx);
-        cx.emit(SecurityEvent::ChangePassword { current, new });
+        cx.emit(Request::ChangePassword { current, new });
     }
 
     fn password_section(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         let (current, new, confirm) = self.typed(cx);
-        let rules = crate::priority::Features::read(cx).password;
+        let rules = crate::priority::Features::read(cx).password_rules;
         let problem = password_problem(&current, &new, &confirm, &rules);
         let status = match (&self.result, problem) {
             (_, Some(problem)) => Some((problem, theme.colors.destructive)),
@@ -1056,10 +950,7 @@ impl SecurityView {
             (Some(Err(error)), None) => Some((error.clone(), theme.colors.destructive)),
             (None, None) => None,
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(3.))
+        col(&theme, 3.)
             .child(section_heading(t!("security-password"), &theme))
             .when(self.password_updated > 0, |section| {
                 let when = crate::scheduled::when_label(
@@ -1088,33 +979,21 @@ impl SecurityView {
                         Field::new("security.confirm", &self.confirm).label(t!("security-confirm")),
                     )),
             )
+            .child(note(
+                rules_text(&rules),
+                theme.colors.muted_foreground,
+                &theme,
+            ))
             .child(
-                div()
-                    .text_size(theme.text(13.))
-                    .text_color(theme.colors.muted_foreground)
-                    .child(rules_text(&rules)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(theme.space(3.))
+                row(&theme, 3.)
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
-                            .children(status.map(|(text, color)| {
-                                div()
-                                    .text_size(theme.text(13.))
-                                    .text_color(color)
-                                    .child(text)
-                            })),
+                            .fill_w()
+                            .children(status.map(|(text, color)| note(text, color, &theme))),
                     )
                     .child(
                         div().flex_none().child(
-                            Button::new("security.change")
-                                .variant(ButtonVariant::Default)
-                                .label(t!("security-change"))
+                            primary("security.change", t!("security-change"))
                                 .disabled(!self.can_change(cx))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.change_password(window, cx)
@@ -1127,20 +1006,16 @@ impl SecurityView {
     /// For single sign-on, where the password lives instead (#958).
     fn sign_in_section(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(1.))
+        col(&theme, 1.)
             .child(section_heading(t!("security-sign-in"), &theme))
-            .child(
-                div()
-                    .text_size(theme.text(13.))
-                    .text_color(theme.colors.muted_foreground)
-                    .child(t!(
-                        "security-sign-in-sso",
-                        service = crate::profile_editor::service_name(&self.sign_in)
-                    )),
-            )
+            .child(note(
+                t!(
+                    "security-sign-in-sso",
+                    service = matty_api::capabilities::service_name(&self.sign_in)
+                ),
+                theme.colors.muted_foreground,
+                &theme,
+            ))
     }
 
     fn apps_section(
@@ -1149,13 +1024,7 @@ impl SecurityView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        let note = |text: SharedString| {
-            div()
-                .text_size(theme.text(13.))
-                .text_color(theme.colors.muted_foreground)
-                .child(text)
-                .into_any_element()
-        };
+        let note = |text| note(text, theme.colors.muted_foreground, &theme).into_any_element();
         let rows: Vec<_> = match apps {
             None => vec![note(t!("security-loading"))],
             Some(apps) if apps.is_empty() => vec![note(t!("security-apps-none"))],
@@ -1164,20 +1033,14 @@ impl SecurityView {
                 .enumerate()
                 .map(|(index, app)| {
                     let client_id = app.id.clone();
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(theme.space(3.))
+                    style::row(&theme, 3.)
                         .py(theme.space(2.))
                         .when(index > 0, |row| {
                             row.border_t_1().border_color(theme.colors.border)
                         })
                         .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
+                            v_flex()
+                                .fill_w()
                                 .child(
                                     div()
                                         .text_size(theme.text(14.))
@@ -1195,19 +1058,17 @@ impl SecurityView {
                                 }),
                         )
                         .child(
-                            Button::new(gpui_kit::ElementId::Name(
-                                format!("security.deauthorize.{}", app.id).into(),
-                            ))
-                            .variant(ButtonVariant::Outline)
-                            .size(ButtonSize::Sm)
-                            .label(t!("security-app-deauthorize"))
+                            outline_sm(
+                                id!("security.deauthorize.{}", app.id),
+                                t!("security-app-deauthorize"),
+                            )
                             .aria_label(t!(
                                 "security-app-deauthorize-name",
                                 name = app.name.clone()
                             ))
                             .on_click(cx.listener(
                                 move |_, _, _, cx| {
-                                    cx.emit(SecurityEvent::Deauthorize {
+                                    cx.emit(Request::DeauthorizeApp {
                                         client_id: client_id.clone(),
                                     });
                                 },
@@ -1217,10 +1078,7 @@ impl SecurityView {
                 })
                 .collect(),
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(1.))
+        col(&theme, 1.)
             .child(section_heading(t!("security-apps"), &theme))
             .child(note(t!("security-apps-hint")))
             .children(rows)
@@ -1232,11 +1090,12 @@ impl SecurityView {
         let clock = crate::settings::ClockFormat::current(cx);
         let rows: Vec<_> = match &self.sessions {
             None => vec![
-                div()
-                    .text_size(theme.text(13.))
-                    .text_color(theme.colors.muted_foreground)
-                    .child(t!("security-loading"))
-                    .into_any_element(),
+                note(
+                    t!("security-loading"),
+                    theme.colors.muted_foreground,
+                    &theme,
+                )
+                .into_any_element(),
             ],
             Some(sessions) => sessions
                 .iter()
@@ -1245,20 +1104,14 @@ impl SecurityView {
                     let session_id = session.id.clone();
                     let active =
                         crate::scheduled::when_label(session.last_activity_at, &now, clock);
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(theme.space(3.))
+                    style::row(&theme, 3.)
                         .py(theme.space(2.))
                         .when(index > 0, |row| {
                             row.border_t_1().border_color(theme.colors.border)
                         })
                         .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
+                            v_flex()
+                                .fill_w()
                                 .child(div().text_size(theme.text(14.)).child(device(session)))
                                 .child(
                                     div()
@@ -1271,15 +1124,13 @@ impl SecurityView {
                                 ),
                         )
                         .child(
-                            Button::new(gpui_kit::ElementId::Name(
-                                format!("security.revoke.{}", session.id).into(),
-                            ))
-                            .variant(ButtonVariant::Outline)
-                            .size(ButtonSize::Sm)
-                            .label(t!("security-sign-out"))
+                            outline_sm(
+                                id!("security.revoke.{}", session.id),
+                                t!("security-sign-out"),
+                            )
                             .on_click(cx.listener(
                                 move |_, _, _, cx| {
-                                    cx.emit(SecurityEvent::SignOut {
+                                    cx.emit(Request::RevokeSession {
                                         session_id: session_id.clone(),
                                     });
                                 },
@@ -1289,17 +1140,13 @@ impl SecurityView {
                 })
                 .collect(),
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(1.))
+        col(&theme, 1.)
             .child(section_heading(t!("security-devices"), &theme))
-            .child(
-                div()
-                    .text_size(theme.text(13.))
-                    .text_color(theme.colors.muted_foreground)
-                    .child(t!("security-devices-hint")),
-            )
+            .child(note(
+                t!("security-devices-hint"),
+                theme.colors.muted_foreground,
+                &theme,
+            ))
             .child(
                 div()
                     .id("security.sessions")
@@ -1317,33 +1164,19 @@ fn section_heading(text: SharedString, theme: &UiTheme) -> impl IntoElement + us
         .child(text)
 }
 
+fn note(text: SharedString, color: Rgba, theme: &UiTheme) -> Div {
+    div()
+        .text_size(theme.text(13.))
+        .text_color(color)
+        .child(text)
+}
+
 /// How a session's device reads: "Mac OS · Chrome", or the platform alone.
 fn device(session: &Session) -> SharedString {
-    let prop = |key: &str| {
-        session
-            .props
-            .get(key)
-            .map(|value| value.trim())
-            // The server's word for a user agent it could not read.
-            .filter(|value| !value.is_empty() && !value.starts_with("Unknown")) // i18n-ignore
-    };
-    let browser = prop("browser").map(|browser| browser.split('/').next().unwrap_or(browser));
-    let parts: Vec<&str> = [prop("os").or_else(|| prop("platform")), browser]
-        .into_iter()
-        .flatten()
-        .collect();
-    if parts.is_empty() {
-        if session
-            .props
-            .get("isMobile")
-            .is_some_and(|value| value == "true")
-        {
-            t!("security-mobile")
-        } else {
-            t!("security-unknown-device")
-        }
-    } else {
-        parts.join(" · ").into()
+    match session.device() {
+        Some(device) => device.into(),
+        None if session.is_mobile() => t!("security-mobile"),
+        None => t!("security-unknown-device"),
     }
 }
 
@@ -1379,11 +1212,8 @@ impl Render for SecurityView {
             .child(dialog_title("security.title", cx).child(title))
             .child(dialog_description("security.description", cx).child(hint))
             .child(
-                div()
+                col(&theme, 5.)
                     .pt(theme.space(2.))
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(5.))
                     .children(password)
                     .children(mfa)
                     .children(tokens)
@@ -1391,19 +1221,13 @@ impl Render for SecurityView {
                     .children(sessions)
                     .children(deactivate),
             )
-            .child(
-                div().flex().justify_end().pt(theme.space(2.)).child(
-                    Button::new("security.done")
-                        .variant(ButtonVariant::Outline)
-                        .label(t!("security-done"))
-                        .on_click(cx.listener(|this, _, window, cx| this.dialog.close(window, cx))),
-                ),
-            );
+            .child(div().flex().justify_end().pt(theme.space(2.)).child(
+                outline("security.done", t!("security-done")).on_click(closes(&self.dialog)),
+            ));
         let element = dialog("security", &self.dialog, popup, window, cx);
         if self.focus_first && self.dialog.is_open() {
             self.focus_first = false;
-            let focus = self.current.read(cx).focus_handle(cx);
-            window.on_next_frame(move |window, cx| window.focus(&focus, cx));
+            self.current.focus_soon(window, cx);
         }
         div().child(element)
     }
@@ -1417,25 +1241,17 @@ mod tests {
     /// goes only when the server does not require it.
     #[gpui_kit::test]
     fn multi_factor_set_up_turns_on_with_a_code(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
-        });
-        let window = cx.add_window(SecurityView::new);
-        let view = window.root(cx).unwrap();
-        let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-        cx.update(|cx| {
-            let events = events.clone();
-            cx.subscribe(&view, move |_, event: &SecurityEvent, _| {
-                events.borrow_mut().push(match event {
-                    SecurityEvent::MfaSecret => "secret".to_owned(),
-                    SecurityEvent::SetMfa { activate, code } => format!("{activate} {code}"),
+        cx.update(crate::init_for_tests);
+        let (view, cx) = cx.add_window_view(SecurityView::new);
+        let events = cx.update(|_, cx| {
+            crate::surface::heard(&view, cx, |event| {
+                Some(match event {
+                    Request::MfaSecret => "secret".to_owned(),
+                    Request::SetMfa { activate, code } => format!("{activate} {code}"),
                     _ => "other".to_owned(),
-                });
+                })
             })
-            .detach();
         });
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
                 view.open(true, Some((false, false)), false, window, cx);
@@ -1479,35 +1295,26 @@ mod tests {
     /// secret shows once, and Delete asks before it sends.
     #[gpui_kit::test]
     fn access_tokens_create_once_and_delete_on_confirm(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
-        });
-        let window = cx.add_window(SecurityView::new);
-        let view = window.root(cx).unwrap();
-        let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-        cx.update(|cx| {
-            let events = events.clone();
-            cx.subscribe(&view, move |_, event: &SecurityEvent, _| {
-                events.borrow_mut().push(match event {
-                    SecurityEvent::CreateToken { description } => format!("create {description}"),
-                    SecurityEvent::SetTokenActive { token_id, active } => {
+        cx.update(crate::init_for_tests);
+        let (view, cx) = cx.add_window_view(SecurityView::new);
+        let events = cx.update(|_, cx| {
+            crate::surface::heard(&view, cx, |event| {
+                Some(match event {
+                    Request::CreateAccessToken { description } => format!("create {description}"),
+                    Request::SetAccessTokenActive { token_id, active } => {
                         format!("active {token_id} {active}")
                     }
-                    SecurityEvent::DeleteToken { token_id } => format!("delete {token_id}"),
+                    Request::RevokeAccessToken { token_id } => format!("delete {token_id}"),
                     _ => "other".to_owned(),
-                });
+                })
             })
-            .detach();
         });
         let token = |id: &str, token: &str| AccessToken {
             id: id.into(),
             token: token.into(),
             description: "deploy bot".into(),
             is_active: true,
-            ..AccessToken::default()
         };
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
                 view.open(true, None, true, window, cx);
@@ -1535,8 +1342,20 @@ mod tests {
                 let tokens = view.tokens.as_ref().unwrap();
                 assert_eq!(tokens.created.as_ref().unwrap().token, "secret");
                 assert!(!tokens.creating);
+                // Only the new one came with it: the others stay listed.
+                view.set_tokens(
+                    Ok(crate::live::AccessTokens {
+                        created: Some(Arc::new(token("t2", "secret"))),
+                        tokens: Arc::from([token("t2", "")]),
+                    }),
+                    window,
+                    cx,
+                );
+                let list = view.tokens.as_ref().unwrap().list.as_ref().unwrap();
+                let ids: Vec<_> = list.iter().map(|token| token.id.as_str()).collect();
+                assert_eq!(ids, ["t2", "t1"]);
                 view.token_action(
-                    SecurityEvent::SetTokenActive {
+                    Request::SetAccessTokenActive {
                         token_id: "t1".into(),
                         active: false,
                     },
@@ -1548,7 +1367,7 @@ mod tests {
                     Some("No permission.")
                 );
                 view.token_action(
-                    SecurityEvent::DeleteToken {
+                    Request::RevokeAccessToken {
                         token_id: "t1".into(),
                     },
                     cx,

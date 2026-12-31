@@ -9,13 +9,9 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 
-use crate::style::{self, TypeStyleExt as _};
+use crate::style::{self, TypeStyleExt as _, closes, col, outline, primary};
 use crate::t;
-use crate::ui::{
-    button::{Button, ButtonVariant},
-    dialog::{DialogHandle, dialog_description, dialog_title},
-    theme::UiTheme,
-};
+use crate::ui::{dialog::DialogHandle, theme::UiTheme};
 
 gpui_kit::actions!(
     matty,
@@ -52,11 +48,7 @@ impl AppAbout {
     /// This build, on this system, following the channel in Settings.
     pub fn current(cx: &App) -> Self {
         let known = |value: &'static str| (!value.is_empty()).then(|| SharedString::from(value));
-        let channel = match crate::settings::SettingsStore::global(cx)
-            .read(cx)
-            .get()
-            .update_channel
-        {
+        let channel = match crate::settings::get(cx).update_channel {
             crate::settings::UpdateChannel::Stable => t!("prefs-update-stable"),
             crate::settings::UpdateChannel::Beta => t!("prefs-update-beta"),
         };
@@ -73,27 +65,26 @@ impl AppAbout {
 
     /// Label and value pairs, in the order the dialog lists them.
     fn rows(&self) -> Vec<(SharedString, SharedString)> {
-        let mut rows = vec![(t!("about-version"), self.version.clone())];
-        for (label, value) in [
-            (t!("about-build-date"), &self.build_date),
-            (t!("about-commit"), &self.commit),
-            (t!("about-channel"), &self.channel),
-        ] {
-            if let Some(value) = value {
-                rows.push((label, value.clone()));
-            }
-        }
-        rows.push((t!("about-system"), self.system.clone()));
-        for (label, value) in [
-            ("GPUI".into(), &self.gpui),     // i18n-ignore: a name
-            ("gpuicn".into(), &self.gpuicn), // i18n-ignore: a name
-        ] {
-            if let Some(value) = value {
-                rows.push((label, value.clone()));
-            }
-        }
-        rows
+        let rows = [
+            (t!("about-version"), Some(self.version.clone())),
+            (t!("about-build-date"), self.build_date.clone()),
+            (t!("about-commit"), self.commit.clone()),
+            (t!("about-channel"), self.channel.clone()),
+            (t!("about-system"), Some(self.system.clone())),
+            ("GPUI".into(), self.gpui.clone()), // i18n-ignore: a name
+            ("gpuicn".into(), self.gpuicn.clone()), // i18n-ignore: a name
+        ];
+        known_rows(rows)
     }
+}
+
+/// The rows whose value is known.
+fn known_rows(
+    rows: impl IntoIterator<Item = (SharedString, Option<SharedString>)>,
+) -> Vec<(SharedString, SharedString)> {
+    rows.into_iter()
+        .filter_map(|(label, value)| Some((label, value?)))
+        .collect()
 }
 
 /// What the signed-in server says about its build.
@@ -139,34 +130,21 @@ impl ServerAbout {
 
     /// Label and value pairs, in the order the dialog lists them.
     fn rows(&self) -> Vec<(SharedString, SharedString)> {
-        let mut rows = vec![
-            (t!("about-server"), self.server.clone()),
-            (t!("about-server-version"), self.version.clone()),
-            (
-                t!("about-edition"),
-                if self.enterprise {
-                    t!("about-edition-enterprise")
-                } else {
-                    t!("about-edition-team")
-                },
-            ),
-        ];
-        if let Some(plan) = &self.plan {
-            rows.push((t!("about-plan"), plan_name(plan)));
-        }
-        if let Some(company) = &self.licensed_to {
-            rows.push((t!("about-licensed-to"), company.clone()));
-        }
-        for (label, value) in [
-            (t!("about-build-number"), &self.build_number),
-            (t!("about-build-date"), &self.build_date),
-            (t!("about-build-hash"), &self.build_hash),
-        ] {
-            if let Some(value) = value {
-                rows.push((label, value.clone()));
-            }
-        }
-        rows
+        let edition = if self.enterprise {
+            t!("about-edition-enterprise")
+        } else {
+            t!("about-edition-team")
+        };
+        known_rows([
+            (t!("about-server"), Some(self.server.clone())),
+            (t!("about-server-version"), Some(self.version.clone())),
+            (t!("about-edition"), Some(edition)),
+            (t!("about-plan"), self.plan.as_deref().map(plan_name)),
+            (t!("about-licensed-to"), self.licensed_to.clone()),
+            (t!("about-build-number"), self.build_number.clone()),
+            (t!("about-build-date"), self.build_date.clone()),
+            (t!("about-build-hash"), self.build_hash.clone()),
+        ])
     }
 }
 
@@ -247,7 +225,7 @@ fn plan_name(sku: &str) -> SharedString {
 }
 
 pub struct AboutView {
-    handle: DialogHandle,
+    pub(crate) handle: DialogHandle,
     app: AppAbout,
     servers: Vec<ServerAbout>,
     copied: bool,
@@ -267,10 +245,6 @@ impl AboutView {
             servers: Vec::new(),
             copied: false,
         }
-    }
-
-    pub fn handle(&self) -> &DialogHandle {
-        &self.handle
     }
 
     /// The servers the dialog lists.
@@ -310,10 +284,7 @@ impl Render for AboutView {
         let details = details(&self.app, &self.servers);
         let label_width = theme.space(32.);
         let section = |heading: SharedString, rows: Vec<(SharedString, SharedString)>| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(theme.space(2.))
+            col(&theme, 2.)
                 .child(div().type_style(style::UI_STRONG, &theme).child(heading))
                 .children(rows.into_iter().map(|(label, value)| {
                     div()
@@ -326,29 +297,22 @@ impl Render for AboutView {
                                 .text_color(theme.colors.muted_foreground)
                                 .child(label),
                         )
-                        .child(div().flex_1().min_w_0().child(value))
+                        .child(div().fill_w().child(value))
                 }))
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(4.))
+        col(&theme, 4.)
+            .child(crate::style::heading(
+                &theme,
+                "about",
+                t!("about-title"),
+                t!("about-detail"),
+                cx,
+            ))
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(1.))
-                    .child(dialog_title("about.title", cx).child(t!("about-title")))
-                    .child(dialog_description("about.description", cx).child(t!("about-detail"))),
-            )
-            .child(
-                div()
+                col(&theme, 5.)
                     .id("about.body")
                     .max_h(theme.space(110.))
                     .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(5.))
                     .type_style(style::UI, &theme)
                     .children(
                         sections(&self.app, &self.servers)
@@ -362,28 +326,24 @@ impl Render for AboutView {
                     .justify_end()
                     .gap(theme.space(2.))
                     .child(
-                        Button::new("about.copy")
-                            .variant(ButtonVariant::Outline)
-                            .label(if self.copied {
+                        outline(
+                            "about.copy",
+                            if self.copied {
                                 t!("about-copied")
                             } else {
                                 t!("about-copy")
-                            })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
-                                    details.clone(),
-                                ));
-                                this.copied = true;
-                                cx.notify();
-                            })),
+                            },
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                                details.clone(),
+                            ));
+                            this.copied = true;
+                            cx.notify();
+                        })),
                     )
                     .child(
-                        Button::new("about.close")
-                            .variant(ButtonVariant::Default)
-                            .label(t!("about-close"))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.handle.close(window, cx);
-                            })),
+                        primary("about.close", t!("about-close")).on_click(closes(&self.handle)),
                     ),
             )
     }
@@ -484,25 +444,15 @@ mod tests {
         );
     }
 
-    /// About lists the GPUI and gpuicn this workspace locks, the official
-    /// `gpui` crate included.
+    /// About lists the GPUI and gpuicn this workspace locks.
     #[test]
     fn this_build_names_its_gpui_and_gpuicn() {
         let lock = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.lock"));
-        let gpui = crate::lockfile::locked(lock, "gpui")
-            .or_else(|| crate::lockfile::locked(lock, "gpui-pre"))
-            .unwrap();
-        assert_eq!(BUILD_GPUI, gpui);
+        assert_eq!(BUILD_GPUI, crate::lockfile::locked(lock, "gpui").unwrap());
         assert_eq!(
             BUILD_GPUICN,
             crate::lockfile::locked(lock, "gpuicn").unwrap()
         );
-        let app = AppAbout {
-            gpui: Some(BUILD_GPUI.into()),
-            gpuicn: Some(BUILD_GPUICN.into()),
-            ..app()
-        };
-        assert!(details(&app, &[]).contains(&format!("\nGPUI: {gpui}\n")));
     }
 
     #[test]

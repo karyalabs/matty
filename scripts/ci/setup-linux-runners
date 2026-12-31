@@ -50,7 +50,8 @@ apt-get install -y -q --no-install-recommends \
 	file unzip xz-utils zstd libssl-dev \
 	libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig-dev \
 	libvulkan-dev libx11-xcb-dev libxcb1-dev dbus-daemon \
-	rpm desktop-file-utils appstream
+	rpm desktop-file-utils appstream \
+	xvfb xdotool mesa-vulkan-drivers
 if ! docker compose version >/dev/null 2>&1; then
 	apt-get install -y -q docker.io docker-compose-v2
 	systemctl enable --now docker
@@ -70,7 +71,7 @@ echo "== Rust"
 if [[ ! -x "$home/.cargo/bin/rustup" ]]; then
 	as_user bash -c 'curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none'
 fi
-as_user "$home/.cargo/bin/rustup" toolchain install 1.100.1 --profile minimal -c rustfmt,clippy
+as_user "$home/.cargo/bin/rustup" toolchain install 1.101.0 --profile minimal -c rustfmt,clippy
 as_user "$home/.cargo/bin/rustup" toolchain install nightly-2026-11-28 --profile minimal \
 	-c rust-src -t wasm32-unknown-unknown
 
@@ -127,6 +128,6 @@ EOF
 
 echo
 echo "Done: $count runners labelled self-hosted, Linux, X64, $labels."
-echo "Now set the repository variable MATTY_LINUX_RUNNER to"
+echo "Now set the organization variable KARYA_LINUX_RUNNER to"
 echo '  ["self-hosted","Linux","X64","matty"]'
-echo "at $repo_url/settings/variables/actions"
+echo "at https://github.com/organizations/karyalabs/settings/variables/actions"

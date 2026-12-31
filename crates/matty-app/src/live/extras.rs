@@ -3,12 +3,12 @@
 //! asked hears how they went.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui_kit::SharedString;
 use matty_api::models::{AppBinding, AppContext, ChannelBookmark};
-use matty_sync::{AppAnswer, AppCommand, ChangeSet, Command, CommandError};
+use matty_sync::{AppAnswer, AppCommand, ChangeSet, Command};
 
 use super::{Live, Update};
 use crate::apps::{AppAsk, ChannelApps};
@@ -22,54 +22,44 @@ pub(crate) struct Extras {
     bookmarks: Option<Arc<[ChannelBookmark]>>,
     /// The open channel's App bindings.
     bindings: Option<Arc<[AppBinding]>>,
+    /// The bindings of each channel this view or a pop-out opened, by
+    /// channel: a post's menu offers them in any window.
+    known_bindings: Rc<RefCell<HashMap<String, Arc<[AppBinding]>>>>,
     /// App calls this view made, by id.
     calls: RefCell<HashSet<String>>,
-    next_call: Cell<u64>,
-    /// This view changed bookmarks, so a refusal is its to tell.
-    wrote: Cell<bool>,
+    /// Counts the calls of this view and its pop-outs.
+    next_call: Rc<Cell<u64>>,
 }
 
 impl Extras {
-    /// A view's own, for a fork: nothing open, no calls.
-    pub(crate) fn fresh() -> Self {
-        Self::default()
-    }
-
-    /// The channel changed.
-    pub(crate) fn clear(&mut self) {
-        self.bookmarks = None;
-        self.bindings = None;
+    /// What a pop-out starts with.
+    pub(super) fn fork(&self) -> Self {
+        Self {
+            known_bindings: self.known_bindings.clone(),
+            next_call: self.next_call.clone(),
+            ..Self::default()
+        }
     }
 }
-
-const BOOKMARK_ACTIONS: [&str; 4] = [
-    "add bookmark",
-    "edit bookmark",
-    "delete bookmark",
-    "move bookmark",
-];
 
 impl Live {
     /// Sends a bookmark change the user made.
     pub fn bookmark(&self, ask: &BookmarkAsk) {
-        self.extras.wrote.set(true);
-        self.send(ask.command());
+        self.send(Command::Bookmark(ask.clone()));
     }
 
-    /// Runs the App binding the user chose.
     pub fn run_app(&self, ask: &AppAsk) {
-        let Some((binding, app_id)) = self
-            .extras
-            .bindings
-            .as_deref()
+        let known = self.view.extras.known_bindings.borrow();
+        let Some((binding, app_id)) = known
+            .get(ask.channel_id.as_ref())
             .and_then(|bindings| crate::apps::find(bindings, &ask.location))
         else {
             return;
         };
-        let next = self.extras.next_call.get() + 1;
-        self.extras.next_call.set(next);
+        let next = self.view.extras.next_call.get() + 1;
+        self.view.extras.next_call.set(next);
         let call_id = format!("{}:{next}", self.me.0);
-        self.extras.calls.borrow_mut().insert(call_id.clone());
+        self.view.extras.calls.borrow_mut().insert(call_id.clone());
         let context = AppContext {
             app_id,
             location: ask.location.to_string(),
@@ -96,7 +86,8 @@ impl Live {
 
     /// Asks for the App bindings of the channel just opened.
     pub(super) fn ask_bindings(&mut self, channel_id: &str) {
-        self.extras.clear();
+        self.view.extras.bookmarks = None;
+        self.view.extras.bindings = None;
         self.send(Command::App(AppCommand::Bindings {
             channel_id: channel_id.to_owned(),
             team_id: self.team.clone().unwrap_or_default(),
@@ -105,8 +96,8 @@ impl Live {
 
     /// The bar for the open channel, where the server has bookmarks.
     pub(super) fn bookmarks_model(&self) -> Option<BookmarksModel> {
-        let open = self.open.as_ref()?;
-        let list = self.extras.bookmarks.as_deref()?;
+        let open = self.view.open.as_ref()?;
+        let list = self.view.extras.bookmarks.as_deref()?;
         Some(crate::bookmarks::model(&open.id, list, self.can_bookmark()))
     }
 
@@ -114,17 +105,13 @@ impl Live {
     /// but a guest, in a channel that is not archived, as Mattermost's
     /// default roles allow. The server has the last word.
     fn can_bookmark(&self) -> bool {
-        let archived = self.channel.as_ref().is_some_and(|c| c.delete_at != 0);
-        let guest = self
-            .users
-            .get(&self.me.0)
-            .is_some_and(|me| me.roles.split_whitespace().any(|r| r == "system_guest"));
-        !archived && !guest
+        let archived = self.view.channel.as_ref().is_some_and(|c| c.delete_at != 0);
+        !archived && !self.roles.is_guest()
     }
 
     /// The open channel's App bindings for the views.
     pub(super) fn channel_apps(&self) -> ChannelApps {
-        match (&self.open, self.extras.bindings.as_deref()) {
+        match (&self.view.open, self.view.extras.bindings.as_deref()) {
             (Some(open), Some(bindings)) => crate::apps::channel_apps(&open.id, bindings),
             (Some(open), None) => ChannelApps {
                 channel_id: open.id.clone(),
@@ -147,7 +134,7 @@ impl Live {
                 bookmarks,
             } => {
                 if self.is_open(channel_id) {
-                    self.extras.bookmarks = Some(bookmarks.clone());
+                    self.view.extras.bookmarks = Some(bookmarks.clone());
                     update.details = Some(self.current_details());
                 }
             }
@@ -156,38 +143,28 @@ impl Live {
                 bindings,
             } => {
                 if self.is_open(channel_id) {
-                    self.extras.bindings = Some(bindings.clone());
+                    self.view.extras.bindings = Some(bindings.clone());
+                    let mut known = self.view.extras.known_bindings.borrow_mut();
+                    known.insert(channel_id.clone(), bindings.clone());
+                    drop(known);
                     update.details = Some(self.current_details());
                 }
             }
             ChangeSet::AppAnswered { call_id, answer } => {
-                if !self.extras.calls.borrow_mut().remove(call_id) {
+                if !self.view.extras.calls.borrow_mut().remove(call_id) {
                     return true;
                 }
                 match answer {
                     AppAnswer::Failed(text) => update.refused = Some(text.clone().into()),
-                    AppAnswer::Navigate { url, .. } => update.navigate = Some(url.clone().into()),
+                    AppAnswer::Navigate { url, external } => {
+                        update.navigate = Some((url.clone().into(), *external));
+                    }
                     // A form carries the call on; its answer comes later.
                     AppAnswer::Form => {
-                        self.extras.calls.borrow_mut().insert(call_id.clone());
+                        self.view.extras.calls.borrow_mut().insert(call_id.clone());
                     }
                     AppAnswer::Done => {}
                 }
-            }
-            ChangeSet::Failed(CommandError::Server { action, error, .. })
-                if BOOKMARK_ACTIONS.contains(action) =>
-            {
-                if self.extras.wrote.get() {
-                    update.refused =
-                        Some(SharedString::from(format!("Couldn't {action}: {error}")));
-                }
-            }
-            ChangeSet::Failed(CommandError::Server { action, error, .. })
-                if matches!(*action, "add emoji" | "delete emoji") =>
-            {
-                // From the Custom emoji dialog (#209): the server's reason,
-                // such as a name taken meanwhile or custom emoji turned off.
-                update.refused = Some(SharedString::from(format!("Couldn't {action}: {error}")));
             }
             _ => return false,
         }
@@ -198,22 +175,6 @@ impl Live {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn emoji_failures_say_why() {
-        let mut live = super::super::tests::live();
-        let mut update = Update::default();
-        let failed = ChangeSet::Failed(CommandError::Server {
-            action: "add emoji",
-            target: "party".into(),
-            error: "A custom emoji with that name already exists.".into(),
-        });
-        assert!(live.apply_extra(&failed, &mut update));
-        assert_eq!(
-            update.refused.as_deref(),
-            Some("Couldn't add emoji: A custom emoji with that name already exists.")
-        );
-    }
     use matty_api::models::AppCall;
     use serde_json::json;
 
@@ -244,6 +205,64 @@ mod tests {
         assert!(update.details.is_none());
     }
 
+    fn wave() -> ChangeSet {
+        ChangeSet::AppBindings {
+            channel_id: "c".into(),
+            bindings: Arc::from(vec![AppBinding {
+                location: "/post_menu".into(),
+                bindings: vec![AppBinding {
+                    app_id: "hello".into(),
+                    label: "Wave".into(),
+                    submit: Some(AppCall::default()),
+                    ..AppBinding::default()
+                }],
+                ..AppBinding::default()
+            }]),
+        }
+    }
+
+    /// Runs the App action [`wave`] adds, and says under which call ids
+    /// `live` ran any so far.
+    fn run_wave(live: &Live) -> Vec<String> {
+        live.run_app(&AppAsk {
+            channel_id: "c".into(),
+            location: "/post_menu/Wave".into(),
+            post_id: Some("p".into()),
+            root_id: None,
+        });
+        let sent = live.sent.borrow();
+        sent.iter()
+            .filter_map(|command| match command {
+                Command::App(AppCommand::Run { call_id, .. }) => Some(call_id.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A thread's pop-out has no channel open, but its posts' menus offer
+    /// the channel's App actions.
+    #[test]
+    fn a_thread_pop_out_runs_its_channels_apps() {
+        let mut live = Live::with_channel_for_tests();
+        let _ = live.open(live.row("c").unwrap());
+        let (fork, _) = live.fork();
+        live.apply(&wave());
+        assert_eq!(run_wave(&fork).len(), 1);
+    }
+
+    /// An App's reply is kept under its call's id, so no two windows use
+    /// the same one.
+    #[test]
+    fn every_windows_app_calls_have_their_own_ids() {
+        let mut live = Live::with_channel_for_tests();
+        let (mut fork, _) = live.fork();
+        for view in [&mut live, &mut fork] {
+            let _ = view.open(view.row("c").unwrap());
+            view.apply(&wave());
+        }
+        assert_ne!(run_wave(&live), run_wave(&fork));
+    }
+
     #[test]
     fn only_the_view_that_asked_hears_how_a_call_went() {
         let mut live = Live::with_channel_for_tests();
@@ -270,7 +289,15 @@ mod tests {
             post_id: None,
             root_id: None,
         });
-        let call_id = live.extras.calls.borrow().iter().next().unwrap().clone();
+        let call_id = live
+            .view
+            .extras
+            .calls
+            .borrow()
+            .iter()
+            .next()
+            .unwrap()
+            .clone();
         let (mut fork, _) = live.fork();
         let failed = ChangeSet::AppAnswered {
             call_id,

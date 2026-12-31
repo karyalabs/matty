@@ -3,8 +3,11 @@
 //! Send at its right end. Aa (Cmd/Ctrl+Alt+T) hides the bar, and the text
 //! then shares its row with those buttons while it fits beside them.
 //!
+//! The bar shows Mattermost's everyday tools and keeps the rest in the menu
+//! "More formatting options" at any width ([`Tool::in_menu`]).
+//!
 //! Every choice is made in the frame that draws it: the bar folds what does
-//! not fit into "More formatting" once layout has given it its width, and
+//! not fit into that menu once layout has given it its width, and
 //! the text's row is a wrapping flex row, so a thread opening beside the
 //! channel never draws the old layout first.
 
@@ -13,101 +16,119 @@ use std::time::Duration;
 
 use web_time::Instant;
 
-use gpui_icons::{LucideIcon, lucide};
+use gpui_icons::LucideIcon;
 use gpui_kit::base::ElementExt as _;
+use gpui_kit::base::h_flex;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Entity, Global, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, RenderOnce, SharedString, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px, relative,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, Focusable as _, Global,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce, SharedString,
+    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px, relative,
 };
 
-use crate::settings::SettingsStore;
-use crate::style::{self, metrics, scaled};
+use crate::menu_commands;
+use crate::style::{self, TypeStyleExt as _, metrics, muted_icon, scaled};
 use crate::t;
-use crate::ui::button::{ButtonSize, ButtonVariant, style_button};
+use crate::ui::button::{ButtonSize, ButtonVariant};
 use crate::ui::composer::{Composer, ComposerState};
+use crate::ui::menu::{MenuEvent, MenuItem, MenuState};
 use crate::ui::theme::UiTheme;
 
-/// Builds a tool's element, or `None` while it does not apply.
+/// Builds a tool's button in the bar, or `None` while it does not apply.
 type Build = Rc<dyn Fn(&mut Window, &mut App) -> Option<AnyElement>>;
+
+/// Builds a tool's row in the menu, or `None` while it does not apply.
+type Row = Rc<dyn Fn(&mut App) -> Option<MenuItem>>;
 
 type Attach = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
-/// A control in the formatting bar: built again wherever it lands, in the
-/// bar or in "More formatting", or `None` while it does not apply.
+/// The groups of "More formatting options", in their order.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Section {
+    /// What the bar has no room for.
+    Folded,
+    /// What goes into the text.
+    Insert,
+    /// What concerns the whole message.
+    Message,
+    Help,
+}
+
+/// Where a tool is.
+enum Place {
+    /// In the bar while it fits, in `group` (dividers fall between groups).
+    /// The highest `rank` folds into the menu first.
+    Bar { group: u8, rank: u8, build: Build },
+    /// In the menu, however wide the bar is.
+    Menu(Section),
+}
+
+/// A control of the message box: a button in the formatting bar, a row in
+/// "More formatting options", or the first until it no longer fits.
 pub(crate) struct Tool {
-    group: u8,
-    rank: u8,
-    build: Build,
+    place: Place,
+    row: Row,
 }
 
 impl Tool {
-    /// A control in `group` (dividers fall between groups). The highest
-    /// `rank` folds first when the bar runs short.
+    /// A button in the bar, and its row in the menu once it folds.
     pub(crate) fn new(
         group: u8,
         rank: u8,
         build: impl Fn(&mut Window, &mut App) -> Option<AnyElement> + 'static,
+        row: impl Fn(&mut App) -> Option<MenuItem> + 'static,
     ) -> Self {
         Self {
-            group,
-            rank,
-            build: Rc::new(build),
+            place: Place::Bar {
+                group,
+                rank,
+                build: Rc::new(build),
+            },
+            row: Rc::new(row),
+        }
+    }
+
+    /// A row that is always in the menu.
+    pub(crate) fn in_menu(
+        section: Section,
+        row: impl Fn(&mut App) -> Option<MenuItem> + 'static,
+    ) -> Self {
+        Self {
+            place: Place::Menu(section),
+            row: Rc::new(row),
         }
     }
 }
 
-/// The group of what Matty adds after Mattermost's formatting.
+/// The bar's group for what is not Mattermost's formatting.
 pub(crate) const EXTRAS: u8 = 4;
 
-/// Preview (Cmd/Ctrl+Alt+P), pressed while it shows: the message as it
-/// will post, above the box.
+/// Preview (Cmd/Ctrl+Alt+P), checked while it shows: the message as it will
+/// post, above the box.
 pub(crate) fn preview_tool(previewing: bool) -> Tool {
-    Tool::new(EXTRAS, 11, move |_, cx| {
+    Tool::in_menu(Section::Help, move |_| {
         Some(
-            style::tipped(
-                "composer.preview.tip",
-                crate::actions::tooltip_text(&t!("chan-preview"), "Preview message"),
-                super::format_bar::tool(
-                    "composer.preview",
-                    t!("chan-preview"),
-                    LucideIcon::Eye,
-                    UiTheme::read(cx),
-                )
-                .variant(if previewing {
-                    ButtonVariant::Secondary
-                } else {
-                    ButtonVariant::Ghost
-                })
-                .on_click(|_, window, cx| {
-                    window.dispatch_action(Box::new(crate::actions::TogglePreview), cx)
-                }),
+            menu_commands::act_bound(
+                "composer.preview",
+                "Preview message", // i18n-ignore: a keymap row label
+                |_, window, cx| window.dispatch_action(Box::new(crate::actions::TogglePreview), cx),
             )
-            .into_any_element(),
+            .icon(LucideIcon::Eye)
+            .checked(previewing),
         )
     })
 }
 
-/// Help, last of what Matty adds and the first to fold into "More
-/// formatting": the messaging help, which had a row of its own under the
+/// The messaging help, last in the menu; it had a row of its own under the
 /// box (#2156).
 pub(crate) fn help_tool() -> Tool {
-    Tool::new(EXTRAS, 20, |_, cx| {
+    Tool::in_menu(Section::Help, |_| {
         Some(
-            style::tipped(
-                "composer.help.tip",
+            menu_commands::dispatch(
+                "composer.help",
                 t!("help-label"),
-                super::format_bar::tool(
-                    "composer.help",
-                    t!("help-label"),
-                    LucideIcon::CircleQuestionMark,
-                    UiTheme::read(cx),
-                )
-                .on_click(|_, window, cx| {
-                    window.dispatch_action(Box::new(crate::messaging_help::ShowMessagingHelp), cx)
-                }),
+                crate::messaging_help::ShowMessagingHelp,
             )
-            .into_any_element(),
+            .icon(LucideIcon::CircleQuestionMark),
         )
     })
 }
@@ -149,24 +170,22 @@ impl Spacing {
     }
 }
 
-/// Which of the tools, given as (group, rank) in their order, fit in
-/// `width`, as a mask. When not all fit, "More formatting" takes a slot,
-/// the highest ranks fold first, and the dividers between the groups left
-/// count too.
-fn fitting(tools: &[(u8, u8)], width: Pixels, spacing: Spacing) -> Vec<bool> {
+/// Which of the tools, given as (group, rank) in their order, show in
+/// `width`, as a mask. A rank of `None` never does. When any is left out,
+/// "More formatting" takes a slot, the highest ranks fold first, and the
+/// dividers between the groups left count too.
+fn fitting(tools: &[(u8, Option<u8>)], width: Pixels, spacing: Spacing) -> Vec<bool> {
     let groups: Vec<u8> = tools.iter().map(|(group, _)| *group).collect();
-    let all = vec![true; tools.len()];
-    if spacing.width(&groups, &all, false) <= width {
-        return all;
-    }
-    let mut order: Vec<usize> = (0..tools.len()).collect();
+    let mut order: Vec<usize> = (0..tools.len())
+        .filter(|&index| tools[index].1.is_some())
+        .collect();
     order.sort_by_key(|&index| tools[index].1);
-    for keep in (0..tools.len()).rev() {
+    for keep in (0..=order.len()).rev() {
         let mut shown = vec![false; tools.len()];
         for &index in order.iter().take(keep) {
             shown[index] = true;
         }
-        if keep == 0 || spacing.width(&groups, &shown, true) <= width {
+        if spacing.width(&groups, &shown, keep < tools.len()) <= width {
             return shown;
         }
     }
@@ -186,14 +205,23 @@ const SLIDE: Duration = Duration::from_millis(180);
 
 /// Shows or hides the formatting bar of every composer, and slides them.
 pub(crate) fn toggle_format_bar(cx: &mut App) {
-    let hidden = SettingsStore::global(cx).read(cx).get().hide_formatting;
+    let hidden = crate::settings::get(cx).hide_formatting;
     cx.set_global(Toggled {
         at: cx.background_executor().now(),
         shown: hidden,
     });
-    SettingsStore::global(cx).update(cx, |store, cx| {
-        store.update(cx, |settings| settings.hide_formatting = !hidden)
-    });
+    crate::settings::change(cx, |settings| settings.hide_formatting = !hidden);
+}
+
+/// Whether the bar is still sliding in or out, which changes the height of
+/// the box in every frame.
+pub(crate) fn sliding(cx: &App) -> bool {
+    cx.try_global::<Toggled>().is_some_and(|toggled| {
+        cx.background_executor()
+            .now()
+            .saturating_duration_since(toggled.at)
+            < SLIDE
+    })
 }
 
 /// How far the slide to the current layout has come, from 0 to 1. It asks
@@ -334,7 +362,7 @@ impl RenderOnce for ComposerBox {
         // A phone never shows the bar or its toggle: the keyboard needs the
         // room.
         let mobile = gpui_kit::is_mobile();
-        let shown = !SettingsStore::global(cx).read(cx).get().hide_formatting && !mobile;
+        let shown = !crate::settings::get(cx).hide_formatting && !mobile;
         let slide = slide(shown, window, cx);
         // The ring stays while focus is anywhere in the box, as the web
         // app's :focus-within does, so a press on Bold does not flash it
@@ -380,7 +408,6 @@ impl RenderOnce for ComposerBox {
             t!("chan-show-formatting")
         };
         let toggle = style::tipped(
-            SharedString::from(format!("{}.formatting.tip", self.id)),
             crate::actions::tooltip_text(&toggle_label, "Formatting bar"), // i18n-ignore: keymap action name
             crate::ui::button::Button::new(SharedString::from(format!("{}.formatting", self.id)))
                 .variant(ButtonVariant::Ghost)
@@ -397,15 +424,15 @@ impl RenderOnce for ComposerBox {
                         .text_color(theme.colors.muted_foreground)
                         .child("Aa"), // i18n-ignore: a glyph, like an icon
                 )
-                .child(
-                    lucide(if shown {
+                .child(muted_icon(
+                    if shown {
                         LucideIcon::ChevronUp
                     } else {
                         LucideIcon::ChevronDown
-                    })
-                    .size(scaled(&theme, 12.))
-                    .text_color(theme.colors.muted_foreground),
-                )
+                    },
+                    12.,
+                    &theme,
+                ))
                 .on_click(|_, _, cx| toggle_format_bar(cx)),
         );
         let attach = self
@@ -413,7 +440,6 @@ impl RenderOnce for ComposerBox {
             .filter(|_| !crate::priority::Features::read(cx).no_attachments)
             .map(|attach| {
                 style::tipped(
-                    SharedString::from(format!("{}.attach.tip", self.id)),
                     crate::actions::tooltip_text(&t!("chan-attach"), "Upload files"), // i18n-ignore: keymap action name
                     super::format_bar::tool(
                         "composer.attach",
@@ -424,16 +450,14 @@ impl RenderOnce for ComposerBox {
                     .on_click(move |event, window, cx| attach(event, window, cx)),
                 )
             });
-        let right = div()
-            .flex()
+        let right = style::row(&theme, 0.5)
             .flex_none()
-            .items_center()
-            .gap(theme.space(0.5))
             .when(!mobile, |right| right.child(toggle).child(divider(&theme)))
             .children(attach)
             .children(self.trailing);
 
-        let frame = div()
+        let frame = div();
+        let frame = super::format_bar::on_format_actions(frame, &self.composer)
             .id(SharedString::from(format!("{}.box", self.id)))
             .track_focus(&focus)
             .w_full()
@@ -499,21 +523,19 @@ impl RenderOnce for ComposerBox {
             rows.update(cx, |rows, _| rows.room = None);
             let tools = self.tools;
             let id = self.id.clone();
+            let composer = self.composer.clone();
             frame
                 .flex_col()
                 .child(div().pt(breath).child(editor))
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(theme.space(1.))
+                    style::row(&theme, 1.)
                         .px(inset)
                         .pt(lead)
                         .pb(lift)
                         .when(slide < 1. && beside, |row| row.mt(-bar * (1. - slide)))
-                        .child(div().flex_1().min_w_0().h(tool).opacity(slide).child(
+                        .child(div().fill_w().h(tool).opacity(slide).child(
                             gpui_kit::container_query(move |size, window, cx| {
-                                format_row(&id, tools, size.width, window, cx)
+                                format_row(&id, &composer, tools, size.width, window, cx)
                             }),
                         ))
                         .child(right),
@@ -657,10 +679,11 @@ fn divider(theme: &UiTheme) -> gpui_kit::Div {
         .bg(theme.colors.input)
 }
 
-/// The formatting bar in `width`: the tools that fit, then "More
-/// formatting" holding the rest.
+/// The formatting bar in `width`: the everyday tools that fit, then "More
+/// formatting options" with the rest.
 fn format_row(
     id: &str,
+    composer: &Entity<ComposerState>,
     tools: Vec<Tool>,
     width: Pixels,
     window: &mut Window,
@@ -668,105 +691,153 @@ fn format_row(
 ) -> AnyElement {
     let theme = UiTheme::read(cx).clone();
     let spacing = Spacing::of(&theme);
-    let built: Vec<(&Tool, AnyElement)> = tools
-        .iter()
-        .filter_map(|tool| (tool.build)(window, cx).map(|element| (tool, element)))
-        .collect();
-    let ranked: Vec<(u8, u8)> = built
-        .iter()
-        .map(|(tool, _)| (tool.group, tool.rank))
-        .collect();
+    let mut ranked = Vec::new();
+    let mut buttons = Vec::new();
+    let mut rows = Vec::new();
+    for tool in tools {
+        match tool.place {
+            Place::Bar { group, rank, build } => {
+                if let Some(button) = build(window, cx) {
+                    ranked.push((group, Some(rank)));
+                    buttons.push((group, button, tool.row));
+                }
+            }
+            Place::Menu(section) => rows.push((section, tool.row)),
+        }
+    }
+    // What is only in the menu gives "More" its slot.
+    ranked.extend(rows.first().map(|_| (EXTRAS, None)));
     let shown = fitting(&ranked, width, spacing);
-    let mut row = div()
-        .size_full()
-        .flex()
-        .items_center()
-        .gap(spacing.gap)
-        .overflow_hidden();
-    let mut hidden = Vec::new();
-    let mut group = None;
-    for ((tool, element), shown) in built.into_iter().zip(shown) {
+    let mut bar = h_flex().size_full().gap(spacing.gap).overflow_hidden();
+    let mut last = None;
+    for ((group, button, row), shown) in buttons.into_iter().zip(shown) {
         if !shown {
-            hidden.push(tool.build.clone());
+            rows.push((Section::Folded, row));
             continue;
         }
-        if group.is_some_and(|group| group != tool.group) {
-            row = row.child(divider(&theme));
+        if last.is_some_and(|last| last != group) {
+            bar = bar.child(divider(&theme));
         }
-        group = Some(tool.group);
-        row = row.child(element);
+        last = Some(group);
+        bar = bar.child(button);
     }
-    if !hidden.is_empty() {
-        if group.is_some() {
-            row = row.child(divider(&theme));
+    if !rows.is_empty() {
+        if last.is_some() {
+            bar = bar.child(divider(&theme));
         }
-        row = row.child(more_formatting(id, hidden, &theme, window, cx));
+        // Stable: each group keeps the tools' order.
+        rows.sort_by_key(|(section, _)| *section);
+        bar = bar.child(more_formatting(id, composer, rows, &theme, window, cx));
     }
-    row.into_any_element()
+    bar.into_any_element()
 }
 
-/// "More formatting": the tools the bar has no room for, in a popover
-/// over the button, as the web app's hidden controls.
+/// The menu behind "…", kept while the bar shows. Its items are built when
+/// it opens, however it is opened, and not again until the next time.
+struct MoreMenu {
+    menu: Entity<MenuState>,
+    composer: Entity<ComposerState>,
+    /// What the menu would hold if it opened now.
+    rows: Vec<(Section, Row)>,
+    open: bool,
+    _subscriptions: [Subscription; 3],
+}
+
+impl MoreMenu {
+    fn new(composer: &Entity<ComposerState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let menu = cx.new(|cx| {
+            // An empty menu would not open; this item is replaced before
+            // it is ever drawn.
+            MenuState::new([MenuItem::separator()], cx)
+                .compact()
+                .consume_dismissing_press()
+        });
+        let subscriptions = [
+            cx.observe_in(&menu, window, |this, menu, _, cx| {
+                let opened = menu.read(cx).is_open();
+                if opened && !std::mem::replace(&mut this.open, opened) {
+                    let items = this.items(cx);
+                    menu.update(cx, |menu, cx| menu.set_items(items, cx));
+                }
+                this.open = opened;
+            }),
+            // A choice leaves the caret in the text. This comes before the
+            // choice runs, so a dialog it opens gives focus back there too.
+            cx.subscribe_in(&menu, window, |this, _, _: &MenuEvent, window, cx| {
+                this.focus_text(window, cx)
+            }),
+            // The box's shortcuts still work under the menu; one that ran
+            // is a choice as well.
+            cx.observe_keystrokes(|this, event, window, cx| {
+                let menu = this.menu.read(cx);
+                if event.action.is_some()
+                    && menu.is_open()
+                    && menu.focus_handle(cx).contains_focused(window, cx)
+                {
+                    this.menu
+                        .update(cx, |menu, cx| menu.close(false, window, cx));
+                    this.focus_text(window, cx);
+                }
+            }),
+        ];
+        Self {
+            menu,
+            composer: composer.clone(),
+            rows: Vec::new(),
+            open: false,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    fn focus_text(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.composer
+            .update(cx, |composer, cx| composer.focus(window, cx));
+    }
+
+    /// The rows that apply now, with a separator between their groups.
+    fn items(&self, cx: &mut App) -> Vec<MenuItem> {
+        let mut items = Vec::new();
+        let mut last = None;
+        for (section, row) in &self.rows {
+            let Some(item) = row(cx) else {
+                continue;
+            };
+            if last.is_some_and(|last| last != *section) {
+                items.push(MenuItem::separator());
+            }
+            last = Some(*section);
+            items.push(item);
+        }
+        items
+    }
+}
+
+/// "More formatting options": the tools the bar does not show, by name, in
+/// a menu over the button.
 fn more_formatting(
     id: &str,
-    hidden: Vec<Build>,
+    composer: &Entity<ComposerState>,
+    rows: Vec<(Section, Row)>,
     theme: &UiTheme,
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement {
-    let label = t!("format-more");
-    let open = window.use_keyed_state(
-        SharedString::from(format!("{id}.format.more.open")),
+    let more = window.use_keyed_state(
+        SharedString::from(format!("{id}.format.more")),
         cx,
-        |_, _| false,
+        |window, cx| MoreMenu::new(composer, window, cx),
     );
-    let shown = *open.read(cx);
-    let trigger = style_button(
-        gpui_kit::base::Button::new(SharedString::from(format!("{id}.format.more")))
-            .accessibility_label(label.clone())
-            .child(
-                lucide(LucideIcon::Ellipsis)
-                    .size(scaled(theme, metrics::ICON_SMALL))
-                    .text_color(theme.colors.muted_foreground),
-            ),
-        false,
-        ButtonVariant::Ghost,
-        ButtonSize::IconSm,
-        theme,
-    );
-    let theme = theme.clone();
-    // The tooltip steps aside while the popover shows, which opens above
-    // the bar as the web app's does.
+    let menu = more.update(cx, |more, _| {
+        more.rows = rows;
+        more.composer = composer.clone();
+        more.menu.clone()
+    });
+    let label = t!("format-more");
+    // The tooltip steps aside while the menu shows.
     style::tipped_when(
-        !shown,
-        SharedString::from(format!("{id}.format.more.tip")),
-        label,
-        gpui_kit::base::Popover::new(SharedString::from(format!("{id}.format.more.popover")))
-            .anchor(theme.direction.anchor(gpui_kit::Anchor::BottomLeft))
-            .offset(theme.space(1.))
-            .open(shown)
-            .on_open_change(move |next, _, cx| {
-                open.update(cx, |open, cx| {
-                    *open = *next;
-                    cx.notify();
-                })
-            })
-            .trigger(trigger)
-            .content(move |_, window, cx| {
-                div()
-                    .debug_selector(|| "composer.format.more.content".into())
-                    .flex()
-                    .flex_wrap()
-                    .max_w(scaled(&theme, 28. * 6. + 4. * 5. + 12.))
-                    .gap(theme.space(0.5))
-                    .p(theme.space(1.5))
-                    .rounded(theme.radius.lg)
-                    .border_1()
-                    .border_color(theme.colors.border)
-                    .bg(theme.colors.popover)
-                    .shadow(theme.shadows.md.to_vec())
-                    .children(hidden.iter().filter_map(|build| build(window, cx)))
-            }),
+        !menu.read(cx).is_open(),
+        label.clone(),
+        style::options_menu(&menu, label, metrics::ICON_SMALL, theme),
     )
 }
 
@@ -775,28 +846,49 @@ mod tests {
     use super::{Spacing, fitting};
     use gpui_kit::px;
 
+    const SPACING: Spacing = Spacing {
+        tool: px(28.),
+        gap: px(2.),
+        divider: px(5.),
+    };
+
     #[test]
     fn the_bar_folds_its_highest_ranks_first_and_keeps_their_order() {
-        let spacing = Spacing {
-            tool: px(28.),
-            gap: px(2.),
-            divider: px(5.),
-        };
         // Two groups: (0, 1) and (4, 2, 3) by rank.
-        let tools = [(0, 0), (0, 1), (1, 4), (1, 2), (1, 3)];
+        let tools = [
+            (0, Some(0)),
+            (0, Some(1)),
+            (1, Some(4)),
+            (1, Some(2)),
+            (1, Some(3)),
+        ];
         // 5 tools, 4 gaps, a divider and its gap: 140 + 8 + 5 + 2.
-        assert_eq!(fitting(&tools, px(155.), spacing), vec![true; 5]);
+        assert_eq!(fitting(&tools, px(155.), SPACING), vec![true; 5]);
         // Short of that, "More" and its divider take room too: rank 4
         // alone would leave 162 px, so ranks 3 and 4 fold.
         assert_eq!(
-            fitting(&tools, px(150.), spacing),
+            fitting(&tools, px(150.), SPACING),
             vec![true, true, false, true, false]
         );
         // Bold and italic, a divider, then "More": 84 + 5 + 6.
         assert_eq!(
-            fitting(&tools, px(95.), spacing),
+            fitting(&tools, px(95.), SPACING),
             vec![true, true, false, false, false]
         );
-        assert_eq!(fitting(&tools, px(20.), spacing), vec![false; 5]);
+        assert_eq!(fitting(&tools, px(20.), SPACING), vec![false; 5]);
+    }
+
+    #[test]
+    fn a_tool_kept_in_more_never_takes_room_in_the_bar() {
+        let tools = [(0, Some(0)), (0, None), (1, Some(1))];
+        assert_eq!(
+            fitting(&tools, px(1000.), SPACING),
+            vec![true, false, true],
+            "however wide the bar is"
+        );
+        // Two tools and "More", two dividers, four gaps: 84 + 10 + 8. One
+        // pixel less and the higher rank joins the hidden one.
+        assert_eq!(fitting(&tools, px(102.), SPACING), vec![true, false, true]);
+        assert_eq!(fitting(&tools, px(101.), SPACING), vec![true, false, false]);
     }
 }

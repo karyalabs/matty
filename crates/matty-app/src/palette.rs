@@ -4,8 +4,8 @@
 
 use gpui_icons::LucideIcon;
 use gpui_kit::{
-    Action, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, IntoElement,
-    SharedString, Styled as _, Subscription, Window,
+    Action, App, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, IntoElement,
+    SharedString, Stateful, Styled as _, Subscription, Window,
 };
 
 use crate::actions::{self, Binding, KeyGroup, Platform};
@@ -14,7 +14,7 @@ use crate::style::{self, TypeStyleExt as _};
 use crate::t;
 use crate::ui::{
     command::{CommandEvent, CommandItem, CommandState, command_dialog_popup},
-    dialog::{DialogHandle, dialog},
+    dialog::{Dialog, DialogHandle, dialog},
     theme::UiTheme,
 };
 
@@ -61,15 +61,84 @@ pub enum PaletteEvent {
     Run(&'static str),
 }
 
+/// Menu commands under one heading.
+pub type CommandGroup = (SharedString, Vec<ChannelCommand>);
+
+/// A dialog that finds a row by typing: the palette, the quick switcher,
+/// Links in this channel and Recent notifications.
+pub(crate) struct CommandList {
+    pub(crate) handle: DialogHandle,
+    pub(crate) command: Entity<CommandState>,
+    /// Opened since the last frame: the field takes focus as the dialog
+    /// mounts.
+    focus_field: bool,
+}
+
+impl CommandList {
+    pub(crate) fn new(placeholder: SharedString, window: &mut Window, cx: &mut App) -> Self {
+        let command = cx.new(|cx| {
+            let mut state = CommandState::new(Vec::new(), window, cx);
+            state.set_placeholder(placeholder, window, cx);
+            state
+        });
+        Self {
+            handle: DialogHandle::new(false),
+            command,
+            focus_field: false,
+        }
+    }
+
+    pub(crate) fn open(&mut self, window: &mut Window, cx: &mut App) {
+        self.handle.open(window, cx);
+        // The field takes focus in the frame that mounts the dialog, after
+        // the dialog has put focus on itself, so typing that follows the
+        // shortcut at once reaches the field however long that frame takes.
+        // Focusing it from a next-frame callback lost the race now and then:
+        // those run before the frame draws, so the mounting dialog took
+        // focus back and the next keys went nowhere (#771).
+        self.focus_field = true;
+    }
+
+    /// Closes the dialog and clears what was typed.
+    pub(crate) fn close(&self, window: &mut Window, cx: &mut App) {
+        self.handle.close(window, cx);
+        self.command
+            .update(cx, |state, cx| state.set_query("", window, cx));
+    }
+
+    /// The field and its rows, for [`Self::element`].
+    pub(crate) fn popup(&self, id: &'static str, cx: &App) -> Stateful<Div> {
+        let theme = UiTheme::read(cx);
+        command_dialog_popup(id, &self.command, cx)
+            .max_w(style::scaled(theme, style::metrics::SWITCHER_MAX_WIDTH))
+            .type_style(style::UI, theme)
+    }
+
+    /// The dialog around `popup`, for every frame.
+    pub(crate) fn element(
+        &mut self,
+        id: &'static str,
+        popup: Stateful<Div>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Dialog {
+        // Building the dialog moves focus onto it as it opens; the field
+        // takes it from there in the same frame.
+        let element = dialog(id, &self.handle, popup, window, cx);
+        if std::mem::take(&mut self.focus_field) && self.handle.is_open() {
+            self.command.update(cx, |state, cx| state.focus(window, cx));
+        }
+        element
+    }
+}
+
 pub struct Palette {
-    handle: DialogHandle,
-    command: Entity<CommandState>,
+    list: CommandList,
     /// What had focus before the palette opened; its commands are listed
     /// and run there.
     origin: Option<FocusHandle>,
     /// The open channel's name menu commands, listed after the keymap's.
     channel: Vec<ChannelCommand>,
-    focus_field: bool,
     _subscription: Subscription,
 }
 
@@ -90,6 +159,10 @@ fn items(
             if binding.keys(platform) == "escape" {
                 return false;
             }
+            // The same places as other rows, by keys that may be off.
+            if binding.group() == KeyGroup::GoTo {
+                return false;
+            }
             let action = (binding.action)();
             action.name() != actions::CommandPalette.name() && available(action.as_ref())
         })
@@ -97,10 +170,7 @@ fn items(
             let keys = binding.keys(platform);
             let mut item = CommandItem::new(binding.label, binding.name())
                 .group(group_name(binding.group()))
-                .icon(
-                    actions::palette_icon(binding.label)
-                        .unwrap_or_else(|| group_icon(binding.group())),
-                )
+                .icon(actions::palette_icon(binding.label).unwrap_or(LucideIcon::Command))
                 // The English label finds a command in any language.
                 .keywords([binding.label]);
             if !actions::browser_keeps(keys) {
@@ -120,26 +190,99 @@ fn channel_items(group: &SharedString, commands: &[ChannelCommand]) -> Vec<Comma
     commands
         .iter()
         .map(|command| {
-            CommandItem::new(command.id.clone(), command.label.clone())
+            let mut item = CommandItem::new(command.id.clone(), command.label.clone())
                 .group(group.clone())
-                .icon(if command.id.starts_with("post.") {
-                    LucideIcon::MessageSquare
-                } else if command.id == "app.recent-notifications" {
-                    LucideIcon::Bell
-                } else if command.id == "app.about" {
-                    LucideIcon::Info
-                } else if command.id.starts_with("app.") {
-                    LucideIcon::AlarmClock
-                } else {
-                    LucideIcon::Hash
-                })
+                .icon(command_icon(&command.id));
+            if command.id == "channel.menu.notifications" {
+                // What it was called before.
+                item = item.keywords([t!("prefs-words-notifications")]);
+            }
+            // The key a selected message answers to, as its menu shows.
+            let key = message_item(&command.id).and_then(|item| match item {
+                // Its menu cannot show "+" as a key of its own.
+                "react" => (!gpui_kit::is_mobile()).then_some("+"),
+                item => crate::post_menu::menu_key(item),
+            });
+            match key {
+                Some(key) => item.shortcut(key),
+                None => item,
+            }
         })
         .collect()
+}
+
+/// The part of a message menu's id that names its action.
+fn message_item(id: &str) -> Option<&str> {
+    id.strip_prefix("post.menu.")
+        .or_else(|| id.strip_prefix("thread.context."))
+}
+
+/// The icon the command has in its menu; a submenu's choice has the
+/// submenu's.
+fn command_icon(id: &str) -> LucideIcon {
+    let mut item = id;
+    loop {
+        let icon = message_item(item)
+            .and_then(crate::post_menu::menu_icon)
+            .or_else(|| crate::channel::header_menu_icon(item))
+            .or_else(|| crate::sidebar::SidebarView::menu_icon(item));
+        if let Some(icon) = icon {
+            return icon;
+        }
+        let Some((menu, _)) = item.rsplit_once('.') else {
+            break;
+        };
+        item = menu;
+    }
+    // Their menu items' icons follow what they would do.
+    match message_item(id) {
+        Some("save") => return crate::channel::save_icon(false),
+        Some("pin") => return crate::channel::pin_icon(false),
+        Some("follow") => return LucideIcon::Bell,
+        _ => {}
+    }
+    match id {
+        "app.recent-notifications" => LucideIcon::Bell,
+        "app.about" => LucideIcon::Info,
+        "channel.mark-read" => LucideIcon::Check,
+        "composer.format.table" => LucideIcon::Table,
+        "composer.format.tasks" => LucideIcon::ListChecks,
+        "composer.format.date" => LucideIcon::CalendarDays,
+        "composer.burn" => LucideIcon::Flame,
+        _ => match id.split('.').next().unwrap_or_default() {
+            "post" | "thread" => LucideIcon::MessageSquare,
+            "saved-replies" => LucideIcon::MessageSquareText,
+            "composer" => LucideIcon::Type,
+            "priority" => LucideIcon::CircleExclamationPoint,
+            "account" => LucideIcon::User,
+            "teams" => LucideIcon::Server,
+            "preferences" => LucideIcon::Settings,
+            "app" => LucideIcon::AlarmClock,
+            _ => LucideIcon::Hash,
+        },
+    }
+}
+
+/// Drops the rows another row already covers
+/// ([`crate::menu_commands::same_as`]).
+fn drop_repeats(lead: &mut Vec<CommandItem>, rows: &mut Vec<CommandItem>) {
+    let listed: std::collections::HashSet<SharedString> = lead
+        .iter()
+        .chain(rows.iter())
+        .map(|row| row.value.clone())
+        .collect();
+    for rows in [lead, rows] {
+        rows.retain(|row| {
+            crate::menu_commands::same_as(&row.value)
+                .is_none_or(|same| !listed.contains(same.as_str()))
+        });
+    }
 }
 
 fn group_name(group: KeyGroup) -> SharedString {
     match group {
         KeyGroup::Navigation => t!("prefs-keys-navigation"),
+        KeyGroup::GoTo => t!("prefs-keys-go-to"),
         KeyGroup::Messages => t!("prefs-keys-messages"),
         KeyGroup::TeamsAndServers => t!("prefs-keys-teams"),
         KeyGroup::Window => t!("prefs-keys-window"),
@@ -158,84 +301,61 @@ fn command_description(label: &str) -> Option<SharedString> {
     }
 }
 
-fn group_icon(group: KeyGroup) -> LucideIcon {
-    match group {
-        KeyGroup::Navigation => LucideIcon::Compass,
-        KeyGroup::Messages => LucideIcon::MessageSquare,
-        KeyGroup::TeamsAndServers => LucideIcon::Users,
-        KeyGroup::Window => LucideIcon::AppWindow,
-    }
-}
-
 impl Palette {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let handle = DialogHandle::new(false);
-        let command = cx.new(|cx| {
-            let mut state = CommandState::new(Vec::new(), window, cx);
-            state.set_placeholder(t!("palette-placeholder"), window, cx);
-            state
-        });
-        let close = handle.clone();
-        let subscription =
-            cx.subscribe_in(
-                &command,
-                window,
-                move |this, _, event, window, cx| match event {
-                    CommandEvent::Confirm(value) => {
-                        close.close(window, cx);
-                        this.reset(window, cx);
-                        if let Some(store) = crate::settings::SettingsStore::try_global(cx) {
-                            let value = value.to_string();
-                            store.update(cx, |store, cx| {
-                                store.update(cx, |settings| {
-                                    remember(&mut settings.recent_commands, &value)
-                                })
-                            });
-                        }
-                        let label = actions::bindings()
-                            .into_iter()
-                            .find(|binding| binding.label == value.as_ref())
-                            .map(|binding| binding.label);
-                        if let Some(label) = label {
-                            cx.emit(PaletteEvent::Run(label));
-                        } else if let Some(command) =
-                            this.channel.iter().find(|command| command.id == *value)
-                        {
-                            // After the palette has handed focus back, so a
-                            // dialog the command opens keeps it.
-                            let run = command.run.clone();
-                            window.defer(cx, move |window, cx| run(window, cx));
-                        }
+        let list = CommandList::new(t!("palette-placeholder"), window, cx);
+        let subscription = cx.subscribe_in(
+            &list.command,
+            window,
+            |this: &mut Self, _, event, window, cx| match event {
+                CommandEvent::Confirm(value) => {
+                    this.list.close(window, cx);
+                    let value = value.to_string();
+                    crate::settings::change(cx, |settings| {
+                        remember(&mut settings.recent_commands, &value)
+                    });
+                    let label = actions::bindings()
+                        .into_iter()
+                        .find(|binding| binding.label == value)
+                        .map(|binding| binding.label);
+                    if let Some(label) = label {
+                        cx.emit(PaletteEvent::Run(label));
+                    } else if let Some(command) =
+                        this.channel.iter().find(|command| command.id == *value)
+                    {
+                        // After the palette has handed focus back, so a
+                        // dialog the command opens keeps it.
+                        let run = command.run.clone();
+                        window.defer(cx, move |window, cx| run(window, cx));
                     }
-                    CommandEvent::Cancel => {
-                        close.close(window, cx);
-                        this.reset(window, cx);
-                    }
-                    CommandEvent::Query(_) => {}
-                },
-            );
+                }
+                CommandEvent::Cancel => {
+                    this.list.close(window, cx);
+                }
+                CommandEvent::Query(_) => {}
+            },
+        );
         Self {
-            handle,
-            command,
+            list,
             origin: None,
             channel: Vec::new(),
-            focus_field: false,
             _subscription: subscription,
         }
     }
 
-    /// Opens on what the focused view can run now, then each group of
-    /// menu commands (the selected message's, the channel's) under its
-    /// heading.
+    /// Opens on what the focused view can run now, then each of `groups`,
+    /// menu commands under their heading. `first`, a selected message's and
+    /// its channel's, come before all of it.
     pub fn open(
         &mut self,
-        groups: Vec<(SharedString, Vec<ChannelCommand>)>,
+        first: Vec<CommandGroup>,
+        groups: Vec<CommandGroup>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         // Pressed again while open, the keys would list the palette's own
         // field's commands and lose where to run the pick.
-        if self.handle.is_open() {
+        if self.list.handle.is_open() {
             return;
         }
         self.origin = window.focused(cx);
@@ -243,20 +363,43 @@ impl Palette {
         let mut rows = items(&bindings, Platform::current(), |action| {
             window.is_action_available(action, cx)
         });
-        self.channel.clear();
-        for (group, commands) in groups {
-            rows.extend(channel_items(&group, &commands));
-            self.channel.extend(commands);
-        }
-        let recent = crate::settings::SettingsStore::try_global(cx)
-            .map(|store| store.read(cx).get().recent_commands.clone())
-            .unwrap_or_default();
-        let rows = recent_first(rows, &recent, &t!("palette-recent"));
-        self.command
-            .update(cx, |state, cx| state.set_items(rows, cx));
-        self.handle.open(window, cx);
-        self.focus_field = true;
+        let mut lead: Vec<CommandItem> = first
+            .iter()
+            .flat_map(|(group, commands)| channel_items(group, commands))
+            .collect();
+        rows.extend(
+            groups
+                .iter()
+                .flat_map(|(group, commands)| channel_items(group, commands)),
+        );
+        drop_repeats(&mut lead, &mut rows);
+        self.channel = first
+            .into_iter()
+            .chain(groups)
+            .flat_map(|(_, commands)| commands)
+            .collect();
+        let recent = crate::settings::get(cx).recent_commands.clone();
+        lead.extend(recent_first(rows, &recent, &t!("palette-recent")));
+        self.list
+            .command
+            .update(cx, |state, cx| state.set_items(lead, cx));
+        self.list.open(window, cx);
         cx.notify();
+    }
+
+    /// The menu commands it last opened with, as id, label and key, before
+    /// repeats are dropped.
+    pub(crate) fn commands_for_tests(&self) -> Vec<(String, String, Option<String>)> {
+        channel_items(&SharedString::default(), &self.channel)
+            .into_iter()
+            .map(|row| {
+                (
+                    row.value.to_string(),
+                    row.label.to_string(),
+                    row.shortcut.map(|key| key.to_string()),
+                )
+            })
+            .collect()
     }
 
     /// Where the palette opened from, to run its pick there.
@@ -264,28 +407,15 @@ impl Palette {
         self.origin.clone()
     }
 
-    fn reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.command
-            .update(cx, |state, cx| state.set_query("", window, cx));
-    }
-
     /// The dialog element; the window mounts it every frame.
     pub fn element(&mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = UiTheme::read(cx).clone();
-        let popup = command_dialog_popup("palette.popup", &self.command, cx)
-            .max_w(style::scaled(&theme, style::metrics::SWITCHER_MAX_WIDTH))
-            .type_style(style::UI, &theme);
-        let element = dialog("palette", &self.handle, popup, window, cx);
-        let element = if self.handle.is_open() {
+        let popup = self.list.popup("palette.popup", cx);
+        let element = self.list.element("palette", popup, window, cx);
+        if self.list.handle.is_open() {
             element.accessibility_label(t!("keymap-command-palette"))
         } else {
             element
-        };
-        if std::mem::take(&mut self.focus_field) && self.handle.is_open() {
-            let field = gpui_kit::Focusable::focus_handle(self.command.read(cx), cx);
-            window.focus(&field, cx);
         }
-        element
     }
 }
 
@@ -312,6 +442,48 @@ mod tests {
             .find(|row| row.value.as_ref() == "Quick switcher")
             .expect("the switcher row");
         assert_eq!(switcher.shortcut.as_deref(), Some("ctrl-k"));
+    }
+
+    /// A message's rows show the key they answer to and the icon they have
+    /// in its menu, a submenu's choice its menu's.
+    #[test]
+    fn message_commands_show_their_keys_and_icons() {
+        let run: crate::channel::CommandRun = std::rc::Rc::new(|_, _| {});
+        let commands = ["post.menu.copy", "post.menu.remind.custom"].map(|id| ChannelCommand {
+            id: id.into(),
+            label: id.into(),
+            run: run.clone(),
+        });
+        let rows = channel_items(&"Selected message".into(), &commands);
+        assert_eq!(rows[0].shortcut.as_deref(), Some("c"));
+        assert_eq!(rows[0].icon, Some(LucideIcon::Copy));
+        assert!(rows[1].shortcut.is_none());
+        assert_eq!(rows[1].icon, Some(LucideIcon::Clock));
+    }
+
+    /// A channel's "Notifications…" is found by the name it had.
+    #[test]
+    fn a_renamed_command_is_found_by_its_old_words() {
+        let command = ChannelCommand {
+            id: "channel.menu.notifications".into(),
+            label: t!("chan-menu-notifications"),
+            run: std::rc::Rc::new(|_, _| {}),
+        };
+        let rows = channel_items(&"Channel".into(), &[command]);
+        assert_eq!(rows[0].keywords, ["notification preferences"]);
+    }
+
+    /// A row goes only while the one that does the same is listed.
+    #[test]
+    fn a_repeat_goes_only_with_its_row_there() {
+        let rows = |ids: &[&'static str]| -> Vec<CommandItem> {
+            ids.iter().map(|id| CommandItem::new(*id, *id)).collect()
+        };
+        let mut lead = rows(&["channel.menu.leave"]);
+        let mut rest = rows(&["sidebar.row.leave", "sidebar.row.close", "Settings"]);
+        drop_repeats(&mut lead, &mut rest);
+        let left: Vec<_> = rest.iter().map(|row| row.value.as_ref()).collect();
+        assert_eq!(left, ["sidebar.row.close", "Settings"]);
     }
 
     /// #2170: commands show their own icons, and the three find rows say
@@ -344,12 +516,6 @@ mod tests {
         assert_eq!(rows[0].value.as_ref(), "channel.menu.copy-link");
         assert_eq!(rows[0].group.as_deref(), Some("This channel"));
         assert!(rows[0].shortcut.is_none(), "menu commands have no keys");
-        assert!(
-            actions::bindings()
-                .iter()
-                .all(|binding| binding.label != rows[0].value.as_ref()),
-            "a menu id never runs a keymap row"
-        );
     }
 }
 

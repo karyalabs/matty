@@ -8,87 +8,6 @@ use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 
 use crate::parse::options;
 
-/// `text` with every soft line break written as a hard one (two spaces
-/// before the newline). Mattermost keeps the line breaks a message was
-/// typed with, so `one\ntwo` shows on two lines, where CommonMark would
-/// join them. Code, image descriptions and everything else stay as written.
-/// The break is spaces and not a `\`: a bare URL ending a line would take a
-/// backslash into its link (a GFM autolink runs to the next space), showing
-/// it and breaking the link.
-///
-/// A line that starts a numbered list starts the list there, as in
-/// Mattermost, even right after a line of text and from a number other than
-/// 1 (`Steps:\n3. Open`), where CommonMark reads the line as more of the
-/// paragraph: the paragraph ends before it.
-pub fn hard_line_breaks(text: &str) -> String {
-    if !text.contains('\n') && !text.contains('\r') {
-        return text.to_owned();
-    }
-    let (mut soft_breaks, numbered_lines) = collect_breaks_and_splits(text);
-    let split = if numbered_lines.is_empty() {
-        None
-    } else {
-        split_numbered_lines(text, &numbered_lines)
-    };
-    let text = match split.as_deref() {
-        Some(split) => {
-            soft_breaks = collect_breaks_and_splits(split).0;
-            split
-        }
-        None => text,
-    };
-    if soft_breaks.is_empty() {
-        return text.to_owned();
-    }
-    let mut out = String::with_capacity(text.len() + soft_breaks.len() * 2);
-    let mut copied = 0;
-    for at in soft_breaks {
-        out.push_str(&text[copied..at]);
-        out.push_str("  ");
-        copied = at;
-    }
-    out.push_str(&text[copied..]);
-    out
-}
-
-fn collect_breaks_and_splits(text: &str) -> (Vec<usize>, Vec<usize>) {
-    let mut soft_breaks = Vec::new();
-    let mut numbered_lines = Vec::new();
-    let mut in_image = 0usize;
-    let mut label_depth = 0usize;
-    for (event, range) in Parser::new_ext(text, options()).into_offset_iter() {
-        match event {
-            Event::Start(Tag::Image { .. }) => {
-                in_image += 1;
-                label_depth += 1;
-            }
-            Event::End(TagEnd::Image) => {
-                in_image = in_image.saturating_sub(1);
-                label_depth = label_depth.saturating_sub(1);
-            }
-            Event::Start(Tag::Link { .. }) => label_depth += 1,
-            Event::End(TagEnd::Link) => label_depth = label_depth.saturating_sub(1),
-            Event::SoftBreak => {
-                if in_image == 0
-                    && let Some(newline) = text[range.clone()].find(['\n', '\r'])
-                {
-                    soft_breaks.push(range.start + newline);
-                }
-                if label_depth == 0
-                    && let Some(newline) = text[range.clone()].find('\n')
-                {
-                    let line = range.start + newline + 1;
-                    if starts_numbered_item(&text[line..]) {
-                        numbered_lines.push(line);
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    (soft_breaks, numbered_lines)
-}
-
 /// Inserts a blank line (inside the same quotes) before each line in `lines`
 /// that genuinely starts a numbered list in CommonMark when split off.
 /// Returns `None` if none of the candidate splits turn into a list.
@@ -218,7 +137,6 @@ fn unmatched_strong_pairs(text: &str) -> Vec<(usize, usize)> {
             Event::Start(Tag::Paragraph | Tag::Heading { .. } | Tag::TableCell) => {
                 in_inline_block = true;
                 runs.clear();
-                containers.truncate(1);
             }
             Event::End(TagEnd::Paragraph | TagEnd::Heading(_) | TagEnd::TableCell) => {
                 in_inline_block = false;
@@ -241,9 +159,7 @@ fn unmatched_strong_pairs(text: &str) -> Vec<(usize, usize)> {
                 | TagEnd::Link
                 | TagEnd::Image,
             ) => {
-                if containers.len() > 1 {
-                    containers.pop();
-                }
+                containers.pop();
             }
             Event::Text(_) if in_inline_block => {
                 runs.push((range, containers.last().copied().unwrap_or_default()));
@@ -282,6 +198,7 @@ fn pair_strong_delimiters(
                     pairs.push((start, at));
                     open = None;
                 }
+                _ if marker == b'_' && ends_word(&text[..at]) => {}
                 _ => open = Some((at, marker, *container)),
             }
         }
@@ -289,8 +206,8 @@ fn pair_strong_delimiters(
 }
 
 /// The offsets in `range` of `text` where an unescaped run of exactly two
-/// `*` or `_` starts. A `__` must follow a space or punctuation:
-/// Mattermost, like CommonMark, keeps `snake__case__name` as written.
+/// `*` or `_` starts. A `__` inside a word is left out: Mattermost, like
+/// CommonMark, keeps `snake__case__name` as written.
 fn strong_delimiters(text: &str, range: Range<usize>) -> Vec<usize> {
     let bytes = text.as_bytes();
     let mut found = Vec::new();
@@ -307,15 +224,24 @@ fn strong_delimiters(text: &str, range: Range<usize>) -> Vec<usize> {
             .count()
             % 2
             == 1;
-        let follows_word = text[..at]
-            .chars()
-            .next_back()
-            .is_some_and(|c| c.is_alphanumeric());
-        if run == 2 && !escaped && !(byte == b'_' && follows_word) {
+        let inside_word = ends_word(&text[..at])
+            && text[at + run..]
+                .chars()
+                .next()
+                .is_some_and(char::is_alphanumeric);
+        if run == 2 && !escaped && !(byte == b'_' && inside_word) {
             found.push(at);
         }
     }
     found
+}
+
+/// Whether `before` ends in a word, so a `__` after it cannot open bold.
+fn ends_word(before: &str) -> bool {
+    before
+        .chars()
+        .next_back()
+        .is_some_and(char::is_alphanumeric)
 }
 
 /// Whether only spaces come before `at` on its line.
@@ -432,32 +358,48 @@ pub struct ImageDimensions {
 /// `text` with Mattermost's image size syntax taken out of each image,
 /// `![alt](url =100x50 "title")` becoming `![alt](url "title")`, which
 /// CommonMark reads as an image, and the sizes it gave. `=100` gives the
-/// width alone and `=x50` the height. Fenced code keeps it as typed.
+/// width alone and `=x50` the height. Code keeps it as typed.
 pub fn image_dimensions(text: &str) -> (String, Vec<ImageDimensions>) {
     let mut sizes = Vec::new();
-    if !text.contains("![") {
+    if !text.contains("![") || !text.contains('=') {
         return (text.to_owned(), sizes);
     }
+    let code: Vec<Range<usize>> = Parser::new_ext(text, options())
+        .into_offset_iter()
+        .filter(|(event, _)| matches!(event, Event::Code(_) | Event::Start(Tag::CodeBlock(_))))
+        .map(|(_, range)| range)
+        .collect();
     let mut out = String::with_capacity(text.len());
-    let mut fences = crate::Fences::new();
+    let mut offset = 0;
     for line in text.split_inclusive('\n') {
-        if fences.code_line(line) {
-            out.push_str(line);
-            continue;
-        }
-        out.push_str(&sized_images_in_line(line, &mut sizes));
+        out.push_str(&sized_images_in_line(line, offset, &code, &mut sizes));
+        offset += line.len();
     }
     (out, sizes)
 }
 
-fn sized_images_in_line(line: &str, sizes: &mut Vec<ImageDimensions>) -> String {
+/// `line`, which starts at `offset` in the message, without the sizes of
+/// its images outside `code`.
+fn sized_images_in_line(
+    line: &str,
+    offset: usize,
+    code: &[Range<usize>],
+    sizes: &mut Vec<ImageDimensions>,
+) -> String {
     let mut out = String::with_capacity(line.len());
     let mut rest = line;
     while let Some(start) = rest.find("![") {
+        let at = offset + line.len() - rest.len() + start;
+        if let Some(code) = code.iter().find(|code| code.contains(&at)) {
+            let end = (start + code.end - at).min(rest.len());
+            out.push_str(&rest[..end]);
+            rest = &rest[end..];
+            continue;
+        }
         let Some(close) = rest[start..].find("](").map(|at| start + at + 2) else {
             break;
         };
-        let Some(end) = rest[close..].find(')').map(|at| close + at) else {
+        let Some(end) = image_end(&rest[close..]).map(|at| close + at) else {
             break;
         };
         out.push_str(&rest[..close]);
@@ -481,6 +423,26 @@ fn sized_images_in_line(line: &str, sizes: &mut Vec<ImageDimensions>) -> String 
     }
     out.push_str(rest);
     out
+}
+
+/// Where the `)` that ends an image is in `rest`, which starts at its URL.
+/// Parentheses inside the URL pair up, as in `Rust_(lang).png`.
+fn image_end(rest: &str) -> Option<usize> {
+    let mut in_url = true;
+    let mut open = 0;
+    for (at, c) in rest.char_indices() {
+        match c {
+            ')' if open == 0 => return Some(at),
+            ')' => open -= 1,
+            '(' if in_url => open += 1,
+            c if c.is_whitespace() => {
+                in_url = false;
+                open = 0;
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// `url =WxH "title"` as its URL, width, height and title.
@@ -511,6 +473,10 @@ fn split_dimensions(inside: &str) -> Option<(&str, Option<u32>, Option<u32>, &st
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn hard_line_breaks(text: &str) -> String {
+        crate::rewrite_source(text, false, &|_| false, &|_| None, &|_| None, &[])
+    }
 
     #[test]
     fn soft_breaks_become_hard_breaks() {
@@ -587,6 +553,9 @@ mod tests {
             ("say ** hi** now", "say **hi** now"),
             ("say**hi **now", "say**hi** now"),
             ("__ under __ line", "__under__ line"),
+            ("say __ hi__ now", "say __hi__ now"),
+            ("__ hi__ and __ bye __", "__hi__ and __bye__"),
+            ("__ a snake__case name__", "__a snake__case name__"),
             (
                 "**Release notes\n** 1. Faster search",
                 "**Release notes**\n 1\\. Faster search",
@@ -610,6 +579,8 @@ mod tests {
             "**open only",
             "** **",
             "snake__case __name",
+            "snake__ case __name",
+            "__ hi__there",
             "a\\** b **",
             "`** code **`",
             "```\n** code **\n```",
@@ -684,6 +655,24 @@ mod tests {
                 size("c.png", None, Some(20)),
             ]
         );
+        // Parentheses in the address, or in the title, are part of it.
+        for (text, url, source) in [
+            (
+                "![a](https://x.test/Rust_(lang).png =100x50) (new)",
+                "https://x.test/Rust_(lang).png",
+                "![a](https://x.test/Rust_(lang).png) (new)",
+            ),
+            (
+                "![a](a.png =100x50 \"one (two\") b",
+                "a.png",
+                "![a](a.png \"one (two\") b",
+            ),
+        ] {
+            assert_eq!(
+                image_dimensions(text),
+                (source.to_owned(), vec![size(url, Some(100), Some(50))])
+            );
+        }
     }
 
     #[test]
@@ -693,13 +682,9 @@ mod tests {
             "![a](a.png \"=100\")",
             "![a](a.png =big)",
             "```\n![a](a.png =10x10)\n```",
-            // A long fence holds shorter ones, which close nothing.
-            "````\n```\n![a](a.png =10x10)\n```\n````",
-            "~~~~\n~~~\n![a](a.png =10x10)\n~~~~",
-            // ``` cannot close ````: the rest is code to the end.
-            "````\n```\n![a](a.png =10x10)",
-            // A fence in a nested list item, four spaces in.
-            "- a\n  - b\n    ```\n    ![a](a.png =10x10)\n    ```",
+            "- one\n\n  - two\n\n    ```\n    ![a](a.png =10x10)\n    ```",
+            "write `![a](a.png =10x10)` for a size",
+            "so:\n\n    ![a](a.png =10x10)",
         ] {
             assert_eq!(
                 image_dimensions(text),
@@ -709,5 +694,8 @@ mod tests {
         }
         let (_, sizes) = image_dimensions("````\n```\n````\n![a](a.png =10x10)");
         assert_eq!(sizes.len(), 1, "an image after the block is sized");
+        let (text, sizes) = image_dimensions("`![a](a.png =1x1)` is ![b](b.png =2x2)");
+        assert_eq!(text, "`![a](a.png =1x1)` is ![b](b.png)");
+        assert_eq!(sizes.len(), 1, "an image after inline code is sized");
     }
 }

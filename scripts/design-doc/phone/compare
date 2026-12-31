@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Puts each artboard next to the app's own picture, and says how far apart they are.
+
+    scripts/design-doc/phone/compare SHOTS ARTBOARDS DS [--only NAME ...] [--chrome PATH]
+
+SHOTS is what `take` saved, ARTBOARDS what `artboard` wrote, and DS the document's
+project/ds/matty. It writes ARTBOARDS/<name>-<theme>.png, the app on the left,
+and prints the difference without the status bar and the keyboard, worst first.
+Under 1.0 only the edges of letters differ. It needs Chrome and ImageMagick.
+Give --only the screens that changed: all of them take long. On Linux, make the
+artboards for it with `artboard --app-spacing`.
+"""
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+WIDTH, HEIGHT, STATUS_BAR = 402, 874, 54
+CHROME = (
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+    if sys.platform == "darwin"
+    else shutil.which("google-chrome") or shutil.which("chromium") or "/opt/pw-browsers/chromium"
+)
+# ImageMagick 6 has no `magick`.
+MAGICK = shutil.which("magick") or "convert"
+
+
+def compare(options, name, theme):
+    page = (options.artboards / f"{name}.dc.html").read_text()
+    page = page.replace("{{theme}}", theme).replace('<script src="./support.js"></script>', "")
+    page = page.replace("ds/matty/", options.ds.resolve().as_uri() + "/")
+    page = page.replace('"pictures/', f'"{options.artboards.resolve().as_uri()}/pictures/')
+    out = options.artboards / f"{name}-{theme}.png"
+    with tempfile.TemporaryDirectory() as folder:
+        source = Path(folder, "page.html")
+        source.write_text(page)
+        # Chrome does not open a window as narrow as a phone.
+        flags = f"--headless=new --hide-scrollbars --allow-file-access-from-files --window-size=600,{HEIGHT}"
+        # Chrome has no sandbox for root, which is who runs in a container.
+        if sys.platform != "darwin" and os.geteuid() == 0:
+            flags += " --no-sandbox"
+        subprocess.run(
+            [
+                options.chrome,
+                *flags.split(),
+                f"--user-data-dir={folder}/profile",
+                f"--screenshot={out}",
+                source.as_uri(),
+            ],
+            check=True,
+            capture_output=True,
+        )
+    app = str(options.shots / f"{name}-{theme}.png")
+    size = f"{WIDTH}x{HEIGHT}"
+    both = ["(", app, "-resize", f"{size}!", ")", "(", str(out), "-crop", f"{size}+0+0", "+repage", ")"]
+    subprocess.run([MAGICK, *both, "+append", str(out)], check=True)
+    keyboard = json.loads((options.shots / f"{name}-{theme}.json").read_text())["kb"]
+    height = HEIGHT - STATUS_BAR - round(keyboard)
+    halves = [
+        part
+        for x in (0, WIDTH)
+        for part in (
+            "(",
+            str(out),
+            "-crop",
+            f"{WIDTH}x{height}+{x}+{STATUS_BAR}",
+            "+repage",
+            "-blur",
+            "0x3",
+            ")",
+        )
+    ]
+    measure = ["-metric", "RMSE", "-compare", "-format", "%[distortion]", "info:"]
+    found = subprocess.run([MAGICK, *halves, *measure], check=True, capture_output=True, text=True)
+    return float(found.stdout) * 100, name, theme
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
+    parser.add_argument("shots", type=Path)
+    parser.add_argument("artboards", type=Path)
+    parser.add_argument("ds", type=Path)
+    parser.add_argument("--only", nargs="+")
+    parser.add_argument("--chrome", default=CHROME)
+    options = parser.parse_args()
+    names = options.only or sorted(
+        path.name[: -len(".dc.html")] for path in options.artboards.glob("*.dc.html")
+    )
+    # One at a time and behind everything else, so it doesn't heat up the Mac.
+    os.nice(15)
+    pairs = [(options, name, theme) for name in names for theme in ("dark", "light")]
+    with ThreadPoolExecutor(1 if sys.platform == "darwin" else os.cpu_count()) as pool:
+        results = sorted(pool.map(lambda pair: compare(*pair), pairs), reverse=True)
+    for difference, name, theme in results:
+        print(f"{difference:4.1f}  {name} {theme}")
+
+
+if __name__ == "__main__":
+    main()

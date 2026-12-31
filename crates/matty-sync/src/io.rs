@@ -8,6 +8,7 @@ use std::pin::Pin;
 #[cfg(not(target_family = "wasm"))]
 use std::sync::OnceLock;
 
+use matty_api::rt::MaybeSend;
 #[cfg(not(target_family = "wasm"))]
 use tokio::sync::mpsc;
 
@@ -17,33 +18,21 @@ type Task = Pin<Box<dyn Future<Output = ()> + Send>>;
 /// Runs `future` on the I/O thread, started on first use. The receiver
 /// yields its output once; it reports closed instead if the thread could
 /// not start.
-#[cfg(target_family = "wasm")]
 pub fn run<F>(future: F) -> async_channel::Receiver<F::Output>
 where
-    F: Future + 'static,
-    F::Output: 'static,
+    F: Future + MaybeSend + 'static,
+    F::Output: MaybeSend + 'static,
 {
+    let (sender, receiver) = async_channel::bounded(1);
+    let task = async move {
+        let _ = sender.send(future.await).await;
+    };
     // The page's event loop is the I/O "thread" on the web.
-    let (sender, receiver) = async_channel::bounded(1);
-    matty_api::rt::run_local(async move {
-        let _ = sender.send(future.await).await;
-    });
-    receiver
-}
-
-/// See the web `run`.
-#[cfg(not(target_family = "wasm"))]
-pub fn run<F>(future: F) -> async_channel::Receiver<F::Output>
-where
-    F: Future + Send + 'static,
-    F::Output: Send + 'static,
-{
-    let (sender, receiver) = async_channel::bounded(1);
-    let task: Task = Box::pin(async move {
-        let _ = sender.send(future.await).await;
-    });
+    #[cfg(target_family = "wasm")]
+    matty_api::rt::run_local(task);
+    #[cfg(not(target_family = "wasm"))]
     if let Some(tasks) = tasks() {
-        let _ = tasks.send(task);
+        let _ = tasks.send(Box::pin(task));
     }
     receiver
 }

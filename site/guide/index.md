@@ -13,7 +13,7 @@ Shortcuts in this guide are written for Linux and Windows. On a Mac, press Cmd w
 ## Install
 
 - **macOS**: download the `.dmg` from the [download page](/matty/#download), open it and drag Matty to Applications. It updates itself.
-- **Windows**: run the `.msi` installer. It isn't signed yet, so if Windows SmartScreen stops it, choose **More info › Run anyway**. To update, install the newer `.msi` from the download page.
+- **Windows**: run `winget install KaryaLabs.Matty` in a terminal, or download and run the `.msi` installer. The installer isn't signed yet, so if Windows SmartScreen stops it, choose **More info › Run anyway**. Once installed, Matty updates itself.
 - **Linux**: install the `.deb` or `.rpm`, run the AppImage, or use the package for your distribution (AUR `matty-bin`, or `nix run github:karyalabs/matty`). Update through your package manager, or download the newer file.
 - **Web**: open [karyalabs.dev/matty/app](/matty/app/) in a recent browser. Nothing to install, though your server's admin has to allow Matty's web address once. See [Matty on the web](/matty/guide/web/) for what differs.
 
@@ -29,7 +29,7 @@ You can sign in to more than one server: see [Teams and servers](/matty/guide/te
 
 ## A first look
 
-- **The sidebar** on the left lists your channels and direct messages, grouped into categories. Above them are **Jump to…**, Threads and, while you have unsent messages, Drafts. At the top are your team tabs and, with more than one server, the server switcher.
+- **The sidebar** on the left lists your channels and direct messages, grouped into categories. Above them are **Search or jump…**, Threads and, while you have unsent messages, Drafts. At the top are your team tabs and, with more than one server, the server switcher.
 - **The channel** in the middle shows the conversation. Write at the bottom and press Enter to send.
 - **The right pane** opens beside the channel for threads, search, mentions, saved and pinned messages, files and channel info. [[Ctrl+.]] opens and closes it.
 - **Your account** is at the bottom of the sidebar: set your status, a custom status, do not disturb, edit your profile, open Settings, and find Help.

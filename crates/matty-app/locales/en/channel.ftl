@@ -8,11 +8,12 @@ chan-reaction-others = { $count ->
         [one] { $count } other
        *[other] { $count } others
     }
-chan-reaction-nobody = Nobody
 chan-list-and = { $rest } and { $last }
 chan-list-separator = {", "}
 chan-reacted-with = { $who } reacted with { $emoji }
 chan-react-with = React with { $emoji }
+chan-react-not-allowed = You can't react to messages here.
+chan-react-not-newest = Jump to the newest messages first, then react to the latest one.
 chan-reaction-click-add = (click to add)
 chan-reaction-click-remove = (click to remove)
 
@@ -37,6 +38,10 @@ chan-edited-since-read = Edited since you last read it
 chan-pending-offline = Will send when back online
 chan-sending = Sending…
 chan-not-sent = Not sent
+# On the message, with Retry and Delete after it and the reason below.
+chan-not-sent-row = Not sent.
+# In the list of unsent messages. $reason is a sentence, such as "This channel is archived."
+chan-not-sent-why = Not sent. { $reason }
 chan-sent-at = { $date } at { $time }
 chan-move-mine = Move to another channel…
 chan-moved-mine = Message moved
@@ -51,6 +56,8 @@ chan-open-in-browser = Open in browser
 chan-edit = Edit
 chan-discard-menu = Discard…
 chan-edit-hint = Enter to save · Escape to cancel
+chan-edit-too-long = Your edit is longer than this server allows. Use { $max } characters or fewer.
+chan-edit-uploading = Your files haven't all uploaded yet. Wait for them, or remove them, then save.
 chan-edit-mention-note = Edits don't send notifications, so an @mention here won't notify anyone.
 chan-cancel = Cancel
 chan-save-edit = Save
@@ -95,7 +102,18 @@ chan-remind-custom = Custom…
 ## A message's menus and hover toolbar
 
 chan-more-menu = More
-chan-copy-more = Copy and view options
+# A submenu: each choice says what the message is copied as.
+chan-copy-as = Copy as
+chan-copy-as-plain = Plain text
+chan-copy-as-quote = Quote
+chan-copy-as-link = Link with text
+chan-copy-as-code = { $count ->
+    [one] Code
+   *[other] Code ({ $count } blocks)
+}
+chan-copy-as-table = Table
+chan-copy-as-unfinished = Unfinished items
+chan-copy-as-id = Message ID
 chan-copy-text = Copy text
 chan-copy-links = Copy links
 chan-forward-picked = Forward
@@ -107,6 +125,7 @@ chan-save-table-first = Saved the first table as { $file }.
 chan-save-table-failed = Could not save the table. Try another folder.
 chan-save-code = Save code as a file…
 chan-next-unread = Next unread: { $channel }
+chan-next-unread-tip = Go to the next unread
 chan-next-unread-mentions = Next unread: { $channel } · { $count ->
     [one] 1 mention
    *[other] { $count } mentions
@@ -175,6 +194,7 @@ nudge-marker-due = Reminds you now if no one has replied
 nudge-cancel = Cancel reply reminder
 nudge-cancelled = Reply reminder cancelled
 nudge-failed = Couldn't set a reply reminder here. Try from the channel.
+nudge-full = Couldn't set the reply reminder: { $max } are already waiting. Cancel one first.
 nudge-set = Reply reminder set for { $when }.
 nudge-title = No reply yet in { $channel }
 nudge-title-unsure = Your message in { $channel } may still need a reply
@@ -227,6 +247,17 @@ chan-replies = { $count ->
     }
 chan-last-reply = Last reply { $when }
 chan-open-thread = Open thread, { $replies }, { $last }
+# After the reply count under a followed thread's root: replies not read yet.
+chan-new-replies = { $count ->
+        [one] { $count } new
+       *[other] { $count } new
+    }
+# $new is chan-new-replies.
+chan-open-thread-new = { $mentions ->
+        [0] Open thread, { $replies }, { $new }, { $last }
+        [one] Open thread, { $replies }, { $new }, { $mentions } mention, { $last }
+       *[other] Open thread, { $replies }, { $new }, { $mentions } mentions, { $last }
+    }
 chan-following = Following
 chan-follow = Follow
 chan-replying-label = Open thread: commented on { $name }'s message: { $excerpt }
@@ -246,7 +277,6 @@ chan-retry = Retry
 # Above the message box when several messages didn't send (#1882).
 chan-not-sent-count = { $count } messages not sent
 chan-retry-all = Retry all
-chan-start-of = This is the start of { $name }.
 chan-start-of-public = This is the start of { $name }. Any team member can join and read this channel.
 chan-start-of-private = This is the start of { $name }. Only invited members can see this private channel.
 chan-start-of-off-topic = This is the start of { $name }, a channel for non-work-related conversations.
@@ -264,7 +294,7 @@ chan-created-public-by = Public channel created by { $name } on { $date }.
 chan-created-private-by = Private channel created by { $name } on { $date }.
 chan-created-public = Public channel created on { $date }.
 chan-created-private = Private channel created on { $date }.
-chan-intro-notifications = Notification preferences
+chan-intro-notifications = Notifications
 chan-new-messages = New messages
 chan-new-messages-since = New messages · { $count } since { $time }
 # With who wrote them, most recent first (#1881).
@@ -281,10 +311,9 @@ chan-download-all = Download all { $count } files
 ## The header
 
 chan-menu = Channel menu
-chan-menu-notifications = Notification preferences…
+chan-menu-notifications = Notifications…
 chan-menu-find = Find in here
-chan-menu-alerts = Alerts and reminders
-chan-menu-shown = View options
+chan-menu-view = View and alerts
 chan-menu-mute-channel = Mute channel
 chan-menu-unmute-channel = Unmute channel
 chan-menu-mute-conversation = Mute conversation
@@ -306,7 +335,7 @@ chan-menu-convert-public = Convert to public channel…
 chan-menu-close-direct = Close direct message
 chan-menu-close-group = Close group message
 chan-add-members = Add members
-chan-notifications = Notification preferences
+chan-notifications = Notifications
 chan-add-favorite = Add to favorites
 chan-remove-favorite = Remove from favorites
 chan-apps = Apps
@@ -381,9 +410,8 @@ chan-code = Code
 chan-show-formatting = Show formatting
 chan-hide-formatting = Hide formatting
 chan-preview = Preview
-chan-mention = Mention someone
 chan-send = Send
-# Under the composer, at its right end: opens the messaging help.
+# Shown over the channel while files are dragged onto it.
 chan-drop = Files go into the message you are writing.
 chan-typing-one = { $name } is typing…
 chan-typing-two = { $first } and { $second } are typing…
@@ -421,6 +449,9 @@ chan-suggest-other-channels = Other channels
 chan-offline-title = You're offline
 chan-offline-place-direct = your conversation with { $name }
 chan-offline-description = Matty hasn't saved { $place } on this computer yet. Its messages load when you're back online.
+chan-load-failed-title = Couldn't load the messages
+chan-load-failed-description = The server didn't answer as expected. Your messages are safe there.
+chan-load-again = Try again
 chan-start-direct = This is the start of your conversation with { $name }
 chan-intro-direct = This is the start of your direct message history with { $name }. Messages and files shared here are not shown to anyone else.
 chan-intro-group = This is the start of your group message history with { $name }. Messages and files shared here are not shown to anyone else.
@@ -516,7 +547,10 @@ burn-confirm-sender = This message will be permanently deleted for all recipient
 burn-confirm = Delete Now
 burn-reveal-offline = Couldn't reveal the message. Try again once you're connected.
 burn-button-title = Burn-on-read
-burn-button-hint = Message will be deleted for a recipient { $minutes } minutes after they open it
+burn-button-hint = { $minutes ->
+        [one] Deleted { $minutes } minute after it is opened
+       *[other] Deleted { $minutes } minutes after it is opened
+    }
 burn-label-minutes = BURN ON READ ({ $minutes }m)
 burn-label-hours = BURN ON READ ({ $hours }h)
 burn-label-hours-minutes = BURN ON READ ({ $hours }h { $minutes }m)
@@ -528,6 +562,7 @@ mute-for-tomorrow = Until tomorrow
 mute-for-ever = Until I unmute it
 mute-until-today = until { $time }
 mute-until-tomorrow = until tomorrow, { $time }
+mute-until-date = until { $date }, { $time }
 
 ## Find in channel (Cmd/Ctrl+Alt+F)
 chan-find-placeholder = Find in this channel
@@ -776,11 +811,11 @@ chan-next-message-off = No longer waiting for the next message here.
 chan-time-now = now
 chan-time-minutes = { $minutes } min
 chan-menu-display = Messages here
-chan-display-default = As in Preferences
+chan-display-default = As in Settings
 chan-display-standard = Standard
 chan-display-compact = Compact
 chan-menu-opens-at = Open this channel at
-chan-opens-at-default = As in Preferences
+chan-opens-at-default = As in Settings
 chan-opens-at-left-off = Where I left off
 chan-opens-at-newest = The newest message
 
@@ -799,6 +834,7 @@ why-level-none = Desktop notifications are off, for this channel or for you.
 why-thread-quiet = Replies notify only when they mention you or are in a thread you follow with thread notifications on.
 why-not-mentioned = Notifications here are for mentions only, and this didn’t mention you.
 why-forced = Its author made it notify everyone, even through mute and Do not disturb.
+why-urgent = It came through Do not disturb or quiet hours because it has one of your urgent words.
 why-direct = It was a direct message.
 why-mentioned = It mentioned you, @channel or one of your keywords.
 why-followed-thread = It was a reply in a thread you follow.

@@ -3,25 +3,28 @@
 //! fields are sent, and a new email goes with the current password. The picture changes at once, apart from Save.
 
 use gpui_kit::{
-    AppContext as _, Context, Entity, EventEmitter, Focusable as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _,
+    AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render,
+    SharedString, Styled as _, Subscription, Window, div, prelude::FluentBuilder as _,
 };
 use std::collections::HashMap;
 
 use matty_api::ProfilePatch;
 use matty_api::models::ProfileField;
+use matty_model::usernames::{self, UsernameProblem};
 use serde_json::Value;
 
-use crate::style::{self, TypeStyleExt as _};
+use crate::fields::{FocusSoon as _, TextEntity as _, save_on_enter};
+use crate::style::{
+    self, TypeStyleExt as _, actions_row, closes, col, ghost_sm, outline, outline_sm, primary, row,
+};
 use crate::t;
+use matty_sync::Request;
 
 use crate::ui::{
     avatar::{Avatar, AvatarSize},
-    button::{Button, ButtonSize, ButtonVariant},
     dialog::{DialogHandle, dialog, dialog_description, dialog_popup, dialog_title},
     field::Field,
-    input::{InputEvent, InputState},
+    input::InputState,
     select::{Select, SelectEvent, SelectItem, SelectState},
     theme::UiTheme,
 };
@@ -83,9 +86,7 @@ impl ProfileFields {
             email: changed(&self.email, &before.email)
                 .filter(|_| before.email_editable)
                 .map(|email| email.to_lowercase()),
-            password: None,
-            timezone: None,
-            props: None,
+            ..ProfilePatch::default()
         }
     }
 }
@@ -127,19 +128,6 @@ fn same_value(now: &Value, before: &Value) -> bool {
     now == before || (empty(now) && empty(before))
 }
 
-/// The sign-in service as Mattermost names it to people.
-pub fn service_name(service: &str) -> String {
-    match service {
-        "gitlab" => "GitLab".into(),         // i18n-ignore: product name
-        "google" => "Google".into(),         // i18n-ignore: product name
-        "office365" => "Entra ID".into(),    // i18n-ignore: product name
-        "ldap" => "AD/LDAP".into(),          // i18n-ignore: product name
-        "saml" => "SAML".into(),             // i18n-ignore: product name
-        "openid" => "OpenID Connect".into(), // i18n-ignore: product name
-        other => other.to_string(),
-    }
-}
-
 /// Why `email` is not an address, or `None` when it looks like one.
 pub fn email_problem(email: &str) -> Option<SharedString> {
     let email = email.trim();
@@ -154,30 +142,14 @@ pub const MAX_NAME: usize = 64;
 pub const MAX_NICKNAME: usize = 64;
 pub const MAX_POSITION: usize = 128;
 
-/// Why `username` is not one the server takes, or `None` when it is: 3 to
-/// 22 characters, starting with a letter, then lowercase letters, digits,
-/// `.`, `-` or `_`.
+/// Why `username` is not one the server takes, or `None` when it is.
 pub fn username_problem(username: &str) -> Option<SharedString> {
-    let name = username.trim();
-    let count = name.chars().count();
-    if !(3..=22).contains(&count) {
-        return Some(t!("profile-username-length"));
-    }
-    if !name.starts_with(|c: char| c.is_ascii_lowercase()) {
-        return Some(t!("profile-username-start"));
-    }
-    if !name
-        .chars()
-        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '-' | '_'))
-    {
-        return Some(t!("profile-username-characters"));
-    }
-    None
+    Some(match usernames::username_problem(username.trim())? {
+        UsernameProblem::Length => t!("profile-username-length"),
+        UsernameProblem::Start => t!("profile-username-start"),
+        UsernameProblem::Characters => t!("profile-username-characters"),
+    })
 }
-
-/// The user saved changes.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ProfileSaved(pub ProfilePatch);
 
 /// The user changed custom profile attributes: the new values by field id.
 #[derive(Clone, Debug, PartialEq)]
@@ -206,11 +178,6 @@ struct Attribute {
     control: AttributeControl,
 }
 
-/// The user picked a new picture (its bytes and file name), or removed it
-/// with `None`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PictureChosen(pub Option<(Vec<u8>, String)>);
-
 /// The image types the server takes for a profile picture.
 const PICTURE_TYPES: [&str; 5] = ["jpg", "jpeg", "png", "gif", "bmp"];
 
@@ -222,6 +189,39 @@ pub fn picture_problem(path: &std::path::Path) -> Option<SharedString> {
         .map(str::to_ascii_lowercase)
         .unwrap_or_default();
     (!PICTURE_TYPES.contains(&extension.as_str())).then(|| t!("profile-picture-type"))
+}
+
+/// Asks for an image file and hands `done` its bytes and name, or why it
+/// can't be used: `wrong_type` for one the server doesn't take.
+pub(crate) fn pick_image<V: 'static>(
+    prompt: SharedString,
+    wrong_type: SharedString,
+    done: impl FnOnce(&mut V, Result<(Vec<u8>, String), SharedString>, &mut Context<V>) + 'static,
+    window: &mut Window,
+    cx: &mut Context<V>,
+) {
+    let chosen = crate::attachments::choose_files(false, Some(prompt), cx);
+    cx.spawn_in(window, async move |this, cx| {
+        let Some(file) = chosen.await.into_iter().next() else {
+            return;
+        };
+        let name = file.file_name().unwrap_or_else(|| "picture".into());
+        let picked = if picture_problem(std::path::Path::new(&name)).is_some() {
+            Err(wrong_type)
+        } else {
+            cx.background_executor()
+                .spawn(async move { file.read() })
+                .await
+                .map(|bytes| (bytes, name))
+                .map_err(|_| t!("profile-picture-unreadable"))
+        };
+        this.update(cx, |this, cx| {
+            done(this, picked, cx);
+            cx.notify();
+        })
+        .ok();
+    })
+    .detach();
 }
 
 struct Inputs {
@@ -249,9 +249,8 @@ pub struct ProfileEditor {
     _subscriptions: Vec<Subscription>,
 }
 
-impl EventEmitter<ProfileSaved> for ProfileEditor {}
+impl EventEmitter<Request> for ProfileEditor {}
 impl EventEmitter<AttributesSaved> for ProfileEditor {}
-impl EventEmitter<PictureChosen> for ProfileEditor {}
 
 impl ProfileEditor {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -274,17 +273,8 @@ impl ProfileEditor {
             &inputs.email,
             &inputs.password,
         ]
-        .into_iter()
-        .map(|input| {
-            cx.subscribe_in(input, window, |this, _, event: &InputEvent, window, cx| {
-                match event {
-                    InputEvent::PressEnter { .. } => this.save(window, cx),
-                    // The Save button and the username hint follow the text.
-                    _ => cx.notify(),
-                }
-            })
-        })
-        .collect();
+        .map(|input| save_on_enter(input, Self::save, window, cx))
+        .into();
         Self {
             dialog: DialogHandle::new(false),
             inputs,
@@ -297,6 +287,11 @@ impl ProfileEditor {
         }
     }
 
+    /// Whether the dialog is open.
+    pub fn is_open(&self) -> bool {
+        self.dialog.is_open()
+    }
+
     pub fn open(&mut self, fields: ProfileFields, window: &mut Window, cx: &mut Context<Self>) {
         for (input, value) in [
             (&self.inputs.first_name, &fields.first_name),
@@ -307,7 +302,7 @@ impl ProfileEditor {
             (&self.inputs.email, &fields.email),
             (&self.inputs.password, &String::new()),
         ] {
-            input.update(cx, |input, cx| input.set_value(value.clone(), window, cx));
+            input.set_text(value.clone(), window, cx);
         }
         self.before = fields;
         self.picture_error = None;
@@ -356,14 +351,12 @@ impl ProfileEditor {
                 "text" if !locked => {
                     let input = cx.new(|cx| InputState::new(window, cx));
                     let text = before.as_str().unwrap_or_default().to_string();
-                    input.update(cx, |input, cx| input.set_value(text, window, cx));
-                    self._attribute_subscriptions.push(cx.subscribe_in(
+                    input.set_text(text, window, cx);
+                    self._attribute_subscriptions.push(save_on_enter(
                         &input,
+                        Self::save,
                         window,
-                        |this, _, event: &InputEvent, window, cx| match event {
-                            InputEvent::PressEnter { .. } => this.save(window, cx),
-                            _ => cx.notify(),
-                        },
+                        cx,
                     ));
                     AttributeControl::Text(input)
                 }
@@ -409,9 +402,7 @@ impl ProfileEditor {
             .iter()
             .filter_map(|attribute| {
                 let now = match &attribute.control {
-                    AttributeControl::Text(input) => {
-                        Value::String(input.read(cx).value().trim().to_string())
-                    }
+                    AttributeControl::Text(input) => Value::String(input.typed(cx)),
                     AttributeControl::Choice(state) if attribute.multiple => Value::Array(
                         state
                             .read(cx)
@@ -436,45 +427,28 @@ impl ProfileEditor {
 
     /// Asks for an image file and sends it as the new picture.
     fn pick_picture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let chosen =
-            crate::attachments::choose_files(false, Some(t!("profile-picture-prompt")), cx);
-        cx.spawn_in(window, async move |this, cx| {
-            let Some(file) = chosen.await.into_iter().next() else {
-                return;
-            };
-            let name = file.file_name().unwrap_or_else(|| "picture".into());
-            if let Some(problem) = picture_problem(std::path::Path::new(&name)) {
-                this.update(cx, |this, cx| {
-                    this.picture_error = Some(problem);
-                    cx.notify();
-                })
-                .ok();
-                return;
-            }
-            let bytes = cx
-                .background_executor()
-                .spawn(async move { file.read() })
-                .await;
-            this.update(cx, |this, cx| {
-                match bytes {
-                    Ok(bytes) => {
-                        this.picture_error = None;
-                        this.before.custom_picture = true;
-                        cx.emit(PictureChosen(Some((bytes, name))));
-                    }
-                    Err(_) => this.picture_error = Some(t!("profile-picture-unreadable")),
+        pick_image(
+            t!("profile-picture-prompt"),
+            t!("profile-picture-type"),
+            |this: &mut Self, picked, cx| match picked {
+                Ok(picture) => {
+                    this.picture_error = None;
+                    this.before.custom_picture = true;
+                    cx.emit(Request::SetPicture {
+                        picture: Some(picture),
+                    });
                 }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+                Err(problem) => this.picture_error = Some(problem),
+            },
+            window,
+            cx,
+        );
     }
 
     fn remove_picture(&mut self, cx: &mut Context<Self>) {
         self.before.custom_picture = false;
         self.picture_error = None;
-        cx.emit(PictureChosen(None));
+        cx.emit(Request::SetPicture { picture: None });
         cx.notify();
     }
 
@@ -495,79 +469,58 @@ impl ProfileEditor {
             cx,
         );
         if self.before.locks.picture {
-            return div()
-                .flex()
-                .items_center()
-                .gap(theme.space(3.))
+            return row(&theme, 3.)
                 .child(avatar)
+                .child(div().muted(&theme).child(t!("profile-handled-externally")));
+        }
+        row(&theme, 3.).child(avatar).child(
+            col(&theme, 1.)
                 .child(
                     div()
-                        .type_style(crate::style::META, &theme)
-                        .text_color(theme.colors.muted_foreground)
-                        .child(t!("profile-handled-externally")),
-                );
-        }
-        div()
-            .flex()
-            .items_center()
-            .gap(theme.space(3.))
-            .child(avatar)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(1.))
-                    .child(
-                        div()
-                            .flex()
-                            .gap(theme.space(2.))
-                            .child(
-                                Button::new("profile.edit.picture")
-                                    .variant(ButtonVariant::Outline)
-                                    .size(ButtonSize::Sm)
-                                    .label(t!("profile-picture-upload"))
-                                    .on_click(cx.listener(|this, _, window, cx| {
+                        .flex()
+                        .gap(theme.space(2.))
+                        .child(
+                            outline_sm("profile.edit.picture", t!("profile-picture-upload"))
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| {
                                         this.pick_picture(window, cx)
-                                    })),
-                            )
-                            .children(self.before.custom_picture.then(|| {
-                                Button::new("profile.edit.picture.remove")
-                                    .variant(ButtonVariant::Ghost)
-                                    .size(ButtonSize::Sm)
-                                    .label(t!("profile-picture-remove"))
-                                    .on_click(cx.listener(|this, _, _, cx| this.remove_picture(cx)))
-                            })),
-                    )
-                    .child(
-                        div()
-                            .type_style(crate::style::META, &theme)
-                            .text_color(match self.picture_error {
+                                    }),
+                                ),
+                        )
+                        .children(self.before.custom_picture.then(|| {
+                            ghost_sm("profile.edit.picture.remove", t!("profile-picture-remove"))
+                                .on_click(cx.listener(|this, _, _, cx| this.remove_picture(cx)))
+                        })),
+                )
+                .child(
+                    div()
+                        .text(
+                            crate::style::META,
+                            match self.picture_error {
                                 Some(_) => theme.colors.destructive,
                                 None => theme.colors.muted_foreground,
-                            })
-                            .child(
-                                self.picture_error
-                                    .clone()
-                                    .unwrap_or_else(|| t!("profile-picture-hint")),
-                            ),
-                    ),
-            )
+                            },
+                            &theme,
+                        )
+                        .child(
+                            self.picture_error
+                                .clone()
+                                .unwrap_or_else(|| t!("profile-picture-hint")),
+                        ),
+                ),
+        )
     }
 
     fn typed(&self, cx: &gpui_kit::App) -> ProfileFields {
         let value = |input: &Entity<InputState>| input.read(cx).value().to_string();
         ProfileFields {
-            user_id: self.before.user_id.clone(),
-            custom_picture: self.before.custom_picture,
             first_name: value(&self.inputs.first_name),
             last_name: value(&self.inputs.last_name),
             nickname: value(&self.inputs.nickname),
             position: value(&self.inputs.position),
             username: value(&self.inputs.username),
             email: value(&self.inputs.email),
-            email_editable: self.before.email_editable,
-            sign_in: self.before.sign_in.clone(),
-            locks: self.before.locks,
+            ..self.before.clone()
         }
     }
 
@@ -575,6 +528,14 @@ impl ProfileEditor {
     /// password is needed.
     fn email_changed(&self, cx: &gpui_kit::App) -> bool {
         self.before.email_editable && self.inputs.email.read(cx).value().trim() != self.before.email
+    }
+
+    /// Why `typed` cannot be saved as the username. The one they have may
+    /// stay, though older accounts have names Matty would refuse.
+    fn new_username_problem(&self, typed: &str) -> Option<SharedString> {
+        (typed.trim() != self.before.username)
+            .then(|| username_problem(typed))
+            .flatten()
     }
 
     /// The patch to send when the typed fields change something; `Err`
@@ -586,7 +547,7 @@ impl ProfileEditor {
             || typed.nickname.trim().chars().count() > MAX_NICKNAME
             || typed.position.trim().chars().count() > MAX_POSITION;
         let bad_username =
-            !self.before.locks.username && username_problem(&typed.username).is_some();
+            !self.before.locks.username && self.new_username_problem(&typed.username).is_some();
         if too_long || bad_username {
             return Err(());
         }
@@ -614,11 +575,9 @@ impl ProfileEditor {
         }
         self.dialog.close(window, cx);
         // Not kept around once sent.
-        self.inputs
-            .password
-            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.inputs.password.set_text("", window, cx);
         if let Some(patch) = patch {
-            cx.emit(ProfileSaved(patch));
+            cx.emit(Request::UpdateProfile { patch });
         }
         if !attributes.is_empty() {
             cx.emit(AttributesSaved(attributes));
@@ -628,30 +587,37 @@ impl ProfileEditor {
     /// A field the sign-in service owns: its value, and why it can't be
     /// changed here when `note`.
     fn locked(label: SharedString, value: String, note: bool, theme: &UiTheme) -> gpui_kit::Div {
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(1.))
+        col(theme, 1.)
             .child(
                 div()
-                    .type_style(style::LABEL, theme)
-                    .text_color(theme.colors.foreground)
+                    .text(style::LABEL, theme.colors.foreground, theme)
                     .child(label),
             )
             .child(
                 div()
-                    .type_style(style::UI, theme)
-                    .text_color(theme.colors.foreground)
+                    .text(style::UI, theme.colors.foreground, theme)
                     .child(value),
             )
             .when(note, |locked| {
-                locked.child(
-                    div()
-                        .type_style(style::META, theme)
-                        .text_color(theme.colors.muted_foreground)
-                        .child(t!("profile-handled-externally")),
-                )
+                locked.child(div().muted(theme).child(t!("profile-handled-externally")))
             })
+    }
+
+    /// [`Self::field`], or [`Self::locked`] with `saved` when `locked`.
+    fn unless_locked(
+        locked: bool,
+        id: &'static str,
+        input: &Entity<InputState>,
+        label: SharedString,
+        saved: &str,
+        description: Option<SharedString>,
+        theme: &UiTheme,
+    ) -> gpui_kit::AnyElement {
+        if locked {
+            Self::locked(label, saved.to_owned(), true, theme).into_any_element()
+        } else {
+            Self::field(id, input, label, description).into_any_element()
+        }
     }
 
     fn field(
@@ -672,8 +638,9 @@ impl Render for ProfileEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
         let username = self.inputs.username.read(cx).value().to_string();
-        let username_hint: SharedString =
-            username_problem(&username).unwrap_or_else(|| t!("profile-username-hint"));
+        let username_hint: SharedString = self
+            .new_username_problem(&username)
+            .unwrap_or_else(|| t!("profile-username-hint"));
         let usable = match self.patch(cx) {
             Ok(patch) => patch.is_some() || !self.attribute_changes(cx).is_empty(),
             Err(()) => false,
@@ -693,17 +660,11 @@ impl Render for ProfileEditor {
                 dialog_description("profile.edit.description", cx).child(t!("profile-edit-hint")),
             )
             .child(
-                div()
+                col(&theme, 3.)
                     .pt(theme.space(2.))
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(3.))
                     .child(picture)
                     .child(if locks.name {
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(theme.space(1.))
+                        col(&theme, 1.)
                             .child(
                                 div()
                                     .flex()
@@ -721,12 +682,7 @@ impl Render for ProfileEditor {
                                         &theme,
                                     ))),
                             )
-                            .child(
-                                div()
-                                    .type_style(style::META, &theme)
-                                    .text_color(theme.colors.muted_foreground)
-                                    .child(t!("profile-handled-externally")),
-                            )
+                            .child(div().muted(&theme).child(t!("profile-handled-externally")))
                     } else {
                         div()
                             .flex()
@@ -744,57 +700,33 @@ impl Render for ProfileEditor {
                                 None,
                             )))
                     })
-                    .map(|fields| {
-                        if locks.nickname {
-                            fields.child(Self::locked(
-                                t!("profile-nickname"),
-                                self.before.nickname.clone(),
-                                true,
-                                &theme,
-                            ))
-                        } else {
-                            fields.child(Self::field(
-                                "profile.edit.nickname",
-                                &self.inputs.nickname,
-                                t!("profile-nickname"),
-                                None,
-                            ))
-                        }
-                    })
-                    .map(|fields| {
-                        if locks.position {
-                            fields.child(Self::locked(
-                                t!("profile-position"),
-                                self.before.position.clone(),
-                                true,
-                                &theme,
-                            ))
-                        } else {
-                            fields.child(Self::field(
-                                "profile.edit.position",
-                                &self.inputs.position,
-                                t!("profile-position"),
-                                Some(t!("profile-position-hint")),
-                            ))
-                        }
-                    })
-                    .map(|fields| {
-                        if locks.username {
-                            fields.child(Self::locked(
-                                t!("profile-username"),
-                                self.before.username.clone(),
-                                true,
-                                &theme,
-                            ))
-                        } else {
-                            fields.child(Self::field(
-                                "profile.edit.username",
-                                &self.inputs.username,
-                                t!("profile-username"),
-                                Some(username_hint),
-                            ))
-                        }
-                    })
+                    .child(Self::unless_locked(
+                        locks.nickname,
+                        "profile.edit.nickname",
+                        &self.inputs.nickname,
+                        t!("profile-nickname"),
+                        &self.before.nickname,
+                        None,
+                        &theme,
+                    ))
+                    .child(Self::unless_locked(
+                        locks.position,
+                        "profile.edit.position",
+                        &self.inputs.position,
+                        t!("profile-position"),
+                        &self.before.position,
+                        Some(t!("profile-position-hint")),
+                        &theme,
+                    ))
+                    .child(Self::unless_locked(
+                        locks.username,
+                        "profile.edit.username",
+                        &self.inputs.username,
+                        t!("profile-username"),
+                        &self.before.username,
+                        Some(username_hint),
+                        &theme,
+                    ))
                     .when(self.before.email_editable, |fields| {
                         fields.child(Self::field(
                             "profile.edit.email",
@@ -807,31 +739,17 @@ impl Render for ProfileEditor {
                     // sign-in service, and notifications still go there.
                     .when(!self.before.email_editable, |fields| {
                         fields.child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(theme.space(1.))
-                                .child(
-                                    div()
-                                        .type_style(style::LABEL, &theme)
-                                        .text_color(theme.colors.foreground)
-                                        .child(t!("profile-email")),
-                                )
-                                .child(
-                                    div()
-                                        .type_style(style::UI, &theme)
-                                        .text_color(theme.colors.foreground)
-                                        .child(self.before.email.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .type_style(style::META, &theme)
-                                        .text_color(theme.colors.muted_foreground)
-                                        .child(t!(
-                                            "profile-email-sso",
-                                            service = service_name(&self.before.sign_in)
-                                        )),
-                                ),
+                            Self::locked(
+                                t!("profile-email"),
+                                self.before.email.clone(),
+                                false,
+                                &theme,
+                            )
+                            .child(div().muted(&theme).child(t!(
+                                "profile-email-sso",
+                                service =
+                                    matty_api::capabilities::service_name(&self.before.sign_in)
+                            ))),
                         )
                     })
                     .when(email_changed, |fields| {
@@ -870,10 +788,7 @@ impl Render for ProfileEditor {
                             )
                             .when(!synced, |shown| {
                                 shown.child(
-                                    div()
-                                        .type_style(style::META, &theme)
-                                        .text_color(theme.colors.muted_foreground)
-                                        .child(t!("profile-attribute-managed")),
+                                    div().muted(&theme).child(t!("profile-attribute-managed")),
                                 )
                             })
                             .into_any_element(),
@@ -881,23 +796,13 @@ impl Render for ProfileEditor {
                     })),
             )
             .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(theme.space(2.))
-                    .pt(theme.space(2.))
+                actions_row(&theme)
                     .child(
-                        Button::new("profile.edit.cancel")
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("profile-cancel"))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.dialog.close(window, cx);
-                            })),
+                        outline("profile.edit.cancel", t!("profile-cancel"))
+                            .on_click(closes(&self.dialog)),
                     )
                     .child(
-                        Button::new("profile.edit.save")
-                            .variant(ButtonVariant::Default)
-                            .label(t!("profile-save"))
+                        primary("profile.edit.save", t!("profile-save"))
                             .disabled(!usable)
                             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                     ),
@@ -919,8 +824,7 @@ impl Render for ProfileEditor {
             .flatten()
             .next();
             if let Some(input) = first {
-                let focus = input.read(cx).focus_handle(cx);
-                window.on_next_frame(move |window, cx| window.focus(&focus, cx));
+                input.focus_soon(window, cx);
             }
         }
         div().child(element)
@@ -956,14 +860,6 @@ mod tests {
         assert!(same_value(&serde_json::json!(""), &Value::Null));
         assert!(same_value(&serde_json::json!([]), &Value::Null));
         assert!(!same_value(&serde_json::json!("Berlin"), &Value::Null));
-    }
-
-    #[test]
-    fn sign_in_services_read_as_people_know_them() {
-        assert_eq!(service_name("gitlab"), "GitLab");
-        assert_eq!(service_name("ldap"), "AD/LDAP");
-        assert_eq!(service_name("office365"), "Entra ID");
-        assert_eq!(service_name("keycloak"), "keycloak");
     }
 
     #[test]
@@ -1077,5 +973,25 @@ mod tests {
         assert_eq!(patch.first_name, None);
         assert_eq!(patch.username, None);
         assert_eq!(patch.nickname.as_deref(), Some("Countess"));
+    }
+
+    #[gpui_kit::test]
+    fn a_username_matty_would_refuse_can_stay_as_it_is(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(crate::init_for_tests);
+        let window = cx.add_window(ProfileEditor::new);
+        let fields = ProfileFields {
+            username: "1ada.lovelace.of.the.analytical.engine".into(),
+            ..Default::default()
+        };
+        window
+            .update(cx, |editor, window, cx| {
+                editor.open(fields, window, cx);
+                editor.inputs.nickname.set_text("Countess", window, cx);
+                let patch = editor.patch(cx).expect("nothing is wrong");
+                assert_eq!(patch.unwrap().nickname.as_deref(), Some("Countess"));
+                editor.inputs.username.set_text("2ada", window, cx);
+                assert!(editor.patch(cx).is_err(), "a new one follows the rules");
+            })
+            .unwrap();
     }
 }

@@ -19,6 +19,10 @@ use gpui_kit::{App, Global, Image, ImageSource, SharedString};
 /// Sends sync the request for one image.
 pub type Fetch = Rc<dyn Fn(&str)>;
 
+/// How often an image that fails is asked for on its own before Matty gives
+/// up on it until the next start.
+const MAX_TRIES: u8 = 5;
+
 /// The outside images known so far, shared between Live, which receives
 /// them, and the views. Everything runs on the main thread.
 #[derive(Clone, Default)]
@@ -31,6 +35,8 @@ struct Store {
     images: HashMap<String, Arc<Image>>,
     /// Asked of sync, so each image is fetched once.
     asked: HashSet<String>,
+    /// How many times each image could not be had.
+    failures: HashMap<String, u8>,
     /// "Load remote images: Ask": only a click fetches.
     ask_first: bool,
     /// Sites loaded even so (#1774).
@@ -64,18 +70,14 @@ impl RemoteImages {
     /// or waiting for a click.
     pub fn want(&self, url: &str) {
         if !self.0.borrow().asks_for(url) {
-            self.fetch(url);
+            self.load(url);
         }
     }
 
     /// The person clicked `url`'s placeholder: fetch it whatever the
     /// setting.
     pub fn load(&self, url: &str) {
-        self.fetch(url);
-    }
-
-    fn fetch(&self, url: &str) {
-        if !is_web(url) {
+        if !crate::embeds::opens(url) {
             return;
         }
         let fetch = {
@@ -87,6 +89,34 @@ impl RemoteImages {
         };
         if let Some(fetch) = fetch {
             fetch(url);
+        }
+    }
+
+    /// `url`'s image could not be had. Returns whether its placeholder shows
+    /// again, for another click under Ask.
+    pub fn missing(&self, url: &str) -> bool {
+        let mut store = self.0.borrow_mut();
+        let failures = store.failures.entry(url.to_owned()).or_default();
+        *failures = failures.saturating_add(1);
+        store.asks_for(url) && !store.images.contains_key(url) && store.asked.remove(url)
+    }
+
+    /// Asks again for the images that have not landed, except those that
+    /// failed [`MAX_TRIES`] times. Sync fetches one that is still on its way
+    /// only once.
+    pub fn retry_failed(&self) {
+        let (fetch, missing) = {
+            let store = self.0.borrow();
+            let landed = |url: &str| store.images.contains_key(url);
+            let given_up = |url: &str| store.failures.get(url).is_some_and(|n| *n >= MAX_TRIES);
+            let missing: Vec<String> = (store.asked.iter())
+                .filter(|url| !landed(url) && !given_up(url))
+                .cloned()
+                .collect();
+            (store.fetch.clone(), missing)
+        };
+        if let Some(fetch) = fetch {
+            missing.iter().for_each(|url| fetch(url));
         }
     }
 
@@ -129,11 +159,6 @@ impl Store {
                     .any(|site| crate::settings::on_site(&host, site))
             })
     }
-}
-
-/// Only web images are fetched; anything else stays a placeholder.
-fn is_web(url: &str) -> bool {
-    url.starts_with("https://") || url.starts_with("http://")
 }
 
 fn store(cx: &App) -> Option<&RemoteImages> {
@@ -195,9 +220,6 @@ pub fn host(url: &str) -> SharedString {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
-    use std::rc::Rc;
-
     use super::*;
 
     fn store(ask_first: bool) -> (RemoteImages, Rc<RefCell<Vec<String>>>) {
@@ -238,6 +260,51 @@ mod tests {
         assert!(!images.waiting(url), "loading, so no placeholder");
         images.landed(url, png());
         assert!(!images.waiting(url));
+    }
+
+    #[test]
+    fn an_image_that_did_not_load_is_asked_for_again() {
+        let (images, sent) = store(false);
+        let (here, gone) = ("https://a.example/x.png", "https://a.example/y.png");
+        images.want(here);
+        images.want(gone);
+        images.landed(here, png());
+        assert!(!images.missing(gone), "no placeholder without Ask");
+        images.want(gone);
+        assert_eq!(sent.borrow().len(), 2, "not again with every frame");
+        images.retry_failed();
+        assert_eq!(*sent.borrow(), [here, gone, gone]);
+    }
+
+    #[test]
+    fn an_image_that_never_loads_is_given_up_on() {
+        let (images, sent) = store(false);
+        let url = "https://a.example/gone.png";
+        images.want(url);
+        for _ in 0..20 {
+            images.missing(url);
+            images.retry_failed();
+        }
+        assert_eq!(sent.borrow().len(), usize::from(MAX_TRIES));
+        // An ask sync never answered is no failure.
+        let waiting = "https://a.example/waiting.png";
+        images.want(waiting);
+        for _ in 0..20 {
+            images.retry_failed();
+        }
+        let asked = sent.borrow().iter().filter(|sent| *sent == waiting).count();
+        assert_eq!(asked, 21);
+    }
+
+    #[test]
+    fn a_failed_click_under_ask_can_be_made_again() {
+        let (images, sent) = store(true);
+        let url = "https://a.example/x.png";
+        images.load(url);
+        assert!(images.missing(url));
+        assert!(images.waiting(url));
+        images.load(url);
+        assert_eq!(*sent.borrow(), [url, url]);
     }
 
     #[test]

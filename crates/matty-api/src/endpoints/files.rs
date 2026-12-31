@@ -4,17 +4,74 @@
 //! Every download returns the bytes with their content type, and, like every
 //! request, never follows a redirect to another host.
 
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
+#[cfg(not(target_family = "wasm"))]
+use std::{
+    sync::atomic::{AtomicU64, Ordering},
+    time::Duration,
+};
 
-use futures_util::stream;
-use reqwest::multipart::{Form, Part};
+#[cfg(not(target_family = "wasm"))]
+use bytes::Bytes;
+#[cfg(not(target_family = "wasm"))]
+use futures_util::{StreamExt as _, TryStreamExt as _, stream};
+use reqwest::{
+    Method,
+    multipart::{Form, Part},
+};
 use serde::{Deserialize, Serialize};
 
 use url::Url;
 
-use crate::{ApiError, Client, Fetched, models::FileInfo};
+use crate::{ApiError, Client, Fetched, Result, client::decode, models::FileInfo};
+
+/// How long an upload may stand still while there is more to send, and how long
+/// the server may take over the whole file. On a network that hangs it would
+/// otherwise wait for [`crate::client::UPLOAD_TIMEOUT`]. The system takes up to
+/// a few megabytes before they are sent, so slow networks need a while.
+#[cfg(not(target_family = "wasm"))]
+const STILL: Still = Still {
+    sending: Duration::from_secs(90),
+    answering: Duration::from_secs(5 * 60),
+};
+/// How long a download may stand still.
+#[cfg(not(target_family = "wasm"))]
+const NEXT_PIECE: Duration = Duration::from_secs(30);
+
+#[cfg(not(target_family = "wasm"))]
+#[derive(Clone, Copy)]
+struct Still {
+    sending: Duration,
+    answering: Duration,
+}
+
+/// Runs `upload`, unless what it has `sent` of `total` stays the same for too
+/// long.
+#[cfg(not(target_family = "wasm"))]
+async fn moving<T>(
+    upload: impl Future<Output = Result<T>>,
+    sent: &AtomicU64,
+    total: u64,
+    still: Still,
+) -> Result<T> {
+    let mut upload = std::pin::pin!(upload);
+    loop {
+        let before = sent.load(Ordering::Relaxed);
+        let wait = if before < total {
+            still.sending
+        } else {
+            still.answering
+        };
+        match crate::rt::timeout(wait, &mut upload).await {
+            Ok(done) => return done,
+            Err(_) if sent.load(Ordering::Relaxed) == before => return Err(ApiError::Timeout),
+            Err(_) => {}
+        }
+    }
+}
 
 /// Bytes handed to the connection between progress reports.
+#[cfg(not(target_family = "wasm"))]
 const CHUNK: usize = 64 * 1024;
 
 /// A file to upload into a channel.
@@ -22,12 +79,81 @@ const CHUNK: usize = 64 * 1024;
 pub struct Upload {
     /// The channel the file will be posted in.
     pub channel_id: String,
-    /// Matty's id for this upload, echoed back in [`Uploaded::client_ids`].
+    /// Matty's id for this upload.
     pub client_id: String,
     /// The file name the server stores and shows.
     pub file_name: String,
     /// The file's contents.
-    pub bytes: Vec<u8>,
+    pub contents: Contents,
+}
+
+/// What an [`Upload`] sends.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Contents {
+    /// Bytes that are in memory anyway, such as a pasted picture.
+    Bytes(Vec<u8>),
+    /// A file on disk, read a piece at a time as the server takes it.
+    Path(PathBuf),
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl Contents {
+    /// The length, and the pieces that add up to it.
+    async fn open(self) -> Result<(u64, stream::BoxStream<'static, std::io::Result<Bytes>>)> {
+        use tokio::io::AsyncReadExt as _;
+        match self {
+            Self::Bytes(bytes) => Ok(in_memory(bytes)),
+            Self::Path(path) => {
+                let unreadable = |error: std::io::Error| ApiError::Unreadable(error.to_string());
+                let mut file = tokio::fs::File::open(path).await.map_err(unreadable)?;
+                let about = file.metadata().await.map_err(unreadable)?;
+                if !about.is_file() {
+                    return Err(ApiError::Unreadable("not a file".into()));
+                }
+                let length = about.len();
+                if length == 0 {
+                    // Some network folders say 0 for a file whose length they
+                    // don't know, so only reading it tells.
+                    let mut bytes = Vec::new();
+                    file.read_to_end(&mut bytes).await.map_err(unreadable)?;
+                    return Ok(in_memory(bytes));
+                }
+                Ok((length, pieces(file, length).boxed()))
+            }
+        }
+    }
+}
+
+/// What [`Contents::open`] gives for `bytes`.
+#[cfg(not(target_family = "wasm"))]
+fn in_memory(bytes: Vec<u8>) -> (u64, stream::BoxStream<'static, std::io::Result<Bytes>>) {
+    let bytes = Bytes::from(bytes);
+    let length = bytes.len();
+    let pieces = (0..length)
+        .step_by(CHUNK)
+        .map(move |start| Ok(bytes.slice(start..(start + CHUNK).min(length))));
+    (length as u64, stream::iter(pieces).boxed())
+}
+
+/// The first `length` bytes of `file`: the server is told the length before
+/// the first piece, so a file that grows meanwhile is cut there, and one
+/// that shrinks fails the upload.
+#[cfg(not(target_family = "wasm"))]
+fn pieces(
+    file: tokio::fs::File,
+    length: u64,
+) -> impl stream::Stream<Item = std::io::Result<Bytes>> {
+    use tokio::io::AsyncReadExt as _;
+    stream::try_unfold(file.take(length), |mut file| async move {
+        if file.limit() == 0 {
+            return Ok(None);
+        }
+        let mut piece = bytes::BytesMut::with_capacity(CHUNK);
+        if file.read_buf(&mut piece).await? == 0 {
+            return Err(std::io::ErrorKind::UnexpectedEof.into());
+        }
+        Ok(Some((piece.freeze(), file)))
+    })
 }
 
 /// The answer to `POST files`.
@@ -37,9 +163,6 @@ pub struct Uploaded {
     /// The stored files; their ids go in the post's `file_ids`.
     #[serde(deserialize_with = "crate::models::null_as_default")]
     pub file_infos: Vec<FileInfo>,
-    /// The client ids sent, in the same order.
-    #[serde(deserialize_with = "crate::models::null_as_default")]
-    pub client_ids: Vec<String>,
 }
 
 /// Reports upload progress: bytes of the file sent so far, and the total.
@@ -51,18 +174,48 @@ struct PublicLink {
     link: String,
 }
 
-impl Client {
+endpoints! {
     /// `POST files`: uploads one file, streaming it and calling `progress` as
     /// it goes, with sent bytes rising to the total. Dropping the future
     /// cancels the upload and closes its connection.
-    pub async fn upload_file(
-        &self,
-        upload: Upload,
-        progress: Progress,
-    ) -> Result<Uploaded, ApiError> {
-        self.upload_to("files", upload, progress).await
-    }
+    upload_file(upload: Upload, progress: Progress) -> Uploaded
+        = upload_to("files", upload, progress);
 
+    /// `GET files/{file_id}`: the file itself, in memory, up to
+    /// [`crate::client::MAX_FETCHED_FILE`] bytes whatever size the server
+    /// sends or says.
+    file(file_id: &str, etag: Option<&str>) -> Fetched
+        = get_bytes_capped("files/{file_id}", &[], etag, crate::client::MAX_FETCHED_FILE);
+
+    /// `GET files/{file_id}` in memory whatever its size, for the browser,
+    /// which saves files from memory: nothing the user asks to save is
+    /// refused for being large.
+    whole_file(file_id: &str) -> Fetched = get_bytes_long("files/{file_id}");
+
+    /// `GET files/{file_id}/thumbnail`: a small JPEG of an image.
+    file_thumbnail(file_id: &str, etag: Option<&str>) -> Fetched
+        = get_bytes("files/{file_id}/thumbnail", etag);
+
+    /// `GET files/{file_id}/preview`: an image scaled for the timeline.
+    file_preview(file_id: &str, etag: Option<&str>) -> Fetched
+        = get_bytes("files/{file_id}/preview", etag);
+
+    /// `GET emoji/{emoji_id}/image`: a custom emoji's image.
+    emoji_image(emoji_id: &str, etag: Option<&str>) -> Fetched
+        = get_bytes("emoji/{emoji_id}/image", etag);
+
+    /// `GET teams/{team_id}/image`: a team's icon.
+    team_icon(team_id: &str, etag: Option<&str>) -> Fetched
+        = get_bytes("teams/{team_id}/image", etag);
+
+    /// `GET image?url=`: an outside image through the server's proxy. When
+    /// the server's proxy is off it redirects to the image, which is
+    /// [`ApiError::Redirected`] with the image's own URL.
+    proxied_image(url: &str) -> Fetched
+        = get_bytes_query("image", &[("url", url.to_owned())], None);
+}
+
+impl Client {
     /// `POST files?bookmark=true`: uploads a file for a channel's file
     /// bookmark (#226). The server keeps it for the bookmark rather than
     /// a post; its id goes in the bookmark's `file_id`.
@@ -70,7 +223,7 @@ impl Client {
         &self,
         upload: Upload,
         progress: Progress,
-    ) -> Result<FileInfo, ApiError> {
+    ) -> Result<FileInfo> {
         let uploaded = self
             .upload_to("files?bookmark=true", upload, progress)
             .await?;
@@ -81,48 +234,44 @@ impl Client {
             .ok_or_else(|| ApiError::Decode("the server stored no file".into()))
     }
 
-    async fn upload_to(
-        &self,
-        path: &str,
-        upload: Upload,
-        progress: Progress,
-    ) -> Result<Uploaded, ApiError> {
-        let total = upload.bytes.len() as u64;
-        let bytes = bytes::Bytes::from(upload.bytes);
-        let mut sent = 0u64;
-        progress(0, total);
-        let chunks = stream::iter((0..bytes.len()).step_by(CHUNK).map(move |start| {
-            let chunk = bytes.slice(start..(start + CHUNK).min(bytes.len()));
-            sent += chunk.len() as u64;
-            progress(sent, total);
-            Ok::<_, std::io::Error>(chunk)
-        }));
+    async fn upload_to(&self, path: &str, upload: Upload, progress: Progress) -> Result<Uploaded> {
         #[cfg(not(target_family = "wasm"))]
-        let file = Part::stream_with_length(reqwest::Body::wrap_stream(chunks), total)
-            .file_name(upload.file_name);
+        let (file, sent, total) = {
+            let (total, pieces) = upload.contents.open().await?;
+            let sent = Arc::new(AtomicU64::new(0));
+            progress(0, total);
+            let counted = sent.clone();
+            let pieces = pieces.inspect_ok(move |piece| {
+                let piece = piece.len() as u64;
+                progress(counted.fetch_add(piece, Ordering::Relaxed) + piece, total);
+            });
+            let body = reqwest::Body::wrap_stream(pieces);
+            (Part::stream_with_length(body, total), sent, total)
+        };
         // fetch() takes the whole body at once; progress jumps to done.
         #[cfg(target_family = "wasm")]
         let file = {
-            let mut chunks = chunks;
-            let mut all = Vec::with_capacity(total as usize);
-            while let Some(Ok(chunk)) = futures_util::StreamExt::next(&mut chunks).await {
-                all.extend_from_slice(&chunk);
-            }
-            Part::bytes(all).file_name(upload.file_name)
+            let bytes = match upload.contents {
+                Contents::Bytes(bytes) => bytes,
+                Contents::Path(path) => {
+                    std::fs::read(path).map_err(|error| ApiError::Unreadable(error.to_string()))?
+                }
+            };
+            let total = bytes.len() as u64;
+            progress(0, total);
+            progress(total, total);
+            Part::bytes(bytes)
         };
+        let file = file.file_name(upload.file_name);
         // The server reads fields in order: the channel must come first.
         let form = Form::new()
             .text("channel_id", upload.channel_id)
             .text("client_ids", upload.client_id)
             .part("files", file);
-        let response = self.send_multipart(path, form).await?;
-        let body = response.bytes().await.map_err(ApiError::from_transport)?;
-        serde_json::from_slice(&body).map_err(|e| ApiError::Decode(e.to_string()))
-    }
-
-    /// `GET files/{file_id}`: the file itself.
-    pub async fn file(&self, file_id: &str, etag: Option<&str>) -> Result<Fetched, ApiError> {
-        self.get_bytes(&format!("files/{file_id}"), etag).await
+        let send = async { decode(self.send_multipart(path, form).await?).await };
+        #[cfg(not(target_family = "wasm"))]
+        let send = moving(send, &sent, total, STILL);
+        send.await
     }
 
     /// `GET files/{file_id}` as it arrives, for saving a file (#151): hands
@@ -136,156 +285,147 @@ impl Client {
         &self,
         file_id: &str,
         mut chunk: impl FnMut(&[u8], u64, Option<u64>) -> std::io::Result<()>,
-    ) -> Result<u64, ApiError> {
-        let mut response = self.send_long_get(&format!("files/{file_id}")).await?;
+    ) -> Result<u64> {
+        let path = format!("files/{file_id}");
+        let still = |_| ApiError::Timeout;
+        let start = crate::rt::timeout(NEXT_PIECE, self.send_long_get(&path));
+        let mut response = start.await.map_err(still)??;
         let total = response.content_length();
         let mut received = 0u64;
-        while let Some(piece) = response.chunk().await.map_err(ApiError::from_transport)? {
+        while let Some(piece) = crate::rt::timeout(NEXT_PIECE, response.chunk())
+            .await
+            .map_err(still)?
+            .map_err(ApiError::from_transport)?
+        {
             received += piece.len() as u64;
             chunk(&piece, received, total).map_err(|error| ApiError::Io(error.to_string()))?;
         }
         Ok(received)
     }
 
-    /// `GET files/{file_id}/thumbnail`: a small JPEG of an image.
-    pub async fn file_thumbnail(
-        &self,
-        file_id: &str,
-        etag: Option<&str>,
-    ) -> Result<Fetched, ApiError> {
-        self.get_bytes(&format!("files/{file_id}/thumbnail"), etag)
-            .await
-    }
-
-    /// `GET files/{file_id}/preview`: an image scaled for the timeline.
-    pub async fn file_preview(
-        &self,
-        file_id: &str,
-        etag: Option<&str>,
-    ) -> Result<Fetched, ApiError> {
-        self.get_bytes(&format!("files/{file_id}/preview"), etag)
-            .await
-    }
-
-    /// `GET files/{file_id}/info`.
-    pub async fn file_info(&self, file_id: &str) -> Result<FileInfo, ApiError> {
+    /// `GET files/{file_id}/info`: a file's name, size and shape. The user has
+    /// to have uploaded it, or be able to read the message it is in.
+    pub async fn file_info(&self, file_id: &str) -> Result<FileInfo> {
         self.get(&format!("files/{file_id}/info")).await
     }
 
     /// `GET files/{file_id}/link`: a public link, when the server allows them.
-    pub async fn file_link(&self, file_id: &str) -> Result<String, ApiError> {
+    pub async fn file_link(&self, file_id: &str) -> Result<String> {
         self.get::<PublicLink>(&format!("files/{file_id}/link"))
             .await
             .map(|public| public.link)
     }
 
-    /// `GET emoji/{emoji_id}/image`: a custom emoji's image.
-    pub async fn emoji_image(
-        &self,
-        emoji_id: &str,
-        etag: Option<&str>,
-    ) -> Result<Fetched, ApiError> {
-        self.get_bytes(&format!("emoji/{emoji_id}/image"), etag)
-            .await
+    /// An image a message shows from outside the server (#159), from where
+    /// the webapp's `getImageSrc` takes it: [`Client::proxied_image`] when
+    /// `proxy` is on and the image is not on this server, its own URL with
+    /// [`Client::outside_image`] otherwise. One the server's API holds, such
+    /// as a file, is asked for with the session, as a browser would. Only
+    /// `http` and `https` images are taken.
+    pub async fn remote_image(&self, url: &str, proxy: bool) -> Result<Fetched> {
+        self.image_at(url, proxy, false).await
     }
 
-    /// `GET teams/{team_id}/image`: a team's icon.
-    pub async fn team_icon(&self, team_id: &str, etag: Option<&str>) -> Result<Fetched, ApiError> {
-        self.get_bytes(&format!("teams/{team_id}/image"), etag)
-            .await
+    /// The same for an image that shows without being asked for, such as a
+    /// webhook's icon: without the proxy, only [`Client::public_image`].
+    pub async fn remote_public_image(&self, url: &str, proxy: bool) -> Result<Fetched> {
+        self.image_at(url, proxy, true).await
     }
 
-    /// `GET image?url=`: an outside image through the server's proxy. When
-    /// the server's proxy is off it redirects to the image, which is
-    /// [`ApiError::Redirected`] with the image's own URL.
-    pub async fn proxied_image(&self, url: &str) -> Result<Fetched, ApiError> {
-        self.get_bytes_query("image", &[("url", url.to_owned())], None)
-            .await
-    }
-
-    /// Where an image a message shows from outside the server is fetched
-    /// from (#159), as the webapp's `getImageSrc` decides: through the
-    /// server's image proxy, `api/v4/image?url=`, when `proxy` is on and
-    /// the image is not on this server; the image's own URL otherwise.
-    /// Only `http` and `https` images are taken.
-    pub fn remote_image_url(&self, url: &str, proxy: bool) -> Result<Url, ApiError> {
+    async fn image_at(&self, url: &str, proxy: bool, public_only: bool) -> Result<Fetched> {
         let (parsed, proxied) = self.remote_image_route(url, proxy)?;
-        if !proxied {
-            return Ok(parsed);
+        if let Some(path) = self.held_image(&parsed)? {
+            let response = self.send_with(Method::GET, path, &[], None, &[]).await?;
+            return crate::client::image_body(response).await;
         }
-        let mut through = self.api_url("image")?;
-        through.query_pairs_mut().append_pair("url", url);
-        Ok(through)
-    }
-
-    /// An image from outside the server, from where
-    /// [`Client::remote_image_url`] says: [`Client::proxied_image`] with
-    /// the session, or [`Client::outside_image`] without it.
-    pub async fn remote_image(&self, url: &str, proxy: bool) -> Result<Fetched, ApiError> {
-        if self.remote_image_route(url, proxy)?.1 {
+        if proxied {
             self.proxied_image(url).await
+        } else if public_only {
+            self.public_image(url).await
         } else {
             self.outside_image(url).await
         }
     }
 
+    /// The API path of `url` when it is one of this server's own that holds
+    /// images. Only these: any other text joined to the API's address could
+    /// make an address elsewhere.
+    fn held_image<'a>(&self, url: &'a Url) -> Result<Option<&'a str>> {
+        let api = self.api_url("")?;
+        Ok(url.as_str().strip_prefix(api.as_str()).filter(|path| {
+            let path = path.split('?').next().unwrap_or(path);
+            let parts: Vec<&str> = path.split('/').collect();
+            matches!(
+                parts[..],
+                ["files", _]
+                    | ["files", _, "thumbnail" | "preview"]
+                    | ["users" | "teams" | "emoji", _, "image"]
+            )
+        }))
+    }
+
     /// `url` parsed, and whether it goes through the proxy.
-    fn remote_image_route(&self, url: &str, proxy: bool) -> Result<(Url, bool), ApiError> {
+    fn remote_image_route(&self, url: &str, proxy: bool) -> Result<(Url, bool)> {
         let parsed = Url::parse(url).map_err(|e| ApiError::InvalidUrl(e.to_string()))?;
         if !matches!(parsed.scheme(), "http" | "https") {
             return Err(ApiError::InvalidUrl(format!("not a web link: {url}")));
         }
-        let on_server = parsed.as_str().starts_with(self.base_url().as_str());
+        let on_server = self.is_on_server(&parsed);
         Ok((parsed, proxy && !on_server))
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::Duration;
+
+    use super::{STILL, moving};
     use crate::{ApiError, Client};
+
+    #[tokio::test(start_paused = true)]
+    async fn an_upload_that_stands_still_ends_and_a_slow_one_does_not() {
+        let start = tokio::time::Instant::now();
+        let sent = AtomicU64::new(3);
+        let hung = std::future::pending::<crate::Result<()>>();
+        let ended = moving(hung, &sent, 10, STILL).await;
+        assert_eq!(ended, Err(ApiError::Timeout));
+        assert_eq!(start.elapsed(), STILL.sending);
+
+        let sent = AtomicU64::new(0);
+        let slow = async {
+            for _ in 0..10 {
+                tokio::time::sleep(STILL.sending - Duration::from_secs(1)).await;
+                sent.fetch_add(1, Ordering::Relaxed);
+            }
+            // The server looks at the whole file.
+            tokio::time::sleep(STILL.answering - Duration::from_secs(1)).await;
+            Ok(())
+        };
+        assert_eq!(moving(slow, &sent, 10, STILL).await, Ok(()));
+    }
 
     fn client() -> Client {
         Client::new("https://chat.example.com/team-chat").unwrap()
     }
 
-    #[test]
-    fn with_the_proxy_on_an_outside_image_goes_through_the_server() {
-        let url = client()
-            .remote_image_url("https://cdn.example.org/a b.png?size=2&x=y", true)
-            .unwrap();
-        assert_eq!(
-            url.as_str(),
-            "https://chat.example.com/team-chat/api/v4/image?\
-             url=https%3A%2F%2Fcdn.example.org%2Fa+b.png%3Fsize%3D2%26x%3Dy"
-        );
-        let back: Vec<_> = url.query_pairs().collect();
-        assert_eq!(back[0].1, "https://cdn.example.org/a b.png?size=2&x=y");
+    fn proxied(url: &str, proxy: bool) -> bool {
+        client().remote_image_route(url, proxy).unwrap().1
     }
 
     #[test]
-    fn with_the_proxy_off_an_outside_image_loads_directly() {
-        let url = client()
-            .remote_image_url("http://cdn.example.org/a.png", false)
-            .unwrap();
-        assert_eq!(url.as_str(), "http://cdn.example.org/a.png");
-    }
-
-    #[test]
-    fn an_image_on_the_server_never_goes_through_the_proxy() {
-        let on_server = "https://chat.example.com/team-chat/static/logo.png";
-        for proxy in [true, false] {
-            let url = client().remote_image_url(on_server, proxy).unwrap();
-            assert_eq!(url.as_str(), on_server);
+    fn an_outside_image_goes_through_the_server_when_its_proxy_is_on() {
+        for url in [
+            "https://cdn.example.org/a b.png?size=2&x=y",
+            // The same host under another path is not this server.
+            "https://chat.example.com/other/logo.png",
+        ] {
+            assert!(proxied(url, true), "{url}");
+            assert!(!proxied(url, false), "{url}");
         }
-        // The same host under another path is not this server.
-        let beside = "https://chat.example.com/other/logo.png";
-        assert!(
-            client()
-                .remote_image_url(beside, true)
-                .unwrap()
-                .path()
-                .ends_with("/api/v4/image")
-        );
+        let on_server = "https://chat.example.com/team-chat/static/logo.png";
+        assert!(!proxied(on_server, true));
+        assert!(!proxied(on_server, false));
     }
 
     #[test]
@@ -297,11 +437,9 @@ mod tests {
             "nope",
         ] {
             for proxy in [true, false] {
+                let refused = client().remote_image_route(url, proxy);
                 assert!(
-                    matches!(
-                        client().remote_image_url(url, proxy),
-                        Err(ApiError::InvalidUrl(_))
-                    ),
+                    matches!(refused, Err(ApiError::InvalidUrl(_))),
                     "{url} {proxy}"
                 );
             }

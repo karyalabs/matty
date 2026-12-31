@@ -1,0 +1,15 @@
+<!-- Fields | A label above, help below, one crisp line for focus
+
+Takes text. The label is always there; the placeholder is only an example.
+
+- 32px high, `input` outline, 8px corners. Focus is one 2px line in `ring`, with no halo.
+- An error replaces the help line: one sentence in `destructive` with an icon, saying what to do next.
+- Check an address or a name when the person leaves the field, and clear the error as soon as they type.
+- "Optional" is written in the help line. Required fields carry a star.
+-->
+<div class="cols">
+  <label class="field"><span class="ui_strong">Name <i>*</i></span><span class="input focus"><span class="quiet">e.g. design-reviews</span></span><span class="meta quiet">The channel's URL follows the name.</span></label>
+  <label class="field"><span class="ui_strong">Purpose</span><span class="input"><span class="quiet">What is this channel for?</span></span><span class="meta quiet">Optional. Appears in Browse channels.</span></label>
+  <label class="field"><span class="ui_strong">Server address</span><span class="input error">chat.example</span><span class="meta err">{{icon:circle-exclamation-point}}No server answered at that address.</span></label>
+  <label class="field"><span class="ui_strong">Sort</span><span class="input">A to Z<span class="end">{{icon:chevron-down}}</span></span></label>
+</div>

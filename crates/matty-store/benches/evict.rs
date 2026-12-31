@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use matty_api::models::Post;
-use matty_store::evict::{self, Keep};
+use matty_store::evict::{self, KEEP_POSTS_PER_CHANNEL};
 use matty_store::media::MediaCache;
 use matty_store::{Store, posts};
 
@@ -31,7 +31,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let media = MediaCache::new(dir.path().join("media"));
     let start = Instant::now();
-    let evicted = evict::evict_to(store.conn(), &media, 0, &Keep::default())?;
+    let evicted = evict::evict_to(store.conn(), &media, 0, &[], KEEP_POSTS_PER_CHANNEL)?;
     let elapsed = start.elapsed();
     eprintln!(
         "evict_to, {POSTS} posts: {elapsed:?}, dropped {}",

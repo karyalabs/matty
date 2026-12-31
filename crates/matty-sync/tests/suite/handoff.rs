@@ -1,0 +1,22 @@
+//! A window that starts showing a server whose engine is already connected
+//! (#206) subscribes late and asks for the cache: the sidebars and unreads
+//! come at once, without a new connection.
+
+use crate::common::*;
+use matty_sync::{ChangeSet, Command};
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_subscriber_gets_the_sidebars_without_reconnecting() {
+    let server = server().await;
+    let (sync, _first) = connected(&server).await;
+    let loads = times_asked(&server, "/api/v4/users/me").await;
+    let late = sync.subscribe();
+    sync.send(Command::ShowCache);
+    wait_for!(
+        late, ChangeSet::Sidebar { team_id, sections }
+            if team_id == "t1" && sections.iter().any(|s| s.channels.iter().any(|c| c.id == "c1"))
+    );
+    wait_for!(late, ChangeSet::Unreads { teams } if teams.iter().any(|t| t.id == "t1"));
+    let again = times_asked(&server, "/api/v4/users/me").await;
+    assert_eq!(again, loads, "showing the cache loads nothing");
+}

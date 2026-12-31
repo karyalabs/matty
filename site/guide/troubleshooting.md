@@ -8,7 +8,7 @@ order: 11
 
 ## Report a problem
 
-Click your name at the bottom of the sidebar and choose **Help › Report a problem with Matty**. On Windows, Linux and the web it is also in the server menu at the top of the sidebar, and on macOS in the menu bar's **Help** menu. Your browser opens a new issue on Matty's public tracker on GitHub, already filled in with:
+Click your name at the bottom of the sidebar and choose **Help › Report a problem with Matty**. On macOS it is also in the menu bar's **Help** menu. Your browser opens a new issue on Matty's public tracker on GitHub, already filled in with:
 
 - your Matty version and system (or browser),
 - your server's Mattermost version and edition, but not its address,
@@ -20,7 +20,7 @@ Some servers also have their own **Report a problem** link in the Help menu, set
 
 ## Version and build
 
-**About Matty** shows your Matty version, its build date and commit, the update channel, your system, and each server you're signed in to with its Mattermost version and edition. **Copy details** copies it all for a bug report. On Windows, Linux and the web it is in the server menu at the top of the sidebar; on macOS, in the menu bar's **Matty** menu; everywhere, in your name's **Help** menu and the command palette.
+**About Matty** shows your Matty version, its build date and commit, the update channel, your system, and each server you're signed in to with its Mattermost version and edition. **Copy details** copies it all for a bug report. It is in your name's **Help** menu and the command palette, and on macOS also in the menu bar's **Matty** menu.
 
 ## When Matty crashes
 
@@ -28,7 +28,7 @@ If Matty quits unexpectedly, it saves a crash report on your computer: the error
 
 ## Logs
 
-Matty writes a log for each day and keeps the last seven. **Settings › Advanced › Logs › Open folder** shows them, and so does **Open logs folder** in the server menu at the top of the sidebar (on macOS, **Help › Open logs folder** in the menu bar):
+Matty writes a log for each day and keeps the last seven. **Settings › Advanced › Logs › Open folder** shows them, and so does **Open logs folder** in your name's **Help** menu (on macOS, in the menu bar's **Help** menu):
 
 - macOS: `~/Library/Logs/Matty`
 - Linux: `~/.local/state/matty/logs`

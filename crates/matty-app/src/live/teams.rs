@@ -6,10 +6,11 @@
 use std::sync::Arc;
 
 use gpui_kit::SharedString;
-use matty_sync::{ChangeSet, Command, CommandError, SidebarSection};
+use matty_model::sidebar::SidebarSection;
+use matty_sync::{ChangeSet, Command};
 
 use super::{Live, Update};
-use crate::sidebar::{ChannelKind, ChannelRow};
+use crate::sidebar::ChannelRow;
 
 /// A team's switcher rows and the sidebar sections they were built from.
 pub(super) type TeamRows = (Arc<[SidebarSection]>, Arc<[ChannelRow]>);
@@ -35,30 +36,8 @@ impl Live {
             ChangeSet::TeamJoined { team_id } => {
                 update.team_joined = Some(team_id.clone().into());
             }
-            ChangeSet::Failed(
-                CommandError::Server {
-                    action: "browse teams",
-                    ..
-                }
-                | CommandError::Offline {
-                    action: "browse teams",
-                },
-            ) => update.joinable = Some(JoinableTeams::Unavailable),
-            ChangeSet::Failed(CommandError::Server {
-                action: action @ ("join team" | "leave team" | "create team"),
-                error,
-                ..
-            }) => {
-                // The server's words without its id and status.
-                let said = error
-                    .rsplit_once(" (")
-                    .map_or(error.as_str(), |(said, _)| said)
-                    .to_owned();
-                update.refused = Some(match *action {
-                    "join team" => crate::t!("teams-join-failed", error = said),
-                    "create team" => crate::t!("teams-create-failed", error = said),
-                    _ => crate::t!("teams-leave-failed", error = said),
-                });
+            ChangeSet::Failed(failure) if failure.action() == Some("browse teams") => {
+                update.joinable = Some(JoinableTeams::Unavailable)
             }
             _ => return false,
         }
@@ -72,7 +51,7 @@ impl Live {
         if let Some(old) = std::mem::replace(&mut self.team, team) {
             self.send(Command::CloseThreadList { team_id: old });
         }
-        self.thread_list = None;
+        self.view.thread_list = None;
         if let Some(team_id) = self.team.clone() {
             self.send(Command::OpenThreadList { team_id });
         }
@@ -135,7 +114,7 @@ impl Live {
             .map(|team| crate::switcher::TeamChannels {
                 id: team.id.clone().into(),
                 name: team.display_name.clone().into(),
-                rows: self.switcher_rows(&team.id),
+                rows: self.team_rows(&team.id),
             })
             .collect()
     }
@@ -144,11 +123,11 @@ impl Live {
     /// when its sidebar has changed since last time (#793). Channel rows
     /// read nothing but the sections, so these are the same while those
     /// are.
-    fn switcher_rows(&self, team_id: &str) -> Arc<[ChannelRow]> {
+    pub fn team_rows(&self, team_id: &str) -> Arc<[ChannelRow]> {
         let Some(sections) = self.sections.get(team_id) else {
             return Arc::from([]);
         };
-        let mut cache = self.switcher_rows.borrow_mut();
+        let mut cache = self.view.switcher_rows.borrow_mut();
         if let Some((from, rows)) = cache.get(team_id)
             && Arc::ptr_eq(from, sections)
         {
@@ -158,7 +137,7 @@ impl Live {
             .categories(sections)
             .into_iter()
             .flat_map(|category| category.rows)
-            .filter(|row| matches!(row.kind, ChannelKind::Public | ChannelKind::Private))
+            .filter(|row| !row.kind.is_direct())
             .collect();
         cache.insert(team_id.to_string(), (sections.clone(), rows.clone()));
         rows
@@ -168,13 +147,18 @@ impl Live {
     /// still on it, rather than the first on the rail: the team on screen
     /// when Matty last closed.
     pub fn open_on_team(&mut self, team_id: String) {
-        self.first_team = Some(team_id);
+        self.view.first_team = Some(team_id);
     }
 
     /// Opens `channel_id` once some team's sidebar holds it, as after
     /// switching to a server whose cache has not loaded yet (#206).
     pub fn open_when_ready(&mut self, channel_id: String) {
-        self.ready = Some(channel_id);
+        self.view.ready = Some(channel_id);
+    }
+
+    /// Whether one of the teams' sidebars has the category `id`.
+    pub fn has_category(&self, id: &str) -> bool {
+        self.sidebar_sections().any(|section| section.id == id)
     }
 
     /// Whether the user is on `team_id`.
@@ -194,18 +178,19 @@ impl Live {
                 } else {
                     team.wide_mentions
                 };
-                let rail = crate::teams::Team::new(team.id.clone(), team.display_name.clone())
-                    .icon(team.icon)
-                    .mentions(usize::try_from(team.mentions - wide).unwrap_or_default())
-                    .manage(self.may_manage_team(&team.id))
-                    .integrations(self.may_manage_integrations(&team.id))
-                    .rights(self.team_rights(&team.id))
-                    .console(self.system_console())
-                    .primary(
-                        self.primary_team
-                            .as_deref()
-                            .map(|primary| primary == team.name),
-                    );
+                let rail = crate::teams::Team {
+                    manage: self.may_manage_team(&team.id),
+                    integrations: self.may_manage_integrations(&team.id),
+                    rights: self.team_rights(&team.id),
+                    console: self.system_console(),
+                    primary: self
+                        .primary_team
+                        .as_deref()
+                        .map(|primary| primary == team.name),
+                    ..crate::teams::Team::new(team.id.clone(), team.display_name.clone())
+                        .icon(team.icon)
+                        .mentions(usize::try_from(team.mentions - wide).unwrap_or_default())
+                };
                 if team.has_unreads {
                     rail.unread()
                 } else {
@@ -320,8 +305,10 @@ mod tests {
             team_id: team.into(),
             threads: Arc::from(vec![]),
             roots: Arc::from(vec![]),
+            newest: Arc::from(vec![]),
             more: false,
             failed: false,
+            answered: true,
         };
         assert_eq!(live.apply(&list("t1")).threads, None);
         assert!(live.apply(&list("t2")).threads.is_some());
@@ -441,11 +428,11 @@ mod tests {
         let update = live.apply(&ChangeSet::Failed(CommandError::Server {
             action: "join team",
             target: "t9".into(),
-            error: "You do not have the appropriate permissions. (api.context.permissions.app_error, 403)".into(),
+            error: "You don't have permission to do that.".into(),
         }));
         assert_eq!(
             update.refused.as_deref(),
-            Some("Couldn't join the team: You do not have the appropriate permissions.")
+            Some("Couldn't join the team: You don't have permission to do that.")
         );
 
         let update = live.apply(&ChangeSet::TeamJoined {

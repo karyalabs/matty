@@ -1,7 +1,7 @@
 {
   "upstream": "https://github.com/zed-industries/gpui.git",
   "commit": "531fd5df2f7fb9c6f8406f885c5254dfa5755ba9",
-  "tree": "157cafce07d9d8ce16f552f084c21b45d399d32d",
+  "tree": "6ca7a9aed37189c1492e2d1da244548bd0e00674",
   "patches": [
     "01-apple-video.patch",
     "02-scoped-redraw.patch",
@@ -16,6 +16,31 @@
     "11-layout-style-and-dispatch-perf.patch",
     "12-text-shaping-perf.patch",
     "13-wgpu-renderer-and-atlas-perf.patch",
-    "14-url-scheme-wrap.patch"
+    "14-url-scheme-wrap.patch",
+    "15-hover-outside-window.patch",
+    "16-hover-styles-follow-the-hit-test.patch",
+    "17-wayland-refused-drag.patch",
+    "18-activation-token.patch",
+    "19-dragged-text.patch",
+    "20-text-drag-out.patch",
+    "21-image-shrink-off-the-frame.patch",
+    "22-vulkan-before-gl.patch",
+    "23-animated-quads.patch",
+    "24-shrink-frame-buffers.patch",
+    "25-bound-line-cache.patch",
+    "26-focus-moved-while-drawing.patch",
+    "27-recover-lost-device-wayland.patch",
+    "28-web-graphics-recovery.patch",
+    "29-animated-images.patch",
+    "30-window-moves-without-a-redraw.patch",
+    "31-paint-what-changed.patch",
+    "32-cached-views-for-screen-readers.patch",
+    "33-x11-rests-when-idle.patch",
+    "34-windows-rests-when-hidden.patch",
+    "35-windows-paints-what-changed.patch",
+    "36-zbus-6.patch",
+    "37-web-paste-shortcut.patch",
+    "38-linux-input-and-paste.patch",
+    "39-linux-hide-window.patch"
   ]
 }

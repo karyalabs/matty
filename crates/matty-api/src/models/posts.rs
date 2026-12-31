@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{Emoji, User, null_as_default};
+use super::{User, null_as_default, only_true, text_or_default};
 
 /// A post (a message or a thread reply).
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
@@ -37,8 +37,6 @@ pub struct Post {
     /// Free-form properties: `attachments`, `from_webhook`, `override_username`, ...
     #[serde(deserialize_with = "null_as_default")]
     pub props: HashMap<String, Value>,
-    /// Space-separated hashtags found in the message.
-    pub hashtags: String,
     /// Attached file ids.
     #[serde(deserialize_with = "null_as_default")]
     pub file_ids: Vec<String>,
@@ -97,9 +95,6 @@ pub struct PostMetadata {
     /// Previews: link, image, Open Graph and message attachment embeds.
     #[serde(deserialize_with = "null_as_default")]
     pub embeds: Vec<PostEmbed>,
-    /// Custom emoji used in the message and reactions.
-    #[serde(deserialize_with = "null_as_default")]
-    pub emojis: Vec<Emoji>,
     /// Attached files.
     #[serde(deserialize_with = "null_as_default")]
     pub files: Vec<FileInfo>,
@@ -118,9 +113,6 @@ pub struct PostMetadata {
     /// in milliseconds; 0 otherwise.
     #[serde(deserialize_with = "null_as_default")]
     pub expire_at: i64,
-    /// A burn-on-read post's author's copy: who has revealed it.
-    #[serde(deserialize_with = "null_as_default")]
-    pub recipients: Vec<String>,
 }
 
 /// A preview the server made for a post.
@@ -171,11 +163,6 @@ pub enum EmbedKind {
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct OpenGraph {
-    /// `og:type`.
-    #[serde(rename = "type")]
-    pub kind: String,
-    /// `og:url`.
-    pub url: String,
     /// `og:title`.
     pub title: String,
     /// `og:description`.
@@ -211,8 +198,6 @@ pub struct PostImage {
     pub height: i64,
     /// `png`, `jpeg`, `gif`, ...
     pub format: String,
-    /// Frames, for an animated GIF; 0 otherwise.
-    pub frame_count: i64,
 }
 
 /// An uploaded file.
@@ -245,8 +230,6 @@ pub struct FileInfo {
     pub height: i64,
     /// Whether `files/{id}/preview` exists.
     pub has_preview_image: bool,
-    /// A tiny base64 JPEG to show while the preview loads.
-    pub mini_preview: Option<String>,
 }
 
 /// A page of files, as `POST teams/{id}/files/search` answers.
@@ -304,33 +287,46 @@ pub struct PostPriority {
 #[serde(default)]
 pub struct MessageAttachment {
     /// Plain-text summary.
+    #[serde(deserialize_with = "text_or_default")]
     pub fallback: String,
     /// Left border color, such as `#ff0000` or `good`.
+    #[serde(deserialize_with = "text_or_default")]
     pub color: String,
     /// Text above the attachment.
+    #[serde(deserialize_with = "text_or_default")]
     pub pretext: String,
     /// Author name.
+    #[serde(deserialize_with = "text_or_default")]
     pub author_name: String,
     /// Author link.
+    #[serde(deserialize_with = "text_or_default")]
     pub author_link: String,
     /// Author icon URL.
+    #[serde(deserialize_with = "text_or_default")]
     pub author_icon: String,
     /// Title.
+    #[serde(deserialize_with = "text_or_default")]
     pub title: String,
     /// Title link.
+    #[serde(deserialize_with = "text_or_default")]
     pub title_link: String,
     /// Body (Markdown).
+    #[serde(deserialize_with = "text_or_default")]
     pub text: String,
     /// Fields.
     #[serde(deserialize_with = "null_as_default")]
     pub fields: Vec<AttachmentField>,
     /// Image URL.
+    #[serde(deserialize_with = "text_or_default")]
     pub image_url: String,
     /// Thumbnail URL.
+    #[serde(deserialize_with = "text_or_default")]
     pub thumb_url: String,
     /// Footer.
+    #[serde(deserialize_with = "text_or_default")]
     pub footer: String,
     /// Footer icon URL.
+    #[serde(deserialize_with = "text_or_default")]
     pub footer_icon: String,
     /// Buttons and menus an integration offers (interactive messages).
     #[serde(deserialize_with = "null_as_default")]
@@ -344,27 +340,34 @@ pub struct MessageAttachment {
 #[serde(default)]
 pub struct PostAction {
     /// Action id, unique within the post.
+    #[serde(deserialize_with = "text_or_default")]
     pub id: String,
     /// `button` or `select`; a button when empty.
-    #[serde(rename = "type")]
+    #[serde(rename = "type", deserialize_with = "text_or_default")]
     pub kind: String,
     /// The button's label, or the menu's placeholder.
+    #[serde(deserialize_with = "text_or_default")]
     pub name: String,
     /// Whether the integration has turned it off.
+    #[serde(deserialize_with = "only_true")]
     pub disabled: bool,
     /// A button's look: `default`, `primary`, `success`, `good`,
     /// `warning`, `danger`, or a hex color.
+    #[serde(deserialize_with = "text_or_default")]
     pub style: String,
     /// A menu's options: empty for [`options`](Self::options), `users`
     /// or `channels` for the server's own lists.
+    #[serde(deserialize_with = "text_or_default")]
     pub data_source: String,
     /// A static menu's options.
     #[serde(deserialize_with = "null_as_default")]
     pub options: Vec<PostActionOption>,
     /// The value a menu starts on.
+    #[serde(deserialize_with = "text_or_default")]
     pub default_option: String,
     /// The server's sealed copy of the action, sent back with the choice so
     /// it can run an action on a post it does not store (an ephemeral one).
+    #[serde(deserialize_with = "text_or_default")]
     pub cookie: String,
 }
 
@@ -380,19 +383,11 @@ impl PostAction {
 #[serde(default)]
 pub struct PostActionOption {
     /// What the menu shows.
+    #[serde(deserialize_with = "text_or_default")]
     pub text: String,
     /// What is sent when it is chosen.
+    #[serde(deserialize_with = "text_or_default")]
     pub value: String,
-}
-
-/// What `posts/{post_id}/actions/{action_id}` answers.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(default)]
-pub struct PostActionResponse {
-    /// `OK`.
-    pub status: String,
-    /// Set when the integration wants to open an interactive dialog.
-    pub trigger_id: String,
 }
 
 /// One field of a [`MessageAttachment`].
@@ -400,10 +395,12 @@ pub struct PostActionResponse {
 #[serde(default)]
 pub struct AttachmentField {
     /// Title.
+    #[serde(deserialize_with = "text_or_default")]
     pub title: String,
     /// Value (Markdown); the server allows a string or a number.
     pub value: Value,
     /// Whether the field shares a row with the next short field.
+    #[serde(deserialize_with = "only_true")]
     pub short: bool,
 }
 
@@ -455,17 +452,13 @@ impl PostList {
     }
 }
 
-/// `teams/{id}/posts/search`: matching posts, newest first, and the words
-/// that matched in each.
+/// `teams/{id}/posts/search`: matching posts, newest first.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct SearchResults {
     /// The posts, in [`PostList`] form.
     #[serde(flatten)]
     pub list: PostList,
-    /// The terms that matched, by post id, for highlighting.
-    #[serde(deserialize_with = "null_as_default")]
-    pub matches: HashMap<String, Vec<String>>,
 }
 
 /// One entry of [`PostList::changes`].
@@ -505,8 +498,6 @@ pub struct UserThread {
     pub unread_replies: i64,
     /// Mentions the user has not read.
     pub unread_mentions: i64,
-    /// Whether an unread mention is urgent.
-    pub is_urgent: bool,
     /// Milliseconds since the epoch; nonzero when the root post was deleted.
     pub delete_at: i64,
 }
@@ -520,23 +511,6 @@ pub struct UserThreads {
     pub threads: Vec<UserThread>,
     /// Followed threads in the team.
     pub total: i64,
-    /// Followed threads with unread replies.
-    pub total_unread_threads: i64,
-    /// Unread mentions across followed threads.
-    pub total_unread_mentions: i64,
-    /// Unread urgent mentions across followed threads.
-    pub total_unread_urgent_mentions: i64,
-}
-
-/// What `channels/members/me/view` answers.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
-#[serde(default)]
-pub struct ChannelViewed {
-    /// `OK`.
-    pub status: String,
-    /// The new `last_viewed_at` of each channel marked viewed, by channel id.
-    #[serde(deserialize_with = "null_as_default")]
-    pub last_viewed_at_times: HashMap<String, i64>,
 }
 
 /// A channel's unread state after marking a post unread.

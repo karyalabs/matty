@@ -12,91 +12,62 @@
       html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #f4f5f7; }
       @media (prefers-color-scheme: dark) { html, body { background: #111214; } }
       canvas { display: block; width: 100%; height: 100%; outline: 0; touch-action: none; }
-      #loading { position: fixed; inset: 0; display: grid; place-items: center;
+      #loading { position: fixed; inset: 0; display: grid; place-items: center; background: inherit;
         font: 14px/1.4 system-ui, sans-serif; color: #6b7280; padding: 24px; text-align: center; }
       #loading[hidden] { display: none; }
+      #loading button { display: block; margin: 16px auto; padding: 6px 16px; font: inherit; color: #fff;
+        background: #1f2937; border: 0; border-radius: 6px; cursor: pointer; }
+      #loading small { display: block; max-width: 60ch; overflow-wrap: anywhere; }
+      @media (prefers-color-scheme: dark) { #loading button { color: #111214; background: #e5e7eb; } }
     </style>
   </head>
   <body>
-    <div id="loading">Loading Matty…</div>
+    <div id="loading" role="status">Loading Matty…</div>
     <script type="module">
-      import init from "./matty-web.js";
       const loading = document.getElementById("loading");
-      if (!crossOriginIsolated) {
-        loading.textContent = "Matty needs a cross-origin isolated page (COOP and COEP headers).";
+      // The smallest module with a SIMD instruction, which a browser without
+      // SIMD finds invalid, as it would the app.
+      const SIMD = new Uint8Array([
+        0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0,
+        253, 15, 253, 98, 11,
+      ]);
+      if (!isSecureContext) {
+        loading.textContent = "Matty needs a secure connection. Open this page with https://.";
+      } else if (!crossOriginIsolated) {
+        loading.textContent =
+          "This page is missing two headers Matty needs: Cross-Origin-Opener-Policy: same-origin " +
+          "and Cross-Origin-Embedder-Policy: require-corp.";
+      } else if (!WebAssembly.validate(SIMD)) {
+        loading.textContent =
+          "Matty needs a newer browser: Chrome or Edge 91, Firefox 89, Safari 16.4, or later.";
       } else {
-        // demo.<domain> opens the sample workspace, and its "Connect your
-        // server" goes to the app for real servers on <domain>, in app/ under
-        // the same folder (demo.karyalabs.dev/matty/ to karyalabs.dev/matty/app/),
-        // so servers only allow that one origin. Local builds open the demo
-        // too. ?demo=1 or ?demo=0 decides anywhere.
-        const params = new URLSearchParams(location.search);
-        const host = location.hostname;
-        const demoHost = host.startsWith("demo.");
-        const showDemo = params.has("demo")
-          ? params.get("demo") !== "0"
-          : demoHost || host === "localhost" || host === "127.0.0.1";
-        if (demoHost) {
-          const appPath = location.pathname.replace(/(?:app\/)?(?:index\.html)?$/, "app/");
-          window.mattyConnectUrl = `https://${host.slice("demo.".length)}${appPath}`;
-        }
-        // The app and the demo workspace download side by side; the app
-        // reads the demo from window.mattyDemo as it starts. The app
-        // compiles as it downloads, so the demo's wait doesn't hold it up.
-        // The demo is gzipped by scripts/web, since hosts only compress text.
-        const app = WebAssembly.compileStreaming(fetch("./matty-web_bg.wasm"));
-        // A browser with neither WebGPU nor WebGL 2 (hardware acceleration
-        // off, or blocked by policy) gets GPUI's bare <p> with the
-        // renderer's error; say what to do instead, and keep the error for
-        // the console.
-        let graphicsFailed = false;
-        new MutationObserver((records, observer) => {
-          for (const node of records.flatMap((record) => [...record.addedNodes])) {
-            if (node.nodeName === "P" && node.textContent.startsWith("Failed to initialize browser graphics")) {
-              observer.disconnect();
-              graphicsFailed = true;
-              console.error(node.textContent);
-              node.hidden = true;
-              loading.textContent =
-                "Matty can't draw in this browser: it needs WebGL 2 or WebGPU. " +
-                "Turn on hardware acceleration in the browser's settings, or try another browser.";
-              loading.hidden = false;
-            }
-          }
-        }).observe(document.body, { childList: true });
-        // The app keeps its settings and session in localStorage, which
-        // Chrome writes to disk lazily: a browser quit or killed soon after
-        // signing in could forget the session. The app hands every change
-        // to mattyKept too, which keeps it in IndexedDB with strict
-        // durability; that copy goes back into localStorage before the app
-        // starts. Only changed entries are written back, so a launch adds no
-        // localStorage write of its own.
-        window.mattyKept = (() => {
-          let opened;
-          const store = (mode) => (opened ??= new Promise((resolve, reject) => {
-            const request = indexedDB.open("matty", 1);
-            request.onupgradeneeded = () => request.result.createObjectStore("kept");
-            request.onsuccess = () => resolve(request.result);
-            request.onerror = () => reject(request.error);
-          })).then((db) => db.transaction("kept", mode, { durability: "strict" }).objectStore("kept"));
-          const quietly = (promise) => promise.catch((error) => console.warn("mattyKept:", error));
-          return {
-            put: (key, value) => { quietly(store("readwrite").then((kept) => kept.put(value, key))); },
-            remove: (key) => { quietly(store("readwrite").then((kept) => kept.delete(key))); },
-            restore: () => quietly(store("readonly").then((kept) => new Promise((resolve, reject) => {
-              const request = kept.openCursor();
-              request.onsuccess = () => {
-                const cursor = request.result;
-                if (!cursor) return resolve();
-                if (localStorage.getItem(cursor.key) !== cursor.value) {
-                  localStorage.setItem(cursor.key, cursor.value);
-                }
-                cursor.continue();
-              };
-              request.onerror = () => reject(request.error);
-            }))),
-          };
-        })();
+        // Whoever hosts their own copy can put a config.json beside this
+        // page (docs/self-hosting.md): the app gets its text as
+        // window.mattySite. The last one read stands in when the host
+        // doesn't answer. karyalabs.dev has none, so it isn't asked. Asked
+        // for first, so the downloads below don't delay it past its limit.
+        const SITE = "Matty/site";
+        const siteText = /(^|\.)karyalabs\.dev$/.test(location.hostname)
+          ? null
+          : fetch("./config.json", { cache: "no-cache", signal: AbortSignal.timeout(1500) })
+              .then(async (r) => {
+                const text = r.ok ? await r.text() : null;
+                if (text !== null) localStorage.setItem(SITE, text);
+                else if (r.status === 404) localStorage.removeItem(SITE);
+                return text ?? localStorage.getItem(SITE);
+              })
+              .catch(() => localStorage.getItem(SITE));
+        // The app's files download side by side, waiting for nothing. The
+        // app compiles as it downloads. Some web servers don't know .wasm
+        // files by their type, which compiling while downloading insists on.
+        const code = import("./matty-web.js");
+        const appFile = new URL("./matty-web_bg.wasm", location).href;
+        const app = fetch(appFile).then(async (r) => {
+          if (!r.ok) throw new Error(`the app download answered ${r.status}`);
+          return r.headers.get("content-type")?.startsWith("application/wasm")
+            ? WebAssembly.compileStreaming(r)
+            : WebAssembly.compile(await r.arrayBuffer());
+        });
         // IBM Plex, which the app draws with, downloads beside it too
         // rather than inside it: Cloudflare serves files up to 25 MiB.
         // scripts/web names these files by their content.
@@ -112,20 +83,235 @@
             fetch(font).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`${font}: ${r.status}`)))),
           ),
         );
+        // Promise.all below reports a failed download; until it is reached,
+        // the browser shouldn't log one as unhandled.
+        for (const download of [code, app, fonts]) download.catch(() => {});
+        // The app's first requests go to the server signed in to, so the
+        // connection opens now and is ready for them. The app sends no
+        // cookies, which is what "anonymous" says; without it the browser
+        // opens a connection the app can't use.
+        try {
+          const { account } = JSON.parse(localStorage.getItem("Matty/settings.json"));
+          const connection = document.createElement("link");
+          connection.rel = "preconnect";
+          connection.crossOrigin = "anonymous";
+          connection.href = new URL(account.server).origin;
+          document.head.append(connection);
+        } catch {} // nobody signed in
+        const site = await siteText;
+        window.mattySite = site;
+        // demo.<domain> opens the sample workspace, and its "Connect your
+        // server" goes to the app for real servers on <domain>, in app/ under
+        // the same folder (demo.karyalabs.dev/matty/ to karyalabs.dev/matty/app/),
+        // so servers only allow that one origin. Local builds open the demo
+        // too. ?demo=1 or ?demo=0 decides anywhere.
+        const params = new URLSearchParams(location.search);
+        const host = location.hostname;
+        const demoHost = site === null && host.startsWith("demo.");
+        const showDemo = params.has("demo")
+          ? params.get("demo") !== "0"
+          : site === null && (demoHost || host === "localhost" || host === "127.0.0.1");
+        if (demoHost) {
+          const appPath = location.pathname.replace(/(?:app\/)?(?:index\.html)?$/, "app/");
+          window.mattyConnectUrl = `https://${host.slice("demo.".length)}${appPath}`;
+        }
+        // A browser with neither WebGPU nor WebGL 2 (hardware acceleration
+        // off, or blocked by policy) gets GPUI's bare <p> with the
+        // renderer's error; say what to do instead, and keep the error for
+        // the console.
+        let graphicsFailed = false;
+        // Graphics the browser takes away later, as when its graphics process
+        // crashes, GPUI brings back by itself. Its <p> for that comes when it
+        // can't, and goes once it did.
+        const LOST = "Browser graphics were lost";
+        new MutationObserver((records) => {
+          for (const node of records.flatMap((record) => [...record.addedNodes])) {
+            if (node.nodeName !== "P") continue;
+            if (node.textContent.startsWith("Failed to initialize browser graphics")) {
+              graphicsFailed = true;
+              console.error(node.textContent);
+              node.hidden = true;
+              loading.textContent =
+                "Matty can't draw in this browser: it needs WebGL 2 or WebGPU. " +
+                "Turn on hardware acceleration in the browser's settings, or try another browser.";
+              loading.hidden = false;
+            } else if (node.textContent.startsWith(LOST)) {
+              node.hidden = true;
+              // Not a Reload button: after two crashes in two minutes Chrome
+              // keeps graphics from the page, and only its own reload ends that.
+              loading.textContent =
+                "The browser's graphics stopped working, so Matty can't draw. Reload the page " +
+                "with the browser's reload button or Ctrl+R (Cmd+R on a Mac). " +
+                "If that doesn't help, restart the browser.";
+              loading.hidden = false;
+            }
+          }
+          for (const node of records.flatMap((record) => [...record.removedNodes])) {
+            if (node.nodeName === "P" && node.textContent.startsWith(LOST)) loading.hidden = true;
+          }
+        }).observe(document.body, { childList: true });
+        // The app keeps its settings and session in localStorage, which
+        // Chrome writes to disk lazily: a browser quit or killed soon after
+        // signing in could forget the session. The app hands every change
+        // to mattyKept too, which keeps it in IndexedDB with strict
+        // durability; that copy goes back into localStorage before the app
+        // starts. Only changed entries are written back, so a launch adds no
+        // localStorage write of its own. Each change commits at once: left
+        // to commit on its own, one made as the page goes away is dropped,
+        // and the older copy would come back at the next launch.
+        window.mattyKept = (() => {
+          let opened;
+          const store = (mode) => (opened ??= new Promise((resolve, reject) => {
+            const request = indexedDB.open("matty", 1);
+            request.onupgradeneeded = () => request.result.createObjectStore("kept");
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+          })).then((db) => db.transaction("kept", mode, { durability: "strict" }).objectStore("kept"));
+          const change = (request) => store("readwrite").then((kept) => {
+            request(kept);
+            kept.transaction.commit();
+          });
+          const quietly = (promise) => promise.catch((error) => console.warn("mattyKept:", error));
+          return {
+            put: (key, value) => { quietly(change((kept) => kept.put(value, key))); },
+            remove: (key) => { quietly(change((kept) => kept.delete(key))); },
+            restore: () => quietly(store("readonly").then((kept) => new Promise((resolve, reject) => {
+              const request = kept.openCursor();
+              request.onsuccess = () => {
+                const cursor = request.result;
+                if (!cursor) return resolve();
+                if (localStorage.getItem(cursor.key) !== cursor.value) {
+                  localStorage.setItem(cursor.key, cursor.value);
+                }
+                cursor.continue();
+              };
+              request.onerror = () => reject(request.error);
+            }))),
+          };
+        })();
         const restored = window.mattyKept.restore();
+        // The app asks for these once it runs, and needs their answers
+        // before it can ask for a channel's messages. Asking while it still
+        // downloads and compiles saves the wait: the app's own request,
+        // same address and session, gets the answer that is already here.
+        // Each is used once and within 15 seconds. The app asks the server
+        // itself for anything else, or when the early request failed.
+        const askEarly = () => {
+          const { account, opens_on } = JSON.parse(localStorage.getItem("Matty/settings.json")) ?? {};
+          if (!account) return;
+          // As secrets.rs names it.
+          const session = account.keychain_key || `${account.server} ${account.user_id}`;
+          const token = localStorage.getItem(`Matty session ${session}`);
+          if (!token) return;
+          const channel = opens_on?.[account.data_key];
+          const paths = [
+            "users/me",
+            "users/me/preferences",
+            "users/me/teams",
+            "config/client?format=old",
+            "license/client?format=old",
+            ...(channel ? [`channels/${channel}`, `channels/${channel}/members/me`] : []),
+          ];
+          const api = new URL("api/v4/", account.server.replace(/\/*$/, "/"));
+          // Signed in by single sign-on at the server's own address, there
+          // is no token: the session is the browser's own, for the user
+          // named here, and its cookie signs the requests
+          // (browser_session.rs). Only while it is still that user's.
+          const OWN = "browser-session:";
+          const own = token.startsWith(OWN);
+          if (own) {
+            const user = document.cookie.split("; ").includes(`MMUSERID=${token.slice(OWN.length)}`);
+            if (!user || api.origin !== location.origin) return;
+          }
+          const headers = {
+            Accept: "application/json",
+            ...(own ? {} : { Authorization: `Bearer ${token}` }),
+            "X-Requested-With": "XMLHttpRequest",
+          };
+          const credentials = own ? "same-origin" : "omit";
+          const ask = window.fetch;
+          const LIMIT = 15000;
+          const early = new Map(paths.map((path) => {
+            const { href } = new URL(path, api);
+            // The limit is for the answer to begin; it mustn't cut off one
+            // the app is already reading.
+            const stop = new AbortController();
+            const timer = setTimeout(() => stop.abort(), LIMIT);
+            const answer = ask(href, { headers, credentials, signal: stop.signal })
+              .finally(() => clearTimeout(timer))
+              .catch(() => null);
+            return [href, answer];
+          }));
+          let fresh = true;
+          setTimeout(() => { fresh = false; window.fetch = ask; }, LIMIT);
+          window.fetch = async (request, options) => {
+            const answer =
+              request instanceof Request &&
+              request.method === "GET" &&
+              request.headers.get("Authorization") === (headers.Authorization ?? null) &&
+              early.get(request.url);
+            if (!answer) return ask(request, options);
+            early.delete(request.url);
+            const response = await answer;
+            return response?.ok && fresh ? response : ask(request);
+          };
+        };
+        if (!params.has("preview")) {
+          restored.then(askEarly).catch((error) => console.warn("askEarly:", error));
+        }
+        // One more opening of the app or the demo for the site's daily
+        // totals (docs/usage-count.md): no ID, nothing about the browser.
+        // Only on Matty's own hosts, and not for a browser that asks not to
+        // be tracked or someone who turned the usage count off.
+        const countedPage = { "karyalabs.dev": "app", "demo.karyalabs.dev": "demo" }[host];
+        const declines = navigator.globalPrivacyControl === true || navigator.doNotTrack === "1";
+        if (countedPage && !declines) {
+          restored.then(() => {
+            let settings = null;
+            try { settings = JSON.parse(localStorage.getItem("Matty/settings.json")); } catch {}
+            if (settings?.usage_count === false) return;
+            fetch(`https://karyalabs.dev/matty/api/open?page=${countedPage}`, {
+              method: "POST", credentials: "omit", keepalive: true,
+            }).catch(() => {});
+          });
+        }
+        // Chrome keeps the machine code it compiles from the app with the kept
+        // copy, but not for one that sw.js made from a patch: that has no
+        // address, so every launch would compile the app again. The same copy
+        // has one once it went through a fetch here, which sw.js answers
+        // without asking the host.
+        const giveAddress = async () => {
+          if (!navigator.serviceWorker?.controller) return;
+          const cache = await caches.open(`matty-shell:${new URL("./", location).pathname}`);
+          const kept = await cache.match(appFile);
+          if (kept && !kept.url) await cache.put(appFile, await fetch(appFile));
+        };
+        // The first look at the time zone loads the browser's date tables,
+        // over ten milliseconds that the app would spend as it starts. The
+        // downloads are on their way, so it costs nothing here.
+        new Intl.DateTimeFormat().resolvedOptions();
+        // The app reads the demo workspace from window.mattyDemo as it
+        // starts. scripts/web gzips it, since hosts only compress text.
         const demo = !showDemo
           ? Promise.resolve(null)
           : fetch("./demo.sqlite.gz")
               .then((r) => (r.ok ? new Response(r.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer() : null))
               .catch(() => null);
-        Promise.all([demo, fonts, restored])
-          .then(([bytes, plex]) => {
+        // Set while the page loads itself again after a start that failed.
+        const RETRIED = "Matty/retried-start";
+        Promise.all([code, demo, fonts, restored])
+          .then(([{ default: init }, bytes, plex]) => {
             window.mattyDemo = bytes;
             window.mattyFonts = plex;
             return init({ module_or_path: app });
           })
           .then(() => {
             loading.hidden = !graphicsFailed;
+            try {
+              sessionStorage.removeItem(RETRIED);
+            } catch {}
+            // Once the start is over.
+            setTimeout(() => giveAddress().catch((error) => console.warn("giveAddress:", error)), 5000);
             // sw.js keeps the app's files in the browser, so the next launch
             // downloads only this page, and opens offline too. Hosted builds
             // only, so a local build is never served stale; ?sw=1 tries it.
@@ -133,12 +319,42 @@
               navigator.serviceWorker.register("./sw.js").catch(() => {});
             }
           })
-          .catch((error) => {
-            loading.textContent = "Matty could not start: " + error;
+          .catch(async (error) => {
+            console.error("Matty could not start:", error);
             // A copy that can't start isn't served again: reloading fetches
-            // everything from the host.
-            navigator.serviceWorker?.getRegistrations().then((all) => all.forEach((r) => r.unregister()));
-            caches?.keys().then((keys) => keys.forEach((k) => caches.delete(k)));
+            // everything from the host. Only this app's own worker and kept
+            // files go, not those of another page on the same host.
+            const path = new URL("./", location).pathname;
+            const forgotten = Promise.all([
+              navigator.serviceWorker
+                ?.getRegistrations()
+                .then((all) => Promise.all(all.filter((r) => new URL(r.scope).pathname === path).map((r) => r.unregister()))),
+              globalThis.caches?.delete(`matty-shell:${path}`),
+              globalThis.caches?.delete("matty-shell-v1"),
+            ]).catch(() => {});
+            // Most failed starts are a download cut short or a kept copy gone
+            // bad, which a fresh load gets past: the page tries one by
+            // itself, and asks only when that failed too.
+            let retried = true;
+            try {
+              retried = sessionStorage.getItem(RETRIED) !== null;
+              sessionStorage.setItem(RETRIED, "1");
+            } catch {} // no storage: no reload that could repeat forever
+            if (!retried) {
+              await forgotten;
+              location.reload();
+              return;
+            }
+            const reload = document.createElement("button");
+            reload.type = "button";
+            reload.textContent = "Reload";
+            reload.addEventListener("click", () => forgotten.then(() => location.reload()));
+            const detail = document.createElement("small");
+            detail.textContent = String(error);
+            const message = document.createElement("div");
+            message.append("Matty could not start. Check your connection, then reload.", reload, detail);
+            loading.replaceChildren(message);
+            reload.focus();
           });
       }
     </script>

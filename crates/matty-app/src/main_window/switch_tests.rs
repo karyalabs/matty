@@ -2,21 +2,23 @@
 
 use std::sync::Arc;
 
+use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use matty_sync::ChangeSet;
 
 use super::MainWindow;
-use crate::live::tests::{channel, section, team};
+use crate::live::tests::{change, channel, section, written};
+use crate::settings::{SavedAccount, Settings};
 
 /// A main window over an account's cache with team t1's `town`, read, and
 /// `general`, unread, and the queue it reads sync's change sets from, which
 /// the test fills: the engine's own thread would wake the window at any
 /// time.
-fn launch(
-    cx: &mut gpui_kit::TestAppContext,
+pub(super) fn launch(
+    cx: &mut TestAppContext,
 ) -> (
-    gpui_kit::Entity<MainWindow>,
+    Entity<MainWindow>,
     async_channel::Sender<ChangeSet>,
-    &mut gpui_kit::VisualTestContext,
+    &mut VisualTestContext,
 ) {
     let (view, sender, _, cx) = launch_with_engine(cx);
     (view, sender, cx)
@@ -25,24 +27,48 @@ fn launch(
 /// [`launch`], with the change sets the sync engine itself publishes, for
 /// a test to see where a send went. The cache knows the user, so the
 /// engine queues sends rather than refusing them.
-fn launch_with_engine(
-    cx: &mut gpui_kit::TestAppContext,
+pub(super) fn launch_with_engine(
+    cx: &mut TestAppContext,
 ) -> (
-    gpui_kit::Entity<MainWindow>,
+    Entity<MainWindow>,
     async_channel::Sender<ChangeSet>,
     async_channel::Receiver<ChangeSet>,
-    &mut gpui_kit::VisualTestContext,
+    &mut VisualTestContext,
 ) {
-    cx.update(crate::test_support::init);
-    let (view, cx) = cx.add_window_view(MainWindow::new);
-    let dir = tempfile::tempdir().unwrap();
-    let account = crate::settings::SavedAccount {
+    let rows = vec![channel("town", "O", 0, 0), channel("general", "O", 1, 0)];
+    let first = [
+        change::unreads(&["t1"]),
+        change::sidebar("t1", [section("c1", rows)]),
+    ];
+    launch_over(None, &first, cx)
+}
+
+pub(super) fn account() -> SavedAccount {
+    SavedAccount {
         server: "http://localhost".into(),
         user_id: "me".into(),
         username: "me".into(),
         display_name: "Me".into(),
         ..Default::default()
-    };
+    }
+}
+
+/// [`launch_with_engine`] with `settings`, and `first` as what sync first
+/// sends.
+pub(super) fn launch_over<'a>(
+    settings: Option<Settings>,
+    first: &[ChangeSet],
+    cx: &'a mut TestAppContext,
+) -> (
+    Entity<MainWindow>,
+    async_channel::Sender<ChangeSet>,
+    async_channel::Receiver<ChangeSet>,
+    &'a mut VisualTestContext,
+) {
+    cx.update(crate::test_support::init);
+    let (view, cx) = cx.add_window_view(MainWindow::new);
+    let dir = tempfile::tempdir().unwrap();
+    let account = account();
     let (sender, changes) = async_channel::unbounded();
     let path = dir.path().join("account.sqlite");
     {
@@ -51,24 +77,18 @@ fn launch_with_engine(
     }
     let mut published = None;
     view.update_in(cx, |this, window, cx| {
+        if let Some(settings) = settings {
+            // Once the window is up: it would look for a session otherwise.
+            this.settings
+                .update(cx, |store, cx| store.update(cx, |s| *s = settings));
+        }
         // Past sign-in, so the channel and its composer are on screen.
         this.login = None;
         let (live, engine) = crate::live::Live::start(path, &account).unwrap();
         published = Some(engine);
-        this.run_live(&account, Ok((live, changes)), window, cx);
-        for change in [
-            ChangeSet::Unreads {
-                teams: Arc::from(vec![team("t1")]),
-            },
-            ChangeSet::Sidebar {
-                team_id: "t1".into(),
-                sections: Arc::from(vec![section(
-                    "c1",
-                    vec![channel("town", "O", 0, 0), channel("general", "O", 1, 0)],
-                )]),
-            },
-        ] {
-            this.apply(&change, window, cx);
+        this.run_live(&account, (live, changes), window, cx);
+        for change in first {
+            this.apply(change, window, cx);
         }
     });
     // The engine may still be opening the file; let the folder outlive it.
@@ -96,11 +116,7 @@ fn sent_to(engine: &async_channel::Receiver<ChangeSet>) -> Vec<String> {
 
 /// Types `text` into the visible composer, as the user does, and returns
 /// what it then holds.
-fn type_in_composer(
-    view: &gpui_kit::Entity<MainWindow>,
-    text: &str,
-    cx: &mut gpui_kit::VisualTestContext,
-) -> String {
+fn type_in_composer(view: &Entity<MainWindow>, text: &str, cx: &mut VisualTestContext) -> String {
     use gpui_kit::Focusable as _;
     cx.update(|window, cx| window.draw(cx).clear(cx));
     let composer = view.update(cx, |this, cx| {
@@ -114,11 +130,7 @@ fn type_in_composer(
     cx.update(|_, cx| composer.read(cx).value(cx).to_string())
 }
 
-fn draft(
-    view: &gpui_kit::Entity<MainWindow>,
-    channel: &str,
-    cx: &mut gpui_kit::VisualTestContext,
-) -> String {
+fn draft(view: &Entity<MainWindow>, channel: &str, cx: &mut VisualTestContext) -> String {
     view.update(cx, |_, cx| {
         crate::composer_draft::DraftBook::get(
             cx,
@@ -130,25 +142,29 @@ fn draft(
 }
 
 /// Sync's posts for `channel`: one from Ada.
-fn posts(channel: &str) -> ChangeSet {
-    ChangeSet::Posts {
-        channel_id: channel.into(),
-        posts: Arc::from(vec![matty_api::models::Post {
-            id: format!("{channel}-1"),
-            channel_id: channel.into(),
-            user_id: "ada".into(),
-            message: format!("hello from {channel}"),
-            create_at: 1_700_000_000_000,
-            ..Default::default()
-        }]),
-    }
+pub(super) fn posts(channel: &str) -> ChangeSet {
+    let message = format!("hello from {channel}");
+    let post = matty_api::models::Post {
+        create_at: 1_700_000_000_000,
+        ..written(format!("{channel}-1"), channel, "ada", message)
+    };
+    change::posts(channel, [post])
+}
+
+fn switch_to(view: &Entity<MainWindow>, channel: &str, cx: &mut VisualTestContext) {
+    let channel = channel.to_owned();
+    view.update_in(cx, |this, window, cx| {
+        this.show_channel(channel.into(), window, cx);
+    });
+}
+
+/// `change` comes from sync.
+fn comes(view: &Entity<MainWindow>, change: ChangeSet, cx: &mut VisualTestContext) {
+    view.update_in(cx, |this, window, cx| this.apply(&change, window, cx));
 }
 
 /// The channel the view shows, and how many posts.
-fn shown(
-    view: &gpui_kit::Entity<MainWindow>,
-    cx: &mut gpui_kit::VisualTestContext,
-) -> (String, usize) {
+fn shown(view: &Entity<MainWindow>, cx: &mut VisualTestContext) -> (String, usize) {
     view.update(cx, |this, cx| {
         this.channel
             .read(cx)
@@ -159,7 +175,7 @@ fn shown(
 }
 
 /// Opens `town` and shows its posts.
-fn in_town(view: &gpui_kit::Entity<MainWindow>, cx: &mut gpui_kit::VisualTestContext) {
+fn in_town(view: &Entity<MainWindow>, cx: &mut VisualTestContext) {
     view.update_in(cx, |this, window, cx| {
         this.show_channel("town".into(), window, cx);
         this.apply(&posts("town"), window, cx);
@@ -173,7 +189,7 @@ fn in_town(view: &gpui_kit::Entity<MainWindow>, cx: &mut gpui_kit::VisualTestCon
 /// queue and waits for nothing: however much else sync is sending, the
 /// window goes on applying it as it comes.
 #[gpui_kit::test]
-fn a_switch_keeps_the_last_channel_until_the_new_posts_come(cx: &mut gpui_kit::TestAppContext) {
+fn a_switch_keeps_the_last_channel_until_the_new_posts_come(cx: &mut TestAppContext) {
     let (view, sender, cx) = launch(cx);
     in_town(&view, cx);
     // Steady traffic, queued before the switch.
@@ -182,9 +198,7 @@ fn a_switch_keeps_the_last_channel_until_the_new_posts_come(cx: &mut gpui_kit::T
             .try_send(ChangeSet::Presence(Arc::from(vec![])))
             .unwrap();
     }
-    view.update_in(cx, |this, window, cx| {
-        this.show_channel("general".into(), window, cx);
-    });
+    switch_to(&view, "general", cx);
     assert_eq!(sender.len(), 500, "the switch took change sets itself");
     assert_eq!(shown(&view, cx), ("town".into(), 1), "town stays on screen");
     // What sync says of general meanwhile waits for its model.
@@ -208,12 +222,10 @@ fn a_switch_keeps_the_last_channel_until_the_new_posts_come(cx: &mut gpui_kit::T
 /// Without the new channel's posts in time, it shows with its loading
 /// rows; they replace them when they come.
 #[gpui_kit::test]
-fn a_switch_shows_the_loading_rows_if_the_posts_take_long(cx: &mut gpui_kit::TestAppContext) {
+fn a_switch_shows_the_loading_rows_if_the_posts_take_long(cx: &mut TestAppContext) {
     let (view, _sender, cx) = launch(cx);
     in_town(&view, cx);
-    view.update_in(cx, |this, window, cx| {
-        this.show_channel("general".into(), window, cx);
-    });
+    switch_to(&view, "general", cx);
     assert_eq!(shown(&view, cx).0, "town");
     cx.executor().advance_clock(super::OPEN_HOLD);
     cx.run_until_parked();
@@ -224,16 +236,14 @@ fn a_switch_shows_the_loading_rows_if_the_posts_take_long(cx: &mut gpui_kit::Tes
             .map(|model| (model.id.to_string(), model.loading))
     });
     assert_eq!(loading, Some(("general".into(), true)));
-    view.update_in(cx, |this, window, cx| {
-        this.apply(&posts("general"), window, cx)
-    });
+    comes(&view, posts("general"), cx);
     assert_eq!(shown(&view, cx), ("general".into(), 1));
 }
 
 /// Back to a channel shown before, nothing waits: its messages show at
 /// once.
 #[gpui_kit::test]
-fn a_channel_shown_before_switches_at_once(cx: &mut gpui_kit::TestAppContext) {
+fn a_channel_shown_before_switches_at_once(cx: &mut TestAppContext) {
     let (view, _sender, cx) = launch(cx);
     in_town(&view, cx);
     view.update_in(cx, |this, window, cx| {
@@ -249,13 +259,11 @@ fn a_channel_shown_before_switches_at_once(cx: &mut gpui_kit::TestAppContext) {
 /// never to the channel the sidebar already moved to, whose draft stays as
 /// it was.
 #[gpui_kit::test]
-fn enter_during_a_held_switch_sends_to_the_channel_on_screen(cx: &mut gpui_kit::TestAppContext) {
+fn enter_during_a_held_switch_sends_to_the_channel_on_screen(cx: &mut TestAppContext) {
     let (view, _sender, engine, cx) = launch_with_engine(cx);
     in_town(&view, cx);
     assert_eq!(type_in_composer(&view, "for town", cx), "for town");
-    view.update_in(cx, |this, window, cx| {
-        this.show_channel("general".into(), window, cx);
-    });
+    switch_to(&view, "general", cx);
     assert_eq!(shown(&view, cx).0, "town", "the switch is held");
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
@@ -270,12 +278,10 @@ fn enter_during_a_held_switch_sends_to_the_channel_on_screen(cx: &mut gpui_kit::
 /// Once the hold gives up and shows the new channel's loading rows, its
 /// composer is on screen, and Enter sends to it.
 #[gpui_kit::test]
-fn enter_after_the_hold_times_out_sends_to_the_new_channel(cx: &mut gpui_kit::TestAppContext) {
+fn enter_after_the_hold_times_out_sends_to_the_new_channel(cx: &mut TestAppContext) {
     let (view, _sender, engine, cx) = launch_with_engine(cx);
     in_town(&view, cx);
-    view.update_in(cx, |this, window, cx| {
-        this.show_channel("general".into(), window, cx);
-    });
+    switch_to(&view, "general", cx);
     cx.executor().advance_clock(super::OPEN_HOLD);
     cx.run_until_parked();
     assert_eq!(shown(&view, cx).0, "general");
@@ -288,12 +294,10 @@ fn enter_after_the_hold_times_out_sends_to_the_new_channel(cx: &mut gpui_kit::Te
 /// Text typed while a switch is held is the shown channel's draft, and
 /// stays with it when the new channel replaces it.
 #[gpui_kit::test]
-fn a_draft_typed_during_a_held_switch_stays_with_its_channel(cx: &mut gpui_kit::TestAppContext) {
+fn a_draft_typed_during_a_held_switch_stays_with_its_channel(cx: &mut TestAppContext) {
     let (view, _sender, cx) = launch(cx);
     in_town(&view, cx);
-    view.update_in(cx, |this, window, cx| {
-        this.show_channel("general".into(), window, cx);
-    });
+    switch_to(&view, "general", cx);
     assert_eq!(type_in_composer(&view, "still town", cx), "still town");
     // Saved after its pause, which outlasts the hold: general then shows
     // its loading rows, and later its posts.
@@ -301,9 +305,7 @@ fn a_draft_typed_during_a_held_switch_stays_with_its_channel(cx: &mut gpui_kit::
         .advance_clock(crate::composer_draft::SAVE_PAUSE.max(super::OPEN_HOLD));
     cx.run_until_parked();
     assert_eq!(draft(&view, "town", cx), "still town");
-    view.update_in(cx, |this, window, cx| {
-        this.apply(&posts("general"), window, cx)
-    });
+    comes(&view, posts("general"), cx);
     cx.run_until_parked();
     assert_eq!(shown(&view, cx), ("general".into(), 1));
     assert_eq!(draft(&view, "town", cx), "still town");
@@ -315,24 +317,20 @@ fn a_draft_typed_during_a_held_switch_stays_with_its_channel(cx: &mut gpui_kit::
 /// later sends it there.
 #[gpui_kit::test]
 fn a_draft_set_aside_during_a_held_switch_belongs_to_the_channel_on_screen(
-    cx: &mut gpui_kit::TestAppContext,
+    cx: &mut TestAppContext,
 ) {
     let (view, _sender, engine, cx) = launch_with_engine(cx);
     in_town(&view, cx);
-    view.update(cx, |this, cx| {
-        this.settings.update(cx, |store, cx| {
-            store.update(cx, |settings| {
-                settings.account = Some(crate::settings::SavedAccount {
-                    server: "http://localhost".into(),
-                    user_id: "me".into(),
-                    ..Default::default()
-                });
-            })
+    view.update(cx, |_, cx| {
+        crate::settings::change(cx, |settings| {
+            settings.account = Some(crate::settings::SavedAccount {
+                server: "http://localhost".into(),
+                user_id: "me".into(),
+                ..Default::default()
+            });
         })
     });
-    view.update_in(cx, |this, window, cx| {
-        this.show_channel("general".into(), window, cx);
-    });
+    switch_to(&view, "general", cx);
     assert_eq!(shown(&view, cx).0, "town", "the switch is held");
     view.update(cx, |this, cx| {
         this.channel.update(cx, |_, cx| {
@@ -343,10 +341,8 @@ fn a_draft_set_aside_during_a_held_switch_belongs_to_the_channel_on_screen(
     });
     cx.run_until_parked();
     let (channel, at) = view
-        .update(cx, |this, cx| {
-            this.settings
-                .read(cx)
-                .get()
+        .update(cx, |_, cx| {
+            crate::settings::get(cx)
                 .drafts_aside
                 .last()
                 .map(|draft| (draft.channel_id.clone(), draft.at))
@@ -355,13 +351,9 @@ fn a_draft_set_aside_during_a_held_switch_belongs_to_the_channel_on_screen(
     assert_eq!(channel, "town");
     let draft = crate::drafts::Draft {
         channel_id: channel.into(),
-        channel_name: Default::default(),
-        direct: false,
-        thread_root: None,
         body: "for later".into(),
-        updated: Default::default(),
-        stale: false,
         aside: Some(at),
+        ..Default::default()
     };
     view.update(cx, |this, cx| this.drop_aside(&draft, true, cx));
     cx.run_until_parked();
@@ -373,9 +365,7 @@ fn a_draft_set_aside_during_a_held_switch_belongs_to_the_channel_on_screen(
 /// jump, which lands on the post once its messages come. The channel that
 /// was on screen is never asked for the post.
 #[gpui_kit::test]
-fn a_notification_jump_lands_in_its_channel_not_the_one_on_screen(
-    cx: &mut gpui_kit::TestAppContext,
-) {
+fn a_notification_jump_lands_in_its_channel_not_the_one_on_screen(cx: &mut TestAppContext) {
     let (view, _sender, cx) = launch(cx);
     in_town(&view, cx);
     let missing = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
@@ -399,6 +389,7 @@ fn a_notification_jump_lands_in_its_channel_not_the_one_on_screen(
                 channel_id: "general".into(),
                 post_id: "general-1".into(),
                 root_id: String::new(),
+                activation_token: None,
             },
             window,
             cx,
@@ -409,9 +400,7 @@ fn a_notification_jump_lands_in_its_channel_not_the_one_on_screen(
         "general",
         "an explicit jump doesn't wait"
     );
-    view.update_in(cx, |this, window, cx| {
-        this.apply(&posts("general"), window, cx)
-    });
+    comes(&view, posts("general"), cx);
     cx.run_until_parked();
     let (pending, asked, permalink) =
         view.update(cx, |this, cx| this.channel.read(cx).jump_for_tests());
@@ -430,12 +419,12 @@ fn a_notification_jump_lands_in_its_channel_not_the_one_on_screen(
 /// held, and again from a stale menu once general shows, a member, admin
 /// or unarchive command goes to town, never to general.
 #[gpui_kit::test]
-fn a_channel_info_action_never_reaches_the_channel_switched_to(cx: &mut gpui_kit::TestAppContext) {
+fn a_channel_info_action_never_reaches_the_channel_switched_to(cx: &mut TestAppContext) {
     use crate::right_pane::RightPaneEvent;
-    use matty_sync::Command;
+    use matty_sync::{Command, Request};
     let (view, _sender, cx) = launch(cx);
     in_town(&view, cx);
-    let fire = |cx: &mut gpui_kit::VisualTestContext| {
+    let fire = |cx: &mut VisualTestContext| {
         view.update(cx, |this, cx| {
             this.right_pane.update(cx, |_, cx| {
                 cx.emit(RightPaneEvent::RemoveMember {
@@ -452,14 +441,10 @@ fn a_channel_info_action_never_reaches_the_channel_switched_to(cx: &mut gpui_kit
         });
         cx.run_until_parked();
     };
-    view.update_in(cx, |this, window, cx| {
-        this.show_channel("general".into(), window, cx);
-    });
+    switch_to(&view, "general", cx);
     assert_eq!(shown(&view, cx).0, "town", "the switch is held");
     fire(cx);
-    view.update_in(cx, |this, window, cx| {
-        this.apply(&posts("general"), window, cx)
-    });
+    comes(&view, posts("general"), cx);
     assert_eq!(shown(&view, cx).0, "general");
     fire(cx);
     let targets: Vec<String> = view.update(cx, |this, _| {
@@ -470,9 +455,11 @@ fn a_channel_info_action_never_reaches_the_channel_switched_to(cx: &mut gpui_kit
             .borrow()
             .iter()
             .filter_map(|command| match command {
-                Command::RemoveMember { channel_id, .. }
-                | Command::SetChannelAdmin { channel_id, .. }
-                | Command::UnarchiveChannel { channel_id } => Some(channel_id.clone()),
+                Command::Request(Request::RemoveMember { channel_id, .. })
+                | Command::Request(Request::SetChannelAdmin { channel_id, .. })
+                | Command::Request(Request::UnarchiveChannel { channel_id }) => {
+                    Some(channel_id.clone())
+                }
                 _ => None,
             })
             .collect()
@@ -482,4 +469,75 @@ fn a_channel_info_action_never_reaches_the_channel_switched_to(cx: &mut gpui_kit
         targets.iter().all(|channel| channel == "town"),
         "{targets:?}"
     );
+}
+
+/// The line under the kept messages that says newer ones couldn't load
+/// goes when the same channel, opened again, loads.
+#[gpui_kit::test]
+fn a_channel_opened_again_drops_its_failed_load(cx: &mut TestAppContext) {
+    use matty_sync::Connection;
+    let (view, _sender, cx) = launch(cx);
+    in_town(&view, cx);
+    let history = |at_end| ChangeSet::History {
+        channel_id: "town".into(),
+        at_start: true,
+        at_end,
+        failed: false,
+    };
+    let retry = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.debug_bounds("channel.newer.retry").is_some()
+    };
+    comes(&view, history(true), cx);
+    let failed = Connection::ChannelFailed {
+        channel_id: "town".into(),
+        error: "500".into(),
+    };
+    comes(&view, ChangeSet::Connection(failed), cx);
+    assert!(retry(cx));
+    // Back at older messages, the channel's row opens it anew.
+    comes(&view, history(false), cx);
+    switch_to(&view, "town", cx);
+    comes(&view, posts("town"), cx);
+    comes(&view, history(true), cx);
+    let loaded = Connection::ChannelLoaded {
+        channel_id: "town".into(),
+    };
+    comes(&view, ChangeSet::Connection(loaded), cx);
+    assert!(!retry(cx));
+}
+
+/// A channel picked in the quick switcher opens before sync says what the
+/// user is in it. Its composer is there from the first frame, so the caret
+/// stays in it and Shift+Up opens the last message's thread.
+#[gpui_kit::test]
+fn a_switcher_pick_keeps_the_caret_while_the_channel_loads(cx: &mut TestAppContext) {
+    let (view, _sender, cx) = launch(cx);
+    in_town(&view, cx);
+    let role = matty_api::models::Role {
+        name: "system_user".into(),
+        permissions: vec!["create_team".into()],
+    };
+    comes(&view, change::roles([role]), cx);
+    comes(&view, change::members([]), cx);
+    let me = matty_api::models::User {
+        id: "me".into(),
+        roles: "system_user".into(),
+        ..Default::default()
+    };
+    comes(&view, change::users([me]), cx);
+
+    cx.simulate_keystrokes("secondary-k");
+    cx.simulate_input("general");
+    cx.simulate_keystrokes("enter");
+    let contexts =
+        |cx: &mut VisualTestContext| cx.update(|window, _| format!("{:?}", window.context_stack()));
+    assert_eq!(shown(&view, cx), ("general".into(), 0), "still loading");
+    assert!(contexts(cx).contains("Composer"), "{}", contexts(cx));
+
+    comes(&view, posts("general"), cx);
+    cx.run_until_parked();
+    assert_eq!(shown(&view, cx), ("general".into(), 1));
+    cx.simulate_keystrokes("shift-up");
+    assert!(view.read_with(cx, |this, _| this.right_pane_open));
 }

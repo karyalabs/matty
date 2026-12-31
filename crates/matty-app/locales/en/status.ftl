@@ -5,6 +5,8 @@ presence-away = Away
 presence-dnd = Do not disturb
 presence-offline = Offline
 presence-out-of-office = Out of office
+# In place of the user's presence until their account has loaded.
+presence-connecting = Connecting…
 # The account button's accessible name: the user and their presence.
 account-trigger = { $name }, { $presence }
 account-trigger-until = { $name }, { $presence }, { $until }
@@ -141,7 +143,6 @@ mfa-setup-hint = Your server requires it before Matty can load your teams.
 mfa-setup-text = This server requires multi-factor authentication. Set it up to see your teams and messages.
 mfa-setup-start = Set up
 mfa-setup-sign-out = Sign out
-security-mfa-qr = QR code for your authenticator app
 security-tokens = Personal access tokens
 security-tokens-hint = Tokens let scripts and integrations act as you. Keep them as safe as your password.
 security-tokens-none = No tokens yet.

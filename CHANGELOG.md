@@ -11,7 +11,405 @@ Fixed, Removed.
 
 ### Changed
 
-- Linux: the app ID is now `dev.karyalabs.Matty` (was `dev.arya.matty`), so the desktop file, icon and metainfo have new names. Open at login and the `mattermost://` link handler move to the new name on their own. Packagers who copy these files by name need to update their scripts.
+- Linux: the app ID is now `dev.karyalabs.Matty` (was `dev.arya.matty`), so the desktop file, icon and metainfo have new names. Open at login and the `mattermost://` link handler move to the new name on their own. If you pinned Matty to a dock or panel, pin it again. Packagers who copy these files by name need to update their scripts.
+
+### Fixed
+
+- A bot's message card shows even when the bot left a text field empty or sent a number there. The whole card was missing before.
+
+## [1.7.0] - 2026-12-30
+
+Find anybody on the server with Ctrl+K or Cmd+K, and see which messages you missed in the channel you left open. On Linux, typing through an input method, pasting files and the tray icon work as they should, and single sign-on works in the browser when Matty is hosted next to your Mattermost server.
+
+### Added
+
+- In the quick switcher (**Ctrl+K**, **Cmd+K** on a Mac) you can find everybody on the server, not only people you already have a conversation with. Type a name, username or nickname and pick someone under **Other people**, and their direct message opens with the caret in the message box. It also finds your older direct messages that the sidebar has no room for. Thanks to @francislavoie.
+- Single sign-on (GitLab, Google, Office 365, OpenID, SAML) works in a browser when Matty is hosted at your Mattermost server's own address. The server's sign-in page opens in another tab, and Matty is signed in once you are done there. Matty then shares the browser's session with Mattermost's own web app, so signing out of one signs out the other. On any other address it is as before ([self-hosting](https://github.com/karyalabs/matty/blob/master/docs/self-hosting.md#good-to-know)). This is new and has only been tried in Chromium with a test sign-in service, so please report it if yours doesn't work.
+
+### Changed
+
+- PDFs are drawn by a new engine, written in Rust and built together with Matty. They should look the same as before.
+
+### Fixed
+
+- In a browser, two tabs of Matty no longer undo each other's settings. A theme, zoom or any other setting changed in one tab shows in the other at once, where the other tab's next save put the old value back. Signing out or in in one tab does the same in the others, where an open tab could bring a signed-out account back.
+- In a browser, a start that fails, as when the download is cut short, is tried once more by itself. If that fails too, the page says so with a **Reload** button, where it showed the browser's error and nothing to press. It also leaves the kept files of other pages on the same host alone.
+- In a browser, a file larger than the server takes is refused at once by its name and size. Matty read all of it into memory first, 300 MB for a 300 MB file, and a file of a few gigabytes was dropped without a word.
+- On Linux with X11, typing Chinese, Japanese, Korean and other languages through an input method (Fcitx, IBus) works. The connection to it broke before the first key, so only plain letters came through. It also works when the input method starts after Matty, or restarts.
+- On Linux, a file copied in the file manager pastes into a message as an attachment, where its path was typed instead.
+- On Linux with X11, pasting from a program that has stopped answering holds Matty up for about 4 seconds at most, once. It used to freeze until that program answered.
+- On Linux, accents typed with a dead key follow your language where it is set by `LC_ALL` or `LC_CTYPE`: ' then c gives ç in Brazilian Portuguese.
+- On Linux, with **Keep running when closed** on, closing the window takes it off the screen and the taskbar, and the tray icon brings it back where it was. It was only minimized, which tiling desktops such as Sway ignore. The icon also comes back when the desktop's panel restarts or starts after Matty, and **Settings** says so when your desktop shows no tray icons.
+- On Linux, browser sign-in and `mattermost://` links find their way back to Matty when it runs from the AppImage or the tarball.
+- On a Linux desktop without a password store, Matty says after you sign in that it can't stay signed in, and what to install. It asked again at every launch without a reason.
+- Screen readers no longer read a long run of letters and digits before and after every message. They say which channels have unread messages or mentions, how many drafts there are, and how many unread channels a folded category has.
+- The .rpm asks for glibc 2.39, which Matty needs, so a system that is too old refuses it at install and not at the first launch.
+- Messages you missed in the channel that is open get the red **New messages** line, whether they came while Matty was closed, minimized or behind another window, or while the computer was asleep or offline. After Matty was closed, asleep or offline the channel also opens at the line, unless you have channels open at the newest message. They used to be marked read with nothing to show which ones were new.
+- A channel you scrolled up in is read again once you scroll back down to its newest message. It kept its unread dot until you left it or another message came.
+- A category you fold in the sidebar stays folded after a restart, and on your other devices, as in the Mattermost web app.
+- Starting a conversation with someone you haven't written to before no longer moves you to another team.
+- In the desktop app, a picture or file pasted while you edit a message is attached to it, where it was ignored, and a web address pasted over selected words links them there too.
+- A message that is deleted takes its notification with it on macOS, Linux and in a browser.
+- The menu of a right-clicked sidebar category takes the arrow keys, Enter and Escape.
+- Escape closes the calendar of **Jump to date**, **Insert a date** and **Search between two dates**.
+- Keywords you set for one channel also notify on a server that isn't the one on screen.
+- In Firefox, a screenshot or file pasted with **Ctrl+V**, or dropped on the page, is attached. Nothing happened there: Firefox takes the files back as soon as the paste or drop is over, and Matty looked a moment too late.
+- In a browser, **Copy image** puts the picture on the clipboard. It left the clipboard as it was.
+- A link to a channel you are in no longer asks you to join it now and then. It happened when the link was followed while Matty was still loading your channels, most often in a browser opened at a channel's address.
+- The quick switcher no longer jumps back to its first row when something changes in the sidebar while you move through the list. Thanks to @francislavoie.
+- On Linux, another program could cut Matty's screen reader support off, or make Matty use up memory, with one unusual D-Bus message (RUSTSEC-2026-0740).
+- A long line about a change to a channel, such as a new header, wraps, where it was cut off at the right edge.
+
+## [1.6.0] - 2026-12-30
+
+A link in a message can no longer add people to a channel, and a link to a reply opens its thread. Matty notices a network that stopped answering much sooner, so messages and files no longer hang on one, and you can copy links as `mattermost://` app links.
+
+### Added
+
+- **Settings › Messages › Copy links as** can make the links you copy `mattermost://` links, which open in Matty or the Mattermost desktop app instead of the browser. It covers links to messages, threads and channels, and the copies that hold one, such as **Copy as quote**. Web link stays the default. A `mattermost://` address typed in a message is now a link too, as in the Mattermost web app.
+
+### Fixed
+
+- In a browser, Matty no longer asks for permission to send notifications at your first click, which met visitors to the demo and people at the sign-in card. The welcome card and **Settings › Notifications** ask, when you choose **Allow notifications**.
+- In a browser, a connection that died without a word, as after the laptop slept or moved to another network, is found out within about 7 seconds of the tab being shown again or the browser saying the network changed. New messages could wait for most of a minute.
+- In a browser, what opens a window of its own is no longer offered, since a tab has none and it did nothing: the thread's **Open in new window** button, the same in the message, Threads and sidebar menus, and its shortcuts. A middle click on a channel and Ctrl+Enter in the quick switcher open the channel in split view there.
+- In a browser, the quick switcher's hint for Enter shows the word, where it drew an empty box.
+- In a browser, signing in to a server that accepts the page but doesn't let it read the session says what the server's admin has to change. It said the server sent something Matty couldn't read. An `http://` address typed on an https page says to use the `https://` one.
+- In a browser, saving a file that takes more than half a minute to arrive no longer fails.
+- In a browser, **Ctrl+V** (**Cmd+V** on a Mac) pastes a screenshot or copied picture into the message as an attachment, where it did nothing. Pasting text no longer makes the browser ask for permission to read the clipboard, or show a Paste button first in Firefox, and a web address pasted over selected words links them as in the desktop app. **Paste as plain text** (Ctrl+Shift+V) and Shift+Insert work there too.
+- A link in a message can no longer add people to a channel when you click it. Only the server's own offer, under its notice that somebody you mentioned isn't in the channel, does that. Thanks to @jdpanderson.
+- A link to a reply opens its thread, at the reply, as the Mattermost web app does. It used to open only the channel, which doesn't show replies. **Jump** on a quoted reply does the same.
+- In Compact display, long messages wrap instead of being cut off at the right edge. The name stays on the first line of the message, also when the message has a code block. In a narrow thread the text goes under the name.
+- File cards on a message that don't fit beside each other go on the next line, where the last one was cut off in a narrow window.
+- Undoing something right after you did it, such as saving a message, pinning it, reacting to it or setting a status, now always sticks. The two could reach the server in the wrong order.
+- On a network that takes everything and answers nothing, such as in a lift or behind a stuck VPN, Matty says it is offline about 15 seconds after you send a message. It took a minute.
+- A file that is being uploaded or downloaded when the network stops answering no longer hangs for up to 30 minutes. An upload says that it failed as soon as Matty is connected again, or after a minute and a half, and a download after 30 seconds. Either can be tried again.
+- A closed direct message that you open before Matty has connected stays in the sidebar. It used to close again.
+- A message you send after your session has ended goes once you have signed in again. It used to say **Not sent**.
+- When your computer leaves a network while another one is up already, such as when you unplug a cable, new messages come again within seconds. It could take a minute.
+- Before Matty has reached the server, a channel no longer says that it starts at the oldest message kept on this device.
+- After you move to another network, a message that was on its way goes again within about 10 seconds, where it could wait for 30.
+- On Windows, the buttons at the top of the image viewer (zoom, Close and the others) take clicks. Only Escape closed the viewer. Thanks to @crea7or.
+
+## [1.5.0] - 2026-12-27
+
+Matty starts and catches up much faster where it used to wait: on a slow connection, behind an office firewall, with a locked keyring, or on an old disk. Big threads open with their replies in place, GIFs no longer freeze the web app, and Matty can sign in to servers that ask for an authentication secret.
+
+### Added
+
+- Matty on macOS, Windows and Linux can connect to a server behind a proxy that asks for an [authentication secret](https://docs.mattermost.com/deployment-guide/server/pre-authentication-secrets). It asks for the secret when you add the server, keeps it in the system's password store, and asks again when it changes. **Settings › Servers** has it too. A browser can't send the secret, so the web app can't connect to such a server, and for browser sign-in the proxy has to let the sign-in pages through.
+- Drag the line between the Threads list and the open thread to make either one wider. Matty keeps the width. Thanks to @crea7or.
+
+### Changed
+
+- A thread shows its replies, faces and custom emoji the moment it opens. They used to arrive in steps after the click, slowest on a slow connection. Matty now fetches them while the pointer rests on the thread's replies, or, for the newest message, once you have been in the channel for half a second.
+- On a slow connection, **Go to the first message**, jumps to an old message and long lists of people load about three to five times faster.
+- If you are in many teams, Matty loads your channels with far less data, and several times faster on a slow connection.
+- Messages you missed arrive sooner after launch on servers with many custom emoji. They used to wait for the whole emoji list.
+- Avatars, custom emoji and thumbnails show without waiting for the disk, which is much faster on a hard disk.
+- A screenshot you paste on Windows is sent as a PNG with the same pixels. It used to be a bitmap of 33 MB for a 4K screen.
+- On Linux, Matty no longer opens every font file at each launch. With an old hard disk or many fonts, the window comes much sooner.
+- On Linux, typing in Japanese, Korean, Arabic and other scripts no longer gets slow in a long message when their Noto fonts aren't installed.
+- Matty uses less power when nothing happens: on Linux with X11, and on Windows while it is minimized or in the tray.
+- On Windows without a graphics card, such as over remote desktop, Matty repaints only the part of the window that changed.
+
+### Fixed
+
+- In the web app, a GIF no longer freezes the page while it loads.
+- Matty shows its window and your saved messages when the system's password store is still locked. It showed no window until you typed the keyring's password.
+- On Windows, saved messages show at once when a firewall blocks the check of the server's certificate. Channels stayed empty for the first 5 seconds after each launch.
+- On Linux, right-clicking a misspelled word no longer freezes Matty for a moment, most of all in German and French.
+- After you pick a channel with Ctrl+K or Cmd+K, the caret stays in the message box while the channel loads, so typing, Up and Shift+Up work at once. The box could give way to "This channel is read-only" for a moment, and lose the caret.
+- Dragging a channel into Favorites no longer leaves a copy in its original folder after the sidebar syncs. Thanks to @ruttybob.
+- The title of an open thread lines up with the channel name beside it.
+- A library Matty draws its window with is updated to fix known memory-safety flaws.
+- On Linux, another program could cut Matty off from D-Bus with one unusual message, so that notifications, the tray icon and the keyring stopped working until a restart (RUSTSEC-2026-0724).
+
+## [1.4.0] - 2026-12-26
+
+PDF attachments open inside Matty on macOS, Windows and Linux. GIFs and pictures show much sooner, a damaged GIF no longer keeps a processor core busy, and screen readers get the whole window again. Matty also comes back faster and more reliably after a dropped connection.
+
+### Added
+
+- PDF attachments open inside Matty on macOS, Windows and Linux. Click a PDF to scroll through its pages, zoom, search with Ctrl+F or Cmd+F, follow its links, copy its text, print it (on macOS and Linux) and fill in its form fields, then save a copy. A list beside the pages shows small pictures of them and the outline. **Download** is still one click away on the file and in the viewer. On the web, PDFs open as before. Thanks to Francis Lavoie, whose own viewer this builds on.
+- More links to your server open in Matty: a group message, a team's home or Threads page, the server's own page, and the link in a notification email. Links in a preview card or on a profile open here too, as they do in a message.
+- Matty can be built to take web links from other apps on macOS, so that a link to your server clicked in Mail opens in Matty and every other link goes on to the browser you pick. The downloads don't have this turned on; `docs/DESIGN.md` says how to build it (#2458).
+
+### Changed
+
+- A GIF shows its first frame at once instead of a grey box until all of it is read. For a long screen recording that took about 7 seconds.
+- The pictures on screen load first when you open a channel. They used to share the line with every other picture in it.
+- GIFs and animated emoji play with far less work, because the messages around them are no longer drawn again for each frame. A GIF that asks for 10 milliseconds or less a frame now plays at the speed browsers give it.
+- Moving the window no longer draws everything in it again.
+- On a Linux computer without a usable graphics card, such as a virtual machine or a remote desktop, Matty repaints only the part of the window that changed.
+- After an outage, sending a message or opening a channel reconnects at once. It could wait up to 30 seconds.
+- An update you put off with **Later** is downloaded once, not again at every launch.
+- Chrome and Edge start the web app faster after a small update.
+
+### Fixed
+
+- A GIF that is damaged or cut short no longer keeps a processor core busy.
+- On Linux with Wayland, Matty starts on computers without a working Vulkan driver, and uses the graphics card there. It failed with "Failed to create surface", or drew everything on the processor.
+- Screen readers get the whole window again. The sidebar and the messages were often missing.
+- New messages arrive when the first of a server's addresses doesn't answer, for example where IPv6 is broken. Matty said "Connection lost. Reconnecting…" for good.
+- After a dropped connection, messages are no longer missing from the middle of a channel, a deleted message no longer comes back, and unread counts are corrected.
+- Adding a channel to Favorites takes it out of the folder it was in, as in the web app. It stayed in both, and the sidebar showed it twice.
+
+## [1.3.2] - 2026-12-25
+
+Matty no longer freezes on code made to be slow to color, small pictures are sharp again, and the web app comes back when the browser's graphics crash. It is also much faster when you are in many channels or a message holds a big table.
+
+### Changed
+
+- The sidebar is much faster when you are in many channels: it draws the channels in view instead of all of them. With 300 channels, moving over it, scrolling it and Alt+Up and Alt+Down no longer lag.
+- After a dropped connection, Matty catches up in a few requests however many channels you're in, instead of one for each channel.
+- A new message takes far less work when you're in many channels, also while the window is hidden.
+- Messages with big tables scroll and open much faster. A long table made every step of scrolling slow, also the rows hidden behind **Show more**.
+- Menus and long suggestion lists open and scroll more smoothly.
+
+### Fixed
+
+- On Linux with Wayland, Matty's window no longer freezes when the graphics driver resets.
+- A message's action bar no longer stays shown after you scroll with the pointer resting on it.
+- The web app comes back by itself when the browser's graphics crash. The page stayed blank until you reloaded it.
+- Copy in a text field takes that field's selection.
+- A message with code made to be slow to color can no longer freeze Matty for seconds. The part that takes too long stays plain.
+- Clicking a slider or radio button with the mouse no longer draws the keyboard focus ring.
+- Attaching a long or wide picture, such as a screenshot of a whole page, shows a sharp thumbnail again.
+- Custom emoji are sharp again with a larger text size and when you point at them.
+- Attaching a file from a network folder that doesn't say how long its files are no longer sends an empty file.
+- A misspelled @mention in a thread reply now asks **Did you mean @…?** before it goes, as in the channel. Threads and channels in their own window ask too.
+- Starting to edit another message, or going to another channel, no longer loses what you typed in the edit you left. Editing that message again goes on from there, until you quit Matty.
+- A saved settings file no longer includes choices about one server's channels, teams and threads, such as muted threads, which mean nothing on another server.
+
+## [1.3.1] - 2026-12-25
+
+Matty is faster where it was slowest: long member lists, dialogs, code blocks and files with very long lines. Messages no longer go out twice or get lost on a bad connection, search works offline, and several hundred smaller bugs are fixed.
+
+### Added
+
+- Go places with two keys: press G, then T for Threads, D for Drafts, M for mentions, S for saved messages or U for unreads. It's off until you turn on **Settings › Keyboard › Go places with G**, and in a text field G is still just a letter.
+- Let urgent messages through Do not disturb and quiet hours. In **Settings › Notifications**, under Quiet time's **More options**, add words to **Let urgent messages through**: a direct message, or a message that names you, notifies anyway when it has one of them. Bots never get through and muted channels stay muted. **Why did this notify me?** says when a word was the reason.
+- Search works while you're offline or the server doesn't answer. It finds the messages on this computer, and says that the server may have more.
+
+### Changed
+
+- Search shows the matches on this computer at once, and the server's results take their place when they arrive.
+- The quick switcher, Settings and other dialogs open and close faster, most of all with many channels in the sidebar.
+- Team members, User groups and Integrations scroll and filter smoothly however long they are. In a team of 1,000 people, drawing the member list takes about a hundredth of the time it did.
+- The first code block in a language no longer makes the window stutter, and coloring code takes far less memory.
+- Matty uses less memory. Sending large files no longer loads them into memory first, attached photos are read at thumbnail size, and on Linux the memory of pictures you scrolled past goes back to the system.
+- The web app starts sooner, and an update usually downloads about 1 MB instead of the whole app. Copies you host yourself are about a third smaller to download.
+- The web app now needs Chrome or Edge 91, Firefox 89, or Safari 16.4, or later. An older browser says so.
+- Pictures in messages load only from public addresses and from your Mattermost server. A picture on another private address, such as an intranet site, no longer shows unless your server loads it through its image proxy.
+- Links that aren't web, mail or phone links, or links to a page in Matty, ask before another app opens them.
+
+### Fixed
+
+Sending and staying in step
+
+- A message whose answer from the server was lost is no longer posted twice.
+- After you change Wi-Fi or a VPN, channels open and messages send at once. Matty waited up to 30 seconds on the old connections.
+- A message you send while the local database is busy or full is kept instead of disappearing.
+- When 20 messages already wait to be sent, a new one stays in the message box with a notice. It pushed out the oldest one waiting.
+- After a long time offline, a channel shows its latest messages instead of going blank, and an old message no longer sits right above today's.
+- An edited message, a deleted message and a renamed channel no longer go back to how they were when an older answer arrives late.
+- A message deleted while Matty was closed goes away, and settings you changed on another device are changed here at the next start.
+- A new favorite moves to Favorites at once.
+
+Freezes and crashes
+
+- A comment that ends a line of JavaScript in a code block could freeze Matty for good.
+- Scrolling a file with one very long line, such as minified JavaScript, no longer freezes the window.
+- Pressing Up in the message box while you edit a message goes back to that edit. It could crash.
+- Adding a large file while offline no longer freezes the window while it is copied.
+
+Threads, drafts and channels
+
+- A thread's reply count no longer goes missing after a restart.
+- A draft you send or delete in Drafts also leaves split view and pop-out windows, so it can't be sent twice. In split view's second pane, a draft goes out with its files.
+- A thread reply that is too long stays in the box and shows the count. It could be scheduled and then lost.
+- A thread or a list that can't be loaded says so and offers Retry, instead of looking empty.
+- Forwarding from search, saved, pinned, mentions or Threads to another server works.
+- A held message goes out with its priority, and a weekly message goes out every week on every server. Taking one back takes back every week.
+- Deleting or dismissing a message leaves you where you were reading.
+- Alt+Up and Alt+Down skip channels the sidebar doesn't show, and the next unread passes a team whose only unread channel you hid.
+- Others see that you are typing when you write a thread reply.
+
+Notifications, status and privacy
+
+- Unmuting a channel with /mute or in its Notifications dialog unmutes it on the server too.
+- Messages from a server you aren't looking at stay quiet when they come from teams, threads or people you muted there.
+- Clearing a status that paused notifications turns Do not disturb off again.
+- A status set to "Don't clear" is accepted by the server.
+- Screen sharing mode also covers reminders, mention nudges, reactions and messages from your other servers.
+- With the question before sending where guests can read turned on, thread replies ask too.
+- Removing a server also removes the drafts, held messages and reminders kept for it.
+
+Keyboard focus
+
+- Without a mouse, focus no longer gets lost. Closing the right pane goes back to the message box, or to the message you opened the thread from. Closing a dialog goes back to where you were, and closing the emoji picker goes back to the message you picked.
+- Shift+Tab in the message box scrolls to the newest message, which it picks. If you had scrolled up, it picked a message you couldn't see.
+- With a reply picked in a thread, Escape goes back to the reply box. It closed the whole thread.
+- Pressing Enter on Jump in search results, mentions or saved messages takes you to the message, ready for the arrow keys and its shortcuts. Focus stayed in the list.
+- In Threads, Tab goes to each thread, Enter opens it and Escape goes back to it. Tab skipped the whole list, so opening a thread needed the mouse.
+- In Team members, Add members and other long lists, Tab scrolls the next row into sight, and Escape still closes the dialog when the focused row is gone.
+- In a narrow window, closing the sidebar with Escape shows at once that its button has the focus again.
+
+Everything else
+
+- Editing a webhook, slash command or OAuth app keeps the settings Matty doesn't show.
+- Offline, creating a team, saving a user group and similar actions say why they can't be done and keep what you typed.
+- A slow search no longer replaces the results of a newer one for the same words, such as after you switch from **This team** to **All teams**.
+- Pasted pictures survive being offline, and Matty says so when the system can't open its file dialog.
+- You can sign in to a server with a one-word address when you type http:// or https://.
+- Clicking a link named after the file it opens on a code site, such as `main.rs`, no longer warns about another site.
+- On Windows, Matty reconnects within a few seconds of the computer waking, a pop-out window reopens where it was, and an update that didn't install says so.
+
+## [1.3.0] - 2026-12-24
+
+You can drag text into the message box, and move or copy it out of messages. The picture viewer zooms smoothly, and 100% is now a picture's actual size.
+
+### Added
+
+- You can drag text or a link from another app into the message box, a reply or a message you're editing. It goes in where you drop it, or at the caret if you drop it elsewhere on the conversation.
+- You can drag selected text: from a message into the message box, and within the box to move it. Hold Ctrl, or Option on macOS, as you start, to copy it instead. On Wayland you can also drag it into other apps.
+- In the picture viewer, click the percentage to switch between actual size and fitting the window. Drag the viewer's top bar to move the window, and double-click it to zoom the window.
+
+### Changed
+
+- The picture viewer's percentage is now measured against the picture itself, so 100% is its actual size. A large photo still opens fitted to the window and shows its real percentage, such as 23%. Press 0 for 100%.
+- Bot and integration posts show one by one again. To fold four or more in a row into one line, as before, turn on Settings › Messages › Group runs of bot posts.
+
+### Fixed
+
+- Zooming a large picture no longer stutters. Matty shrank it again at each size before it drew the next frame.
+- Lists and menus opened from a dialog show above it. Some opened underneath, where you couldn't see them.
+- Clicking an open list's button closes the list. It opened again at once.
+- On Linux, in a floating window, the picture viewer and notices stay inside the window's frame. The frame cut off the viewer's title.
+- The System, Light and Dark buttons in Settings › Appearance show their icons, with the words centered. The arrow on "Replying to" lines, the tick on the chosen search date and the moon by a member's late local time show again too.
+
+## [1.2.0] - 2026-12-23
+
+You can now host Matty's web app yourself, next to your Mattermost server. Threads and notifications keep better track of what is unread, and Matty does less work in the background.
+
+### Added
+
+- Host Matty's web app yourself, next to your Mattermost server, with a Docker image or the new web download. The [guide](https://github.com/karyalabs/matty/blob/master/docs/self-hosting.md) has the steps. People open it at the server's own address, and the sign-in card is already on the right server.
+
+### Changed
+
+- Matty redraws only what changed. A message in another unread channel takes about a ninth of the processor time it did.
+- The web app's download is about 29% smaller: 6.5 MB instead of 9.2 MB.
+- **Unread above** and **Unread below** float over the channel list instead of cutting it short, and the list fades at the top and bottom where there is more to scroll to.
+- On the web, the anonymous usage count respects your browser's Global Privacy Control or Do Not Track setting, as `DO_NOT_TRACK` does on the desktop. **Settings › General › Privacy** says when one of them turned it off.
+- The hosted web app and demo add one to a public daily total each time they open, with no ID. [What exactly is sent](https://karyalabs.dev/matty/privacy#web-opens).
+- The hosted web app and demo download about 30% less on a first visit: the app is 6.5 MB instead of 9.2.
+
+### Fixed
+
+- A reply you wrote while offline is no longer lost when its thread was deleted meanwhile. It stays under the messages not sent, where you can take it back to edit or discard it.
+- The browser tab's name no longer changes to **Threads** or **Drafts** for a moment when you open those. It is always the channel and team.
+- On the web, **Settings › General** has the switch for the anonymous usage count, which it was missing.
+- Autocomplete in a thread's reply box shows emoji and people's avatars, as in a channel.
+- People's online status shows on their avatars in a thread opened from **Threads**, and follows changes while the thread is open.
+- The button for unread mentions sits beside **Next unread** at the end of a channel. It covered it.
+- A click on the button for unread mentions no longer also opens the picture or file under it.
+- A message no longer keeps its hover buttons and highlight after the pointer leaves the window, and a sidebar row's text no longer stays highlighted after its background has gone.
+- On the web, a sign-in that can't reach the server says which address the server's admin has to allow.
+- On the web, pasting a multi-factor code fills it in. Nothing happened before.
+- On a server that requires multi-factor authentication, setting it up at the first sign-in no longer shows "Couldn't save your profile".
+- On Linux with Wayland, dragging text from one app to another across Matty's window no longer cancels the drag on Sway and other wlroots desktops.
+- A new install's first anonymous usage count goes out an hour after the welcome card, as documented. A Matty left open sent it after about two.
+- On Linux, clicking a notification opens its message every time. With some notification services, Noctalia among them, most clicks did nothing.
+- On Wayland, clicking a notification brings Matty's window forward, where the notification service allows it. It opened the message but stayed behind the other windows.
+- A new reply in a thread you opened in **Threads** before shows on the **Threads** count and the app icon again. It showed nothing until you opened another thread there.
+- A thread counts as read only while you can see it: a reply that comes while Matty is in the background stays unread until you're back.
+- Opening a thread beside a channel marks it read, as in Mattermost. It stayed unread until you opened it in **Threads**.
+- The replies line under a message says how many are new in a thread you follow, such as **16 replies · 11 new**, and how many mention you with an @. It never showed what was unread.
+- A thread shows the **New messages** line above replies that came while it was open and you were away, not only above those that were unread when you opened it.
+- A thread with unread replies opens at its **New messages** line, as a channel does. It opened at the newest reply, with the line out of view.
+- In the Porcelain style's dark theme, the number of new replies in **Threads** is easier to read.
+
+## [1.1.0] - 2026-12-22
+
+Matty is simpler to use. Menus, Settings and the message box show what most people need first, and everything else is a few letters away in the command palette (Cmd/Ctrl+Shift+P).
+
+### Added
+
+- The command palette (Cmd/Ctrl+Shift+P) finds every command in the message, channel, sidebar, account and server menus, with each choice of a submenu, such as **Remind me: Tomorrow at 9:00**. It also opens each page of Settings, marks the channel read, and works on what you're writing: bold and the other formats, a table, a checklist, a heading, a date, the priority and burn-on-read.
+- With a message selected, the command palette lists that message's commands first, with the key each one has.
+- **Shift+F10** or the Menu key opens the menu of the selected message, in a channel or a thread, and of the focused sidebar row.
+
+### Changed
+
+- On a new install, **Direct messages** shows 40 conversations and the clock is 12-hour, as in Mattermost for an account that never chose, dates are written as in your region, and Matty doesn't ask before you reply to a thread that has been quiet for a month. If you already use Matty, all four stay as they were; **Reset all local settings** gives you the new ones.
+- On Linux and Windows the server menu is about servers, and **Quit Matty**. **Settings**, with its key, **About Matty**, the logs folder and **Check for updates** are in your account menu, the last three under **Help**.
+- **Recent mentions** opens on the recent ones, without a count of what is left to answer. The tabs **Recent** and **Handled (N)** appear once you mark one with **Mark handled**. **Mark all handled** is in the **…** menu beside the filter. Mentions you marked before stay marked.
+- The channel menu is shorter. Renaming a channel, its header, purpose and banner, managing members, converting, archiving and **New channel like this** are in **Channel info**, whose pencils are always in view now, and in the command palette. From a pop-out window, renaming and archiving open in the main window. **Alerts and reminders** and **View options** are one submenu, **View and alerts**, and **Copy new messages** is under **Find in here**.
+- **Channel info** doesn't offer to leave a channel nobody can leave, such as Town Square.
+- The sidebar has one field, **Search or jump…**, for channels, people and messages. It opens the quick switcher, which has **Search messages** under its list, or **Search messages for “…”** once you type. **Ctrl+K** and **Ctrl+Shift+F** work as before, and **Ctrl+Shift+F** in the switcher searches for what you typed there.
+- The unread filter's button has a dot while a mention or a direct message is waiting, and is a calm grey instead of black while it's on.
+- **Next unread** (Alt+Shift+Down, and the line at the end of a channel) finishes this team before it moves to another team or server: the channels below, then the ones above, then Threads. What you keep unread is visited once, so it doesn't hold you there. The line is quieter, and its key is in its tooltip.
+- The message box shows fewer buttons: bold, italic, strikethrough, text style, link, code, quote, the two lists and priority. Code block, checklist, table, date, burn-on-read, saved replies, preview and help are in the **…** menu at the end of the bar, by name and with their keys. In a narrow window the buttons that no longer fit are at the top of the same menu. The **@** button is gone; type @ to mention someone. With the bar hidden, the command palette also saves, edits, pins and deletes saved replies.
+- A message's menu is shorter and the same everywhere: in a channel, in a thread, in split view, in a pop-out window, on right-click and from **More actions** on the hover toolbar. **Pin to channel** and **Reply with a saved reply** are now under **More**, and so is what was in **Copy and view options**: **Copy as**, **View source** and saving code or a table to a file. **P** still pins a selected message.
+- In a thread, what concerns the whole thread, such as **Copy thread** and **Links in this thread**, is under **More › This thread**.
+- **Settings** is shorter. Each page shows what most people change, and the rest of a card is behind **More options**, which says how many of its settings you changed. **Notifications** has six cards instead of nineteen. Nothing was removed, and search finds every setting; select a result's heading to go to it on its page.
+- In **Settings**, a setting that is kept elsewhere than the rest of its card says so: "Only on this computer." or "Synced with your account."
+- The sidebar's settings, **Group unread channels separately**, **Collapse categories with unread channels** and **Direct messages in the sidebar**, are in **Settings › Appearance**, with the names, color tags and category rules you made.
+- A channel's **Notifications** (before: **Notification preferences**) shows what you usually want: what to notify you about, mute, replies in threads you follow and the sound. **Use my default** says what your default is. The rest is under **More options**, which opens by itself when you changed something there.
+- **Welcome to Matty** is one card instead of five steps, with the choice of light or dark. It still says that Matty counts itself anonymously and where to turn that off.
+- The sign-in page links to the demo, for a look at Matty without a server.
+- Searching Settings also finds a setting by its choices, by a shortcut's keys and by other words for it: "font", "theme", "24", "telemetry", "toolbar", "language" or "ctrl+k". Each result says which page and card it is on.
+- **Settings › Keyboard** lists the keys for a selected message in a group of their own.
+- A message that wasn't sent says why, such as "This channel is archived.", under the message and in the list of messages waiting to send.
+- Errors from the server are in plain words, without error ids and status codes. The full error is in the log.
+
+### Fixed
+
+- Quitting Matty, or restarting it for an update, right after typing keeps the last words you wrote.
+- What you are typing no longer jumps back to an older copy of the draft when sync is slow or your computer's clock is behind the server's.
+- A channel whose messages can't be loaded says so, with **Try again**. Before, it looked like a new, empty channel, or ended early without a hint.
+- In an empty message box, Up moves through an open menu of the box, such as **Text style**, instead of editing your last message.
+- The calendar for a date has the keyboard as soon as it opens from a menu: arrows move, Enter picks.
+- **Messaging help** opens in a pop-out window too.
+- While its channel is open, a message in a thread can do what it can in the channel. You can edit and delete the thread's first message there, and its menu now also has following, replying with a saved reply, ticking tasks, selecting from here to newest, saving code or a table to a file, searching the day, moving, reporting, opening an issue and the actions of your server's Apps. **Shift+U** marks a thread read up to the selected reply.
+- The menu of a message that wasn't sent has **Retry** in a channel too.
+- Every row of the channel and message menus works in split view's second pane and in pop-out windows. Muting, copying the channel's link, managing members, edit history, reporting and saving a file, among others, did nothing there.
+- A message you hold until someone is online, schedule on this computer or set aside from a second pane or pop-out is kept for that channel and server. It was lost. If a message can't be kept, it goes back in the message box and Matty says so.
+- A pop-out window keeps focus when what you choose in it, such as **Mute channel**, doesn't open anything in the main window. When the main window shows another server and that is what's in the way, the pop-out says so.
+- When the server refuses something you did, such as an edit, a delete, a pin, a reaction or adding someone to a channel, Matty says what didn't happen and why, once, in the window you did it in. It said nothing, and a refused edit or pin stayed on screen as if it had worked. **Copy my text** on the notice keeps what you wrote in a refused edit.
+- Only a wrong password marks the password when you sign in. A server that can't be reached or is having trouble says so, and a token it doesn't accept is marked under the token.
+- **Reply with a saved reply** brings the reply along from split view's second pane and from a pop-out window. The thread opened empty.
+- **Channel info** follows the channel you switch to. It could stay on the one before, with that channel's Mute and Leave.
+- In split view, the command palette lists and runs the commands of the pane you're in. In the second pane it had none.
+- After **Next unread** at the end of a channel, what you type goes to the message box. A space opened the next unread channel instead.
+- **Jump to date** starts on the calendar, so the arrow keys and Enter pick a day.
+
+## [1.0.3] - 2026-12-22
+
+Matty now recovers by itself when channels don't load, a server restarts or a message keeps failing, and pictures stay sharp when you zoom in.
+
+### Fixed
+
+- When your channels don't load at launch or sign-in, Matty tries again by itself instead of staying empty until a restart. Until they load it no longer says you're online, and after a few seconds it says what is wrong, with **Retry now**.
+- A server restart no longer signs you out. When a session does end, Matty opens that server's sign-in instead of asking for its address.
+- A message the server keeps failing on is marked as not sent, with **Retry**, and the messages after it go through. A slow send also shows as sending in time.
+- Going back to an earlier version keeps your settings and servers: only a setting that version doesn't know is left out. A settings file that can't be read is no longer replaced.
+- **Reset all local settings** keeps your held messages, set-aside drafts, reminders, mention lists, status presets, dictionary and hidden messages, and leaves the usage count off if you turned it off.
+- The password box no longer turns solid black, or grey in dark mode, while you type in it. Other boxes with a button inside them had the same problem.
+- Pictures stay sharp when you zoom in on them in the image viewer, and when you zoom the whole app.
+- In the web demo, messages you send, reactions and saved messages work on the page.
+
+## [1.0.2] - 2026-12-21
+
+### Added
+
+- An anonymous usage count: once a day Matty sends its version and platform, with no ID, so we can see how many copies are in use. Totals are public on [the stats page](https://karyalabs.dev/matty/stats#usage). Turn it off in **Settings › General › Privacy** or with `MATTY_NO_USAGE_COUNT=1`. [What exactly is sent](https://karyalabs.dev/matty/privacy#usage-count).
+
+### Changed
+
+- The Homebrew tap moved to `karyalabs/tap`: install with `brew install --cask karyalabs/tap/matty`. The old `karyalabs/matty/matty` name keeps working, and installed copies need nothing.
 
 ## [1.0.1] - 2026-12-21
 
@@ -1284,7 +1682,18 @@ karyalabs organization.
 The beta 3 review fixes (#612). Earlier betas: see the
 [GitHub releases](https://github.com/karyalabs/matty/releases).
 
-[Unreleased]: https://github.com/karyalabs/matty/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/karyalabs/matty/compare/v1.7.0...HEAD
+[1.7.0]: https://github.com/karyalabs/matty/releases/tag/v1.7.0
+[1.6.0]: https://github.com/karyalabs/matty/releases/tag/v1.6.0
+[1.5.0]: https://github.com/karyalabs/matty/releases/tag/v1.5.0
+[1.4.0]: https://github.com/karyalabs/matty/releases/tag/v1.4.0
+[1.3.2]: https://github.com/karyalabs/matty/releases/tag/v1.3.2
+[1.3.1]: https://github.com/karyalabs/matty/releases/tag/v1.3.1
+[1.3.0]: https://github.com/karyalabs/matty/releases/tag/v1.3.0
+[1.2.0]: https://github.com/karyalabs/matty/releases/tag/v1.2.0
+[1.1.0]: https://github.com/karyalabs/matty/releases/tag/v1.1.0
+[1.0.3]: https://github.com/karyalabs/matty/releases/tag/v1.0.3
+[1.0.2]: https://github.com/karyalabs/matty/releases/tag/v1.0.2
 [1.0.1]: https://github.com/karyalabs/matty/releases/tag/v1.0.1
 [1.0.0]: https://github.com/karyalabs/matty/releases/tag/v1.0.0
 [1.0.0-rc.8]: https://github.com/karyalabs/matty/releases/tag/v1.0.0-rc.8

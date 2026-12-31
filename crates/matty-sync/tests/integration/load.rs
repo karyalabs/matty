@@ -1,10 +1,12 @@
 //! Signing in, the initial load, and opening a channel.
 
+use matty_model::sidebar::UnreadMode;
 use matty_store::Store;
-use matty_store::sidebar::{self, UnreadMode};
+use matty_store::sidebar;
 use matty_sync::Command;
 
-use crate::world::{Engine, User, World, server, sign_in};
+use crate::common::sign_in;
+use crate::world::{Engine, User, World, server};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_seeded_account_loads_with_the_servers_counts() {
@@ -14,7 +16,8 @@ async fn the_seeded_account_loads_with_the_servers_counts() {
     // The seeded user has many teams, channels and unreads. Nothing else
     // changes this account's read state.
     let login = std::env::var("MATTY_TEST_LOGIN").unwrap_or_else(|_| "tester".into());
-    let (client, id) = sign_in(&url, &login, &password).await;
+    let (client, user) = sign_in(&url, &login, &password).await;
+    let id = user.id;
     let me = User {
         client: client.clone(),
         id: id.clone(),
@@ -36,7 +39,7 @@ async fn the_seeded_account_loads_with_the_servers_counts() {
             let Some(member) = members.iter().find(|m| m.channel_id == channel.id) else {
                 continue;
             };
-            let expected = sidebar::unreads(channel, member, UnreadMode::AllPosts);
+            let expected = matty_model::sidebar::unreads(channel, member, UnreadMode::AllPosts);
             let shown = sections
                 .iter()
                 .flat_map(|s| s.channels.iter())

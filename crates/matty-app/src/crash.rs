@@ -11,19 +11,13 @@
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use gpui_kit::{
-    Context, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window, div,
-};
+use gpui_kit::{Context, IntoElement, Render, Window, div};
 use regex::Regex;
 
+use crate::confirm::Confirm;
 use crate::report::Report;
 use crate::t;
-use crate::ui::{
-    alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel},
-    button::ButtonVariant,
-    dialog::{DialogHandle, dialog_description, dialog_popup, dialog_title},
-    theme::UiTheme,
-};
+use crate::ui::dialog::DialogHandle;
 
 /// Crash files are `crash-<unix seconds>.txt`; once asked about, they are
 /// renamed `crash-<unix seconds>.seen.txt`.
@@ -50,8 +44,6 @@ const SOURCE_LINE: &str = "at "; // i18n-ignore: not UI text
 /// Separates the crash's summary from the log lines in a crash file.
 const LOG_HEADING: &str = "--- log ---"; // i18n-ignore: not UI text
 
-/// Whether [`install`] ran: only the app itself, not a test that builds a
-/// window, looks for crashes to ask about.
 static INSTALLED: AtomicBool = AtomicBool::new(false);
 
 /// Whether this is the app itself, which installs the hook, rather than a
@@ -105,7 +97,11 @@ fn summary(thread: &str, place: &str, message: &str, backtrace: &str) -> String 
         text.push_str("\n\nBacktrace (Matty's frames):\n"); // i18n-ignore: the report is in English for maintainers
         text.push_str(&frames.join("\n"));
     }
-    text
+    // Paths of code built on this computer start at its home folder.
+    match crate::report::home_dir().filter(|home| home.len() > 1) {
+        Some(home) => text.replace(&home, "~"),
+        None => text,
+    }
 }
 
 /// Backtick-quoted text that is not code, such as the string a slice
@@ -128,7 +124,7 @@ fn redact_message(message: &str) -> String {
             format!("`{}`", crate::logging::REDACTED)
         }
     });
-    crate::report::scrub(&message, home().as_deref()).into_owned()
+    crate::report::scrub(&message, crate::report::home_dir().as_deref())
 }
 
 fn is_keyword(text: &str) -> bool {
@@ -165,13 +161,6 @@ fn own_frames(backtrace: &str) -> Vec<String> {
     frames
 }
 
-fn home() -> Option<String> {
-    #[cfg(target_family = "wasm")]
-    return None;
-    #[cfg(not(target_family = "wasm"))]
-    return dirs::home_dir().map(|home| home.to_string_lossy().into_owned());
-}
-
 /// A crash from an earlier run that nobody has been asked about yet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pending {
@@ -196,13 +185,13 @@ impl Pending {
 
     /// The report to file: this crash's message and log, today's system.
     fn report(&self, cx: &gpui_kit::App) -> Report {
-        let home = home();
+        let home = crate::report::home_dir();
         Report {
             crash: Some(self.summary.clone()),
             log: self
                 .log
                 .iter()
-                .map(|line| crate::report::scrub(line, home.as_deref()).into_owned())
+                .map(|line| crate::report::scrub(line, home.as_deref()))
                 .collect(),
             ..Report::collect(cx)
         }
@@ -284,6 +273,11 @@ pub struct CrashPrompt {
 }
 
 impl CrashPrompt {
+    /// Whether the dialog is open.
+    pub fn is_open(&self) -> bool {
+        self.handle.is_open()
+    }
+
     /// Whether a crash from the last run is waiting to be asked about.
     pub fn is_pending(&self) -> bool {
         self.pending.is_some()
@@ -291,7 +285,7 @@ impl CrashPrompt {
 
     /// Opens on the first frame when the last run crashed.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let pending = if crate::preview::enabled() || !INSTALLED.load(Ordering::Relaxed) {
+        let pending = if crate::preview::enabled() || !in_app() {
             None
         } else {
             take_pending()
@@ -316,30 +310,21 @@ impl Render for CrashPrompt {
         let Some(pending) = self.pending.clone() else {
             return div().into_any_element();
         };
-        let theme = UiTheme::read(cx).clone();
-        let title: SharedString = t!("crash-title");
-        let popup = dialog_popup("crash.popup", title.clone(), cx)
-            .child(dialog_title("crash.title", cx).child(title))
-            .child(dialog_description("crash.description", cx).child(t!("crash-detail")))
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(theme.space(2.))
-                    .pt(theme.space(2.))
-                    .child(
-                        alert_dialog_cancel("crash.dismiss")
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("crash-dismiss")),
-                    )
-                    .child(alert_dialog_action("crash.report").label(t!("crash-report"))),
-            );
-        alert_dialog("crash.dialog", &self.handle, popup, window, cx)
-            .on_ok(move |_, _, cx| {
-                cx.open_url(&pending.report(cx).issue_url());
-                true
-            })
-            .into_any_element()
+        Confirm {
+            id: "crash".into(),
+            host: Some("crash.dialog".into()),
+            title: t!("crash-title"),
+            detail: t!("crash-detail"),
+            cancel: t!("crash-dismiss"),
+            action: t!("crash-report"),
+            ..Default::default()
+        }
+        .show(&self.handle, window, cx)
+        .on_ok(move |_, _, cx| {
+            crate::browser::open(&pending.report(cx).issue_url(), cx);
+            true
+        })
+        .into_any_element()
     }
 }
 
@@ -437,6 +422,18 @@ mod tests {
         );
         let next = take_pending_in(dir.path()).unwrap();
         assert_eq!(next.summary, "Matty panicked 1700000005");
+    }
+
+    #[test]
+    fn a_summary_does_not_name_the_home_folder() {
+        let home = crate::report::home_dir().unwrap();
+        let place = format!("{home}/.cargo/registry/src/index/lib-1.0.0/src/lib.rs:10:5");
+        let summary = summary("main", &place, "index out of bounds", "");
+        assert!(!summary.contains(&home), "{summary}");
+        assert!(
+            summary.contains("~/.cargo/registry/src/index/lib-1.0.0/src/lib.rs:10:5"),
+            "{summary}"
+        );
     }
 
     #[test]

@@ -11,6 +11,14 @@ fn main() {
         return;
     }
 
+    // Windows gives the main thread the stack the linker reserves, 1 MiB
+    // unless told otherwise; Linux and macOS give it 8. A debug build needs
+    // just over 1 MiB to draw its first frame, so it overflowed at launch.
+    // The reserve is address space: memory is used only as the stack grows.
+    if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        println!("cargo:rustc-link-arg-bins=/STACK:{}", 8 * 1024 * 1024);
+    }
+
     let manifest_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("set by cargo"));
     let icon = manifest_dir.join("../../packaging/icons/matty.ico");
     println!("cargo:rerun-if-changed={}", icon.display());

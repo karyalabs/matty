@@ -1,24 +1,20 @@
 //! Muting a channel for a while: for an hour, for eight hours or until
 //! tomorrow morning, as Slack and Teams offer. Mattermost mutes until
 //! unmuted, so the end is kept as the user's own preference (category
-//! [`CATEGORY`], the channel id as name, Unix milliseconds as value) that
+//! [`MUTE_UNTIL`](matty_model::choices::MUTE_UNTIL), the channel id as name, Unix milliseconds as value) that
 //! syncs to their other Matty windows and devices; whichever Matty runs
 //! when it passes unmutes the channel.
 
 use std::collections::HashMap;
 
 use gpui_kit::{App, Global, SharedString};
-use jiff::{Zoned, civil::Time};
+use jiff::Zoned;
 use matty_api::models::Preference;
+pub use matty_model::choices::mute_until as preference;
 
+use crate::nudges::After;
 use crate::settings::ClockFormat;
 use crate::t;
-
-/// The preference category that holds each timed mute's end.
-pub const CATEGORY: &str = "matty_mute_until";
-
-/// How long "Until tomorrow" lasts: until this hour the next morning.
-const MORNING: i8 = 9;
 
 /// The choices under "Mute channel".
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,57 +56,33 @@ impl MuteFor {
         match self {
             Self::Hour => Some(hours(1)),
             Self::EightHours => Some(hours(8)),
-            Self::Tomorrow => {
-                let morning = now
-                    .date()
-                    .tomorrow()
-                    .ok()?
-                    .to_datetime(Time::constant(MORNING, 0, 0, 0))
-                    .to_zoned(now.time_zone().clone())
-                    .ok()?;
-                Some(morning.timestamp().as_millisecond())
-            }
+            Self::Tomorrow => Some(After::TomorrowMorning.due_ms(now)),
             Self::Unmuted => None,
         }
     }
 }
 
-/// Each channel's mute end, from the user's preferences. A value of 0 is a
-/// mute that ended or was changed by hand.
+/// Each channel's mute end, from the user's preferences.
 pub fn expiries(preferences: &[Preference]) -> HashMap<SharedString, i64> {
-    preferences
-        .iter()
-        .filter(|p| p.category == CATEGORY)
-        .filter_map(|p| {
-            let until = p.value.parse::<i64>().ok().filter(|until| *until > 0)?;
-            Some((SharedString::from(p.name.clone()), until))
-        })
+    let ends = matty_model::choices::mute_ends(preferences).into_iter();
+    ends.map(|(channel, until)| (channel.into(), until))
         .collect()
 }
 
-/// The preference that records `channel`'s mute ending at `until`, or
-/// clears it with 0.
-pub fn preference(channel: &str, until: Option<i64>) -> Preference {
-    Preference {
-        user_id: String::new(),
-        category: CATEGORY.to_string(),
-        name: channel.to_string(),
-        value: until.unwrap_or(0).to_string(),
-    }
+/// "until 14:00", "until tomorrow, 09:00" or "until Friday, November 6,
+/// 09:00", for a mute ending at `until`.
+pub fn until_label(until: i64, now: &Zoned, clock: ClockFormat) -> Option<SharedString> {
+    let (day, date, time) = crate::scheduled::when(until, now, clock)?;
+    Some(match day {
+        "today" => t!("mute-until-today", time = time),
+        "tomorrow" => t!("mute-until-tomorrow", time = time),
+        _ => t!("mute-until-date", date = date, time = time),
+    })
 }
 
-/// "until 14:00", or "until tomorrow, 09:00", for a mute ending at `until`.
-pub fn until_label(until: i64, now: &Zoned, clock: ClockFormat) -> Option<SharedString> {
-    let end = jiff::Timestamp::from_millisecond(until)
-        .ok()?
-        .to_zoned(now.time_zone().clone());
-    let minutes = (end.hour() as u16) * 60 + end.minute() as u16;
-    let time = clock.format(minutes);
-    Some(if end.date() == now.date() {
-        t!("mute-until-today", time = time)
-    } else {
-        t!("mute-until-tomorrow", time = time)
-    })
+/// [`until_label`] now, as the user's clock reads.
+pub fn until_now(until: i64, cx: &App) -> Option<SharedString> {
+    until_label(until, &crate::clock::now(), ClockFormat::current(cx))
 }
 
 /// The timed mutes the window knows, for the menus that show when one ends.
@@ -123,6 +95,14 @@ impl Global for MuteExpiries {}
 pub fn ends(channel: &str, cx: &App) -> Option<i64> {
     cx.try_global::<MuteExpiries>()
         .and_then(|expiries| expiries.0.get(channel).copied())
+}
+
+/// Forgets `channel`'s end, as one unmuted or muted for good has none: the
+/// preference that clears it on the server, or `None` when it had no end.
+pub fn clear(channel: &str, cx: &mut App) -> Option<Preference> {
+    ends(channel, cx)?;
+    cx.global_mut::<MuteExpiries>().0.remove(channel);
+    Some(preference(channel, None))
 }
 
 #[cfg(test)]
@@ -160,22 +140,12 @@ mod tests {
             until_label(morning, &now, ClockFormat::TwelveHour).as_deref(),
             Some("until tomorrow, 9:00 AM")
         );
-    }
-
-    #[test]
-    fn ended_mutes_are_not_read_back() {
-        let preferences = [
-            preference("town", Some(5)),
-            preference("gone", None),
-            Preference {
-                category: "favorite_channel".into(),
-                name: "town".into(),
-                value: "true".into(),
-                user_id: String::new(),
-            },
-        ];
-        let expiries = expiries(&preferences);
-        assert_eq!(expiries.len(), 1);
-        assert_eq!(expiries.get("town"), Some(&5));
+        let friday = at("2026-12-11T09:00:00+01:00[Europe/Berlin]")
+            .timestamp()
+            .as_millisecond();
+        assert_eq!(
+            until_label(friday, &now, ClockFormat::TwentyFourHour).as_deref(),
+            Some("until Friday, December 11, 09:00")
+        );
     }
 }

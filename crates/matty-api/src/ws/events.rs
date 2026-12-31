@@ -7,36 +7,15 @@ use std::collections::HashMap;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
 
-use super::{Broadcast, Hello, RawEvent};
+use super::RawEvent;
 use crate::{
     capabilities::OldFormat,
     models::{
-        BookmarkUpdate, Channel, ChannelBookmark, ChannelMember, Draft, Emoji, Post,
-        PostAcknowledgement, Preference, Reaction, ScheduledPost, SidebarCategory, Team, User,
-        UserThread,
+        BookmarkUpdate, Channel, ChannelBookmark, ChannelMember, ChannelUnreadAt, Draft, Emoji,
+        Post, PostAcknowledgement, Preference, Reaction, ScheduledPost, SidebarCategory, Team,
+        User, UserThread,
     },
 };
-
-/// A decoded server event, with who it was for and its sequence number.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Event {
-    /// What happened.
-    pub kind: WsEvent,
-    /// Who the event was for.
-    pub broadcast: Broadcast,
-    /// The server's sequence number on this connection.
-    pub seq: i64,
-}
-
-impl From<RawEvent> for Event {
-    fn from(raw: RawEvent) -> Self {
-        Event {
-            kind: WsEvent::decode(&raw),
-            broadcast: raw.broadcast,
-            seq: raw.seq,
-        }
-    }
-}
 
 /// `posted`: a new post.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -45,8 +24,6 @@ pub struct Posted {
     pub post: Post,
     /// `O`, `P`, `D` or `G`.
     pub channel_type: String,
-    /// Channel URL name.
-    pub channel_name: String,
     /// Channel display name.
     pub channel_display_name: String,
     /// Team; empty for DMs and group messages.
@@ -57,8 +34,6 @@ pub struct Posted {
     pub mentions: Vec<String>,
     /// Thread followers who get notified (Collapsed Reply Threads).
     pub followers: Vec<String>,
-    /// Whether the post sets the author online.
-    pub set_online: bool,
 }
 
 /// `thread_read_changed`: a thread's read state changed.
@@ -79,30 +54,6 @@ pub struct ThreadReadChanged {
     pub unread_replies: i64,
     /// Unread mentions now.
     pub unread_mentions: i64,
-    /// Unread replies before.
-    pub previous_unread_replies: i64,
-    /// Unread mentions before.
-    pub previous_unread_mentions: i64,
-}
-
-/// `post_unread`: the user marked a post unread.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(default)]
-pub struct PostUnread {
-    /// The post marked unread.
-    pub post_id: String,
-    /// The new `last_viewed_at`: just before the post.
-    pub last_viewed_at: i64,
-    /// Messages now read.
-    pub msg_count: i64,
-    /// Root posts now read.
-    pub msg_count_root: i64,
-    /// Mentions now unread.
-    pub mention_count: i64,
-    /// Root-post mentions now unread.
-    pub mention_count_root: i64,
-    /// Urgent mentions now unread.
-    pub urgent_mention_count: i64,
 }
 
 /// Every event Matty understands. Each variant names its event; fields that
@@ -110,8 +61,6 @@ pub struct PostUnread {
 /// `typing` event, for example) are copied in.
 #[derive(Clone, Debug, PartialEq)]
 pub enum WsEvent {
-    /// `hello`.
-    Hello(Hello),
     /// `posted`.
     Posted(Box<Posted>),
     /// `post_edited`.
@@ -128,7 +77,7 @@ pub enum WsEvent {
         /// Channel.
         channel_id: String,
         /// The new read state.
-        unread: PostUnread,
+        unread: ChannelUnreadAt,
     },
     /// `reaction_added`.
     ReactionAdded(Reaction),
@@ -168,8 +117,6 @@ pub enum WsEvent {
     ChannelCreated {
         /// Channel.
         channel_id: String,
-        /// Team.
-        team_id: String,
     },
     /// `channel_updated`.
     ChannelUpdated(Box<Channel>),
@@ -201,17 +148,11 @@ pub enum WsEvent {
     DirectAdded {
         /// Channel.
         channel_id: String,
-        /// Who created it.
-        creator_id: String,
-        /// The other user.
-        teammate_id: String,
     },
     /// `group_added`: a group message with this user was created.
     GroupAdded {
         /// Channel.
         channel_id: String,
-        /// The members.
-        teammate_ids: Vec<String>,
     },
     /// `user_added`: a user joined a channel.
     UserAdded {
@@ -219,8 +160,6 @@ pub enum WsEvent {
         user_id: String,
         /// Channel.
         channel_id: String,
-        /// The channel's team.
-        team_id: String,
     },
     /// `user_removed`: a user left or was removed from a channel.
     UserRemoved {
@@ -269,8 +208,6 @@ pub enum WsEvent {
     },
     /// `sidebar_category_created`.
     SidebarCategoryCreated {
-        /// Category.
-        category_id: String,
         /// Team.
         team_id: String,
     },
@@ -278,8 +215,6 @@ pub enum WsEvent {
     SidebarCategoryUpdated(Vec<SidebarCategory>),
     /// `sidebar_category_deleted`.
     SidebarCategoryDeleted {
-        /// Category.
-        category_id: String,
         /// Team.
         team_id: String,
     },
@@ -294,10 +229,6 @@ pub enum WsEvent {
     ThreadUpdated {
         /// The thread.
         thread: Box<UserThread>,
-        /// Unread replies before.
-        previous_unread_replies: i64,
-        /// Unread mentions before.
-        previous_unread_mentions: i64,
     },
     /// `thread_read_changed`.
     ThreadReadChanged(ThreadReadChanged),
@@ -307,8 +238,6 @@ pub enum WsEvent {
         thread_id: String,
         /// Whether the user now follows it.
         following: bool,
-        /// Replies in the thread.
-        reply_count: i64,
     },
     /// `emoji_added`.
     EmojiAdded(Emoji),
@@ -392,24 +321,27 @@ impl WsEvent {
 fn field<T: DeserializeOwned + Default>(data: &Value, key: &str) -> Result<T, String> {
     match data.get(key) {
         None | Some(Value::Null) => Ok(T::default()),
-        Some(Value::String(text)) => match serde_json::from_str(text) {
-            Ok(value) => Ok(value),
-            // A plain string field, such as an id.
-            Err(_) => serde_json::from_value(Value::String(text.clone()))
-                .map_err(|e| format!("{key}: {e}")),
-        },
-        Some(value) => serde_json::from_value(value.clone()).map_err(|e| format!("{key}: {e}")),
+        Some(_) => required(data, key),
     }
 }
 
 /// Like [`field`], for values that must be present.
 fn required<T: DeserializeOwned>(data: &Value, key: &str) -> Result<T, String> {
     let value = data.get(key).ok_or_else(|| format!("missing {key}"))?;
-    match value {
-        Value::String(text) => serde_json::from_str(text)
-            .or_else(|_| serde_json::from_value(value.clone()))
-            .map_err(|e| format!("{key}: {e}")),
-        _ => serde_json::from_value(value.clone()).map_err(|e| format!("{key}: {e}")),
+    let read = match value {
+        Value::String(text) => serde_json::from_str(text),
+        _ => serde_json::from_value(value.clone()),
+    };
+    read.map_err(|e| format!("{key}: {}", reason(&e)))
+}
+
+/// What is wrong with a value, for the log: serde's "invalid type: string
+/// "...", expected ..." without the value, which may be someone's message.
+fn reason(error: &serde_json::Error) -> String {
+    let text = error.to_string();
+    match text.rsplit_once(", expected ") {
+        Some((_, expected)) => format!("expected {expected}"),
+        None => text,
     }
 }
 
@@ -426,41 +358,29 @@ fn number(data: &Value, key: &str) -> i64 {
 
 /// `data` if present, else the broadcast's value.
 fn or_broadcast(data: &Value, key: &str, broadcast: &str) -> String {
-    let value = text(data, key);
-    if value.is_empty() {
-        broadcast.to_string()
-    } else {
-        value
-    }
+    or_text(&text(data, key), broadcast)
 }
 
-/// `own` unless it is empty, then `fallback`.
 fn or_text(own: &str, fallback: &str) -> String {
     if own.is_empty() { fallback } else { own }.to_owned()
 }
 
 fn whole<T: for<'de> Deserialize<'de>>(data: &Value) -> Result<T, String> {
-    serde_json::from_value(data.clone()).map_err(|e| e.to_string())
+    serde_json::from_value(data.clone()).map_err(|e| reason(&e))
 }
 
 fn decode_known(raw: &RawEvent) -> Result<Option<WsEvent>, String> {
     let data = &raw.data;
     let b = &raw.broadcast;
     let event = match raw.event.as_str() {
-        "hello" => WsEvent::Hello(whole(data)?),
         "posted" => WsEvent::Posted(Box::new(Posted {
             post: required(data, "post")?,
             channel_type: text(data, "channel_type"),
-            channel_name: text(data, "channel_name"),
             channel_display_name: text(data, "channel_display_name"),
             team_id: text(data, "team_id"),
             sender_name: text(data, "sender_name"),
             mentions: field(data, "mentions")?,
             followers: field(data, "followers")?,
-            set_online: data
-                .get("set_online")
-                .and_then(Value::as_bool)
-                .unwrap_or_default(),
         })),
         "post_edited" => WsEvent::PostEdited(required(data, "post")?),
         "post_deleted" => WsEvent::PostDeleted(required(data, "post")?),
@@ -495,7 +415,6 @@ fn decode_known(raw: &RawEvent) -> Result<Option<WsEvent>, String> {
         },
         "channel_created" => WsEvent::ChannelCreated {
             channel_id: text(data, "channel_id"),
-            team_id: or_broadcast(data, "team_id", &b.team_id),
         },
         "channel_updated" => WsEvent::ChannelUpdated(required(data, "channel")?),
         "channel_deleted" => WsEvent::ChannelDeleted {
@@ -514,17 +433,13 @@ fn decode_known(raw: &RawEvent) -> Result<Option<WsEvent>, String> {
         "channel_member_updated" => WsEvent::ChannelMemberUpdated(required(data, "channelMember")?),
         "direct_added" => WsEvent::DirectAdded {
             channel_id: or_broadcast(data, "channel_id", &b.channel_id),
-            creator_id: text(data, "creator_id"),
-            teammate_id: text(data, "teammate_id"),
         },
         "group_added" => WsEvent::GroupAdded {
             channel_id: or_broadcast(data, "channel_id", &b.channel_id),
-            teammate_ids: field(data, "teammate_ids")?,
         },
         "user_added" => WsEvent::UserAdded {
             user_id: or_broadcast(data, "user_id", &b.user_id),
             channel_id: or_broadcast(data, "channel_id", &b.channel_id),
-            team_id: or_broadcast(data, "team_id", &b.team_id),
         },
         "user_removed" => WsEvent::UserRemoved {
             // Sent to the removed user with only the channel, or to the
@@ -555,14 +470,12 @@ fn decode_known(raw: &RawEvent) -> Result<Option<WsEvent>, String> {
             user_id: text(data, "user_id"),
         },
         "sidebar_category_created" => WsEvent::SidebarCategoryCreated {
-            category_id: text(data, "category_id"),
             team_id: b.team_id.clone(),
         },
         "sidebar_category_updated" => {
             WsEvent::SidebarCategoryUpdated(field(data, "updatedCategories")?)
         }
         "sidebar_category_deleted" => WsEvent::SidebarCategoryDeleted {
-            category_id: text(data, "category_id"),
             team_id: b.team_id.clone(),
         },
         "sidebar_category_order_updated" => WsEvent::SidebarCategoryOrderUpdated {
@@ -571,8 +484,6 @@ fn decode_known(raw: &RawEvent) -> Result<Option<WsEvent>, String> {
         },
         "thread_updated" => WsEvent::ThreadUpdated {
             thread: required(data, "thread")?,
-            previous_unread_replies: number(data, "previous_unread_replies"),
-            previous_unread_mentions: number(data, "previous_unread_mentions"),
         },
         "thread_read_changed" => {
             // The bulk reads ("Mark all as read", a conversation marked
@@ -590,7 +501,6 @@ fn decode_known(raw: &RawEvent) -> Result<Option<WsEvent>, String> {
                 .get("state")
                 .and_then(Value::as_bool)
                 .unwrap_or_default(),
-            reply_count: number(data, "reply_count"),
         },
         "emoji_added" => WsEvent::EmojiAdded(required(data, "emoji")?),
         "config_changed" => WsEvent::ConfigChanged(required(data, "config")?),

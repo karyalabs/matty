@@ -47,7 +47,7 @@ shortcuts still work there.
 ## 4. Unread filter button
 
 The jump row becomes: Jump to field, a 30px bordered `ListFilter` toggle "Show unread only"
-(pressed: `primary` surface), and the New button. It dispatches the existing
+(pressed: `sidebar-accent` surface; a 6px dot while something asks for the user), and the New button. It dispatches the existing
 `UnreadsFilter` action. The "Unread only" chip above the tree stays.
 
 ## 5. Footer
@@ -78,10 +78,3 @@ Account button and Settings only. Do not disturb and Help move into the account 
 - The current team is always visible: if it would overflow, it takes the last visible place.
 - Right-click on a tab opens the team's menu: "Leave team…", which asks first (matty#745).
 - With one team there is no row. Team shortcuts (`Alt+Cmd+1…9`) are unchanged.
-
-## 8. Order of work
-
-1. Places and panels: §1 to §5 (Matty only).
-2. gpuicn: what tabs need (trailing badge, end slot, secondary click, colours), release, pin.
-3. Server header and team tabs: §6, §7.
-4. Docs: DESIGN.md, README screenshots.

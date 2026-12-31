@@ -6,13 +6,14 @@
 //! configuration, preferences, presence) so the window can show the server
 //! at once on a switch, over the same engine, without connecting again.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use matty_api::ServerCapabilities;
-use matty_api::models::{Emoji, Preference, Status, User};
+use matty_api::models::{Preference, Status, User};
 use matty_api::ws::ConnectionState as Socket;
-use matty_sync::{ChangeSet, Connection, SidebarSection, SyncHandle, TeamWithUnreads};
+use matty_model::sidebar::{SidebarSection, TeamWithUnreads};
+use matty_sync::{ChangeSet, Connection, SyncHandle};
 
 use crate::live::Arrival;
 use crate::settings::SavedAccount;
@@ -33,16 +34,13 @@ pub struct ServerWatch {
     /// The engine has started a session or shown its cache.
     started: bool,
     /// What a window showing the server needs from before it subscribed.
-    me_user: Option<Arc<User>>,
-    config: Option<Arc<ServerCapabilities>>,
-    collapsed_threads: Option<bool>,
-    link_previews: Option<bool>,
-    preferences: bool,
-    account_preferences: Option<Arc<[Preference]>>,
-    custom_emoji: Option<Arc<[Emoji]>>,
+    /// The last of each change [`replay_order`] places, by its place.
+    said: BTreeMap<u8, ChangeSet>,
     users: HashMap<String, User>,
     presence: HashMap<String, Status>,
     socket: Option<Socket>,
+    /// Why the account last failed to load.
+    load_failed: Option<String>,
 }
 
 /// What a change set meant for the rail and notifications.
@@ -74,16 +72,11 @@ impl ServerWatch {
                 sections: HashMap::new(),
                 teams: None,
                 started: false,
-                me_user: None,
-                config: None,
-                collapsed_threads: None,
-                link_previews: None,
-                preferences: false,
-                account_preferences: None,
-                custom_emoji: None,
+                said: BTreeMap::new(),
                 users: HashMap::new(),
                 presence: HashMap::new(),
                 socket: None,
+                load_failed: None,
             },
             changes,
         )
@@ -95,7 +88,21 @@ impl ServerWatch {
 
     /// What the server said about itself, once it has.
     pub fn config(&self) -> Option<&ServerCapabilities> {
-        self.config.as_deref()
+        self.said.values().find_map(|change| match change {
+            ChangeSet::Config(config) => Some(&**config),
+            _ => None,
+        })
+    }
+
+    /// The user's preferences on this server, once it said them.
+    pub fn account_preferences(&self) -> &[Preference] {
+        self.said
+            .values()
+            .find_map(|change| match change {
+                ChangeSet::AccountPreferences(preferences) => Some(&**preferences),
+                _ => None,
+            })
+            .unwrap_or_default()
     }
 
     /// The engine, for a window to show the server over.
@@ -103,7 +110,7 @@ impl ServerWatch {
         self.sync.clone()
     }
 
-    pub fn send(&self, command: matty_sync::Command) {
+    pub fn send(&self, command: impl Into<matty_sync::Command>) {
         self.sync.send(command);
     }
 
@@ -118,29 +125,8 @@ impl ServerWatch {
     /// `count_wide` off, without `@channel`, `@all` and `@here` in muted
     /// channels, as the app icon counts them.
     pub fn unreads(&self, count_wide: bool) -> (usize, bool) {
-        let mut seen = std::collections::HashSet::new();
-        let mut mentions = 0;
-        let mut unread = false;
-        // Direct messages show in every team's sidebar; each counts once.
-        let channels = self
-            .sections
-            .values()
-            .flat_map(|sections| sections.iter())
-            .flat_map(|section| section.channels.iter());
-        // A channel in a muted category is muted itself.
-        for channel in channels {
-            if !seen.insert(channel.id.as_str()) {
-                continue;
-            }
-            let wide = if count_wide {
-                0
-            } else {
-                channel.unreads.wide_mentions
-            };
-            mentions += usize::try_from(channel.unreads.mentions - wide).unwrap_or(0);
-            unread |= channel.unreads.messages > 0 && !channel.muted;
-        }
-        (mentions, unread || mentions > 0)
+        let sections = self.sections.values().flat_map(|sections| sections.iter());
+        matty_model::sidebar::total_unreads(sections, count_wide)
     }
 
     /// Whether each channel in the server's sidebars has unread messages
@@ -202,6 +188,9 @@ impl ServerWatch {
     }
 
     pub fn apply(&mut self, change: &ChangeSet) -> Heard {
+        if let Some(place) = replay_order(change) {
+            self.said.insert(place, change.clone());
+        }
         match change {
             ChangeSet::Sidebar { team_id, sections } => {
                 self.sections.insert(team_id.clone(), sections.clone());
@@ -214,10 +203,7 @@ impl ServerWatch {
                 self.teams = Some(teams.clone());
                 return Heard::Unreads;
             }
-            ChangeSet::Me(user) => {
-                self.take_me(user);
-                self.me_user = Some(user.clone());
-            }
+            ChangeSet::Me(user) => self.take_me(user),
             ChangeSet::Users(users) => {
                 for user in users.iter() {
                     self.take_me(user);
@@ -229,14 +215,6 @@ impl ServerWatch {
                     self.presence.insert(status.user_id.clone(), status.clone());
                 }
             }
-            ChangeSet::Config(config) => self.config = Some(config.clone()),
-            ChangeSet::CollapsedThreads(on) => self.collapsed_threads = Some(*on),
-            ChangeSet::LinkPreviews(on) => self.link_previews = Some(*on),
-            ChangeSet::Preferences => self.preferences = true,
-            ChangeSet::AccountPreferences(preferences) => {
-                self.account_preferences = Some(preferences.clone());
-            }
-            ChangeSet::CustomEmoji(emoji) => self.custom_emoji = Some(emoji.clone()),
             ChangeSet::Arrived(arrived) => {
                 return Heard::Arrived(Box::new(Arrival::new(arrived, &self.me, &self.prefs)));
             }
@@ -248,6 +226,7 @@ impl ServerWatch {
                     self.started = true;
                     self.socket = Some(state.clone());
                 }
+                Connection::Failed { error } => self.load_failed = Some(error.clone()),
                 Connection::Loading | Connection::Loaded | Connection::Resynced => {
                     self.started = true;
                 }
@@ -275,28 +254,7 @@ impl ServerWatch {
     /// [`matty_sync::Command::ShowCache`] then brings the saved posts and
     /// drafts, and the sidebars again.
     pub fn replay(&self) -> Vec<ChangeSet> {
-        let mut changes = Vec::new();
-        if let Some(on) = self.collapsed_threads {
-            changes.push(ChangeSet::CollapsedThreads(on));
-        }
-        if let Some(on) = self.link_previews {
-            changes.push(ChangeSet::LinkPreviews(on));
-        }
-        if let Some(user) = &self.me_user {
-            changes.push(ChangeSet::Me(user.clone()));
-        }
-        if let Some(config) = &self.config {
-            changes.push(ChangeSet::Config(config.clone()));
-        }
-        if self.preferences {
-            changes.push(ChangeSet::Preferences);
-        }
-        if let Some(preferences) = &self.account_preferences {
-            changes.push(ChangeSet::AccountPreferences(preferences.clone()));
-        }
-        if let Some(emoji) = &self.custom_emoji {
-            changes.push(ChangeSet::CustomEmoji(emoji.clone()));
-        }
+        let mut changes: Vec<ChangeSet> = self.said.values().cloned().collect();
         if !self.users.is_empty() {
             changes.push(ChangeSet::Users(self.users.values().cloned().collect()));
         }
@@ -304,6 +262,15 @@ impl ServerWatch {
             changes.push(ChangeSet::Presence(
                 self.presence.values().cloned().collect(),
             ));
+        }
+        // An account that has not loaded must not read as online.
+        if self.started && !changes.iter().any(|said| matches!(said, ChangeSet::Me(_))) {
+            changes.push(ChangeSet::Connection(Connection::Loading));
+            if let Some(error) = &self.load_failed {
+                changes.push(ChangeSet::Connection(Connection::Failed {
+                    error: error.clone(),
+                }));
+            }
         }
         if let Some(state) = &self.socket {
             changes.push(ChangeSet::Connection(Connection::Socket(state.clone())));
@@ -324,10 +291,26 @@ impl ServerWatch {
     }
 }
 
+/// Where [`ServerWatch::replay`] says a change the engine makes once per
+/// connection, or `None` for the others.
+fn replay_order(change: &ChangeSet) -> Option<u8> {
+    Some(match change {
+        ChangeSet::CollapsedThreads(_) => 0,
+        ChangeSet::LinkPreviews(_) => 1,
+        ChangeSet::Me(_) => 2,
+        ChangeSet::Config(_) => 3,
+        ChangeSet::AccountPreferences(_) => 4,
+        ChangeSet::CustomEmoji(_) => 5,
+        ChangeSet::Groups { .. } => 6,
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use matty_sync::{SidebarChannel, Unreads};
+    use crate::live::tests::{channel as open_channel, section, team};
+    use matty_model::sidebar::SidebarChannel;
 
     fn account() -> SavedAccount {
         SavedAccount {
@@ -348,38 +331,15 @@ mod tests {
 
     fn channel(id: &str, messages: i64, mentions: i64, muted: bool) -> SidebarChannel {
         SidebarChannel {
-            id: id.into(),
-            kind: "O".into(),
-            name: id.into(),
-            display_name: id.into(),
-            dm_user_id: None,
-            dm_user: None,
-            unreads: Unreads {
-                messages,
-                mentions,
-                ..Unreads::default()
-            },
             muted,
-            last_post_at: 0,
-            active_at: 0,
-            last_viewed_at: 0,
-            shared: false,
-            purpose: String::new(),
+            ..open_channel(id, "O", messages, mentions)
         }
     }
 
     fn sidebar(team: &str, channels: Vec<SidebarChannel>) -> ChangeSet {
         ChangeSet::Sidebar {
             team_id: team.into(),
-            sections: Arc::from(vec![SidebarSection {
-                id: format!("{team}-channels"),
-                kind: "channels".into(),
-                display_name: "Channels".into(),
-                sorting: String::new(),
-                collapsed: false,
-                muted: false,
-                channels,
-            }]),
+            sections: Arc::from(vec![section(team, channels)]),
         }
     }
 
@@ -422,16 +382,6 @@ mod tests {
         dm.kind = "D".into();
         watch.apply(&sidebar("t1", vec![channel("a", 3, 2, false), dm.clone()]));
         watch.apply(&sidebar("t2", vec![channel("b", 0, 0, true), dm]));
-        let team = |id: &str| matty_sync::TeamWithUnreads {
-            id: id.into(),
-            name: id.into(),
-            display_name: format!("Team {id}"),
-            has_unreads: false,
-            mentions: 0,
-            icon: 0,
-            wide_mentions: 0,
-            group_constrained: false,
-        };
         watch.apply(&ChangeSet::Unreads {
             teams: Arc::from(vec![team("t1"), team("t2")]),
         });
@@ -482,6 +432,25 @@ mod tests {
         );
     }
 
+    /// Switching to a server whose account never loaded must not show it
+    /// as online.
+    #[test]
+    fn a_failed_load_replays_for_the_window() {
+        let mut watch = watch();
+        let failed = Connection::Failed {
+            error: "down".into(),
+        };
+        watch.apply(&ChangeSet::Connection(Connection::Loading));
+        watch.apply(&ChangeSet::Connection(failed.clone()));
+        assert_eq!(
+            watch.replay(),
+            [
+                ChangeSet::Connection(Connection::Loading),
+                ChangeSet::Connection(failed)
+            ]
+        );
+    }
+
     #[test]
     fn what_the_engine_said_once_replays_for_the_window() {
         let mut watch = watch();
@@ -525,16 +494,7 @@ mod tests {
         let mut watch = watch();
         let t1 = sidebar("t1", vec![channel("a", 1, 0, false)]);
         let teams = ChangeSet::Unreads {
-            teams: Arc::from(vec![TeamWithUnreads {
-                id: "t1".into(),
-                name: "one".into(),
-                display_name: "One".into(),
-                has_unreads: true,
-                mentions: 0,
-                icon: 0,
-                wide_mentions: 0,
-                group_constrained: false,
-            }]),
+            teams: Arc::from(vec![team("t1")]),
         };
         watch.apply(&t1);
         watch.apply(&teams);
@@ -590,5 +550,16 @@ mod tests {
         }])));
         assert!(watch.dnd(99));
         assert!(!watch.dnd(100));
+    }
+
+    #[test]
+    fn the_servers_groups_replay_for_the_window() {
+        let mut watch = watch();
+        let groups = ChangeSet::Groups {
+            groups: Arc::from(Vec::new()),
+            mine: Arc::from(vec!["g1".to_owned()]),
+        };
+        watch.apply(&groups);
+        assert_eq!(watch.replay(), vec![groups]);
     }
 }

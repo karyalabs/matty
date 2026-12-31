@@ -16,8 +16,9 @@
 use std::collections::{HashMap, HashSet};
 
 use matty_api::models::{Post, User};
+use matty_model::sidebar::UnreadMode;
 use matty_notify::MentionKeys;
-use matty_store::sidebar::{self, MutedMentions, UnreadMode};
+use matty_store::sidebar::MutedMentions;
 use matty_store::{StoreError, posts};
 use rusqlite::Connection;
 
@@ -54,18 +55,20 @@ impl Split {
     }
 }
 
-/// Splits the mentions in every muted channel of `me`'s, reading the
-/// cached posts and, for those the cache lacks, the ones `fetched`.
+/// Splits the mentions in `channels`, every muted one of `me`'s with some,
+/// reading the cached posts and, for those the cache lacks, the ones
+/// `fetched`.
 pub(crate) fn split(
     conn: &Connection,
     me: &User,
     mode: UnreadMode,
+    channels: Vec<MutedMentions>,
     fetched: &HashMap<String, Vec<Post>>,
 ) -> Result<Split, StoreError> {
     let keys = MentionKeys::from_props(&me.username, &me.first_name, &me.notify_props);
     let roots_only = mode == UnreadMode::CollapsedThreads;
     let mut split = Split::default();
-    for channel in sidebar::muted_mentions(conn, &me.id, mode)? {
+    for channel in channels {
         let mut messages = posts::unread_messages(
             conn,
             &channel.channel_id,

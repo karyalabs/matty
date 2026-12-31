@@ -7,6 +7,10 @@
 #   scripts/web build [--dev]    build into crates/matty-web/dist/matty/app (release by default)
 #   scripts/web serve [--dev]    build, then serve on http://127.0.0.1:8080/matty/app/
 #   scripts/web deploy           release build, then `wrangler deploy`
+#   scripts/web package VERSION  what people who host their own copy download
+#                                (docs/self-hosting.md), from the build in dist:
+#                                a tarball and the Docker image's build context,
+#                                in target/dist/web
 #
 # Environment: MATTY_WEB_PORT (serve, default 8080); MATTY_WEB_MARGIN, bytes
 # the release wasm must stay under Cloudflare's limit by (build, default 0;
@@ -104,29 +108,35 @@ build() {
 
     export CARGO_UNSTABLE_BUILD_STD=std,panic_abort
     export CARGO_TARGET_DIR="$target_dir"
-    export CFLAGS_wasm32_unknown_unknown="-matomics -mbulk-memory -mmutable-globals"
+    # simd128 and what it asks of browsers: docs/web.md.
+    export CFLAGS_wasm32_unknown_unknown="-matomics -mbulk-memory -mmutable-globals -msimd128"
     # Optimize SQLite for download size without changing the frame renderer.
     if [[ "$profile" == web ]]; then
         export CFLAGS_wasm32_unknown_unknown="$CFLAGS_wasm32_unknown_unknown -Oz"
     fi
     # Shared memory for GPUI's worker threads, as gpuicn's showcase builds it.
-    export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="-C target-feature=+atomics,+bulk-memory,+mutable-globals \
+    # The import limit is how large a function thin LTO copies from one crate
+    # into another: LLVM's own 100 makes the app 5% larger (#2301).
+    export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="-C target-feature=+atomics,+bulk-memory,+mutable-globals,+simd128 \
 -C link-arg=--shared-memory -C link-arg=--max-memory=1073741824 -C link-arg=--import-memory \
 -C link-arg=--export=__wasm_init_tls -C link-arg=--export=__tls_size \
--C link-arg=--export=__tls_align -C link-arg=--export=__tls_base -C link-arg=--export=__heap_base"
+-C link-arg=--export=__tls_align -C link-arg=--export=__tls_base -C link-arg=--export=__heap_base \
+-C llvm-args=-import-instr-limit=10"
     python3 scripts/prepare-gpui.py
-    cargo +"$toolchain" build --locked -p matty-web --target wasm32-unknown-unknown --profile "$profile"
+    cargo +"$toolchain" build --locked -p matty-web --features app --target wasm32-unknown-unknown --profile "$profile"
 
     local out="$target_dir/wasm32-unknown-unknown/$([[ $profile == dev ]] && echo debug || echo "$profile")"
     rm -rf "$dist"
     mkdir -p "$app"
     wasm-bindgen --target web --out-dir "$app" "$out/matty-web.wasm"
     if [[ "$profile" == web ]] && command -v wasm-opt >/dev/null; then
-        # The features rustc's wasm32 target emits, plus threads. Not
+        # The features rustc's wasm32 target emits, plus threads and SIMD. Not
         # --all-features: newer binaryen then emits imports browsers reject.
-        wasm-opt -Oz --converge --merge-similar-functions --strip-debug --enable-threads --enable-bulk-memory --enable-mutable-globals \
+        # One pass of -O3: it takes a minute, and compresses smaller than
+        # -Oz --converge, which took ten (#2301).
+        wasm-opt -O3 --merge-similar-functions --strip-debug --enable-threads --enable-bulk-memory --enable-mutable-globals \
             --enable-nontrapping-float-to-int --enable-sign-ext --enable-reference-types \
-            --enable-multivalue "$app/matty-web_bg.wasm" -o "$app/matty-web_bg.wasm"
+            --enable-multivalue --enable-simd "$app/matty-web_bg.wasm" -o "$app/matty-web_bg.wasm"
     fi
     # Cloudflare reads _headers from the root of the site, the rest is the app.
     cp "$crate/web/_headers" "$dist/"
@@ -207,8 +217,36 @@ PY
 
 deploy() {
     build
+    node "$crate/patch.mjs" https://karyalabs.dev/matty/app/
+    node "$crate/compress.mjs"
     # Signs in through the browser the first time; CLOUDFLARE_API_TOKEN works too.
     (cd "$crate" && npx --yes wrangler@4 deploy)
+}
+
+package() {
+    local version="${1:?usage: scripts/web package VERSION}"
+    local out="$root/target/dist/web" file
+    if [[ ! -f "$app/index.html" ]]; then
+        echo "error: no web build in $app; run scripts/web build" >&2
+        exit 1
+    fi
+    # Browsers download 6.5 MB instead of 27 when the web server sends the
+    # Brotli copies, and 10 MB with the gzip ones, for servers without Brotli.
+    # Few servers compress .wasm by themselves.
+    node "$crate/compress.mjs"
+    rm -rf "$out"
+    mkdir -p "$out/matty"
+    cp "$app"/* "$out/matty/"
+    # The sample workspace is for demo.karyalabs.dev.
+    rm "$out/matty/demo.sqlite.gz"
+    cp LICENSE "$out/matty/LICENSE.txt"
+    for file in "$out"/matty/*.{wasm,js,ttf}; do
+        gzip -9 -n -k "$file"
+    done
+    cp packaging/web/{Dockerfile,nginx.conf,config.sh} "$out/"
+    tar -czf "$out/Matty-$version-web.tar.gz" -C "$out" --owner=0 --group=0 matty
+    (cd "$out" && shasum -a 256 "Matty-$version-web.tar.gz" > SHA256SUMS)
+    ls -lh "$out" "$out/matty"
 }
 
 case "${1:-}" in
@@ -216,8 +254,9 @@ case "${1:-}" in
     build) shift; build "$@" ;;
     serve) shift; serve "$@" ;;
     deploy) deploy ;;
+    package) shift; package "$@" ;;
     *)
-        sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
         exit 2
         ;;
 esac
