@@ -32,8 +32,9 @@ Then in the same commit:
    the number of patches in the table.
 3. `python3 scripts/prepare-gpui.py` prints the same tree and changes nothing.
 
-If another pull request took your number, renumber yours, put it last in
-`series.json`, and move `vendor/gpui` aside to get the new tree and count.
+If another pull request took your number, renumber yours and put it last in
+`series.json`. Move `vendor/gpui` aside and run the script: the tree it calls
+unexpected is the new `tree`. Run it again, and raise the number in `docs/PINS.md`.
 
 Run it once more in a fresh clone or with `vendor/gpui` moved aside: the script
 applies the series from nothing only when the folder is not there.

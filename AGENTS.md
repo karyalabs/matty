@@ -50,8 +50,8 @@ What the change touches decides what else to run:
 | `matty-app`, `matty-web`, or a dependency of either | the browser type-check (skill `web-build`): **pull request CI does not build for the web** |
 | `matty-api`, `matty-sync`, `matty-store` | the live suites against a real server (skill `live-server`) |
 | window chrome, focus, keymap | the walk in [first-minutes.md](docs/journeys/first-minutes.md) (skill `run-matty`) |
-| a new control, screen or word on the desktop | the suite's `tab_walk::`, `screen_reader::` and `localization::`; a look with `MATTY_LOCALE=ar-XB`, which mirrors the window |
-| `site/` | `node --test site/*.test.mjs` |
+| a new control, screen or word on the desktop | the suite's `tab_walk::`, `screen_reader::` and `localization::`, and `cargo test -p matty-app --lib i18n::`; a look with `MATTY_LOCALE=ar-XB`, which mirrors most of the window ([what it doesn't](docs/journeys/persian-rtl.md)) |
+| `site/` | `node site/build.mjs && node --test site/*.test.mjs` (the build asks GitHub for the latest release; `--release <file>` takes a saved answer) |
 | `server-plugin/`, `push-relay/` | `scripts/server-plugin check` (Go and Node) |
 | `apps/mobile`, `crates/matty-mobile`, or a type it bridges | `scripts/mobile check` and `scripts/mobile test` (skill `phone-app`); `scripts/mobile libraries` too if a plugin or Gradle file changed |
 | `Cargo.lock`, `deny.toml` | `cargo deny --all-features check`; `python3 scripts/mobile-licenses.py` if a crate came or went |
@@ -90,8 +90,8 @@ the part you need.
 ## Invariants
 
 - **The main thread never does network or disk work**, and never opens the
-  database. Only the sync engine writes the store, in transactions from
-  `Store::write()`. [0002](docs/decisions/0002-only-sync-touches-the-database.md)
+  database. Only the sync engine writes the store, in immediate
+  transactions (`Store::write()`). [0002](docs/decisions/0002-only-sync-touches-the-database.md)
 - **A server's list may prune the cache only when it is whole.** An item that
   can't be read is left out of the answer, not gone from the server. Ask through
   `whole` in `matty-sync/src/load.rs`, and delete nothing when it says `false`.
@@ -105,7 +105,8 @@ the part you need.
 - **A message's picture is drawn through `decoded_images::source`**, never
   `ImageSource::Image`, which GPUI keeps in memory for good.
 - **Text a user reads goes through `t!`** and a `.ftl` file. `// i18n-ignore`
-  marks a name shown as it is. A test finds the rest.
+  marks a name shown as it is. Import it as `use crate::t;`: the test that
+  looks for forgotten words reads only files with that line.
 - **Rows can run from right to left**: `.mirror_row(theme.direction)`, then
   `justify_reading_start` and not `justify_start`, which is always the left edge.
 - **Tokens and message text never reach a log message**; log fields that hold

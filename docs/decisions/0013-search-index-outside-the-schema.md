@@ -3,7 +3,8 @@
 **Decision.** The full-text index over cached posts (`posts_search`,
 `crates/matty-store/src/search_index.rs`) is not in `migrations/`. The sync
 engine looks once a minute and builds it when a cache holds 100,000 posts, never
-in the browser. The search still reads each post that the index names.
+in the browser. The search still reads each post that the index names. A search in a
+named channel, or for common words only, doesn't use it.
 
 **Why it looks wrong.** Every other table comes from a numbered migration. An
 index that needs its answers checked seems to do half its job, and "why does my

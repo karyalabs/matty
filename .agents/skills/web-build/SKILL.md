@@ -46,7 +46,7 @@ with `opt-level = "z"` in `[profile.web.package]`. Don't lower `opt-level` for
 the rest: `docs/decisions/0007-web-build-profile.md`.
 
 What makes it jump: a second way to decode the models. Serde compiles every
-model once more for each kind of deserializer, which cost over 600 KB once.
+model once more for each kind of deserializer, hundreds of kilobytes.
 Decode through `matty_api::lenient` or `serde_json::from_slice`.
 
 `wasm-opt` (binaryen 132) must be on `PATH` for a real size. Without it the
