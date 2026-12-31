@@ -3,6 +3,7 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:matty/conversation.dart';
 import 'package:matty/sharing.dart';
@@ -61,6 +62,20 @@ void main() {
     await enter(tester);
     await phone.share('A link');
     await waitFor(tester, offered);
+    // Looking something up in another app first leaves the screen as it is.
+    final screen = tester.state(find.byType(ShareScreen));
+    for (var away = 0; away < 2; away++) {
+      const <AppLifecycleState>[
+        .inactive,
+        .hidden,
+        .paused,
+        .hidden,
+        .inactive,
+        .resumed,
+      ].forEach(tester.binding.handleAppLifecycleStateChanged);
+      await tester.pumpAndSettle(const Duration(seconds: 1));
+      expect(tester.state(find.byType(ShareScreen)), screen);
+    }
     await pick(tester, 'A link');
     // The latest is what counts.
     await phone.share('Another link');

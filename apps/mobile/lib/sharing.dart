@@ -29,6 +29,9 @@ class Sharing(final MattyCore _core, final GlobalKey<NavigatorState> _navigator)
   /// What the phone handed over, which it does only once, until it has a place
   /// or the user does not want it anymore.
   Future<Shared>? _taken;
+
+  /// What the screen that is open offers.
+  Future<Shared>? _offered;
   bool _looking = false;
 
   void start() {
@@ -70,7 +73,7 @@ class Sharing(final MattyCore _core, final GlobalKey<NavigatorState> _navigator)
     _looking = true;
     try {
       final isNew = await _channel.invokeMethod<bool>('waiting') == true;
-      if (!isNew && _taken == null) return;
+      if (!isNew && (_taken == null || _taken == _offered)) return;
       await _core.until(() => _core.stage == .signedOut || _ready, const Duration(seconds: 15));
       if (!_ready) {
         if (!_waits && _core.stage == .signedOut) {
@@ -81,7 +84,7 @@ class Sharing(final MattyCore _core, final GlobalKey<NavigatorState> _navigator)
       }
       _waits = false;
       await WidgetsBinding.instance.endOfFrame;
-      final shared = _taken = isNew ? _take() : _taken!;
+      final shared = _offered = _taken = isNew ? _take() : _taken!;
       final navigator = _navigator.currentState!..popUntil((route) => route.isFirst);
       final screen = MaterialPageRoute<void>(builder: (_) => ShareScreen(shared));
       final workspace = _core.workspace;
@@ -96,6 +99,7 @@ class Sharing(final MattyCore _core, final GlobalKey<NavigatorState> _navigator)
   void _closed(Future<Shared> shared, int workspace) {
     // Another app shared something since.
     if (_taken != shared) return;
+    _offered = null;
     if (_ready && _core.workspace == workspace) {
       _taken = null;
     } else {
