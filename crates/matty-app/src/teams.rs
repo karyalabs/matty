@@ -761,7 +761,7 @@ impl TeamsModel {
                         .padding_end(style_theme.direction, style_theme.space(2.))
                         .min_w_0()
                         .mirror_row(style_theme.direction)
-                        .justify_start()
+                        .justify_reading_start(&style_theme)
                         .text(
                             HEADER_NAME,
                             style_theme.colors.sidebar_foreground,

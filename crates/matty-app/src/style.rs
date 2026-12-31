@@ -498,6 +498,14 @@ pub trait TypeStyleExt: Styled + Sized {
         }
     }
 
+    /// Packs a row against the edge reading starts from.
+    fn justify_reading_start(self, theme: &UiTheme) -> Self {
+        match theme.direction {
+            Direction::Ltr => self.justify_start(),
+            Direction::Rtl => self.justify_end(),
+        }
+    }
+
     /// Puts its children in the middle, both ways.
     fn centered(self) -> Self {
         self.flex().items_center().justify_center()
@@ -885,7 +893,7 @@ pub(crate) fn more_options_trigger(
         .flex()
         .mirror_row(theme.direction)
         .items_center()
-        .justify_start()
+        .justify_reading_start(theme)
         .gap(theme.space(2.))
         .type_style(UI, theme)
         .text_color(theme.colors.muted_foreground)

@@ -2220,7 +2220,7 @@ impl SidebarView {
             .gap(theme.space(1.5))
             .rounded(scaled(&theme, 7.))
             .mirror_row(theme.direction)
-            .justify_start()
+            .justify_reading_start(&theme)
             .bg(palette.sidebar_field)
             .text_color(quiet)
             .font_weight(gpui_kit::FontWeight::NORMAL)
@@ -3266,7 +3266,7 @@ impl SidebarView {
             .flex()
             .mirror_row(theme.direction)
             .items_center()
-            .justify_start()
+            .justify_reading_start(&theme)
             .gap(theme.space(1.))
             .text(SECTION, theme.colors.sidebar_muted_foreground(), &theme)
             // Alt+click folds or opens every category at once (#1549), as

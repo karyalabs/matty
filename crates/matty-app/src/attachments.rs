@@ -1300,6 +1300,7 @@ pub fn post_files(
                 cx,
             )
             .flex_wrap()
+            .justify_reading_start(theme)
             .restrict_scroll_to_axis()
             // The strip has scrolled by now; a sideways swipe stops here
             // rather than also nudging the message list (#623).
@@ -1313,6 +1314,7 @@ pub fn post_files(
             // Cards that don't fit beside each other go on the next line.
             attachment_group(id!("{prefix}.cards"), cards, cx)
                 .flex_wrap()
+                .justify_reading_start(theme)
                 .restrict_scroll_to_axis()
         }))
 }

@@ -896,7 +896,7 @@ impl AccountView {
             .aria_label(label)
             .w_full()
             .mirror_row(theme.direction)
-            .justify_start()
+            .justify_reading_start(&theme)
             .gap(theme.space(2.))
             .child(custom_status::emoji(&emoji, scaled(&theme, 16.), cx))
             .child(
@@ -1160,7 +1160,7 @@ impl Render for AccountView {
                         .h(scaled(&theme, 40.))
                         .px(theme.space(1.5))
                         .mirror_row(theme.direction)
-                        .justify_start()
+                        .justify_reading_start(&theme)
                     }),
             )
             .child(self.status_dialog(window, cx))
