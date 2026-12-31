@@ -668,38 +668,24 @@ async fn threads_and_drafts() {
     assert!(posts::draft(store.conn(), "c1", "").unwrap().is_none());
 }
 
-/// A message sent from another tab: the draft it was goes here too, so it is
-/// not offered again. Any other message leaves the draft alone.
+/// The app hears of a message the user sent from another tab, to let go of
+/// the draft it was; not of one a webhook or the server posted as them.
 #[tokio::test]
-async fn a_draft_sent_elsewhere_is_gone_here() {
-    let draft = |root_id: &str, message: &str| {
-        event(WsEvent::DraftCreated(Draft {
-            user_id: ME.into(),
-            channel_id: "c1".into(),
-            root_id: root_id.into(),
-            message: message.into(),
-            update_at: 5,
-            ..Draft::default()
-        }))
-    };
-    let mine = |id: &str, root_id: &str, message: &str| {
-        let post = Post {
-            message: message.into(),
-            ..post(id, "c1", root_id, ME, 20)
-        };
-        posted(post, &[])
-    };
-    let (seen, store, _dir) = run(vec![
-        draft("", "Lunch at noon? "),
-        draft("r1", "half a reply"),
-        mine("p2", "", "Lunch at noon?"),
-        mine("p3", "r1", "another reply"),
+async fn a_message_sent_elsewhere_is_told() {
+    let mine = |id: &str| post(id, "c1", "", ME, 20);
+    let mut webhook = mine("p3");
+    webhook.props = serde_json::from_str(r#"{"from_webhook": "true"}"#).unwrap();
+    let mut joined = mine("p4");
+    joined.kind = "system_join_channel".into();
+    let (seen, ..) = run(vec![
+        posted(mine("p2"), &[]),
+        posted(webhook, &[]),
+        posted(joined, &[]),
+        posted(post("p5", "c1", "", "u2", 20), &[]),
     ])
     .await;
     let sent = all!(seen, ChangeSet::SentElsewhere(post) => post.id.clone());
-    assert_eq!(sent, ["p2", "p3"]);
-    assert!(posts::draft(store.conn(), "c1", "").unwrap().is_none());
-    assert!(posts::draft(store.conn(), "c1", "r1").unwrap().is_some());
+    assert_eq!(sent, ["p2"]);
 }
 
 /// Another client marking direct and group messages read sends one

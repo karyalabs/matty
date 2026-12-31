@@ -2396,10 +2396,18 @@ pub(crate) trait PostHost:
         self.draft.files_match(key, &self.tray, expected)
     }
 
-    /// Whether the composer holds a draft for `key` right now.
-    fn shows_draft(&self, key: &DraftKey, cx: &App) -> bool {
+    /// Whether the composer holds a draft for `key` right now whose text and
+    /// files `test` is true of.
+    fn holds_draft(
+        &self,
+        key: &DraftKey,
+        test: &dyn Fn(&str, &[Upload]) -> bool,
+        cx: &App,
+    ) -> bool {
+        let text = self.composer.read(cx).value(cx);
         self.draft.key() == Some(key)
-            && (!self.composer.read(cx).value(cx).trim().is_empty() || !self.tray.is_empty())
+            && (!text.trim().is_empty() || !self.tray.is_empty())
+            && test(&text, self.tray.uploads())
     }
 
     /// Takes a draft that changed elsewhere (another device, Drafts).

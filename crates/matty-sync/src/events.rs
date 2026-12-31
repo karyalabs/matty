@@ -67,8 +67,10 @@ pub(crate) fn apply(
             // Before `new_post`, which takes a send of our own off the outbox.
             let sent_here = outbox::get(conn, &post.pending_post_id)?.is_some();
             new_post(conn, &post, me, mentions_me, dirty, fetches)?;
-            if me.is_some_and(|me| post.user_id == me) && !sent_here {
-                drop_sent_draft(conn, &post)?;
+            // A webhook or the server may post under the user's name too.
+            let written =
+                !matty_model::authors::from_webhook(&post) && !post.kind.starts_with("system_");
+            if me.is_some_and(|me| post.user_id == me) && written && !sent_here {
                 dirty
                     .direct
                     .push(ChangeSet::SentElsewhere(Arc::new(post.clone())));
@@ -505,16 +507,6 @@ pub(crate) fn apply(
 
 /// Stores a post the cache has not seen and counts it in its channel and
 /// thread. A post in a channel the cache does not hold fetches the channel.
-/// Drops the stored draft that `post`, sent by the user elsewhere, was, so it
-/// does not come back at the next launch.
-fn drop_sent_draft(conn: &Connection, post: &Post) -> Result<(), StoreError> {
-    let draft = posts::draft(conn, &post.channel_id, &post.root_id)?;
-    if draft.is_some_and(|draft| post.says(&draft.message, &draft.file_ids)) {
-        posts::delete_draft(conn, &post.channel_id, &post.root_id)?;
-    }
-    Ok(())
-}
-
 fn new_post(
     conn: &Connection,
     post: &Post,

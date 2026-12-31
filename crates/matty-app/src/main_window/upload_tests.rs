@@ -219,5 +219,13 @@ fn a_draft_sent_in_another_tab_leaves_the_composer(cx: &mut TestAppContext) {
         });
         this.apply(&sent("Lunch"), window, cx);
         assert_eq!(text(this, cx), "Lunch at one");
+        // A file on its way here was no part of what was sent.
+        this.channel.update(cx, |view, cx| {
+            view.composer.set_text("Lunch", window, cx);
+            view.add_sources(file("/tmp/menu.pdf"), cx);
+        });
+        this.apply(&sent("Lunch"), window, cx);
+        assert_eq!(text(this, cx), "Lunch");
+        assert_eq!(this.channel.read(cx).tray.uploads().len(), 1);
     });
 }
