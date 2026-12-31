@@ -221,8 +221,12 @@ fn tab_goes_through_every_pane(cx: &mut TestAppContext) {
         let nodes = tree.reached();
         let named = |name: &str| *nodes.iter().find(|node| node.label() == name).unwrap();
         let [left, ..] = named("Resize right pane").bounds();
-        cx.simulate_accessibility_action(named("Expand").id, AccessibleAction::Focus);
-        let mut stops = vec![stop(named("Expand"))];
+        // Where Matty draws the window's own buttons, as on Windows, they
+        // are in a row with Recent mentions, above Expand.
+        let first = |node: &&&Node| ["Expand", "Recent mentions"].contains(&node.label());
+        let first = nodes.iter().find(first).unwrap();
+        cx.simulate_accessibility_action(first.id, AccessibleAction::Focus);
+        let mut stops = vec![stop(first)];
         while stops.last().unwrap().1 != "Resize right pane" {
             assert!(stops.len() < 40, "{what}: {stops:#?}");
             cx.press("tab");
