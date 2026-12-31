@@ -11199,9 +11199,12 @@ impl SseDecode for crate::api::rows::CoreEvent {
             1 => {
                 let mut var_channelId = <String>::sse_decode(deserializer);
                 let mut var_about = <crate::api::rows::ChannelAbout>::sse_decode(deserializer);
+                let mut var_elsewhere =
+                    <Option<crate::api::rows::ChannelRow>>::sse_decode(deserializer);
                 return crate::api::rows::CoreEvent::About {
                     channel_id: var_channelId,
                     about: var_about,
+                    elsewhere: var_elsewhere,
                 };
             }
             2 => {
@@ -16940,10 +16943,15 @@ impl flutter_rust_bridge::IntoDart for crate::api::rows::CoreEvent {
             crate::api::rows::CoreEvent::Notice { notice } => {
                 [0.into_dart(), notice.into_into_dart().into_dart()].into_dart()
             }
-            crate::api::rows::CoreEvent::About { channel_id, about } => [
+            crate::api::rows::CoreEvent::About {
+                channel_id,
+                about,
+                elsewhere,
+            } => [
                 1.into_dart(),
                 channel_id.into_into_dart().into_dart(),
                 about.into_into_dart().into_dart(),
+                elsewhere.into_into_dart().into_dart(),
             ]
             .into_dart(),
             crate::api::rows::CoreEvent::Pinned { channel_id, rows } => [
@@ -20910,10 +20918,15 @@ impl SseEncode for crate::api::rows::CoreEvent {
                 <i32>::sse_encode(0, serializer);
                 <crate::api::rows::Notice>::sse_encode(notice, serializer);
             }
-            crate::api::rows::CoreEvent::About { channel_id, about } => {
+            crate::api::rows::CoreEvent::About {
+                channel_id,
+                about,
+                elsewhere,
+            } => {
                 <i32>::sse_encode(1, serializer);
                 <String>::sse_encode(channel_id, serializer);
                 <crate::api::rows::ChannelAbout>::sse_encode(about, serializer);
+                <Option<crate::api::rows::ChannelRow>>::sse_encode(elsewhere, serializer);
             }
             crate::api::rows::CoreEvent::Pinned { channel_id, rows } => {
                 <i32>::sse_encode(2, serializer);
