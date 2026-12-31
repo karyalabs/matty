@@ -9,7 +9,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui_kit::{App, ClipboardItem, Context, Entity, Image, SharedString, Task, Window};
+use gpui_kit::{
+    App, ClipboardItem, Context, Entity, Image, KeyDownEvent, SharedString, Task, Window,
+};
 use matty_api::ChannelPatch;
 use matty_sync::{Command, Request};
 
@@ -22,7 +24,7 @@ use crate::right_pane::{RightPaneContent, RightPaneEvent, RightPaneView};
 use crate::send_online::Keep;
 use crate::surface::{PostEvent, PostHost};
 use crate::ui::toast::{Notice, ToastState};
-use crate::{channel, main_window, nudges, preview, send_online, settings, t};
+use crate::{actions, channel, main_window, nudges, preview, send_online, settings, t};
 
 /// A message on its way out of a composer.
 pub(crate) struct Outgoing<'a> {
@@ -41,6 +43,36 @@ pub(crate) struct Outgoing<'a> {
 /// as the window's own, so this is a mistake there.
 pub(crate) fn unanswered() {
     tracing::error!("a view asked for something its window doesn't answer");
+}
+
+/// The character a key types, for a window that hands it to its composer.
+/// Keys with Cmd or Ctrl, Space and Enter stay with whatever has focus.
+pub(crate) fn typed_text(event: &KeyDownEvent) -> Option<String> {
+    let modifiers = event.keystroke.modifiers;
+    if modifiers.control || modifiers.platform || modifiers.function {
+        return None;
+    }
+    let text = event.keystroke.key_char.clone()?;
+    let types = !text.is_empty() && text.chars().all(|c| !c.is_control() && !c.is_whitespace());
+    types.then_some(text)
+}
+
+/// Whether focus rests on the window, a pane or a button of theirs, which
+/// take no characters: a text field, a menu, a dialog, a selected message
+/// and the sidebar's list have keys of their own.
+pub(crate) fn focus_rests(window: &Window) -> bool {
+    const RESTING: [&str; 7] = [
+        actions::MAIN_WINDOW,
+        actions::POP_OUT,
+        actions::SPLIT_PANE,
+        "SelectionRoot", // i18n-ignore: a key context
+        actions::CHANNEL_VIEW,
+        actions::RIGHT_PANE,
+        "Composer", // i18n-ignore: a key context
+    ];
+    window.context_stack().iter().all(|context| {
+        RESTING.iter().any(|name| context.contains(name)) && !context.contains("Input")
+    })
 }
 
 /// Shows sync's change to the open channel's posts.
