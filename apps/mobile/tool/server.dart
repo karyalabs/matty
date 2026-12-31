@@ -939,13 +939,20 @@ class FakeServer._(final HttpServer _http, final bool _log) {
               'multiselect': true,
               'optional': true,
             },
-            {'display_name': 'Day', 'name': 'day', 'type': 'date', 'default': '2027-01-11'},
+            {
+              'display_name': 'Day',
+              'name': 'day',
+              'type': 'date',
+              'default': '2027-01-11',
+              'datetime_config': {'min_date': '2027-01-04', 'max_date': '2027-01-15'},
+            },
             {
               'display_name': 'Start',
               'name': 'start',
               'type': 'datetime',
               'optional': true,
               'default': '2027-01-11T09:30:00Z',
+              'datetime_config': {'time_interval': 30, 'location_timezone': 'Asia/Kolkata'},
             },
           ]
         : [

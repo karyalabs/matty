@@ -324,8 +324,14 @@ class Answer(var FormField field) {
     FieldKind_Radio(:final list) || FieldKind_Menu(:final list) => startOf(list),
     _ => const [],
   };
+
+  /// What the clocks show then, in the time zone the field names.
   late DateTime? at = switch (field.kind) {
-    FieldKind_Day(:final start, :final withTime) => _moment(start, withTime: withTime),
+    FieldKind_Day(:final start, :final withTime, :final zone) => _moment(
+      start,
+      withTime: withTime,
+      zone: zone,
+    ),
     _ => null,
   };
 
@@ -335,10 +341,18 @@ class Answer(var FormField field) {
       FieldKind_Text() => .text(text: text.text),
       FieldKind_Check() => .check(checked: checked),
       FieldKind_Radio() || FieldKind_Menu() => .chosen(choices: chosen),
-      FieldKind_Day(withTime: true) => .time(at: at?.millisecondsSinceEpoch),
+      FieldKind_Day(withTime: true, :final zone) => .time(
+        at: switch (at) {
+          final at? when zone.isNotEmpty => momentIn(
+            zone: zone,
+            clock: WallTime(day: _day(at), hour: at.hour, minute: at.minute),
+          ),
+          final at => at?.millisecondsSinceEpoch,
+        },
+      ),
       FieldKind_Day() => .day(
         day: switch (at) {
-          final at? => Day(year: at.year, month: at.month, day: at.day),
+          final at? => _day(at),
           null => null,
         },
       ),
@@ -346,18 +360,34 @@ class Answer(var FormField field) {
   );
 }
 
-/// The moment an integration means. A day without a time is at nine.
-DateTime? _moment(String text, {required bool withTime}) {
+Day _day(DateTime at) => Day(year: at.year, month: at.month, day: at.day);
+
+/// What the clocks in [zone] show at [at], or the phone's when it is empty.
+DateTime _clock(int at, String zone) => switch (zone.isEmpty ? null : clockIn(zone: zone, at: at)) {
+  WallTime(:final day, :final hour, :final minute) => DateTime(
+    day.year,
+    day.month,
+    day.day,
+    hour,
+    minute,
+  ),
+  null => .fromMillisecondsSinceEpoch(at),
+};
+
+/// The moment an integration means. A day without a time is at noon.
+DateTime? _moment(String text, {required bool withTime, required String zone}) {
   if (text.isEmpty) return null;
   if (withTime) {
-    if (momentFrom(text: text) case final at?) return .fromMillisecondsSinceEpoch(at);
+    if (momentFrom(text: text) case final at?) return _clock(at, zone);
   }
-  final now = DateTime.now();
-  final day = dayFrom(
-    text: text,
-    today: Day(year: now.year, month: now.month, day: now.day),
-  );
-  return day == null ? null : DateTime(day.year, day.month, day.day, withTime ? 9 : 0);
+  final day = dayFrom(text: text, today: _day(_clock(DateTime.now().millisecondsSinceEpoch, zone)));
+  return day == null ? null : DateTime(day.year, day.month, day.day, withTime ? 12 : 0);
+}
+
+/// The time closest to [at] of those [step] minutes apart, on the same day.
+DateTime _onStep(DateTime at, int step) {
+  final minutes = ((at.hour * 60 + at.minute) / step).round() * step;
+  return DateTime(at.year, at.month, at.day, 0, minutes < 24 * 60 ? minutes : minutes - step);
 }
 
 class _FormScreenState extends State<FormScreen> with ForAccount, FillsIn {
@@ -647,32 +677,35 @@ mixin FillsIn<T extends StatefulWidget> on State<T> {
           },
         ),
       ),
-      FieldKind_Day(:final withTime, :final first, :final last) => Labeled(
-        label: label,
-        problem: problem,
-        note: note,
-        child: ChoiceBox(
-          switch (answer.at) {
-            final at? => _written(at, withTime: withTime),
-            null => '',
-          },
-          hint: hint ?? (withTime ? 'Choose a day and a time' : 'Choose a day'),
-          icon: LucideIcons.calendar,
-          onClear: field.required_ ? null : () => _changed(answer, () => answer.at = null),
-          onTap: () async {
-            FocusManager.instance.primaryFocus?.unfocus();
-            final at = await _pickMoment(
-              title: field.label,
-              withTime: withTime,
-              start: answer.at,
-              first: _moment(first, withTime: false),
-              last: _moment(last, withTime: false),
-            );
-            if (at == null || !mounted) return;
-            _changed(answer, () => answer.at = at);
-          },
+      FieldKind_Day(:final withTime, :final first, :final last, :final step, :final zone) =>
+        Labeled(
+          label: label,
+          problem: problem,
+          note: note,
+          child: ChoiceBox(
+            switch (answer.at) {
+              final at? => _written(at, withTime: withTime),
+              null => '',
+            },
+            hint: hint ?? (withTime ? 'Choose a day and a time' : 'Choose a day'),
+            icon: LucideIcons.calendar,
+            onClear: field.required_ ? null : () => _changed(answer, () => answer.at = null),
+            onTap: () async {
+              FocusManager.instance.primaryFocus?.unfocus();
+              final at = await _pickMoment(
+                title: field.label,
+                withTime: withTime,
+                start: answer.at,
+                first: _moment(first, withTime: false, zone: zone),
+                last: _moment(last, withTime: false, zone: zone),
+                step: step,
+                zone: zone,
+              );
+              if (at == null || !mounted) return;
+              _changed(answer, () => answer.at = at);
+            },
+          ),
         ),
-      ),
     };
   }
 
@@ -693,13 +726,26 @@ mixin FillsIn<T extends StatefulWidget> on State<T> {
     required DateTime? start,
     required DateTime? first,
     required DateTime? last,
-  }) {
-    final today = DateUtils.dateOnly(DateTime.now());
+    required int step,
+    required String zone,
+  }) async {
+    final today = DateUtils.dateOnly(_clock(DateTime.now().millisecondsSinceEpoch, zone));
     // The last day counts until its end.
     final end = last == null ? null : DateTime(last.year, last.month, last.day, 23, 59);
     var at = start ?? (withTime ? today.add(const Duration(hours: 9)) : today);
     if (first != null && at.isBefore(first)) at = first;
     if (end != null && at.isAfter(end)) at = end;
-    return pickDate(context, title: title, withTime: withTime, start: at, first: first, last: end);
+    if (withTime) at = _onStep(at, step);
+    final picked = await pickDate(
+      context,
+      title: title,
+      withTime: withTime,
+      start: at,
+      first: first,
+      last: end,
+      // The wheel turns by a part of an hour.
+      step: step.gcd(60),
+    );
+    return picked == null || !withTime ? picked : _onStep(picked, step);
   }
 }

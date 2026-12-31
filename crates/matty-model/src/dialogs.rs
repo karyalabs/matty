@@ -2,7 +2,7 @@
 //! what is wrong with them, and how the integration reads them. The forms
 //! themselves are the apps'.
 
-use jiff::{Span, civil::Date};
+use jiff::{Span, civil::Date, tz::TimeZone};
 use matty_api::models::DialogElement;
 use serde_json::Value;
 
@@ -92,6 +92,58 @@ pub fn problem(element: &DialogElement, value: &FieldValue) -> Option<String> {
     }
 }
 
+/// The first and the last day `element` takes, written as [`resolve`] reads
+/// them, or empty.
+pub fn limits(element: &DialogElement) -> (&str, &str) {
+    let config = &element.datetime_config;
+    fn either<'a>(new: &'a str, old: &'a str) -> &'a str {
+        if new.is_empty() { old } else { new }
+    }
+    (
+        either(&config.min_date, &element.min_date),
+        either(&config.max_date, &element.max_date),
+    )
+}
+
+/// The minutes between the times `element` takes, counted from midnight: 1
+/// when it takes every time.
+pub fn minutes_apart(element: &DialogElement) -> i64 {
+    let config = &element.datetime_config;
+    let step = match config.time_interval {
+        0 => element.time_interval,
+        step => step,
+    };
+    let fits = (1..=1440).contains(&step) && 1440 % step == 0;
+    if fits && !config.manual_time_entry {
+        step
+    } else {
+        1
+    }
+}
+
+/// The time zone `element` shows and takes its time in, when it is not the
+/// user's own.
+pub fn time_zone(element: &DialogElement) -> Option<(&str, TimeZone)> {
+    let name = element.datetime_config.location_timezone.trim();
+    if element.kind != "datetime" || name.is_empty() {
+        return None;
+    }
+    Some((name, TimeZone::get(name).ok()?))
+}
+
+/// What to know about `element`, under it: its help, and the time zone of a
+/// time that is not in the user's own.
+pub fn help(element: &DialogElement) -> String {
+    let zone = time_zone(element)
+        .map(|(name, _)| format!("Times are in {} time.", name.replace('_', " ")));
+    [Some(element.help_text.clone()), zone]
+        .into_iter()
+        .flatten()
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// `value` as the integration reads it: a number for a `number` field, a
 /// bool for a checkbox, `null` for nothing.
 pub fn submitted(element: &DialogElement, value: &FieldValue) -> Value {
@@ -125,7 +177,7 @@ pub fn submitted(element: &DialogElement, value: &FieldValue) -> Value {
 }
 
 /// The day `text` names, counted from `today`: `today`, `tomorrow`,
-/// `yesterday`, `+3d`, `-1w`, `+2m`, or a date such as `2026-12-02` (a
+/// `yesterday`, `+3d`, `-1w`, `+2m`, `+1y`, or a date such as `2026-12-02` (a
 /// datetime's date part counts too).
 pub fn resolve(text: &str, today: Date) -> Option<Date> {
     let text = text.trim().to_lowercase();
@@ -136,7 +188,7 @@ pub fn resolve(text: &str, today: Date) -> Option<Date> {
         "yesterday" => return today.yesterday().ok(),
         _ => {}
     }
-    if let Some(unit) = text.chars().last().filter(|unit| "dwm".contains(*unit))
+    if let Some(unit) = text.chars().last().filter(|unit| "dwmy".contains(*unit))
         && let Some(count) = text
             .strip_suffix(unit)
             .filter(|count| count.starts_with(['+', '-']) && count.len() <= 5)
@@ -145,7 +197,8 @@ pub fn resolve(text: &str, today: Date) -> Option<Date> {
         let span = match unit {
             'd' => Span::new().try_days(count),
             'w' => Span::new().try_weeks(count),
-            _ => Span::new().try_months(count),
+            'm' => Span::new().try_months(count),
+            _ => Span::new().try_years(count),
         };
         return span.ok().and_then(|span| today.checked_add(span).ok());
     }
@@ -282,11 +335,44 @@ mod tests {
         assert_eq!(read("+3d"), Some(day("2026-12-05")));
         assert_eq!(read("-1w"), Some(day("2026-11-25")));
         assert_eq!(read("+2m"), Some(day("2027-02-02")));
+        assert_eq!(read("+1M"), Some(day("2027-01-02")));
+        assert_eq!(read("+1y"), Some(day("2027-12-02")));
         assert_eq!(read("2027-01-15"), Some(day("2027-01-15")));
         assert_eq!(read("2027-01-15T10:00:00Z"), Some(day("2027-01-15")));
         assert_eq!(read(""), None);
         assert_eq!(read("3d"), None);
         assert_eq!(read("+99999d"), None);
         assert_eq!(read("soon"), None);
+    }
+
+    /// As Mattermost 12.2 sends them. It drops `min_date` and its like when
+    /// they stand on their own, which is how older servers have them.
+    #[test]
+    fn a_time_keeps_to_what_the_integration_asks() {
+        let read = |json: &str| -> DialogElement { serde_json::from_str(json).unwrap() };
+        let new = read(
+            r#"{"type": "datetime", "help_text": "For all.", "datetime_config":
+            {"min_date": "today", "max_date": "+1y", "time_interval": 30,
+             "location_timezone": "Asia/Kolkata"}}"#,
+        );
+        assert_eq!(limits(&new), ("today", "+1y"));
+        assert_eq!(help(&new), "For all.\nTimes are in Asia/Kolkata time.");
+        assert_eq!(minutes_apart(&new), 30);
+
+        let old = read(
+            r#"{"type": "datetime", "min_date": "tomorrow", "time_interval": 15,
+            "datetime_config": null}"#,
+        );
+        assert_eq!(limits(&old), ("tomorrow", ""));
+        assert_eq!(minutes_apart(&old), 15);
+        assert_eq!(help(&old), "");
+
+        // One the day cannot be cut into, and one the user may type over.
+        let odd = r#"{"datetime_config": {"time_interval": 7}}"#;
+        assert_eq!(minutes_apart(&read(odd)), 1);
+        let typed = r#"{"datetime_config": {"time_interval": 30, "manual_time_entry": true}}"#;
+        assert_eq!(minutes_apart(&read(typed)), 1);
+        let nowhere = r#"{"type": "datetime", "datetime_config": {"location_timezone": "Moon"}}"#;
+        assert_eq!(help(&read(nowhere)), "");
     }
 }
