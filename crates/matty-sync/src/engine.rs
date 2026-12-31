@@ -2766,10 +2766,10 @@ impl Engine {
             if !failed {
                 let roots_only = matches!(cached_crt(self.store.conn()), Ok(true));
                 let shown = POSTS_WINDOW + history.extra;
-                match posts::count_after(self.store.conn(), &channel_id, i64::MIN, roots_only) {
-                    Ok(count) if count > shown => history.extra += HISTORY_PAGE as usize,
-                    Ok(_) if self.demo => history.at_start = true,
-                    Ok(_) => failed = true,
+                match posts::has_more_than(self.store.conn(), &channel_id, shown, roots_only) {
+                    Ok(true) => history.extra += HISTORY_PAGE as usize,
+                    Ok(false) if self.demo => history.at_start = true,
+                    Ok(false) => failed = true,
                     Err(error) => tracing::error!(%error, "could not read a posts snapshot"),
                 }
                 dirty.channels.insert(channel_id.clone());

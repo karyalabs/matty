@@ -1019,3 +1019,30 @@ fn a_thread_read_from_a_reply_on_is_the_end_of_the_whole_thread() {
     let since = posts::thread_since(conn, "root", 112, "r36").unwrap();
     assert_eq!(ids(&since), ["r36", "r37", "r38", "r39"]);
 }
+
+/// "More than this many" agrees with counting them all, deleted posts and
+/// replies left out as the channel view leaves them.
+#[test]
+fn has_more_than_agrees_with_the_count() {
+    let mut store = Store::open_in_memory().unwrap();
+    let tx = store.write().unwrap();
+    let mut batch: Vec<Post> = (0..9).map(|i| post(&format!("p{i}"), "c", i)).collect();
+    batch.extend((0..4).map(|i| reply(&format!("r{i}"), "p0", 20 + i)));
+    posts::insert_posts(&tx, &batch).unwrap();
+    posts::mark_deleted(&tx, "p3", 50).unwrap();
+    tx.commit().unwrap();
+    let conn = store.conn();
+    for roots_only in [false, true] {
+        let count = posts::count_after(conn, "c", i64::MIN, roots_only).unwrap();
+        assert_eq!(count, if roots_only { 8 } else { 12 });
+        for shown in 0..15 {
+            let more = posts::has_more_than(conn, "c", shown, roots_only).unwrap();
+            assert_eq!(
+                more,
+                count > shown,
+                "{shown} shown, roots only: {roots_only}"
+            );
+        }
+    }
+    assert!(!posts::has_more_than(conn, "empty", 0, false).unwrap());
+}

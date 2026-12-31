@@ -567,6 +567,26 @@ pub fn count_after(
     Ok(usize::try_from(count).unwrap_or(0))
 }
 
+/// Whether `channel_id` has more than `shown` live posts cached, without
+/// counting a long history to its end.
+pub fn has_more_than(
+    conn: &Connection,
+    channel_id: &str,
+    shown: usize,
+    roots_only: bool,
+) -> Result<bool> {
+    let roots = if roots_only { "AND root_id = ''" } else { "" };
+    let sql = format!(
+        "SELECT COUNT(*) FROM (SELECT 1 FROM posts
+         WHERE channel_id = ?1 AND delete_at = 0 {roots} LIMIT ?2)"
+    );
+    let limit = sql_limit(shown).saturating_add(1);
+    let count: i64 = conn
+        .prepare_cached(&sql)?
+        .query_row(params![channel_id, limit], |row| row.get(0))?;
+    Ok(count == limit)
+}
+
 /// Lightweight `create_at` index matching [`posts_window`] ordering and
 /// optional post-`LIMIT` `floor` filtering without loading bodies or metadata.
 pub fn window_index(
