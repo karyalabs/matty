@@ -188,8 +188,9 @@ struct Session {
     connected_at: Option<Instant>,
     /// How often in a row it was lost soon after.
     lapses: u32,
-    /// Nobody else is in the call: leaving it ends it.
-    alone: Rc<Cell<bool>>,
+    /// Nobody else is in the call: leaving it ends it. `None` until the
+    /// server said who is in it.
+    alone: Rc<Cell<Option<bool>>>,
 }
 
 /// A call lost this often, each time soon after it was joined, is no call:
@@ -457,9 +458,9 @@ impl Session {
     /// Tells the app of the call when it changed.
     fn tell(&mut self) {
         let people = &self.roster.call.participants;
-        // Nobody known yet is not alone: the server has not said who is in.
+        let known = !people.is_empty();
         self.alone
-            .set(!people.is_empty() && people.iter().all(|person| person.here));
+            .set(known.then(|| people.iter().all(|person| person.here)));
         if self.told.as_ref() != Some(&self.roster.call) {
             self.told = Some(self.roster.call.clone());
             let _ = self

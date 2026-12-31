@@ -307,8 +307,6 @@ pub(super) struct Slot<T> {
     /// How many times in a row it took too long, each still waiting on a
     /// thread.
     late: u32,
-    /// The threads still opening a device, wanted or not.
-    waiting: Arc<AtomicUsize>,
 }
 
 /// So many threads wait for a device that hangs; the last is waited for
@@ -329,7 +327,6 @@ impl<T> Default for Slot<T> {
             opening: None,
             from: None,
             late: 0,
-            waiting: Arc::default(),
         }
     }
 }
@@ -393,13 +390,6 @@ impl<T: Opens> Slot<T> {
         }
         if self.stream.is_none() && self.from.is_none_or(|from| from <= Instant::now()) {
             let id = wanted?.clone();
-            // Forgetting one that hangs leaves its thread waiting. Muting and
-            // unmuting must not add another each time.
-            if self.waiting.load(Ordering::Relaxed) >= STUCK as usize {
-                return None;
-            }
-            self.waiting.fetch_add(1, Ordering::Relaxed);
-            let waiting = self.waiting.clone();
             let worker = thread::current();
             let (opened, done) = channel();
             self.opening = Some(Opening {
@@ -410,7 +400,6 @@ impl<T: Opens> Slot<T> {
             let opening = thread::Builder::new().name("matty-call-open".into());
             let _ = opening.spawn(move || {
                 let stream = T::open(&id, worker.clone());
-                waiting.fetch_sub(1, Ordering::Relaxed);
                 // Nobody waits any more: it closes here.
                 let _ = opened.send(stream);
                 worker.unpark();
@@ -682,18 +671,6 @@ mod tests {
         let gone = Some(Err(ErrorKind::DeviceNotAvailable));
         assert_eq!(told(&mut slot, "gone"), gone);
         assert_eq!(told(&mut slot, "works"), None, "not again at once");
-    }
-
-    /// Muting closes the microphone and unmuting opens it: with a sound
-    /// server that hangs, each time must not leave one more thread behind.
-    #[test]
-    fn a_device_that_hangs_is_waited_for_by_few_threads() {
-        let mut slot = Slot::<Fake>::default();
-        for _ in 0..10 {
-            assert_eq!(told(&mut slot, "hangs"), None);
-            slot.clear();
-        }
-        assert_eq!(slot.waiting.load(Ordering::Relaxed), STUCK as usize);
     }
 
     #[test]

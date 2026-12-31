@@ -46,8 +46,8 @@ pub(crate) struct V1 {
     /// The call's thread, when it is started from one.
     pub(crate) thread_id: String,
     pub(crate) going: Going,
-    /// Nobody else is in the call.
-    pub(crate) alone: Rc<Cell<bool>>,
+    /// Nobody else is in the call; `None` while nobody is known to be.
+    pub(crate) alone: Rc<Cell<Option<bool>>>,
     pub(crate) ice_servers: Vec<CallsIceServer>,
     pub(crate) factory: Rc<dyn MediaFactory>,
     pub(crate) muted: bool,
@@ -255,10 +255,30 @@ impl Running {
             if let Some(stop) = stop {
                 // The user alone keeps the call by coming back before the
                 // server misses this session.
-                let keep = matches!(stop, Stop::Lost) && self.joining.alone.get();
+                let keep = matches!(stop, Stop::Lost)
+                    && match self.joining.alone.get() {
+                        Some(alone) => alone,
+                        None => self.alone_by_the_server().await,
+                    };
                 self.close(!keep).await;
                 return stop;
             }
+        }
+    }
+
+    /// Asks the server whether this connection is the only one in the call,
+    /// when it failed before the server said who is in it. Others would
+    /// see a user who does not leave for ten more seconds; a user who leaves
+    /// alone ends the call someone is being rung for. Without an answer it
+    /// counts as alone, the smaller harm.
+    async fn alone_by_the_server(&self) -> bool {
+        let joining = &self.joining;
+        let asked = joining.client.calls_channel(&joining.channel_id);
+        match timeout(joining.timing.leave, asked).await {
+            Ok(Ok(channel)) => channel.call.is_none_or(|call| {
+                (call.sessions.iter()).all(|session| session.session_id == self.session_id)
+            }),
+            _ => true,
         }
     }
 

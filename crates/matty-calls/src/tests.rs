@@ -829,6 +829,25 @@ async fn a_call_that_fails_before_anyone_is_known_is_left() {
     assert!(asks(&mut socket, "leave").await);
 }
 
+/// And the other way: whoever started a call and is alone in it does not
+/// leave when it fails that early, which would end the call someone is
+/// being rung for.
+#[tokio::test]
+async fn a_call_started_alone_that_fails_early_is_not_left() {
+    let mut rest = Rest::default();
+    rest.call["sessions"].as_array_mut().unwrap().pop();
+    let mut server = Server::start(rest).await;
+    let media = Fake::default();
+    let (_handle, _updates) = server.join(&media, None);
+    let (mut socket, _) = server.socket().await;
+    socket.hello("s1").await;
+    socket.expect("join").await;
+    socket.calls("join", json!({"connID": "s1"})).await;
+    socket.expect("sdp").await;
+    media.says(MediaEvent::Failed);
+    assert!(!asks(&mut socket, "leave").await);
+}
+
 /// Leaving takes the call off the screen at once, also while something of
 /// it still blocks a thread, as looking up a name does without a network.
 #[tokio::test]

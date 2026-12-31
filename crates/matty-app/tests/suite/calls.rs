@@ -135,6 +135,12 @@ fn the_key_starts_no_call_from_under_settings(cx: &mut TestAppContext) {
     cx.press_and_settle("secondary-alt-s");
     assert!(!drawn(cx, BAR), "no call from behind Settings");
     cx.press_and_settle("escape");
+    // A dialog of the channel's own covers it as well.
+    click(cx, "Channel info");
+    click(cx, "Archive channel…");
+    cx.press_and_settle("secondary-alt-s");
+    assert!(!drawn(cx, BAR), "no call from behind a dialog");
+    cx.press_and_settle("escape");
     click(cx, "Message");
     cx.press_and_settle("secondary-alt-s");
     assert!(drawn(cx, BAR), "and one where the channel shows");

@@ -530,16 +530,16 @@ impl MainWindow {
             return;
         }
         // Joining where there is no call starts one and rings for it. So not
-        // from behind the sign-in screen, Settings or a dialog, where the
-        // channel it would start in is not what the user looks at.
+        // from behind the sign-in screen, Settings or a dialog, the
+        // channel's and the right pane's too, where the channel it would
+        // start in is not what the user looks at.
         if self.login.is_some()
             || self.mfa_setup
             || self.terms.is_some()
-            || self.settings_host.dialog.is_open()
+            || self.dialog_open(cx)
             // Nor from split view's second pane, whose channel is another:
             // the key does nothing there until it can mean that one.
-            || (self.split.pane.is_some() && self.second_focused())
-            || self.any_dialog_open(cx)
+            || self.second_focused()
         {
             return;
         }
