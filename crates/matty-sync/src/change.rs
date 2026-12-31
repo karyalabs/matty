@@ -5,7 +5,8 @@ use std::sync::Arc;
 use bytes::Bytes;
 use matty_api::ServerCapabilities;
 use matty_api::models::{
-    Channel, ChannelMember, ChannelStats, Draft, FileInfo, Post, Preference, Status, User,
+    ActionPressed, Channel, ChannelMember, ChannelStats, Draft, FileInfo, Post, Preference, Status,
+    User,
 };
 use matty_api::ws::ConnectionState;
 use matty_model::integrations::Integrations;
@@ -166,6 +167,17 @@ pub enum ChangeSet {
         post_id: String,
         /// The button or menu.
         action_id: String,
+        /// It has the trigger of the [`ChangeSet::OpenDialog`] the integration
+        /// may answer with, before or after this.
+        answer: ActionPressed,
+    },
+    /// The integration heard of a press on a form's button: the answer to
+    /// [`Request::PressDialogButton`](crate::Request::PressDialogButton). A
+    /// refusal comes as [`ChangeSet::Failed`] with the action
+    /// `press dialog button`.
+    DialogButtonPressed {
+        /// The number the form was pressed with.
+        number: u64,
         /// That of the [`ChangeSet::OpenDialog`] the integration may answer
         /// with, before or after this.
         trigger_id: String,
