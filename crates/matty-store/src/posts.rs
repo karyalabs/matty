@@ -908,7 +908,7 @@ pub fn upsert_draft(conn: &Connection, draft: &Draft) -> Result<()> {
 
 /// The server saved the draft of `at` with a time of its own, which it has
 /// from now on: with this computer's clock ahead, the next edit from another
-/// device would look older than its own. 0 when the server did not say.
+/// device would look older than its own.
 pub fn draft_saved(
     conn: &Connection,
     channel_id: &str,
@@ -918,7 +918,7 @@ pub fn draft_saved(
 ) -> Result<()> {
     conn.prepare_cached(
         "UPDATE drafts SET update_at = ?4
-         WHERE channel_id = ?1 AND root_id = ?2 AND update_at = ?3 AND ?4 > 0",
+         WHERE channel_id = ?1 AND root_id = ?2 AND update_at = ?3",
     )?
     .execute(params![channel_id, root_id, at, saved_at])?;
     Ok(())

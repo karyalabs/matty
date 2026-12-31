@@ -543,12 +543,15 @@ async fn a_slow_threads_list_does_not_undo_what_was_read_since() {
         root_id: root_id(),
         follow: false,
     };
-    // Whether the list has a reply that is not here, and is still unread.
-    for (case, command, newer) in [
-        ("one", one, false),
-        ("all", all, false),
-        ("unfollow", unfollow, false),
-        ("news", news, true),
+    let all_news = Command::ReadAllThreads { team_id: team_id() };
+    // Whether the list has a reply that is not here, and is unread after. When
+    // all were marked read, the server had it by then.
+    for (case, command, newer, stays) in [
+        ("one", one, false, false),
+        ("all", all, false, false),
+        ("unfollow", unfollow, false, false),
+        ("news", news, true, true),
+        ("all news", all_news, true, false),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let path = cache(dir.path());
@@ -590,6 +593,44 @@ async fn a_slow_threads_list_does_not_undo_what_was_read_since() {
         tokio::time::sleep(Duration::from_millis(1200)).await;
         let store = Store::open(&path).unwrap();
         let unread = posts::unread_team_threads(store.conn(), "t1").unwrap();
-        assert_eq!(unread.is_empty(), !newer, "{case}");
+        assert_eq!(unread.is_empty(), !stays, "{case}");
     }
+}
+
+/// The thread is unfollowed while the server still answers that it was read.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_answer_to_a_read_does_not_follow_the_thread_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = cache(dir.path());
+    let server = server(2000, 5, 2000).await;
+    wiremock::Mock::given(wiremock::matchers::method("PUT"))
+        .and(wiremock::matchers::path_regex("/threads/root/read"))
+        .respond_with(common::ok(thread(3000, 0)).set_delay(Duration::from_millis(400)))
+        .mount(&server)
+        .await;
+    let unfollowed = format!("users/{ME}/teams/t1/threads/root/following");
+    on(&server, "DELETE", unfollowed.clone())
+        .answer(json!({"status": "OK"}))
+        .await;
+    let (sync, changes) = spawned_over(Store::open(&path).unwrap(), &server);
+    next(&changes, |change| {
+        matches!(change, ChangeSet::Connection(Connection::Loaded))
+    })
+    .await;
+    sync.send(Command::ReadThread {
+        team_id: "t1".into(),
+        root_id: "root".into(),
+    });
+    sync.send(Command::FollowThread {
+        team_id: "t1".into(),
+        root_id: "root".into(),
+        follow: false,
+    });
+    // It goes once the read is answered.
+    let gone = async || !sent(&server, "DELETE", &unfollowed).await.is_empty();
+    assert!(until(gone).await);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let store = Store::open(&path).unwrap();
+    let listed = posts::threads(store.conn(), "t1", false, 10).unwrap();
+    assert!(listed.is_empty());
 }

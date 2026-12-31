@@ -1634,6 +1634,7 @@ impl Engine {
                 }
                 Command::ReadAllThreads { team_id } => {
                     let seen = posts::unread_team_threads(&tx, &team_id)?;
+                    self.thread_words.all_read(&team_id);
                     for (thread_id, _) in &seen {
                         self.unread_again.remove(thread_id);
                         self.thread_words.said(thread_id);
@@ -3958,7 +3959,6 @@ impl Engine {
             } => {
                 let crt = collapsed_threads(capabilities.collapsed_threads, &preferences);
                 self.drafts_told.clear();
-                self.thread_words.last.clear();
                 let tx = self.store.write()?;
                 sidebar::upsert_users(&tx, std::slice::from_ref(&*me))?;
                 // Whole, so one removed on another device goes here too. One
@@ -4209,10 +4209,8 @@ impl Engine {
                 match unsent::kept_draft(&tx, &channel_id, &root_id)? {
                     Some(mut kept) if done && kept.at == at => {
                         unsent::forget_draft(&tx, &channel_id, &root_id)?;
-                        posts::draft_saved(&tx, &channel_id, &root_id, at, saved_at)?;
-                        if saved_at > 0 {
-                            kept.at = saved_at;
-                        }
+                        kept.at = kept.saved_as(saved_at);
+                        posts::draft_saved(&tx, &channel_id, &root_id, at, kept.at)?;
                         self.drafts_told.insert((channel_id, root_id), kept);
                     }
                     // Changed since: that change follows this one.
@@ -4985,7 +4983,8 @@ impl Engine {
                 pages.total = Some(page.total);
                 pages.complete = page.threads.len() < THREADS_PAGE as usize;
                 let tx = self.store.write()?;
-                self.thread_words.keep(&tx, asked, &mut page.threads)?;
+                self.thread_words
+                    .keep(&tx, &team_id, asked, &mut page.threads)?;
                 posts::upsert_threads(&tx, &team_id, &page.threads)?;
                 tx.commit()?;
             }
@@ -5005,7 +5004,13 @@ impl Engine {
                 pages.answered |= total.is_some();
                 let tx = self.store.write()?;
                 let mut shown = threads.clone();
-                self.thread_words.keep(&tx, asked, &mut shown)?;
+                if total.is_some() {
+                    self.thread_words.keep(&tx, &team_id, asked, &mut shown)?;
+                } else {
+                    // The answer to a read does not follow what the user
+                    // unfollowed meanwhile.
+                    shown = following(&tx, shown)?;
+                }
                 posts::upsert_threads(&tx, &team_id, &shown)?;
                 let newest = threads
                     .iter()
@@ -7210,6 +7215,8 @@ struct ThreadWords {
     count: usize,
     /// The count each thread was last at.
     last: HashMap<String, usize>,
+    /// The count when all of a team's threads were last marked read.
+    all_read: HashMap<String, usize>,
 }
 
 impl ThreadWords {
@@ -7218,22 +7225,47 @@ impl ThreadWords {
         self.last.insert(thread_id.to_owned(), self.count);
     }
 
+    fn all_read(&mut self, team_id: &str) {
+        self.count += 1;
+        self.all_read.insert(team_id.to_owned(), self.count);
+    }
+
     /// Leaves the threads the user did something to since `asked` as they are
-    /// here.
+    /// here, in a list of the team's. All were read when the user marked them
+    /// so, also those that only the list has.
     fn keep(
         &self,
         conn: &Db,
+        team_id: &str,
         asked: usize,
         threads: &mut Vec<UserThread>,
     ) -> Result<(), StoreError> {
         for mut thread in std::mem::take(threads) {
-            let known = self.last.get(&thread.id).is_none_or(|at| *at <= asked);
-            if known || posts::keep_thread_state(conn, &mut thread)? {
+            let since = |at: Option<&usize>| at.is_some_and(|at| *at > asked);
+            let all_read = since(self.all_read.get(team_id));
+            if all_read {
+                thread.last_viewed_at = thread.last_viewed_at.max(thread.last_reply_at);
+                thread.unread_replies = 0;
+                thread.unread_mentions = 0;
+            }
+            let said = all_read || since(self.last.get(&thread.id));
+            if !said || posts::keep_thread_state(conn, &mut thread)? {
                 threads.push(thread);
             }
         }
         Ok(())
     }
+}
+
+/// Those of `threads` that the user has not unfollowed here.
+fn following(conn: &Db, threads: Vec<UserThread>) -> Result<Vec<UserThread>, StoreError> {
+    let mut kept = Vec::with_capacity(threads.len());
+    for thread in threads {
+        if posts::keep_thread_state(conn, &mut thread.clone())? {
+            kept.push(thread);
+        }
+    }
+    Ok(kept)
 }
 
 /// The writes that tell the server which of a team's threads were read while
