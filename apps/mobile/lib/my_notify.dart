@@ -220,7 +220,7 @@ class _MyNotifyScreenState extends State<MyNotifyScreen> {
             const Divider(),
             const ListHeading('While I’m away'),
             SettingRow(
-              LucideIcons.reply,
+              LucideIcons.replyDir,
               'Automatic reply',
               value: reply.on_ ? 'On' : 'Off',
               onTap: () => Navigator.push(

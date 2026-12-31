@@ -7,6 +7,7 @@ import 'about.dart';
 import 'core.dart';
 import 'dates.dart';
 import 'details.dart';
+import 'direction.dart';
 import 'display.dart';
 import 'emoji.dart';
 import 'files.dart';
@@ -37,7 +38,8 @@ class const YouTab({super.key}) extends StatelessWidget {
         final me => ListView(
           padding: rowsPadding(context),
           children: [
-            MergeSemantics(
+            Semantics(
+              button: true,
               child: InkWell(
                 onTap: () => open(ProfileScreen(me)),
                 child: Padding(
@@ -61,7 +63,7 @@ class const YouTab({super.key}) extends StatelessWidget {
                         ),
                       ),
                       Icon(
-                        LucideIcons.chevronRight,
+                        LucideIcons.chevronRightDir,
                         size: 16,
                         color: ColorScheme.of(context).onSurfaceVariant,
                       ),
@@ -220,7 +222,7 @@ class const _StatusRow(final StatusLine? status, {required final VoidCallback on
         onTap: onTap,
         child: Container(
           constraints: const BoxConstraints(minHeight: 52),
-          padding: const .only(left: 16, right: 4),
+          padding: const .directional(start: 16, end: 4),
           child: Row(
             spacing: 12,
             children: [
@@ -422,16 +424,21 @@ class _StatusScreenState extends State<StatusScreen> with ForAccount {
                   icon: EmojiGlyph(name: _emoji.$1, emoji: _emoji.$2, size: 24),
                 ),
                 Expanded(
-                  child: TextField(
-                    controller: _text,
-                    maxLength: 100,
-                    textCapitalization: .sentences,
-                    textInputAction: .done,
-                    decoration: const InputDecoration(
-                      hintText: 'What’s your status?',
-                      counterText: '',
-                      contentPadding: .symmetric(horizontal: 12, vertical: fieldInset),
-                      border: boxBorder,
+                  child: Written(
+                    _text,
+                    name: 'What’s your status?',
+                    builder: (direction) => TextField(
+                      controller: _text,
+                      textDirection: direction,
+                      maxLength: 100,
+                      textCapitalization: .sentences,
+                      textInputAction: .done,
+                      decoration: const InputDecoration(
+                        hintText: 'What’s your status?',
+                        counterText: '',
+                        contentPadding: .symmetric(horizontal: 12, vertical: fieldInset),
+                        border: boxBorder,
+                      ),
                     ),
                   ),
                 ),

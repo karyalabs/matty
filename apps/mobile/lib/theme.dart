@@ -116,7 +116,7 @@ ThemeData mattyTheme(ColorScheme colors) {
       backgroundColor: colors.surface,
       foregroundColor: colors.onSurface,
       iconTheme: IconThemeData(color: colors.primary),
-      actionsPadding: const .only(right: 6),
+      actionsPadding: const .directional(end: 6),
       scrolledUnderElevation: 0,
       centerTitle: false,
       toolbarHeight: 52,
@@ -125,7 +125,7 @@ ThemeData mattyTheme(ColorScheme colors) {
     dividerTheme: DividerThemeData(color: colors.outlineVariant, thickness: 1, space: 1),
     actionIconTheme: ActionIconThemeData(
       backButtonIconBuilder: (_) =>
-          Icon(iOS ? LucideIcons.chevronLeft : LucideIcons.arrowLeft, size: iOS ? 28 : 24),
+          Icon(iOS ? LucideIcons.chevronLeftDir : LucideIcons.arrowLeftDir, size: iOS ? 28 : 24),
     ),
     iconButtonTheme: IconButtonThemeData(
       style: IconButton.styleFrom(

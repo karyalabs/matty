@@ -65,12 +65,12 @@ void onPhone(WidgetTester tester) {
   addTearDown(tester.view.reset);
 }
 
-/// The smallest phone, with text at twice the size. What does not fit throws.
+/// The smallest phone, with the largest text an iPhone has. What does not fit throws.
 void onSmallPhone(WidgetTester tester) {
   tester.view
     ..physicalSize = const Size(320, 568)
     ..devicePixelRatio = 1;
-  tester.platformDispatcher.textScaleFactorTestValue = 2;
+  tester.platformDispatcher.textScaleFactorTestValue = 3.1;
   addTearDown(tester.view.reset);
   addTearDown(tester.platformDispatcher.clearAllTestValues);
 }
@@ -93,9 +93,15 @@ class _Core extends MattyCore {
 }
 
 /// Starts the app, as if someone tapped its icon.
-Future<void> start(WidgetTester tester) async {
+Future<void> start(WidgetTester tester, {TextDirection? direction}) async {
   core = _Core();
-  await tester.pumpWidget(Core(key: UniqueKey(), core: core, child: const MattyApp()));
+  await tester.pumpWidget(
+    Core(
+      key: UniqueKey(),
+      core: core,
+      child: MattyApp(direction: direction),
+    ),
+  );
   await tester.runAsync(core.start);
   await tester.pump();
 }

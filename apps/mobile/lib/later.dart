@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'conversation.dart';
 import 'core.dart';
 import 'dates.dart';
+import 'direction.dart';
 import 'form.dart';
 import 'lists.dart';
 import 'parts.dart';
@@ -84,7 +85,7 @@ class _SendTimesSheetState extends State<_SendTimesSheet> {
             Text(_name(_weeks), style: text.bodyMedium!.copyWith(color: colors.onSurfaceVariant)),
           ],
         ),
-        trailing: Icon(LucideIcons.chevronRight, size: 16, color: colors.onSurfaceVariant),
+        trailing: Icon(LucideIcons.chevronRightDir, size: 16, color: colors.onSurfaceVariant),
         onTap: _repeat,
       ),
     ]);
@@ -161,7 +162,7 @@ class const ScheduledLine(final List<ScheduledRow> rows, {super.key, required fi
                       .copyWith(color: failed > 0 ? colors.error : colors.onSurfaceVariant),
                 ),
               ),
-              Icon(LucideIcons.chevronRight, size: 16, color: colors.onSurfaceVariant),
+              Icon(LucideIcons.chevronRightDir, size: 16, color: colors.onSurfaceVariant),
             ],
           ),
         ),
@@ -226,7 +227,7 @@ class const ScheduledList({super.key}) extends StatelessWidget {
 String _place(ScheduledRow row) => switch (row) {
   ScheduledRow(channel: null) => 'A channel you are not in',
   ScheduledRow(:final channel?, rootId: '') => channel.name,
-  ScheduledRow(:final channel?) => 'Thread in ${channel.name}',
+  ScheduledRow(:final channel?) => 'Thread in ${isolated(channel.name)}',
 };
 
 /// What can be done with a scheduled message.
@@ -263,7 +264,7 @@ Future<void> _showActions(BuildContext context, ScheduledRow row) {
           },
         ),
         (
-          LucideIcons.send,
+          LucideIcons.sendDir,
           'Send now',
           () async {
             final sure = await confirm(
@@ -366,16 +367,21 @@ class _EditScheduledScreenState extends State<EditScheduledScreen> with ForAccou
             children: [
               Padding(
                 padding: const .fromLTRB(16, 16, 16, 8),
-                child: TextField(
-                  controller: _text,
-                  readOnly: _saving,
-                  minLines: 4,
-                  maxLines: null,
-                  textCapitalization: .sentences,
-                  decoration: const InputDecoration(
-                    hintText: 'Message',
-                    contentPadding: .symmetric(horizontal: 12, vertical: fieldInset),
-                    border: boxBorder,
+                child: Written(
+                  _text,
+                  name: 'Message',
+                  builder: (direction) => TextField(
+                    controller: _text,
+                    textDirection: direction,
+                    readOnly: _saving,
+                    minLines: 4,
+                    maxLines: null,
+                    textCapitalization: .sentences,
+                    decoration: const InputDecoration(
+                      hintText: 'Message',
+                      contentPadding: .symmetric(horizontal: 12, vertical: fieldInset),
+                      border: boxBorder,
+                    ),
                   ),
                 ),
               ),

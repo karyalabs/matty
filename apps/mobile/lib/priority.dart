@@ -142,9 +142,9 @@ class const ChosenPriority(final String channelId, final SendPriority priority, 
               child: ConstrainedBox(
                 constraints: const BoxConstraints(minHeight: 44),
                 child: Padding(
-                  padding: const .only(left: besideButton),
+                  padding: const .directional(start: besideButton),
                   child: Align(
-                    alignment: .centerLeft,
+                    alignment: .centerStart,
                     heightFactor: 1,
                     child: PriorityTag.of(priority),
                   ),
