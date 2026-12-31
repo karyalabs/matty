@@ -1101,22 +1101,42 @@ impl Session {
         });
     }
 
-    pub fn move_message(&self, post_id: String, channel_id: String, what: Moves) {
+    /// False when the message is still on its way to another channel.
+    pub fn move_message(&self, post_id: String, channel_id: String, what: Moves) -> bool {
         if what == Moves::Thread {
-            return self.send(Request::MoveThread {
+            self.send(Request::MoveThread {
                 post_id,
                 channel_id,
             });
+            return true;
         }
         let mut state = lock(&self.state);
+        // The copy of an earlier try still goes out by itself, so another one
+        // would be a second message, unless the server refused it.
+        let mut earlier = state.moving.iter();
+        if let Some((pending_post_id, (_, to))) = earlier.find(|(_, (id, _))| *id == post_id) {
+            let pending_post_id = pending_post_id.clone();
+            let refused = state.failed.get(to);
+            if !refused.is_some_and(|failed| failed.contains_key(&pending_post_id)) {
+                let same = *to == channel_id;
+                if same {
+                    self.send(Command::Retry { pending_post_id });
+                }
+                return same;
+            }
+            state.moving.remove(&pending_post_id);
+            self.send(Command::Discard { pending_post_id });
+        }
         let Some(message) = state.shown_post(&post_id).map(|post| post.message.clone()) else {
-            return;
+            return true;
         };
         // The original goes once the server has the copy, so nothing is lost
         // when that fails.
         let now = jiff::Timestamp::now().as_microsecond();
         let pending_post_id = format!("{}:{now}", state.me.id);
-        state.moving.insert(pending_post_id.clone(), post_id);
+        state
+            .moving
+            .insert(pending_post_id.clone(), (post_id, channel_id.clone()));
         self.send(Command::SendPost {
             pending_post_id,
             channel_id,
@@ -1128,6 +1148,13 @@ impl Session {
             priority: None,
             kind: String::new(),
         });
+        true
+    }
+
+    /// Deletes a message and its replies, or drops one that was not sent.
+    pub fn delete_message(&self, post_id: String) {
+        lock(&self.state).moving.remove(&post_id);
+        self.send(Command::DeletePost { post_id });
     }
 
     /// How long a burn-on-read message to a channel lasts once it is read.
@@ -1871,7 +1898,7 @@ struct State {
     email: String,
     /// Messages on their way to another channel, by the id their copy is sent
     /// with.
-    moving: HashMap<String, String>,
+    moving: HashMap<String, (String, String)>,
     team: String,
     /// The one that was open when the app was last used.
     last_team: String,
@@ -2899,7 +2926,7 @@ impl State {
                 ChangeSet::Sent {
                     pending_post_id, ..
                 } => {
-                    if let Some(post_id) = self.moving.remove(&pending_post_id) {
+                    if let Some((post_id, _)) = self.moving.remove(&pending_post_id) {
                         self.sync.send(Command::DeletePost { post_id });
                         events.push(CoreEvent::Moved);
                     }

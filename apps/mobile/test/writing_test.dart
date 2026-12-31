@@ -101,6 +101,85 @@ void main() {
     await stop(tester);
   }, variant: const TargetPlatformVariant({.iOS, .android}));
 
+  /// Moves the message [text] to another channel.
+  Future<void> move(WidgetTester tester, String place, {String text = 'For the others'}) async {
+    final message = find.textContaining(text, findRichText: true);
+    await tester.longPress(find.ancestor(of: message, matching: find.byType(Message)));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Move to another channel'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Move to another channel'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ListTile, place));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Move'));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('a message that takes long to move is not sent twice', (tester) async {
+    await begin(tester);
+    await enter(tester, 'Town Square');
+    await tester.tap(find.text('Town Square'));
+    await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
+    await tester.enterText(find.byType(TextField), 'For the others');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'));
+    bool isThere(String channel) =>
+        core.channels[channel]!.any((it) => it.source == 'For the others' && it.canEdit);
+    await waitFor(tester, () => isThere('town'));
+
+    final held = server.holds['POST posts'] = Completer();
+    await move(tester, 'Design');
+    await tester.pump(const Duration(seconds: 31));
+    await waitFor(tester, () => shows('The server did not answer. Try again.'));
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
+    await move(tester, 'Cyd Moreau');
+    await waitFor(tester, () => shows('This message is still on its way to another place.'));
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
+    await move(tester, 'Design');
+    held.complete();
+    await waitFor(tester, () => shows('Moved to Design'));
+    await waitFor(tester, () => !shows('For the others'));
+    await home(tester);
+    await tester.tap(find.text('Design'));
+    await waitFor(tester, () => core.channels['design']?.last.canEdit ?? false);
+    await tester.pumpAndSettle();
+    expect(find.text('For the others'), findsOneWidget);
+    await stop(tester);
+  });
+
+  testWidgets('a message that may not move there can go elsewhere', (tester) async {
+    await begin(tester);
+    await enter(tester, 'Town Square');
+    await tester.tap(find.text('Town Square'));
+    await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
+    await tester.enterText(find.byType(TextField), 'Not taken');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'));
+    await waitFor(
+      tester,
+      () => core.channels['town']!.any((it) => it.source == 'Not taken' && it.canEdit),
+    );
+
+    server.refusedText = 'Not taken';
+    await move(tester, 'Design', text: 'Not taken');
+    await waitFor(tester, () => server.refusedText == null);
+    await tester.pump(const Duration(seconds: 31));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
+    await move(tester, 'Cyd Moreau', text: 'Not taken');
+    await waitFor(tester, () => shows('Moved to Cyd Moreau'));
+    expect(core.channels['town']!.map((it) => it.source), isNot(contains('Not taken')));
+    await home(tester);
+    await tester.tap(find.text('Design'));
+    await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
+    expect(core.channels['design']!.map((it) => it.source), isNot(contains('Not taken')));
+    await stop(tester);
+  });
+
   testWidgets('a message is forwarded', (tester) async {
     await begin(tester);
     await enter(tester, 'Town Square');

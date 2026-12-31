@@ -2059,12 +2059,10 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       }(),
       ('DELETE', ['posts', 'schedule', final id]) => (200, scheduled.remove(id)),
       // Refused once, to try again.
-      ('POST', ['posts'])
-          when (body! as Map<String, Object?>)['message'] == 'Refused' && !_refused =>
-        () {
-          _refused = true;
-          return refused(400, 'none', 'The server does not take this.');
-        }(),
+      ('POST', ['posts']) when (body! as Map<String, Object?>)['message'] == refusedText => () {
+        refusedText = null;
+        return refused(400, 'none', 'The server does not take this.');
+      }(),
       ('POST', ['posts']) => (201, _write(body! as Map<String, Object?>)),
       ('PUT', ['posts', final id, 'patch']) => () {
         final now = _posts.firstWhere((post) => post['id'] == id);
@@ -2227,7 +2225,8 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     };
   }
 
-  bool _refused = false;
+  /// The text of a message it refuses once.
+  String? refusedText = 'Refused';
   final _saved = <String>{};
 
   /// The part of [posts] a request asks for: a page of those before or after

@@ -315,9 +315,11 @@ pub fn convert_group(account: String, channel_id: String, team_id: String, name:
     })
 }
 
-/// Takes a message, or its thread, to another channel.
-pub fn move_message(post_id: String, channel_id: String, what: Moves) {
-    session().move_message(post_id, channel_id, what);
+/// Takes a message, or its thread, to another channel. False when an earlier
+/// move to somewhere else is still on its way.
+#[frb(sync)]
+pub fn move_message(post_id: String, channel_id: String, what: Moves) -> bool {
+    session().move_message(post_id, channel_id, what)
 }
 
 /// Marks `words` in one channel's messages, on this phone. Each may hold
@@ -680,7 +682,7 @@ pub fn load_versions(post_id: String) {
 
 /// Deletes a message and its replies, or drops one that was not sent.
 pub fn delete_message(post_id: String) {
-    session::send(Command::DeletePost { post_id });
+    session().delete_message(post_id);
 }
 
 /// Sends a message that failed again.
