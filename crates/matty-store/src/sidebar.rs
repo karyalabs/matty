@@ -1091,12 +1091,22 @@ pub fn count_post(
         .execute(params![channel_id, user_id, root, post.create_at, counts])?;
     } else if post.mentions_me {
         conn.prepare_cached(
+            // The server's change of the membership for this mention is
+            // no older than the post, and a membership from before it must
+            // not take the mention back (see `upsert_channel_members`).
             "UPDATE channel_members SET mention_count = mention_count + 1,
                  mention_count_root = mention_count_root + ?3,
-                 urgent_mention_count = urgent_mention_count + ?4
+                 urgent_mention_count = urgent_mention_count + ?4,
+                 last_update_at = MAX(last_update_at, ?5)
              WHERE channel_id = ?1 AND user_id = ?2",
         )?
-        .execute(params![channel_id, user_id, root, i64::from(post.urgent)])?;
+        .execute(params![
+            channel_id,
+            user_id,
+            root,
+            i64::from(post.urgent),
+            post.create_at
+        ])?;
     }
     Ok(true)
 }

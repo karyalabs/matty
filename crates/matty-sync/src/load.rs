@@ -205,6 +205,8 @@ pub(crate) enum Loaded {
         channel: Box<Channel>,
         member: Option<Box<ChannelMember>>,
     },
+    /// The user's membership of a channel, asked for by itself.
+    Membership(Box<ChannelMember>),
     /// A team the user joined; its channels follow as [`Loaded::Team`].
     TeamInfo(Box<Team>),
     /// A team's sidebar categories, reloaded.
@@ -390,6 +392,10 @@ pub(crate) async fn fetch(
                     Err(error) => return Err(error),
                 };
                 Ok(Loaded::channel(channel, member))
+            }
+            Fetch::Membership(channel_id) => {
+                let member = client.my_channel_member(channel_id).await?;
+                Ok(Loaded::Membership(Box::new(member)))
             }
             Fetch::Team(team_id) => {
                 let teams = client.my_teams().await?;

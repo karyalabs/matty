@@ -4473,6 +4473,17 @@ impl Engine {
                 tx.commit()?;
                 dirty.thread_lists.insert(String::new());
             }
+            Loaded::Membership(member) => {
+                let tx = self.store.write()?;
+                // Answers can come back out of order: one from before a
+                // change the store already has would bring old counts back.
+                let cached = sidebar::channel_member(&tx, &member.channel_id, &member.user_id)?;
+                if cached.is_some_and(|cached| member.last_update_at >= cached.last_update_at) {
+                    sidebar::upsert_channel_members(&tx, std::slice::from_ref(&*member))?;
+                    events::touch_channel(&tx, &member.channel_id, dirty)?;
+                }
+                tx.commit()?;
+            }
             Loaded::Channel {
                 mut channel,
                 member,

@@ -19,6 +19,9 @@ use crate::engine::{Dirty, cached_team_ids};
 pub(crate) enum Fetch {
     /// A channel and the user's membership of it.
     Channel(String),
+    /// Only the user's membership of a channel: their read position and
+    /// mention count as the server has them now.
+    Membership(String),
     /// A team the user joined, with its channels and sidebar.
     Team(String),
     /// A team's sidebar categories.
@@ -523,17 +526,16 @@ fn new_post(
         // The server counts a mention before it sends the post's event. A
         // membership it changed at or after the post may hold the mention
         // already (seen as two mentions for one "added to the channel"
-        // message, whose new channel was fetched in between), so that one
-        // is asked for again instead of added to.
-        let mentions_me = if mentions_me
+        // message, whose new channel was fetched in between). Which, only
+        // the server can say, so it is counted here all the same, never to
+        // lose one, and the membership is asked for again. Not the channel:
+        // its totals would be ahead of posts whose events are still coming.
+        if mentions_me
             && sidebar::channel_member(conn, &post.channel_id, me)?
                 .is_some_and(|member| member.last_update_at >= post.create_at)
         {
-            fetches.push(Fetch::Channel(post.channel_id.clone()));
-            false
-        } else {
-            mentions_me
-        };
+            fetches.push(Fetch::Membership(post.channel_id.clone()));
+        }
         let counted = sidebar::count_post(
             conn,
             &post.channel_id,

@@ -210,33 +210,6 @@ async fn posted_stores_counts_and_publishes() {
     );
 }
 
-/// The server counts a mention and only then sends the post. A membership
-/// fetched in between has the mention, and the event must not add it again:
-/// being added to a channel showed two mentions for the one message.
-#[tokio::test]
-async fn a_mention_the_membership_already_holds_counts_once() {
-    let fetched = ChannelMember {
-        channel_id: "c1".into(),
-        user_id: ME.into(),
-        msg_count: 2,
-        msg_count_root: 2,
-        mention_count: 1,
-        mention_count_root: 1,
-        last_update_at: 25,
-        ..ChannelMember::default()
-    };
-    let (_, store, _dir) = run(vec![
-        event(WsEvent::ChannelMemberUpdated(Box::new(fetched))),
-        // Posted before the server last changed the membership: its mention
-        // is the one the membership has.
-        posted(post("p2", "c1", "", "u2", 20), &[ME]),
-        // Posted after: a new mention.
-        posted(post("p3", "c1", "", "u2", 30), &[ME]),
-    ])
-    .await;
-    assert_eq!(unreads(&store, "c1", UnreadMode::AllPosts), (2, 2));
-}
-
 /// The server leaves "joined the channel" and its like out of a channel's
 /// message counts, so the channel is not unread because of one. The mention
 /// of someone who was added still counts.
@@ -257,6 +230,22 @@ async fn joins_and_leaves_are_not_unread_messages() {
     // The channel still moves up a list sorted by its newest post.
     let channel = sidebar::channel(store.conn(), "c1").unwrap().unwrap();
     assert_eq!(channel.last_post_at, 40);
+}
+
+/// With no server to ask, a mention that the membership may already hold
+/// is still counted: one too many is put right by the next load, one lost
+/// is a mention nobody sees.
+#[tokio::test]
+async fn a_mention_is_never_dropped_while_the_server_cannot_be_asked() {
+    let (_, store, _dir) = run(vec![
+        // Read elsewhere: the server moves the membership to the newest post.
+        event(WsEvent::MultipleChannelsViewed {
+            channel_times: HashMap::from([("c1".to_owned(), 20)]),
+        }),
+        posted(post("p2", "c1", "", "u2", 20), &[ME]),
+    ])
+    .await;
+    assert_eq!(unreads(&store, "c1", UnreadMode::AllPosts), (1, 1));
 }
 
 #[tokio::test]
@@ -972,6 +961,67 @@ mod fetches {
             }))
             .await;
         server
+    }
+
+    /// The server counts a mention and only then sends the post. A
+    /// membership fetched in between has the mention, and the event adds it
+    /// again: being added to a channel showed two mentions for the one
+    /// message. The engine cannot tell, so it asks the server, once.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_mention_the_membership_may_hold_is_asked_for_again() {
+        let server = common::server().await;
+        let member = |mentions: i64, at: i64| {
+            json!({
+                "channel_id": "c1", "user_id": ME, "msg_count": 0, "msg_count_root": 0,
+                "mention_count": mentions, "mention_count_root": mentions,
+                "last_update_at": at, "notify_props": {"mark_unread": "all"}
+            })
+        };
+        // The server's answer: one mention, which it counted at 25.
+        on(&server, "GET", "channels/c1/members/me")
+            .once(member(1, 25))
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("account.sqlite");
+        let (sync, changes) = spawned_over(Store::open(&path).unwrap(), &server);
+        wait_for!(changes, ChangeSet::Connection(Connection::Loaded));
+        let mentions = || {
+            let store = Store::open(&path).unwrap();
+            let member = sidebar::channel_member(store.conn(), "c1", ME).unwrap();
+            member.map(|member| member.mention_count)
+        };
+        // The membership as fetched after the server counted the mention.
+        let fetched = serde_json::from_value(member(1, 25)).unwrap();
+        sync.send(event(WsEvent::ChannelMemberUpdated(Box::new(fetched))));
+        // Posted at 20, before that: its mention may be the one it has.
+        sync.send(posted(post("p2", "c1", "", "u2", 20), &[ME]));
+        let mut asked = false;
+        for _ in 0..100 {
+            asked = server
+                .received_requests()
+                .await
+                .unwrap()
+                .iter()
+                .any(|request| request.url.path().ends_with("channels/c1/members/me"));
+            if asked && mentions() == Some(1) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(asked, "the membership was not asked for");
+        assert_eq!(mentions(), Some(1), "the server's count");
+        // Posted after the server's last change: a new mention, counted
+        // here without asking (the answer above is given only once).
+        sync.send(posted(post("p3", "c1", "", "u2", 30), &[ME]));
+        for _ in 0..100 {
+            if mentions() == Some(2) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(mentions(), Some(2));
+        drop(sync);
+        server.verify().await;
     }
 
     #[tokio::test(flavor = "multi_thread")]
