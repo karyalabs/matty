@@ -1,6 +1,8 @@
 //! What the window tests share: the main window over the preview fixtures,
 //! and what it draws.
 
+pub mod reader;
+
 use std::time::Duration;
 
 use gpui_kit::test::ElementSnapshot;

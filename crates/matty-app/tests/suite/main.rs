@@ -23,6 +23,7 @@ mod menu_reach;
 mod new_message;
 mod notifications;
 mod quick_switcher;
+mod screen_reader;
 mod settings_search;
 mod show_more;
 mod sidebar_focus;

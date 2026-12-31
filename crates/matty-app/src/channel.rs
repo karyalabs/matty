@@ -4489,6 +4489,7 @@ impl ChannelView {
         self.day_hovered = false;
         self._day_hide = None;
         self.unseen = 0;
+        self.news.clear();
         if switched {
             self.newest_thread = None;
             self._prepare_thread = None;
@@ -5015,6 +5016,8 @@ impl ChannelView {
             .filter(|post| !post.mine && !post.is_system())
             .count();
         let from = model.posts.len();
+        // Not the posts a channel opens with, or a page scrolled to.
+        let news = from > 0 && !model.loading && self.history.at_end;
         model.posts.extend(posts);
         // Sync's first posts for a channel it had none of come as a patch.
         crate::perf::channel_shown(Some(&model.id), model.loading, model.posts.len());
@@ -5050,6 +5053,14 @@ impl ChannelView {
         }
         // Landed in view above the box the user is writing in, or not.
         let reading = self.window_active && self.in_view && !scrolled_up && self.history.at_end;
+        if news
+            && self.window_active
+            && self.in_view
+            && let Some(model) = &self.model
+        {
+            let model = model.clone();
+            self.news.tell(model.posts[from..].iter(), cx);
+        }
         self.follow_meanwhile(reading, cx);
         self.prepare_newest_thread(cx);
         self.apply_pending_jump(cx);
@@ -8769,103 +8780,112 @@ impl ChannelView {
                     .child(divider)
                     .into_any_element()
             };
-        MessageList::new("channel.transcript", &self.list, move |index, _, cx| {
-            crate::perf::drew(crate::perf::Drawn::Message);
-            centered_row(
-                centered,
-                match rows.get(index) {
-                    Some(Row::History) => view.update(cx, |this, cx| {
-                        this.request_older(cx);
-                        this.history_row(cx).into_any_element()
-                    }),
-                    Some(Row::Newer) => view.update(cx, |this, cx| {
-                        this.request_newer(cx);
-                        this.newer_row(cx).into_any_element()
-                    }),
-                    // A day whose first message is the first unread draws
-                    // one line with the New messages rule, below (#2150).
-                    Some(Row::Day(_)) if rows.get(index + 1) == Some(&Row::NewMessages) => {
-                        div().into_any_element()
-                    }
-                    Some(Row::Day(day)) => {
-                        let divider = day_divider(id!("day.{day}"), day.clone(), cx);
-                        jump_day(id!("day.jump.{day}"), day, divider.into_any_element())
-                    }
-                    Some(Row::NewMessages) => {
-                        let label = new_messages
-                            .get_or_init(|| new_messages_label(&channel, at_end, !compact, cx))
-                            .clone();
-                        match index.checked_sub(1).and_then(|at| rows.get(at)) {
-                            Some(Row::Day(day)) => {
-                                let id = "new-messages";
-                                let divider = new_messages_day_divider(id, day.clone(), label, cx);
-                                let id = "new-messages.day.jump".into();
-                                jump_day(id, day, divider.into_any_element())
-                            }
-                            _ => new_messages_divider("new-messages", label, cx).into_any_element(),
+        let name = t!("spoken-messages-in", channel = channel.name.to_string());
+        let list = MessageList::new(
+            "channel.transcript",
+            &self.list,
+            move |index, window, cx| {
+                crate::perf::drew(crate::perf::Drawn::Message);
+                centered_row(
+                    centered,
+                    match rows.get(index) {
+                        Some(Row::History) => view.update(cx, |this, cx| {
+                            this.request_older(cx);
+                            this.history_row(cx).into_any_element()
+                        }),
+                        Some(Row::Newer) => view.update(cx, |this, cx| {
+                            this.request_newer(cx);
+                            this.newer_row(cx).into_any_element()
+                        }),
+                        // A day whose first message is the first unread draws
+                        // one line with the New messages rule, below (#2150).
+                        Some(Row::Day(_)) if rows.get(index + 1) == Some(&Row::NewMessages) => {
+                            div().into_any_element()
                         }
-                    }
-                    Some(Row::System(post)) => {
-                        let post = &channel.posts[*post];
-                        view.update(cx, |_, cx| {
-                            Self::system_row(post, density_in(&channel.id, cx), cx)
-                                .into_any_element()
-                        })
-                    }
-                    Some(Row::Fold { first, last }) => {
-                        let posts = channel.posts.get(*first..=*last).unwrap_or_default();
-                        view.update(cx, |_, cx| Self::fold_row(posts, cx).into_any_element())
-                    }
-                    Some(Row::Post(post_index)) => {
-                        let post = &channel.posts[*post_index];
-                        // The post after a fold heads its own group (#1724).
-                        let continuation = post.continues
-                            && !matches!(
-                                index.checked_sub(1).and_then(|at| rows.get(at)),
-                                Some(Row::Fold { .. })
-                            );
-                        let profile = author_profile(&channel, &profiles, post);
-                        view.update(cx, |this, cx| {
-                            let editor = this.edit_box(&post.id, &this.jump_date);
-                            let row = this
-                                .post_row(
-                                    (&channel, *post_index, continuation),
-                                    profile,
-                                    editor.as_ref(),
-                                    this.row_highlight(index, post),
-                                    cx,
-                                )
-                                .into_any_element();
-                            if !this.mention_hops.contains(&post.id) {
-                                return row;
+                        Some(Row::Day(day)) => {
+                            let divider = day_divider(id!("day.{day}"), day.clone(), cx);
+                            jump_day(id!("day.jump.{day}"), day, divider.into_any_element())
+                        }
+                        Some(Row::NewMessages) => {
+                            let label = new_messages
+                                .get_or_init(|| new_messages_label(&channel, at_end, !compact, cx))
+                                .clone();
+                            match index.checked_sub(1).and_then(|at| rows.get(at)) {
+                                Some(Row::Day(day)) => {
+                                    let id = "new-messages";
+                                    let divider =
+                                        new_messages_day_divider(id, day.clone(), label, cx);
+                                    let id = "new-messages.day.jump".into();
+                                    jump_day(id, day, divider.into_any_element())
+                                }
+                                _ => new_messages_divider("new-messages", label, cx)
+                                    .into_any_element(),
                             }
-                            // A hop counts as seen once its middle shows.
-                            let (id, seen, viewport) = (
-                                post.id.clone(),
-                                this.seen_hops.clone(),
-                                this.transcript_bounds.clone(),
-                            );
-                            let view = cx.entity().downgrade();
-                            div()
-                                .child(row)
-                                .on_prepaint(move |bounds, _, cx| {
-                                    let viewport = viewport.get();
-                                    let middle = bounds.center().y;
-                                    if middle > viewport.top()
-                                        && middle < viewport.bottom()
-                                        && !seen.borrow().contains(&id)
-                                    {
-                                        seen.borrow_mut().push(id.clone());
-                                        view.update(cx, |this, cx| this.notify_posts(cx)).ok();
-                                    }
-                                })
-                                .into_any_element()
-                        })
-                    }
-                    None => div().into_any_element(),
-                },
-            )
-        })
+                        }
+                        Some(Row::System(post)) => {
+                            let post = &channel.posts[*post];
+                            view.update(cx, |_, cx| {
+                                Self::system_row(post, density_in(&channel.id, cx), cx)
+                                    .into_any_element()
+                            })
+                        }
+                        Some(Row::Fold { first, last }) => {
+                            let posts = channel.posts.get(*first..=*last).unwrap_or_default();
+                            view.update(cx, |_, cx| Self::fold_row(posts, cx).into_any_element())
+                        }
+                        Some(Row::Post(post_index)) => {
+                            let post = &channel.posts[*post_index];
+                            // The post after a fold heads its own group (#1724).
+                            let continuation = post.continues
+                                && !matches!(
+                                    index.checked_sub(1).and_then(|at| rows.get(at)),
+                                    Some(Row::Fold { .. })
+                                );
+                            let profile = author_profile(&channel, &profiles, post);
+                            view.update(cx, |this, cx| {
+                                let editor = this.edit_box(&post.id, &this.jump_date);
+                                let row = this
+                                    .post_row(
+                                        (&channel, *post_index, continuation),
+                                        profile,
+                                        editor.as_ref(),
+                                        this.row_highlight(index, post),
+                                        cx,
+                                    )
+                                    .into_any_element();
+                                let picked = this.selection == Some(index);
+                                let row = crate::spoken::row(post, picked, row, window, cx);
+                                if !this.mention_hops.contains(&post.id) {
+                                    return row;
+                                }
+                                // A hop counts as seen once its middle shows.
+                                let (id, seen, viewport) = (
+                                    post.id.clone(),
+                                    this.seen_hops.clone(),
+                                    this.transcript_bounds.clone(),
+                                );
+                                let view = cx.entity().downgrade();
+                                div()
+                                    .child(row)
+                                    .on_prepaint(move |bounds, _, cx| {
+                                        let viewport = viewport.get();
+                                        let middle = bounds.center().y;
+                                        if middle > viewport.top()
+                                            && middle < viewport.bottom()
+                                            && !seen.borrow().contains(&id)
+                                        {
+                                            seen.borrow_mut().push(id.clone());
+                                            view.update(cx, |this, cx| this.notify_posts(cx)).ok();
+                                        }
+                                    })
+                                    .into_any_element()
+                            })
+                        }
+                        None => div().into_any_element(),
+                    },
+                )
+            },
+        )
         .unseen(self.unseen)
         .when(!self.history.at_end, |list| {
             let view = cx.entity().downgrade();
@@ -8880,7 +8900,8 @@ impl ChannelView {
         .map(|list| self.selecting(list, cx))
         .size_full()
         .pt(theme.space(2.))
-        .pb(theme.space(1.))
+        .pb(theme.space(1.));
+        crate::spoken::messages("channel.messages", name, &self.list_focus, &self.news, list)
     }
 
     /// The picked messages "Delete" can take (#1889): every one the user's
@@ -10462,7 +10483,7 @@ fn people_suggestions<'a>(
 }
 
 /// The day key sync sends for today's posts.
-const TODAY: &str = "Today"; // i18n-ignore: a key, not shown as is
+pub(crate) const TODAY: &str = "Today"; // i18n-ignore: a key, not shown as is
 
 // What system lines say, matched to style and pick an icon for them.
 // `transcript.rs` words most of them (`Verb::words`, `system_text`), so the
@@ -13394,6 +13415,51 @@ mod tests {
             });
             window.draw(cx).clear(cx);
         });
+    }
+
+    /// A screen reader reads a message out as it lands in the channel on
+    /// screen (#171), the same words twice over too, and keeps quiet about
+    /// one that lands elsewhere and about scrolling.
+    #[gpui_kit::test]
+    fn a_message_is_read_out_as_it_lands(cx: &mut TestAppContext) {
+        let (view, cx) = writing_in_general(cx);
+        cx.update(|window, _| window.activate_window());
+        cx.simulate_accessibility_activation();
+        cx.run_until_parked();
+        // What the platform is told to read out.
+        let said = |cx: &mut VisualTestContext| -> Vec<String> {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let tree = cx.update(|window, _| window.debug_a11y_tree_json().unwrap());
+            let tree: serde_json::Value = serde_json::from_str(&tree).unwrap();
+            let nodes = tree["nodes"].as_object().unwrap().values();
+            let live = nodes.filter(|node| node["aria"]["live"] == "Polite");
+            let words = live.filter_map(|node| node["aria"]["value"].as_str());
+            words.map(str::to_owned).collect()
+        };
+        let before = said(cx);
+        let news = |cx: &mut VisualTestContext| -> Vec<String> {
+            let said = said(cx).into_iter();
+            said.filter(|said| !before.contains(said)).collect()
+        };
+
+        arrives(&view, "first", 1_000, cx);
+        let first = news(cx);
+        assert_eq!(first.len(), 1);
+        assert!(first[0].ends_with(": Are we still on for three?"));
+        arrives(&view, "again", 1_000, cx);
+        let again = news(cx);
+        assert_eq!(again.len(), 1);
+        assert_ne!(again, first, "a change is what gets read");
+
+        cx.update(|_, cx| view.update(cx, |view, _| view.set_in_view(false)));
+        arrives(&view, "behind", 1_000, cx);
+        assert_eq!(news(cx), again, "Threads is open over the channel");
+
+        cx.update(|window, cx| {
+            let random = crate::preview::channel("random").unwrap();
+            view.update(cx, |view, cx| view.set_model(Some(random), window, cx));
+        });
+        assert!(news(cx).is_empty(), "another channel opened");
     }
 
     /// #1894, reworked: a message that lands while the user writes with

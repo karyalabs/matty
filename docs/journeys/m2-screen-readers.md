@@ -10,7 +10,10 @@ the sidebar, the message list and the composer.
 
 `crates/matty-app/tests/suite/accessible_surfaces.rs` opens each surface below
 over the preview fixtures and fails if any interactive element in any open
-window has no accessible name. A name is what a screen reader should say,
+window has no accessible name. It also reads the tree each window sends to the
+platform, and fails on a control there without a name or a way to press it,
+and on a dialog without a title. `screen_reader.rs` next to it checks what a
+picked message, a dialog and a new message read as. A name is what a screen reader should say,
 so the **Expect** column quotes those names. CI can't tell what a screen
 reader actually announces, or whether focus lands in the right place. That
 is what these runs record.

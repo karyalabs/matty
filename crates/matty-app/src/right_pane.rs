@@ -2662,6 +2662,7 @@ impl RightPaneView {
     pub fn set_content(&mut self, content: Option<RightPaneContent>, cx: &mut Context<Self>) {
         self.loading = false;
         self.failed_thread = None;
+        self.news.clear();
         // The link the pointer was on may go with what the pane showed.
         crate::link_status::clear(&self.link_status, cx);
         // Back stays while the thread opened from a listing loads and
@@ -2906,6 +2907,10 @@ impl RightPaneView {
                     .map(|(index, _)| THREAD_HEAD + older + index)
                     .collect()
             });
+        if !opening && newer > 0 && cx.active_window().is_some() {
+            let from = thread.replies.len() - newer;
+            self.news.tell(thread.replies[from..].iter(), cx);
+        }
         self.content = Some(RightPaneContent::Thread(Rc::new(thread)));
         if paged {
             self.loading_older = false;
@@ -4085,53 +4090,67 @@ impl RightPaneView {
             )
         };
         let view = cx.entity().downgrade();
-        MessageList::new(
-            "right-pane.thread",
-            &self.list,
-            move |index, _, cx| match index {
-                0 => post_row(0, &model.root, false, cx).into_any_element(),
-                // A closed thread with nothing in it, as after its root
-                // was deleted, has no count or Follow to offer.
-                1 if model.closed.is_some()
-                    && model.replies.is_empty()
-                    && model.reply_count == 0 =>
-                {
-                    div().into_any_element()
-                }
-                1 => Self::replies_divider(&view, &model, cx).into_any_element(),
-                2 => view
-                    .update(cx, |this, cx| {
-                        this.request_older(cx);
-                        this.older_row(cx).into_any_element()
-                    })
-                    .unwrap_or_else(|_| div().into_any_element()),
-                index => match model.replies.get(index - THREAD_HEAD) {
-                    Some(reply) if shows(reply) => {
-                        crate::perf::drew(crate::perf::Drawn::Reply);
-                        let settling = crate::post_row::settling(reply, away, slow_through);
-                        let row = post_row(index, reply, settling, cx);
-                        if model.new_from.as_ref() != Some(&reply.id) {
-                            return row.into_any_element();
-                        }
-                        let label = t!("chan-new-messages");
-                        div()
-                            .child(new_messages_divider("thread-new-messages", label, cx))
-                            .child(row)
-                            .into_any_element()
+        let name = t!("spoken-thread-in", channel = model.channel_name.to_string());
+        let list =
+            MessageList::new(
+                "right-pane.thread",
+                &self.list,
+                move |index, window, cx| match index {
+                    0 => {
+                        let row = post_row(0, &model.root, false, cx).into_any_element();
+                        crate::spoken::row(&model.root, selection == Some(0), row, window, cx)
                     }
-                    _ => div().into_any_element(),
+                    // A closed thread with nothing in it, as after its root
+                    // was deleted, has no count or Follow to offer.
+                    1 if model.closed.is_some()
+                        && model.replies.is_empty()
+                        && model.reply_count == 0 =>
+                    {
+                        div().into_any_element()
+                    }
+                    1 => Self::replies_divider(&view, &model, cx).into_any_element(),
+                    2 => view
+                        .update(cx, |this, cx| {
+                            this.request_older(cx);
+                            this.older_row(cx).into_any_element()
+                        })
+                        .unwrap_or_else(|_| div().into_any_element()),
+                    index => match model.replies.get(index - THREAD_HEAD) {
+                        Some(reply) if shows(reply) => {
+                            crate::perf::drew(crate::perf::Drawn::Reply);
+                            let settling = crate::post_row::settling(reply, away, slow_through);
+                            let row = post_row(index, reply, settling, cx).into_any_element();
+                            let picked = selection == Some(index);
+                            let row = crate::spoken::row(reply, picked, row, window, cx);
+                            if model.new_from.as_ref() != Some(&reply.id) {
+                                return row;
+                            }
+                            let label = t!("chan-new-messages");
+                            div()
+                                .child(new_messages_divider("thread-new-messages", label, cx))
+                                .child(row)
+                                .into_any_element()
+                        }
+                        _ => div().into_any_element(),
+                    },
                 },
-            },
+            )
+            .size_full()
+            .pt(theme.space(2.))
+            .selectable(move |index, _| {
+                let reply = index
+                    .checked_sub(THREAD_HEAD)
+                    .and_then(|at| selectable_model.replies.get(at));
+                index == 0 || reply.is_some_and(&selectable)
+            })
+            .map(|list| self.selecting(list, cx));
+        crate::spoken::messages(
+            "right-pane.messages",
+            name,
+            &self.list_focus,
+            &self.news,
+            list,
         )
-        .size_full()
-        .pt(theme.space(2.))
-        .selectable(move |index, _| {
-            let reply = index
-                .checked_sub(THREAD_HEAD)
-                .and_then(|at| selectable_model.replies.get(at));
-            index == 0 || reply.is_some_and(&selectable)
-        })
-        .map(|list| self.selecting(list, cx))
         .into_any_element()
     }
 
