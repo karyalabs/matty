@@ -156,6 +156,7 @@ class _MattyAppState extends State<MattyApp> with WidgetsBindingObserver {
   /// offers is about the account it came up in, and goes when another opens.
   void _followStage() {
     if (_stage == .open && (_core.stage != .open || _core.terms != null)) {
+      _closeLocked();
       _navigator.currentState!.popUntil((route) => route.isFirst);
     }
     _stage = _core.stage;

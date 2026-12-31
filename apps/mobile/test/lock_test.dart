@@ -123,6 +123,8 @@ void main() {
     await tester.tap(find.text('Sign out').hitTestable());
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Sign out').hitTestable());
+    await tester.pump();
+    expect(find.byType(Conversation), findsNothing, reason: 'the lock fades');
     await tester.pumpAndSettle();
     await leave(tester, const Duration(seconds: 1));
     core.look();
