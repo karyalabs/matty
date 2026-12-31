@@ -23,7 +23,7 @@ index b0f4299801dbefea2d51bb89bc2ccab7abb3d475..4fd2da0071df15599ba252e3bd5f52d5
  
  fn clip_font_runs(font_runs: &[FontRun], range: Range<usize>) -> Vec<FontRun> {
 diff --git a/crates/gpui_platform_apple/src/text_system.rs b/crates/gpui_platform_apple/src/text_system.rs
-index 6df45cc683d89481f734672d183a0e5af274531a..1f4d4c689e649116e1fa5df33972d815eb081b7b 100644
+index 6df45cc683d89481f734672d183a0e5af274531a..287bc0be9f3263c12133a3f8e4ecad341c77afdc 100644
 --- a/crates/gpui_platform_apple/src/text_system.rs
 +++ b/crates/gpui_platform_apple/src/text_system.rs
 @@ -35,7 +35,7 @@ use gpui::{
@@ -58,7 +58,7 @@ index 6df45cc683d89481f734672d183a0e5af274531a..1f4d4c689e649116e1fa5df33972d815
 +    #[test]
 +    fn test_right_to_left_lines_keep_their_punctuation() {
 +        let fonts = AppleTextSystem::new();
-+        let font_id = fonts.font_id(&font("Arial Hebrew")).unwrap();
++        let font_id = fonts.font_id(&font(".SystemUIFont")).unwrap();
 +        // Each with the characters from the left to the right.
 +        for (text, expected) in [
 +            ("\u{5d0}\u{5d1}: ", [3, 2, 1, 0]),
