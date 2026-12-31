@@ -542,27 +542,114 @@ async fn older_posts_are_asked_for_from_one_the_server_knows() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_channel_opens_up_to_its_newest_post() {
     for (count, first, shown) in [(150, 0, 150), (300, 0, 300), (900, 780, 120)] {
-        let server = server().await;
-        on(
-            &server,
-            "GET",
-            format!("users/{ME}/channels/c1/posts/unread"),
-        )
-        .instead(Pages(count).list(0..100))
-        .await;
-        request("GET", "channels/c1/posts")
-            .respond_with(Pages(count))
-            .mount(&server)
-            .await;
+        let server = long_unread(count).await;
         let (_sync, changes) = opened(&server);
-        let posts = next(
-            &changes,
-            |c| matches!(c, ChangeSet::Posts { posts, .. } if !posts.is_empty()),
-        )
-        .await;
-        let ids = ids(&posts);
+        let ids = next_shown(&changes).await;
         assert_eq!(ids.len(), shown);
         assert_eq!(ids.first(), Some(&Pages::id(first)));
         assert_eq!(ids.last(), Some(&Pages::id(count - 1)));
     }
+}
+
+/// A channel of `count` posts whose first hundred came with its unread page.
+async fn long_unread(count: usize) -> wiremock::MockServer {
+    let server = server().await;
+    on(
+        &server,
+        "GET",
+        format!("users/{ME}/channels/c1/posts/unread"),
+    )
+    .instead(Pages(count).list(0..100))
+    .await;
+    request("GET", "channels/c1/posts")
+        .respond_with(Pages(count))
+        .mount(&server)
+        .await;
+    server
+}
+
+async fn next_shown(changes: &async_channel::Receiver<ChangeSet>) -> Vec<String> {
+    let some = |c: &ChangeSet| matches!(c, ChangeSet::Posts { posts, .. } if !posts.is_empty());
+    ids(&next(changes, some).await)
+}
+
+/// The rest of a long unread page doesn't come: the newest posts do.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_channel_whose_rest_fails_opens_on_its_newest_page() {
+    let server = long_unread(300).await;
+    request("GET", "channels/c1/posts?after=q0099")
+        .respond_with(ResponseTemplate::new(500))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let (_sync, changes) = opened(&server);
+    let shown = next_shown(&changes).await;
+    assert_eq!(shown.first(), Some(&Pages::id(180)));
+    assert_eq!(shown.last(), Some(&Pages::id(299)));
+}
+
+/// Fetched before it opens, a long page still shows from its first unread.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_page_fetched_ahead_shows_whole() {
+    let server = long_unread(300).await;
+    let (sync, changes) = common::spawned(&server);
+    sync.send(Command::Peek {
+        channel_id: "c1".into(),
+    });
+    wait_for!(changes, ChangeSet::Peeked { posts, .. } if !posts.is_empty());
+    sync.send(Command::OpenChannel {
+        channel_id: "c1".into(),
+    });
+    assert_eq!(next_shown(&changes).await.len(), 300);
+}
+
+/// An older page asked for from the cached posts, landing after the newest
+/// page left those behind, doesn't bring them back above a gap.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_page_from_before_a_gap_stays_out() {
+    let server = long_unread(900).await;
+    let slow = |list: Value, ms| ok(list).set_delay(std::time::Duration::from_millis(ms));
+    request("GET", format!("users/{ME}/channels/c1/posts/unread"))
+        .respond_with(slow(Pages(900).list(40..160), 300))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    request("GET", "channels/c1/posts?before=q0040")
+        .respond_with(slow(Pages(900).list(0..40), 1_000))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let store = Store::open_in_memory().unwrap();
+    let cached: Vec<matty_api::models::Post> = (40..100)
+        .map(|i| serde_json::from_value(post(&Pages::id(i), 1_000 + i as i64 * 10)).unwrap())
+        .collect();
+    matty_store::posts::insert_posts(store.conn(), &cached).unwrap();
+    let (sync, changes) = opened_over(store, &server);
+    next(&changes, |c| {
+        matches!(c, ChangeSet::Connection(matty_sync::Connection::Loaded))
+    })
+    .await;
+    let older = || {
+        sync.send(Command::LoadOlder {
+            channel_id: "c1".into(),
+        })
+    };
+    older();
+    wait_for!(changes, ChangeSet::Posts { posts, .. } if posts.iter().any(|p| p.id == "q0899"));
+    let history = next(&changes, |c| matches!(c, ChangeSet::History { .. })).await;
+    assert!(
+        matches!(
+            history,
+            ChangeSet::History {
+                at_start: false,
+                failed: false,
+                ..
+            }
+        ),
+        "{history:?}"
+    );
+    older();
+    let shown = next_shown(&changes).await;
+    assert_eq!(shown.first(), Some(&Pages::id(720)));
+    assert_eq!(shown.len(), 180);
 }

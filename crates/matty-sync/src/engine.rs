@@ -3754,6 +3754,19 @@ impl Engine {
             dirty.direct.push(history.change(&channel_id, true));
             return Ok(());
         };
+        // Asked for from a post that a newer page, landing meanwhile, left
+        // below the floor: the page stays stored, out of the snapshot it does
+        // not reach.
+        if matches!(page, Page::Older)
+            && history.anchor.is_none()
+            && let Some(floor) = self.floors.get(&channel_id)
+            && posts::post(self.store.conn(), &list.next_post_id)?
+                .is_some_and(|edge| edge.create_at <= *floor)
+        {
+            dirty.direct.push(history.change(&channel_id, false));
+            let fetched: Vec<_> = list.posts.into_values().collect();
+            return self.store_posts(&fetched, dirty);
+        }
         // Not the roots of the page's replies, which come along however old.
         let oldest = list.ordered().map(|post| post.create_at).min();
         let fetched: Vec<_> = list.posts.into_values().collect();
@@ -4242,9 +4255,10 @@ impl Engine {
                         }
                     }
                 }
-                // All of a long page shows, from the first unread on.
+                // All of a long page shows, from the first unread on, also
+                // when the channel opens later.
                 let more = list.order.len().saturating_sub(POSTS_WINDOW);
-                if more > 0 && self.open_channels.contains(&channel_id) {
+                if more > 0 {
                     let history = self.history.entry(channel_id.clone()).or_default();
                     history.extra = history.extra.max(more);
                 }

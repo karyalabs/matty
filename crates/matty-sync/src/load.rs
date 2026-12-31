@@ -901,8 +901,8 @@ pub(crate) async fn open_channel(
 
 /// `list` with every post after it. The latest posts of an open channel run on
 /// to the newest: with the rest left out they would end early, with nothing to
-/// say so, and count as read. Where too many follow, the newest page alone
-/// comes instead, and older ones load from there.
+/// say so, and count as read. Where too many follow, or they don't come, the
+/// newest page alone comes instead, and older ones load from there.
 async fn up_to_newest(
     client: &Client,
     channel_id: &str,
@@ -914,7 +914,13 @@ async fn up_to_newest(
             return Ok(list);
         };
         let query = PostsQuery::after(last, REST_PAGE).collapsed_threads(collapsed_threads);
-        let mut rest = client.channel_posts(channel_id, &query).await?;
+        let mut rest = match client.channel_posts(channel_id, &query).await {
+            Ok(rest) => rest,
+            Err(error) => {
+                tracing::warn!(%error, channel_id, "could not load the posts up to the newest");
+                break;
+            }
+        };
         if rest.order.is_empty() {
             return Ok(list);
         }
