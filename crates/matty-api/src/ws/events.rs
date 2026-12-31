@@ -332,7 +332,7 @@ fn all_of<T: DeserializeOwned + Default>(data: &Value, key: &str) -> Result<T, S
     let read = match data.get(key) {
         None | Some(Value::Null) => return Ok(T::default()),
         Some(Value::String(text)) => crate::lenient::read_slice(text.as_bytes()),
-        Some(value) => crate::lenient::read_value(value.clone()),
+        Some(value) => crate::lenient::read_value(value),
     };
     match read {
         Ok(read) if read.left_out == 0 => Ok(read.value),
@@ -346,7 +346,7 @@ fn required<T: DeserializeOwned>(data: &Value, key: &str) -> Result<T, String> {
     let value = data.get(key).ok_or_else(|| format!("missing {key}"))?;
     let read = match value {
         Value::String(text) => crate::lenient::read_slice(text.as_bytes()),
-        _ => crate::lenient::read_value(value.clone()),
+        _ => crate::lenient::read_value(value),
     };
     match read {
         Ok(read) => Ok(read.noted(key)),
@@ -375,7 +375,7 @@ fn or_text(own: &str, fallback: &str) -> String {
 }
 
 fn whole<T: for<'de> Deserialize<'de>>(data: &Value) -> Result<T, String> {
-    crate::lenient::from_value(data.clone()).map_err(|e| reason(&e))
+    crate::lenient::from_value(data).map_err(|e| reason(&e))
 }
 
 fn decode_known(raw: &RawEvent) -> Result<Option<WsEvent>, String> {

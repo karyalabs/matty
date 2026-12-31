@@ -1154,7 +1154,7 @@ mod tests {
             if page == 0 {
                 sent[17] = "odd".into();
             }
-            matty_api::lenient::from_value::<Vec<u32>>(sent.into())
+            matty_api::lenient::from_value::<Vec<u32>>(&sent.into())
                 .map_err(|error| ApiError::Decode(error.to_string()))
         };
         let all = pages(5, page).await.unwrap_or_default();

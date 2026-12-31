@@ -337,7 +337,7 @@ fn event_names() -> Vec<String> {
 
 /// The event as the connection reads a frame, then by its name.
 fn read_event(frame: &Value) -> Option<WsEvent> {
-    let raw: RawEvent = lenient::from_value(frame.clone()).ok()?;
+    let raw: RawEvent = lenient::from_value(&frame.clone()).ok()?;
     Some(WsEvent::decode(&raw))
 }
 
@@ -710,7 +710,8 @@ fn a_panic_in_the_second_reading_leaves_the_first_strict() {
     assert!(serde_json::from_str::<PostList>(&odd_list()).is_err());
 }
 
-/// A strict decode nested in a Deserialize impl under a lenient one.
+/// A decode nested in a Deserialize impl under a lenient one. No model has
+/// one; it reads as kindly as what it is in.
 #[derive(Debug)]
 struct Nested(bool);
 impl<'de> Deserialize<'de> for Nested {
@@ -725,9 +726,10 @@ impl<'de> Deserialize<'de> for Nested {
 }
 
 #[test]
-fn a_strict_decode_inside_a_second_reading_stays_strict() {
-    let nested: Nested = lenient::from_str(r#"{"x": null}"#).unwrap();
-    assert!(!nested.0, "the strict decode inside accepted an odd post");
+fn what_a_decode_inside_a_second_reading_leaves_out_is_counted() {
+    let read = lenient::read_slice::<Nested>(br#"{"x": null}"#).unwrap();
+    assert!(read.value.0);
+    assert_eq!(read.left_out, 1, "the answer must not pass for whole");
 }
 
 #[test]
@@ -774,42 +776,45 @@ fn the_reason_never_quotes_what_the_server_sent() {
             leaks.push(format!("{name}: {r}"));
         }
     };
-    check("i64", lenient::from_value::<i64>(s.clone()).unwrap_err());
-    check("bool", lenient::from_value::<bool>(s.clone()).unwrap_err());
-    check("enum2", lenient::from_value::<Kind>(s.clone()).unwrap_err());
-    check("enum1", lenient::from_value::<One>(s.clone()).unwrap_err());
+    check("i64", lenient::from_value::<i64>(&s.clone()).unwrap_err());
+    check("bool", lenient::from_value::<bool>(&s.clone()).unwrap_err());
+    check(
+        "enum2",
+        lenient::from_value::<Kind>(&s.clone()).unwrap_err(),
+    );
+    check("enum1", lenient::from_value::<One>(&s.clone()).unwrap_err());
     check(
         "unknown field",
-        lenient::from_value::<Shut>(json!({secret: 1})).unwrap_err(),
+        lenient::from_value::<Shut>(&json!({secret: 1})).unwrap_err(),
     );
     check(
         "unknown field, none",
-        lenient::from_value::<Empty>(json!({secret: 1})).unwrap_err(),
+        lenient::from_value::<Empty>(&json!({secret: 1})).unwrap_err(),
     );
     check(
         "tag",
-        lenient::from_value::<Tagged>(json!({"type": secret})).unwrap_err(),
+        lenient::from_value::<Tagged>(&json!({"type": secret})).unwrap_err(),
     );
     check(
         "untagged",
-        lenient::from_value::<Un>(s.clone()).unwrap_err(),
+        lenient::from_value::<Un>(&s.clone()).unwrap_err(),
     );
-    check("char", lenient::from_value::<char>(s.clone()).unwrap_err());
+    check("char", lenient::from_value::<char>(&s.clone()).unwrap_err());
     check(
         "map key",
-        lenient::from_value::<std::collections::HashMap<u8, u8>>(json!({secret: 1})).unwrap_err(),
+        lenient::from_value::<std::collections::HashMap<u8, u8>>(&json!({secret: 1})).unwrap_err(),
     );
     check(
         "post",
-        lenient::from_value::<Post>(json!({"create_at": secret})).unwrap_err(),
+        lenient::from_value::<Post>(&json!({"create_at": secret})).unwrap_err(),
     );
     check(
         "post2",
-        lenient::from_value::<Post>(json!({"message": {secret: secret}})).unwrap_err(),
+        lenient::from_value::<Post>(&json!({"message": {secret: secret}})).unwrap_err(),
     );
     check(
         "ip",
-        lenient::from_value::<std::net::IpAddr>(s.clone()).unwrap_err(),
+        lenient::from_value::<std::net::IpAddr>(&s.clone()).unwrap_err(),
     );
     check(
         "syntax",
@@ -826,7 +831,7 @@ fn the_reason_never_quotes_what_the_server_sent() {
 /// counted, so that nobody takes the answer for whole.
 #[test]
 fn what_is_left_out_is_counted() {
-    let read = |value: Value| lenient::read_value::<Post>(value).unwrap();
+    let read = |value: Value| lenient::read_value::<Post>(&value).unwrap();
     let whole = read(json!({"id": "p", "file_ids": ["f1"], "create_at": 1}));
     assert_eq!((whole.value.file_ids.len(), whole.left_out), (1, 0));
     // A null is only a field the server left out.
@@ -835,7 +840,7 @@ fn what_is_left_out_is_counted() {
     let garbage = read(json!({"id": "p", "file_ids": "garbage", "create_at": 1.0}));
     assert_eq!((garbage.value.file_ids.len(), garbage.left_out), (0, 1));
 
-    let sidebar = lenient::read_value::<SidebarCategories>(json!({
+    let sidebar = lenient::read_value::<SidebarCategories>(&json!({
         "order": ["c1", "c2", null],
         "categories": [{"id": "c1", "channel_ids": ["a", null, 7, "b"]}, {"id": "c2", "sorting": 5}]
     }))
@@ -845,12 +850,12 @@ fn what_is_left_out_is_counted() {
     // A null in each list, the number among the channels, and the category.
     assert_eq!(sidebar.left_out, 4);
 
-    let threads = lenient::read_value::<UserThreads>(json!({"total": 25, "threads": [
+    let threads = lenient::read_value::<UserThreads>(&json!({"total": 25, "threads": [
         {"id": "t1"}, {"id": "t2", "reply_count": "many"}]}))
     .unwrap();
     assert_eq!((threads.value.threads.len(), threads.left_out), (1, 1));
 
-    let list = lenient::read_value::<PostList>(json!({"posts": {
+    let list = lenient::read_value::<PostList>(&json!({"posts": {
         "a": {"id": "a"}, "b": {"id": "b", "create_at": "x"}, "c": {"id": "c", "metadata": {
             "reactions": [{"emoji_name": 7}]}}}}))
     .unwrap();

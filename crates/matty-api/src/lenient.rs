@@ -12,6 +12,12 @@
 //!
 //! What cannot be read after that fails with the first error.
 //!
+//! Both readings go through `serde_json::from_slice`, also of a value that was
+//! parsed already, which is written out again for it. Serde's code for a model
+//! is compiled once for each kind of deserializer that reads it, and for all
+//! models together one more kind is hundreds of kilobytes of the web app,
+//! which has little room left.
+//!
 //! An answer with something left out is not the whole list any more, and
 //! must never be taken for it: what it lacks is not gone from the server.
 //! [`counted`] says how many elements the answers decoded inside it left
@@ -21,9 +27,7 @@
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
-    fmt,
     future::Future,
-    marker::PhantomData,
     sync::{
         Arc, OnceLock,
         atomic::{AtomicUsize, Ordering},
@@ -32,8 +36,7 @@ use std::{
 
 use serde::{
     Deserialize, Deserializer,
-    de::{self, DeserializeOwned, DeserializeSeed, MapAccess, SeqAccess, Visitor},
-    forward_to_deserialize_any,
+    de::{self, DeserializeOwned},
 };
 use serde_json::Value;
 
@@ -139,9 +142,51 @@ impl<T> Read<T> {
     }
 }
 
+thread_local! {
+    /// On a second reading, how many elements it has passed over so far.
+    /// [`list`], [`map`] and [`Page`] read by it, and are strict without.
+    static KINDLY: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+/// Sets [`KINDLY`], and puts back what it was however the reading ends.
+struct Reading(Option<usize>);
+
+impl Reading {
+    fn start(kindly: Option<usize>) -> Self {
+        Self(KINDLY.replace(kindly))
+    }
+}
+
+impl Drop for Reading {
+    fn drop(&mut self) {
+        KINDLY.set(self.0);
+    }
+}
+
+/// Counts `count` more elements as passed over, on a second reading.
+fn pass_over(count: usize) {
+    KINDLY.set(KINDLY.get().map(|before| before + count));
+}
+
+/// Decodes `value`, passing over the odd elements of its [`list`]s and
+/// [`map`]s, and counts them.
+fn kindly<T: DeserializeOwned>(value: &Value) -> Result<Read<T>, serde_json::Error> {
+    let bytes = serde_json::to_vec(value)?;
+    let _reading = Reading::start(Some(0));
+    let value = serde_json::from_slice(&bytes)?;
+    Ok(Read {
+        value,
+        left_out: KINDLY.get().unwrap_or(0),
+    })
+}
+
 /// Decodes `bytes`, forgiving what the module's introduction lists.
 pub fn read_slice<T: DeserializeOwned>(bytes: &[u8]) -> Result<Read<T>, serde_json::Error> {
-    match serde_json::from_slice(bytes) {
+    let strict = {
+        let _reading = Reading::start(None);
+        serde_json::from_slice(bytes)
+    };
+    match strict {
         Ok(value) => Ok(Read { value, left_out: 0 }),
         Err(strict) => match serde_json::from_slice(bytes) {
             Ok(value) => again(value, strict),
@@ -152,11 +197,8 @@ pub fn read_slice<T: DeserializeOwned>(bytes: &[u8]) -> Result<Read<T>, serde_js
 }
 
 /// [`read_slice`] for a value already parsed.
-pub fn read_value<T: DeserializeOwned>(value: Value) -> Result<Read<T>, serde_json::Error> {
-    match T::deserialize(&value) {
-        Ok(value) => Ok(Read { value, left_out: 0 }),
-        Err(strict) => again(value, strict),
-    }
+pub fn read_value<T: DeserializeOwned>(value: &Value) -> Result<Read<T>, serde_json::Error> {
+    read_slice(&serde_json::to_vec(value)?)
 }
 
 /// [`read_slice`], with what was left out [`counted`] and told to
@@ -171,7 +213,7 @@ pub fn from_str<T: DeserializeOwned>(text: &str) -> Result<T, serde_json::Error>
 }
 
 /// [`from_slice`] for a value already parsed.
-pub fn from_value<T: DeserializeOwned>(value: Value) -> Result<T, serde_json::Error> {
+pub fn from_value<T: DeserializeOwned>(value: &Value) -> Result<T, serde_json::Error> {
     Ok(read_value(value)?.noted(""))
 }
 
@@ -194,8 +236,7 @@ fn again<T: DeserializeOwned>(
         let mut kept = Vec::with_capacity(sent);
         for item in items.drain(..) {
             let alone = Value::Array(vec![item]);
-            let unused = Cell::new(0);
-            if T::deserialize(Kindly::new(&alone, &unused)).is_ok()
+            if kindly::<T>(&alone).is_ok()
                 && let Value::Array(mut one) = alone
             {
                 kept.append(&mut one);
@@ -209,11 +250,10 @@ fn again<T: DeserializeOwned>(
         left_out += sent - kept.len();
         *items = kept;
     }
-    let skipped = Cell::new(0);
-    match T::deserialize(Kindly::new(&value, &skipped)) {
-        Ok(value) => Ok(Read {
-            value,
-            left_out: left_out + skipped.get(),
+    match kindly(&value) {
+        Ok(read) => Ok(Read {
+            value: read.value,
+            left_out: left_out + read.left_out,
         }),
         Err(_) => Err(strict),
     }
@@ -279,210 +319,41 @@ pub fn reason(error: &serde_json::Error) -> String {
     plain
 }
 
-/// The name [`list`], [`map`] and [`Page`] ask a deserializer by, as a
-/// newtype struct. Every deserializer but [`Kindly`] answers that with the
-/// value itself, which is then decoded as it is.
-const SKIPPING: &str = "$matty::lenient::skipping";
-
-/// A parsed answer on its second reading. It decodes like `&Value`, and
-/// answers [`SKIPPING`] with a list or map whose odd elements can be passed
-/// over, counting them.
-#[derive(Clone, Copy)]
-struct Kindly<'a> {
-    value: &'a Value,
-    left_out: &'a Cell<usize>,
+/// Decodes one element of a list or map on the second reading. One that does
+/// not is counted as one, whatever it had passed over before it failed.
+fn element<T: DeserializeOwned>(item: &Value) -> Option<T> {
+    let before = KINDLY.get();
+    let read = serde_json::to_vec(item)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    if read.is_none() {
+        KINDLY.set(before);
+        pass_over(1);
+    }
+    read
 }
 
-impl<'a> Kindly<'a> {
-    fn new(value: &'a Value, left_out: &'a Cell<usize>) -> Self {
-        Self { value, left_out }
-    }
-
-    fn items(self, items: &'a [Value], skipping: bool) -> Items<'a> {
-        Items {
-            items: items.iter(),
-            left_out: self.left_out,
-            skipping,
-        }
-    }
-
-    fn members(self, members: &'a serde_json::Map<String, Value>, skipping: bool) -> Members<'a> {
-        Members {
-            members: members.iter(),
-            value: None,
-            left_out: self.left_out,
-            skipping,
-        }
-    }
-}
-
-impl<'de> Deserializer<'de> for Kindly<'de> {
-    type Error = serde_json::Error;
-
-    fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
-        match self.value {
-            Value::Array(items) => visitor.visit_seq(self.items(items, false)),
-            Value::Object(members) => visitor.visit_map(self.members(members, false)),
-            scalar => scalar.deserialize_any(visitor),
-        }
-    }
-
-    fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
-        match self.value {
-            Value::Null => visitor.visit_none(),
-            _ => visitor.visit_some(self),
-        }
-    }
-
-    fn deserialize_newtype_struct<V: Visitor<'de>>(
-        self,
-        name: &'static str,
-        visitor: V,
-    ) -> Result<V::Value, Self::Error> {
-        if name != SKIPPING {
-            return visitor.visit_newtype_struct(self);
-        }
-        match self.value {
-            Value::Array(items) => visitor.visit_seq(self.items(items, true)),
-            Value::Object(members) => visitor.visit_map(self.members(members, true)),
-            Value::Null => visitor.visit_unit(),
-            // Not a list at all: all of it is left out.
-            _ => {
-                self.left_out.set(self.left_out.get() + 1);
-                visitor.visit_unit()
-            }
-        }
-    }
-
-    fn deserialize_enum<V: Visitor<'de>>(
-        self,
-        name: &'static str,
-        variants: &'static [&'static str],
-        visitor: V,
-    ) -> Result<V::Value, Self::Error> {
-        self.value.deserialize_enum(name, variants, visitor)
-    }
-
-    forward_to_deserialize_any! {
-        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
-        bytes byte_buf unit unit_struct seq tuple tuple_struct map struct
-        identifier ignored_any
-    }
-}
-
-/// A list's elements. When `skipping`, one that does not decode is counted
-/// and the next can still be asked for.
-struct Items<'a> {
-    items: std::slice::Iter<'a, Value>,
-    left_out: &'a Cell<usize>,
-    skipping: bool,
-}
-
-impl<'de> SeqAccess<'de> for Items<'de> {
-    type Error = serde_json::Error;
-
-    fn next_element_seed<T: DeserializeSeed<'de>>(
-        &mut self,
-        seed: T,
-    ) -> Result<Option<T::Value>, Self::Error> {
-        let Some(item) = self.items.next() else {
-            return Ok(None);
-        };
-        let before = self.left_out.get();
-        let read = seed.deserialize(Kindly::new(item, self.left_out));
-        if read.is_err() && self.skipping {
-            // The element, not what it had left out before it failed.
-            self.left_out.set(before + 1);
-        }
-        read.map(Some)
-    }
-
-    fn size_hint(&self) -> Option<usize> {
-        Some(self.items.len())
-    }
-}
-
-/// A map's members, like [`Items`].
-struct Members<'a> {
-    members: serde_json::map::Iter<'a>,
-    value: Option<&'a Value>,
-    left_out: &'a Cell<usize>,
-    skipping: bool,
-}
-
-impl<'de> MapAccess<'de> for Members<'de> {
-    type Error = serde_json::Error;
-
-    fn next_key_seed<K: DeserializeSeed<'de>>(
-        &mut self,
-        seed: K,
-    ) -> Result<Option<K::Value>, Self::Error> {
-        let Some((key, value)) = self.members.next() else {
-            return Ok(None);
-        };
-        self.value = Some(value);
-        seed.deserialize(de::value::BorrowedStrDeserializer::new(key))
-            .map(Some)
-    }
-
-    fn next_value_seed<T: DeserializeSeed<'de>>(
-        &mut self,
-        seed: T,
-    ) -> Result<T::Value, Self::Error> {
-        let value = self
-            .value
-            .take()
-            .ok_or_else(|| de::Error::custom("a value asked for before its key"))?;
-        let before = self.left_out.get();
-        let read = seed.deserialize(Kindly::new(value, self.left_out));
-        if read.is_err() && self.skipping {
-            self.left_out.set(before + 1);
-        }
-        read
-    }
-
-    fn size_hint(&self) -> Option<usize> {
-        Some(self.members.len())
-    }
-}
-
-/// Decodes a list for [`list`] and [`Page`]: as it is on the first reading,
-/// without its odd elements on the second.
-struct Listed<T>(PhantomData<T>);
-
-impl<'de, T: Deserialize<'de>> Visitor<'de> for Listed<T> {
-    /// The elements that decoded, and how many were sent.
-    type Value = (Vec<T>, usize);
-
-    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("a list")
-    }
-
-    /// The first reading: `null` for an empty list, and nothing passed over.
-    fn visit_newtype_struct<D: Deserializer<'de>>(
-        self,
-        deserializer: D,
-    ) -> Result<Self::Value, D::Error> {
+/// The elements of a list that decoded, and how many were sent: `null` is an
+/// empty list, and nothing is passed over on the first reading.
+fn listed<'de, D, T>(deserializer: D) -> Result<(Vec<T>, usize), D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned,
+{
+    if KINDLY.get().is_none() {
         let items = Option::<Vec<T>>::deserialize(deserializer)?.unwrap_or_default();
         let sent = items.len();
-        Ok((items, sent))
+        return Ok((items, sent));
     }
-
-    fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
-        Ok((Vec::new(), 0))
-    }
-
-    /// The second reading, from [`Kindly`], which says how many there are
-    /// and goes on after an element that failed.
-    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
-        let sent = seq.size_hint().unwrap_or(0);
-        let mut items = Vec::with_capacity(sent.min(4096));
-        for _ in 0..sent {
-            if let Ok(Some(item)) = seq.next_element() {
-                items.push(item);
-            }
+    match Value::deserialize(deserializer)? {
+        Value::Array(items) => Ok((items.iter().filter_map(element).collect(), items.len())),
+        Value::Null => Ok((Vec::new(), 0)),
+        Value::Object(_) => Err(de::Error::custom("an object, expected a list")),
+        // Not a list at all: all of it is left out.
+        _ => {
+            pass_over(1);
+            Ok((Vec::new(), 0))
         }
-        Ok((items, sent))
     }
 }
 
@@ -491,60 +362,32 @@ impl<'de, T: Deserialize<'de>> Visitor<'de> for Listed<T> {
 pub(crate) fn list<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
 where
     D: Deserializer<'de>,
-    T: Deserialize<'de>,
+    T: DeserializeOwned,
 {
-    let (items, _) = deserializer.deserialize_newtype_struct(SKIPPING, Listed(PhantomData))?;
-    Ok(items)
-}
-
-/// [`Listed`] for a map by id.
-struct Mapped<T>(PhantomData<T>);
-
-impl<'de, T: Deserialize<'de>> Visitor<'de> for Mapped<T> {
-    type Value = HashMap<String, T>;
-
-    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("a map")
-    }
-
-    fn visit_newtype_struct<D: Deserializer<'de>>(
-        self,
-        deserializer: D,
-    ) -> Result<Self::Value, D::Error> {
-        Ok(Option::<HashMap<String, T>>::deserialize(deserializer)?.unwrap_or_default())
-    }
-
-    fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
-        Ok(HashMap::new())
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-        let sent = map.size_hint().unwrap_or(0);
-        let mut members = HashMap::with_capacity(sent.min(4096));
-        for _ in 0..sent {
-            let Some(key) = map.next_key::<String>()? else {
-                break;
-            };
-            if let Ok(member) = map.next_value() {
-                members.insert(key, member);
-            }
-        }
-        Ok(members)
-    }
-
-    /// A list where the map belongs: all of it was left out, and counted.
-    fn visit_seq<A: SeqAccess<'de>>(self, _: A) -> Result<Self::Value, A::Error> {
-        Ok(HashMap::new())
-    }
+    Ok(listed(deserializer)?.0)
 }
 
 /// [`list`] for a map by id.
 pub(crate) fn map<'de, D, T>(deserializer: D) -> Result<HashMap<String, T>, D::Error>
 where
     D: Deserializer<'de>,
-    T: Deserialize<'de>,
+    T: DeserializeOwned,
 {
-    deserializer.deserialize_newtype_struct(SKIPPING, Mapped(PhantomData))
+    if KINDLY.get().is_none() {
+        return Ok(Option::deserialize(deserializer)?.unwrap_or_default());
+    }
+    match Value::deserialize(deserializer)? {
+        Value::Object(members) => Ok(members
+            .into_iter()
+            .filter_map(|(key, member)| Some((key, element(&member)?)))
+            .collect()),
+        Value::Null => Ok(HashMap::new()),
+        // Not a map at all: all of it is left out.
+        _ => {
+            pass_over(1);
+            Ok(HashMap::new())
+        }
+    }
 }
 
 /// One page of a list, which knows how many elements the server sent even
@@ -557,10 +400,9 @@ pub(crate) struct Page<T> {
     pub(crate) sent: usize,
 }
 
-impl<'de, T: Deserialize<'de>> Deserialize<'de> for Page<T> {
+impl<'de, T: DeserializeOwned> Deserialize<'de> for Page<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let (items, sent) =
-            deserializer.deserialize_newtype_struct(SKIPPING, Listed(PhantomData))?;
+        let (items, sent) = listed(deserializer)?;
         Ok(Self { items, sent })
     }
 }

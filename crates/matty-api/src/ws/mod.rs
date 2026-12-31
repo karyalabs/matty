@@ -343,7 +343,7 @@ impl WsConnection {
                 Some(Incoming::Event(event)) if event.event == "hello" => {
                     // A `hello` that says nothing readable still opens the
                     // connection; it just cannot be resumed.
-                    break crate::lenient::from_value::<Hello>(event.data).unwrap_or_default();
+                    break crate::lenient::from_value::<Hello>(&event.data).unwrap_or_default();
                 }
                 Some(Incoming::Event(event)) => early.push(event),
             }
@@ -475,9 +475,13 @@ fn parse(frame: &Message) -> Option<Incoming> {
     };
     let value: Value = serde_json::from_str(text.as_str()).ok()?;
     if value.get("seq_reply").is_some() {
-        crate::lenient::from_value(value).ok().map(Incoming::Reply)
+        crate::lenient::from_str(text.as_str())
+            .ok()
+            .map(Incoming::Reply)
     } else if value.get("event").is_some() {
-        crate::lenient::from_value(value).ok().map(Incoming::Event)
+        crate::lenient::from_str(text.as_str())
+            .ok()
+            .map(Incoming::Event)
     } else {
         None
     }
@@ -536,7 +540,7 @@ async fn run(
                         }
                     }
                     Some(Incoming::Event(event)) if event.event == "hello" => {
-                        let hello = crate::lenient::from_value(event.data).unwrap_or_default();
+                        let hello = crate::lenient::from_value(&event.data).unwrap_or_default();
                         let _ = events.send(WsMessage::Hello(hello));
                     }
                     Some(Incoming::Event(event)) => {
