@@ -843,7 +843,7 @@ class Session:
         # Tab does not reach the password field there; click it.
         got = self.driver.cmd(f"windows {self.proc.pid}").split()
         x, y, w, h = (int(v) for v in got[0].split(",")) if got else self.rect
-        self.do(f"click {x + w // 2} {y + int(h * 0.613)}")
+        self.do(f"click {x + w // 2} {y + int(h * 0.55)}")
         self.do(f"type 20 {m.get('password', 'Password1!')}")
         self.do("key return")
 
@@ -1341,7 +1341,7 @@ def setup(args, driver) -> None:
             time.sleep(3)
             driver.cmd(f"type 20 {user}")
             # On Linux Tab does not reach the password field; see `after_launch`.
-            driver.cmd("key tab" if MAC else f"click {x + w // 2} {y + int(h * 0.613)}")
+            driver.cmd("key tab" if MAC else f"click {x + w // 2} {y + int(h * 0.55)}")
             driver.cmd(f"type 20 {password}")
             driver.cmd("key return")
             time.sleep(10)

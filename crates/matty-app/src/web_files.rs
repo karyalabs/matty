@@ -53,16 +53,23 @@ async fn read(files: Vec<web_sys::File>) -> Vec<UploadSource> {
     picked
 }
 
+/// Files that came to the page itself.
+pub struct Incoming {
+    pub files: Vec<UploadSource>,
+    /// Pasted, so meant for where the caret is; else dropped.
+    pub pasted: bool,
+}
+
 /// Files dropped on the page or pasted into it. GPUI's web platform stops
 /// the browser opening a dropped file but has no way to hand files on, and
 /// reads only text and images from the clipboard on request, so the page's
 /// own listeners read them.
-pub fn incoming() -> async_channel::Receiver<Vec<UploadSource>> {
+pub fn incoming() -> async_channel::Receiver<Incoming> {
     let (sender, receiver) = async_channel::unbounded();
     let Some(document) = web_sys::window().and_then(|window| window.document()) else {
         return receiver;
     };
-    let forward = move |files: web_sys::FileList, event: &web_sys::Event| {
+    let forward = move |files: web_sys::FileList, event: &web_sys::Event, pasted: bool| {
         let files = files_of(&files);
         if files.is_empty() {
             return;
@@ -71,7 +78,7 @@ pub fn incoming() -> async_channel::Receiver<Vec<UploadSource>> {
         let sender = sender.clone();
         wasm_bindgen_futures::spawn_local(async move {
             let files = read(files).await;
-            if !files.is_empty() && sender.try_send(files).is_err() {
+            if !files.is_empty() && sender.try_send(Incoming { files, pasted }).is_err() {
                 tracing::warn!("nobody was waiting for the dropped or pasted files");
             }
         });
@@ -81,7 +88,7 @@ pub fn incoming() -> async_channel::Receiver<Vec<UploadSource>> {
         wasm_bindgen::closure::Closure::<dyn Fn(web_sys::DragEvent)>::new(
             move |event: web_sys::DragEvent| {
                 if let Some(files) = event.data_transfer().and_then(|transfer| transfer.files()) {
-                    forward(files, &event);
+                    forward(files, &event, false);
                 }
             },
         )
@@ -89,7 +96,7 @@ pub fn incoming() -> async_channel::Receiver<Vec<UploadSource>> {
     let on_paste = wasm_bindgen::closure::Closure::<dyn Fn(web_sys::ClipboardEvent)>::new(
         move |event: web_sys::ClipboardEvent| {
             if let Some(files) = event.clipboard_data().and_then(|data| data.files()) {
-                forward(files, &event);
+                forward(files, &event, true);
             }
         },
     );

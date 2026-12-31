@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{PostActionOption, null_as_default, text_or_default};
+use super::{PostActionOption, null_as_default, only_true, text_or_default};
 
 /// What the `open_dialog` event carries: the dialog and where it goes.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
@@ -100,6 +100,40 @@ pub struct DialogElement {
     /// See [`min_date`](Self::min_date): the latest day.
     #[serde(deserialize_with = "text_or_default")]
     pub max_date: String,
+    /// For `datetime`: the minutes between the times that may be picked.
+    #[serde(deserialize_with = "null_as_default")]
+    pub time_interval: i64,
+    /// For `date` and `datetime` (Mattermost 11.6): the same and more. Since
+    /// Mattermost 12 the server drops the three above, and only sends this.
+    #[serde(deserialize_with = "null_as_default")]
+    pub datetime_config: DatetimeConfig,
+}
+
+/// How the days and times of a [`DialogElement`] are picked.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct DatetimeConfig {
+    /// The earliest day, written as [`DialogElement::min_date`] is.
+    #[serde(deserialize_with = "text_or_default")]
+    pub min_date: String,
+    /// The latest day.
+    #[serde(deserialize_with = "text_or_default")]
+    pub max_date: String,
+    /// The minutes between the times that may be picked: a divisor of 1440.
+    #[serde(deserialize_with = "null_as_default")]
+    pub time_interval: i64,
+    /// The time zone everyone sees and picks the time in, such as
+    /// `America/Denver`. The user's own when empty.
+    #[serde(deserialize_with = "text_or_default")]
+    pub location_timezone: String,
+    /// Any time may be typed, not only those [`time_interval`](Self::time_interval)
+    /// apart.
+    #[serde(deserialize_with = "only_true")]
+    pub manual_time_entry: bool,
+    /// What [`manual_time_entry`](Self::manual_time_entry) was called before
+    /// Mattermost 12.
+    #[serde(deserialize_with = "only_true")]
+    pub allow_manual_time_entry: bool,
 }
 
 /// `POST actions/dialogs/submit`'s body.
