@@ -1173,9 +1173,11 @@ fn follow_close_to_tray(settings: &Entity<SettingsStore>, cx: &mut App) {
     .detach();
 }
 
-/// The app's id: the macOS bundle id, and on Linux the Wayland app id and
-/// X11 class that desktops match to `packaging/linux/dev.arya.matty.desktop`.
-pub const APP_ID: &str = "dev.arya.matty";
+/// The Linux app id: the Wayland app id and X11 class that desktops match
+/// to `packaging/linux/dev.karyalabs.Matty.desktop`, and the Flatpak id.
+/// Releases up to 1.7.0 used `dev.arya.matty`, which macOS and Windows
+/// still use (the bundle id and the notification app id).
+pub const APP_ID: &str = "dev.karyalabs.Matty";
 
 /// The display a window's saved bounds are on. The Windows backend checks
 /// them against the selected display, not the whole desktop: without a

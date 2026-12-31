@@ -59,6 +59,12 @@ pub enum UploadSource {
 }
 
 impl UploadSource {
+    /// The file is on the server and none of its bytes are here, as for a
+    /// stored draft's file.
+    fn is_elsewhere(&self) -> bool {
+        matches!(self, Self::Path(path) if path.as_os_str().is_empty())
+    }
+
     /// The bytes, for a small picture such as an emoji or a profile's: read
     /// from disk for a path, else already here.
     pub fn read(self) -> std::io::Result<Vec<u8>> {
@@ -394,7 +400,11 @@ impl Upload {
         if state.current()?.size.is_some() || extension(&self.name) == "svg" {
             return None;
         }
-        let source = self.source.clone();
+        let source = match &self.source {
+            // One from the server is a handle; its bytes are held here.
+            UploadSource::Image(image) => UploadSource::Image(decoded_images::bytes(image)?),
+            source => source.clone(),
+        };
         let icon = self.icon();
         let read = cx
             .background_executor()
@@ -438,8 +448,9 @@ impl Upload {
         } else {
             kind(&self.name)
         };
-        // What a bitmap weighs here says nothing about what goes up.
-        if self.source.is_bitmap() {
+        // What a bitmap weighs here says nothing about what goes up, and a
+        // stored draft's file has no size until the server says it.
+        if self.source.is_bitmap() || (self.size == 0 && self.source.is_elsewhere()) {
             return kind.into();
         }
         format!("{kind} · {}", format_size(self.size)).into()
@@ -537,6 +548,17 @@ pub struct UploadTray {
     queued: bool,
 }
 
+/// Gives the upload with `file`'s id what `file` has. True when it is there.
+pub(crate) fn fill(uploads: &mut [Upload], file: &Upload) -> bool {
+    let Some(upload) = uploads.iter_mut().find(|upload| upload.id == file.id) else {
+        return false;
+    };
+    upload.name = file.name.clone();
+    upload.size = file.size;
+    upload.source = file.source.clone();
+    true
+}
+
 impl UploadTray {
     /// An empty tray; `prefix` keeps its upload ids apart from other trays'.
     pub fn new(prefix: &'static str) -> Self {
@@ -556,6 +578,12 @@ impl UploadTray {
 
     pub fn is_empty(&self) -> bool {
         self.uploads.is_empty()
+    }
+
+    /// Takes the name, size and picture of a stored draft's file, once they
+    /// came. True when it is in this tray.
+    pub fn fill(&mut self, file: &Upload) -> bool {
+        fill(&mut self.uploads, file)
     }
 
     pub(crate) fn has(&self, id: &str) -> bool {
@@ -607,6 +635,10 @@ impl UploadTray {
     }
 
     /// The server's `MaxFileSize`.
+    pub fn max_file_size(&self) -> u64 {
+        self.max_file_size
+    }
+
     pub fn set_max_file_size(&mut self, bytes: u64) {
         self.max_file_size = bytes;
         #[cfg(target_family = "wasm")]

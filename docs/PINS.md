@@ -11,7 +11,7 @@ silently**: a pin change is its own pull request that updates this table.
 | gpuicn | `=0.18.3` (tag `v0.18.3`), crate mode, `syntect` on native | crates.io `gpuicn` | 2026-12-30, release automation |
 | GPUI Kit | `gpui-kit =1.1.0` (`69b14e8`), features `gpui-pre` (Kit's name for "use GPUI"; it pulls the official crates), `x11` and `component` | gpuicn `release-pins.toml` `[gpui_kit]` | 2026-12-21, Claude for Arya |
 | GPUI runtime | `gpui_platform =0.3.0` (official GPUI, zed-industries/gpui tag `v0.3.0`, `531fd5d`) | gpuicn `release-pins.toml` `[gpui]` | 2026-12-16, Claude for Arya |
-| GPUI patches | Upstream v0.3.0 with Matty’s forty-two local patches | [Pinned commit, order and expected tree](../patches/gpui/series.json) | 2026-12-29, Claude for Arya |
+| GPUI patches | Upstream v0.3.0 with Matty’s forty-three local patches | [Pinned commit, order and expected tree](../patches/gpui/series.json) | 2026-12-29, Claude for Arya |
 | GPUI Kit patches | `gpui-base` 1.1.0 from crates.io with Matty's local patches (no break right after a link's `https://`, #2151; dragging text into and out of a selection; a box saying that its text may be moved; text drawn for the first time redraws the whole window to learn the selection order only while a selection runs across texts; a wrapped line's row widths read from the glyphs at its wraps; opening or closing a dialog redraws only the view it is in; a scrollbar fades without the view around it being drawn again; the pieces of a right-to-left line, such as code between words, go from right to left) | [patches/gpui-base](../patches/gpui-base) and the checksum in `scripts/prepare-gpui.py` | 2026-12-25, Claude for Arya |
 | gpui-icons | `=0.11.0` (Lucide 1.89.0) | gpuicn `release-pins.toml` `[gpui_icons]` | 2026-12-16, Claude for Arya |
 | IBM Plex Sans and Mono fonts | Google Fonts static instances (Plex Sans v23, Plex Mono v20; Mono Medium given the typographic family name "IBM Plex Mono" so it joins its family), `crates/matty-app/assets/fonts` | Google Fonts API, OFL | 2026-11-07, Claude for Arya |
@@ -181,15 +181,15 @@ hangs is waited for once, for a few seconds, and not for as long as it hangs.
 The thirty-ninth adds `Window::hide_window`, which takes a window off the
 screen and the taskbar on X11 and Wayland and keeps its view; activating it
 brings it back where it was.
-The fortieth leaves the web app's keys to the browser's input method while it
+The forty-first leaves the web app's keys to the browser's input method while it
 composes (#170). The browser still reports each of them, as key code 229 or with
 `isComposing`, and GPUI typed the first letter a second time, and took the
 Enter that chooses a word for its own.
-The forty-first draws text on the web that no loaded font has. Letters of
+The forty-second draws text on the web that no loaded font has. Letters of
 scripts that stand alone, such as Chinese, Japanese, Hebrew, Hindi and Thai,
 come from the browser's own fonts, as emoji did; they were empty boxes.
 Joined scripts such as Arabic need a font of their own (docs/web.md).
-The forty-second lets a test compose text: `simulate_composition` and
+The forty-third lets a test compose text: `simulate_composition` and
 `simulate_commit` on `VisualTestContext`.
 Cargo points all 19 GPUI
 packages at the same workspace because sibling crates use path dependencies.
@@ -219,8 +219,8 @@ side. The pieces now go in the order the Unicode bidirectional algorithm gives
 them (`unicode-bidi`, which the crate already used), and a piece is cut where
 the direction changes. Such text also measured as wide as its first letter, so
 a long message never wrapped. A drag across the pieces selects the text between
-its two ends, which need not be what is between them on the screen. Text with no right-to-left letter takes the same
-path as before.
+its two ends, which need not be what is between them on the screen. Text with no
+right-to-left letter takes the same path as before.
 
 It also unpacks [Karya PDF](https://github.com/karyalabs/karya-pdf), which
 shows PDF attachments, in ignored `vendor/karya-pdf`. A release there holds
@@ -251,8 +251,15 @@ on the computer each time, which takes an old hard disk many seconds right
 after it starts. It now keeps what it read in `~/.cache/fontdb/faces` and opens
 a file again only when it changed. Which files there are is still read from the
 font folders each time, so the list and its order stay the same. The file can
-be deleted at any time. 0.23.0 is the version cosmic-text uses;
-`usvg` brings a newer one, which stays as it is.
+be deleted at any time. cosmic-text 0.19.0 asks for fontdb 0.23, which reads
+fonts with `ttf-parser`, and nobody maintains that any more (RUSTSEC-2026-0192).
+`patches/cosmic-text/03-newer-fontdb.patch` moves it to 0.24, which has the small
+part it needs inside and is the version `usvg` uses too.
+`patches/gpui/40-no-ttf-parser.patch` does the rest: GPUI looks up characters
+with skrifa and color tables with swash, which it has anyway. `deny.toml` keeps
+`ttf-parser` out; `Cargo.lock` still names it, for `gpui-fast`, a GPUI Kit
+backend Matty does not build. Drop both patches with the releases of cosmic-text
+and GPUI that no longer use it.
 
 The script prepares `syntect`, which colors code blocks, the same way from
 `patches/syntect`. `01-no-endless-loop.patch` ends a loop: on some code, such
@@ -286,13 +293,18 @@ that has it.
 
 Matty has two versions of `zbus`, which talks to D-Bus on Linux, and both come
 from crates.io unchanged. accesskit_unix and atspi (screen readers) still need
-zbus 5. Everything else is on zbus 6: `patches/gpui/36-zbus-6.patch` moves GPUI
-to ashpd 0.14, and on Linux Matty uses `zbus-secret-service-keyring-store` 2 by
-itself, since keyring 4 brings zbus 5. Go back to keyring with a release on
-zbus 6. Until zbus 5.19.2 Matty carried a patch for RUSTSEC-2026-0724 in
-`patches/zbus`; that release has the fix, and the one for RUSTSEC-2026-0740. A
-patch that fixes a published flaw says so in a `Fixes: <advisory>` line, and
-`scripts/ci/security-notices.py` then leaves that flaw out of its list.
+zbus 5, whose `zvariant` and `zbus_names` moved into zbus 6 and count as
+unmaintained; zbus 5 itself still gets security fixes. Moving the four crates
+ourselves would mean a patched copy of each (atspi-common alone needs changes in
+over a hundred places), so that waits for their releases, and `deny.toml` keeps
+any other crate from using zbus 5. Everything else is on zbus 6:
+`patches/gpui/36-zbus-6.patch` moves GPUI to ashpd 0.14, and on Linux Matty uses
+`zbus-secret-service-keyring-store` 2 by itself, since keyring 4 brings zbus 5.
+Go back to keyring with a release on zbus 6. Until zbus 5.19.2 Matty carried a
+patch for RUSTSEC-2026-0724 in `patches/zbus`; that release has the fix, and the
+one for RUSTSEC-2026-0740. A patch that fixes a published flaw says so in a
+`Fixes: <advisory>` line, and `scripts/ci/security-notices.py` then leaves that
+flaw out of its list.
 
 ## Changing a pin
 

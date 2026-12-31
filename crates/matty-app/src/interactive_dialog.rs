@@ -336,6 +336,7 @@ impl DialogField {
             }
             Control::Date(state) => FieldValue::Text(dates::date_text(state, cx)),
             Control::DateTime(state) => FieldValue::Text(dates::datetime_text(
+                &self.element,
                 state,
                 crate::clock::now().time_zone(),
                 cx,
@@ -659,7 +660,9 @@ impl InteractiveDialogView {
         let selector = format!("interactive-dialog-field-{}", element.name);
         let frame = Frame {
             error,
-            help: (!element.help_text.is_empty()).then(|| element.help_text.clone().into()),
+            help: Some(matty_model::dialogs::help(element))
+                .filter(|help| !help.is_empty())
+                .map(Into::into),
             disabled,
         };
         let placeholder = |other| or(&element.placeholder, other);

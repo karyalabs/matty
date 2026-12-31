@@ -44,6 +44,7 @@ and `http://localhost:8080`, which `scripts/web serve` uses.
 
 ```sh
 scripts/web setup        # once: nightly toolchain, wasm-bindgen CLI, and on macOS Homebrew llvm + binaryen
+scripts/web check        # type-check only; pull request CI does not do this
 scripts/web serve        # release build, then http://127.0.0.1:8080/matty/app/
 scripts/web serve --dev  # faster build, ~200 MB of WebAssembly
 ```

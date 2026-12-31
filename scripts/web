@@ -4,6 +4,7 @@
 # with static assets). See docs/web.md.
 #
 #   scripts/web setup            install the toolchain pieces the build needs
+#   scripts/web check            only type-check; pull request CI doesn't build for the web
 #   scripts/web build [--dev]    build into crates/matty-web/dist/matty/app (release by default)
 #   scripts/web serve [--dev]    build, then serve on http://127.0.0.1:8080/matty/app/
 #   scripts/web deploy           release build, then `wrangler deploy`
@@ -96,16 +97,10 @@ setup() {
     echo "ready: scripts/web build"
 }
 
-build() {
-    local profile=web
-    [[ "${1:-}" == "--dev" ]] && profile=dev
+# What every build for the browser is compiled with. Takes the Cargo profile.
+build_env() {
+    local profile="$1"
     use_wasm_clang
-    if ! command -v wasm-bindgen >/dev/null \
-        || [[ "$(wasm-bindgen --version | awk '{print $2}')" != "$(bindgen_version)" ]]; then
-        echo "error: wasm-bindgen $(bindgen_version) is needed; run scripts/web setup" >&2
-        exit 1
-    fi
-
     export CARGO_UNSTABLE_BUILD_STD=std,panic_abort
     export CARGO_TARGET_DIR="$target_dir"
     # simd128 and what it asks of browsers: docs/web.md.
@@ -122,6 +117,26 @@ build() {
 -C link-arg=--export=__wasm_init_tls -C link-arg=--export=__tls_size \
 -C link-arg=--export=__tls_align -C link-arg=--export=__tls_base -C link-arg=--export=__heap_base \
 -C llvm-args=-import-instr-limit=10"
+}
+
+# Finds what native clippy can't see: code for the browser only, and
+# desktop-only calls in shared code. Needs neither wasm-bindgen nor wasm-opt.
+check() {
+    build_env dev
+    python3 scripts/prepare-gpui.py
+    cargo +"$toolchain" check --locked -p matty-web --features app --target wasm32-unknown-unknown
+}
+
+build() {
+    local profile=web
+    [[ "${1:-}" == "--dev" ]] && profile=dev
+    if ! command -v wasm-bindgen >/dev/null \
+        || [[ "$(wasm-bindgen --version | awk '{print $2}')" != "$(bindgen_version)" ]]; then
+        echo "error: wasm-bindgen $(bindgen_version) is needed; run scripts/web setup" >&2
+        exit 1
+    fi
+
+    build_env "$profile"
     python3 scripts/prepare-gpui.py
     cargo +"$toolchain" build --locked -p matty-web --features app --target wasm32-unknown-unknown --profile "$profile"
 
@@ -265,12 +280,13 @@ package() {
 
 case "${1:-}" in
     setup) setup ;;
+    check) check ;;
     build) shift; build "$@" ;;
     serve) shift; serve "$@" ;;
     deploy) deploy ;;
     package) shift; package "$@" ;;
     *)
-        sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
         exit 2
         ;;
 esac

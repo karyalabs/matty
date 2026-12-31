@@ -1,7 +1,7 @@
 {
   "upstream": "https://github.com/zed-industries/gpui.git",
   "commit": "531fd5df2f7fb9c6f8406f885c5254dfa5755ba9",
-  "tree": "5f549d49b7ae677f088a5dbd697473aac67af210",
+  "tree": "7fdc14e6856b8e320f96b9c0a3c4b5d6cb73a16a",
   "patches": [
     "01-apple-video.patch",
     "02-scoped-redraw.patch",
@@ -42,8 +42,9 @@
     "37-web-paste-shortcut.patch",
     "38-linux-input-and-paste.patch",
     "39-linux-hide-window.patch",
-    "40-web-input-methods.patch",
-    "41-web-scripts-the-fonts-lack.patch",
-    "42-tests-compose-text.patch"
+    "40-no-ttf-parser.patch",
+    "41-web-input-methods.patch",
+    "42-web-scripts-the-fonts-lack.patch",
+    "43-tests-compose-text.patch"
   ]
 }

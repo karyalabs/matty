@@ -331,7 +331,7 @@ index 896d3169d4008a1f747bc999ecfe96a7b5e3b4d5..ff0ddaebfdfd2e680ae1c90ccaa6c1e8
                      font_id: run.font_id,
                      glyphs: glyphs.into_iter().collect(),
 diff --git a/src/text/inline_flow.rs b/src/text/inline_flow.rs
-index e9196d52a1cc7381670d9befb781965516011f47..4f3dc26229d35b2d8a83b67ae2473b7c1ce4abcb 100644
+index e9196d52a1cc7381670d9befb781965516011f47..5c795fa5364bed247e3640711e3ed63b48c68073 100644
 --- a/src/text/inline_flow.rs
 +++ b/src/text/inline_flow.rs
 @@ -4,6 +4,7 @@ use std::{
@@ -720,7 +720,7 @@ index e9196d52a1cc7381670d9befb781965516011f47..4f3dc26229d35b2d8a83b67ae2473b7c
      }
  }
  
-@@ -1640,6 +1770,231 @@ impl<'a> FlowItems<'a> {
+@@ -1640,6 +1770,240 @@ impl<'a> FlowItems<'a> {
      }
  }
  
@@ -760,9 +760,18 @@ index e9196d52a1cc7381670d9befb781965516011f47..4f3dc26229d35b2d8a83b67ae2473b7c
 +                            .overlapping(segment.clone())
 +                            .iter()
 +                            .any(|(_, highlight)| highlight.code_style.is_some());
-+                        if is_code && !segment_text.contains('\n') {
-+                            text.push(stand_in(segment_text));
-+                            units.push(segment_text.len());
++                        if is_code {
++                            for line in segment_text.split_inclusive('\n') {
++                                let shown = line.trim_end_matches('\n');
++                                if !shown.is_empty() {
++                                    text.push(stand_in(shown));
++                                    units.push(shown.len());
++                                }
++                                if shown.len() < line.len() {
++                                    text.push('\n');
++                                    units.push(1);
++                                }
++                            }
 +                        } else {
 +                            text.push_str(segment_text);
 +                            units.extend(segment_text.chars().map(char::len_utf8));
@@ -952,7 +961,7 @@ index e9196d52a1cc7381670d9befb781965516011f47..4f3dc26229d35b2d8a83b67ae2473b7c
  /// A text item's highlights, links and runs of one font size.
  struct TextRanges<'a> {
      highlights: Ranges<'a, InlineHighlight>,
-@@ -2124,10 +2479,10 @@ enum ShapedSpan {
+@@ -2124,10 +2488,10 @@ enum ShapedSpan {
          range: Range<usize>,
          line: Box<ShapedLine>,
          padding: Pixels,
@@ -965,7 +974,7 @@ index e9196d52a1cc7381670d9befb781965516011f47..4f3dc26229d35b2d8a83b67ae2473b7c
      },
      Fixed {
          range: Range<usize>,
-@@ -2198,19 +2553,12 @@ fn shaped_spans(
+@@ -2198,19 +2562,12 @@ fn shaped_spans(
  
  impl ShapedSpan {
      fn text(range: Range<usize>, line: ShapedLine, padding: Pixels) -> Self {
@@ -987,7 +996,7 @@ index e9196d52a1cc7381670d9befb781965516011f47..4f3dc26229d35b2d8a83b67ae2473b7c
          }
      }
  
-@@ -2235,11 +2583,10 @@ impl ShapedSpan {
+@@ -2235,11 +2592,10 @@ impl ShapedSpan {
                  if start >= end {
                      return Pixels::ZERO;
                  }
@@ -1002,7 +1011,7 @@ index e9196d52a1cc7381670d9befb781965516011f47..4f3dc26229d35b2d8a83b67ae2473b7c
                  };
                  x_for_index(end - span_range.start) - x_for_index(start - span_range.start)
                      + *padding
-@@ -2267,10 +2614,8 @@ impl ShapedSpan {
+@@ -2267,10 +2623,8 @@ impl ShapedSpan {
                  ..
              } => {
                  *padding >= Pixels::ZERO
@@ -1015,7 +1024,7 @@ index e9196d52a1cc7381670d9befb781965516011f47..4f3dc26229d35b2d8a83b67ae2473b7c
              }
              Self::Fixed { width, .. } => *width >= Pixels::ZERO,
          }
-@@ -3375,6 +3720,137 @@ mod tests {
+@@ -3375,6 +3729,142 @@ mod tests {
              "the trailing word wraps to a second line: {text_lines:?}"
          );
      }
@@ -1139,6 +1148,11 @@ index e9196d52a1cc7381670d9befb781965516011f47..4f3dc26229d35b2d8a83b67ae2473b7c
 +        for line in &lines[..lines.len() - 1] {
 +            assert!(line[0].ends_with(' '), "{lines:?}");
 +        }
++    }
++
++    #[test]
++    fn a_line_of_a_code_span_stays_in_one_piece() {
++        assert_eq!(from_the_left("`a\nאב ab אב`", None), [["a"], ["אב ab אב"]]);
 +    }
 +
 +    #[test]
