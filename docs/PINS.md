@@ -12,7 +12,7 @@ silently**: a pin change is its own pull request that updates this table.
 | GPUI Kit | `gpui-kit =1.1.0` (`69b14e8`), features `gpui-pre` (Kit's name for "use GPUI"; it pulls the official crates), `x11` and `component` | gpuicn `release-pins.toml` `[gpui_kit]` | 2026-12-21, Claude for Arya |
 | GPUI runtime | `gpui_platform =0.3.0` (official GPUI, zed-industries/gpui tag `v0.3.0`, `531fd5d`) | gpuicn `release-pins.toml` `[gpui]` | 2026-12-16, Claude for Arya |
 | GPUI patches | Upstream v0.3.0 with Matty’s forty-two local patches | [Pinned commit, order and expected tree](../patches/gpui/series.json) | 2026-12-29, Claude for Arya |
-| GPUI Kit patches | `gpui-base` 1.1.0 from crates.io with Matty's local patches (no break right after a link's `https://`, #2151; dragging text into and out of a selection; a box saying that its text may be moved; text drawn for the first time redraws the whole window to learn the selection order only while a selection runs across texts; a wrapped line's row widths read from the glyphs at its wraps; opening or closing a dialog redraws only the view it is in; a scrollbar fades without the view around it being drawn again) | [patches/gpui-base](../patches/gpui-base) and the checksum in `scripts/prepare-gpui.py` | 2026-12-25, Claude for Arya |
+| GPUI Kit patches | `gpui-base` 1.1.0 from crates.io with Matty's local patches (no break right after a link's `https://`, #2151; dragging text into and out of a selection; a box saying that its text may be moved; text drawn for the first time redraws the whole window to learn the selection order only while a selection runs across texts; a wrapped line's row widths read from the glyphs at its wraps; opening or closing a dialog redraws only the view it is in; a scrollbar fades without the view around it being drawn again; the pieces of a right-to-left line, such as code between words, go from right to left) | [patches/gpui-base](../patches/gpui-base) and the checksum in `scripts/prepare-gpui.py` | 2026-12-25, Claude for Arya |
 | gpui-icons | `=0.11.0` (Lucide 1.89.0) | gpuicn `release-pins.toml` `[gpui_icons]` | 2026-12-16, Claude for Arya |
 | IBM Plex Sans and Mono fonts | Google Fonts static instances (Plex Sans v23, Plex Mono v20; Mono Medium given the typographic family name "IBM Plex Mono" so it joins its family), `crates/matty-app/assets/fonts` | Google Fonts API, OFL | 2026-11-07, Claude for Arya |
 | IBM Plex Sans Arabic font, web only | google/fonts `ofl/ibmplexsansarabic`, Regular and SemiBold, `crates/matty-web/assets/fonts` | [google/fonts](https://github.com/google/fonts/tree/main/ofl/ibmplexsansarabic), OFL | 2026-12-31, Claude for Arya |
@@ -210,6 +210,16 @@ cost grew with the square of the line's length: a 512 KB file on one line took
 seconds a frame. A row now reads its ends from the glyphs the line wraps at,
 as painting and the selection highlight do. Unwrapped right-to-left text on
 Linux also gets its real width: it was as wide as its first letter.
+
+`08-right-to-left-pieces.patch` is Matty's own fix, not yet proposed upstream.
+A paragraph with inline code, a mention or an image is laid out in pieces, each
+shaped on its own and put to the right of the one before. In Hebrew or Arabic
+that turned the words around: what came after a code span stood at its wrong
+side. The pieces now go in the order the Unicode bidirectional algorithm gives
+them (`unicode-bidi`, which the crate already used), and a piece is cut where
+the direction changes. Such text also measured as wide as its first letter, so
+a long message never wrapped. Text with no right-to-left letter takes the same
+path as before.
 
 It also unpacks [Karya PDF](https://github.com/karyalabs/karya-pdf), which
 shows PDF attachments, in ignored `vendor/karya-pdf`. A release there holds
