@@ -90,6 +90,95 @@ fn with_unsent(path: &Path) {
     posts::set_cursor(store.conn(), "since:c1", "5").unwrap();
 }
 
+/// Overwrites the page where `item`, a table or an index, begins.
+fn spoil(path: &Path, item: &str) {
+    let conn = rusqlite::Connection::open(path).unwrap();
+    let root: isize = conn
+        .query_row(
+            "SELECT rootpage FROM sqlite_schema WHERE name = ?1",
+            [item],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let page: isize = conn
+        .query_row("PRAGMA page_size", [], |row| row.get(0))
+        .unwrap();
+    drop(conn);
+    let (root, page) = (root.cast_unsigned(), page.cast_unsigned());
+    let mut bytes = std::fs::read(path).unwrap();
+    bytes[(root - 1) * page..root * page].fill(0xA5);
+    std::fs::write(path, bytes).unwrap();
+}
+
+/// Such a file opens, and every read of the table fails at every start.
+#[test]
+fn a_bad_page_where_any_table_or_index_begins_is_found_at_the_next_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let whole = dir.path().join("whole.sqlite");
+    with_unsent(&whole);
+    let items: Vec<(String, bool)> = rusqlite::Connection::open(&whole)
+        .unwrap()
+        .prepare(
+            "SELECT name, coalesce(sql, '') LIKE '% WHERE %' FROM sqlite_schema WHERE rootpage > 0",
+        )
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert!(items.len() > 40);
+    for (n, (item, partial)) in items.iter().enumerate() {
+        // Checked only when it is used.
+        if *partial {
+            continue;
+        }
+        let path = dir.path().join(format!("{n}.sqlite"));
+        std::fs::copy(&whole, &path).unwrap();
+        spoil(&path, item);
+        let (store, rebuilt) = Store::open_or_rebuild(&path).unwrap();
+        let rebuilt = rebuilt.unwrap_or_else(|| panic!("{item} was not found damaged"));
+        if ["channels", "teams", "posts", "users"].contains(&item.as_str()) {
+            assert_eq!((rebuilt.sends, rebuilt.drafts, rebuilt.marks), (1, 1, 3));
+        }
+        assert_eq!(count(store.conn(), "channels"), 0);
+    }
+}
+
+/// The sidebar's tables are read whole, so a page in their middle counts too.
+#[test]
+fn a_bad_page_inside_a_table_of_the_sidebar_is_found_at_the_next_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("account.sqlite");
+    filled(&path);
+    let mut bytes = std::fs::read(&path).unwrap();
+    // The last page that holds only what `filled` wrote.
+    let page = bytes
+        .chunks(4096)
+        .rposition(|page| page[0] == 0x0D && page.windows(300).any(|part| part == [b'x'; 300]))
+        .unwrap();
+    bytes[page * 4096..(page + 1) * 4096].fill(0xA5);
+    std::fs::write(&path, bytes).unwrap();
+    assert!(Store::open(&path).is_ok());
+    assert!(Store::open_or_rebuild(&path).unwrap().1.is_some());
+}
+
+/// Whatever is kept for the server comes along, also a kind that is newer
+/// than this test.
+#[test]
+fn every_unsent_mark_comes_along() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("account.sqlite");
+    let store = Store::open(&path).unwrap();
+    for key in ["unsent_draft:c1\n", "unsent_preference:a\nb", "since:c1"] {
+        posts::set_cursor(store.conn(), key, "v").unwrap();
+    }
+    drop(store);
+    drop_table(&path, "emoji");
+    let (store, rebuilt) = Store::open_or_rebuild(&path).unwrap();
+    assert_eq!(rebuilt.unwrap().marks, 2);
+    assert_eq!(posts::cursor(store.conn(), "since:c1").unwrap(), None);
+}
+
 /// Takes `table` out of the database at `path`: damage that leaves the rest
 /// readable.
 fn drop_table(path: &Path, table: &str) {

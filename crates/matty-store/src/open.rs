@@ -84,7 +84,11 @@ impl Store {
         if lock.is_some() {
             finish_rebuild(path)?;
         }
-        let damage = match Self::open(path) {
+        let opened = Self::open(path).and_then(|store| {
+            probe(&store.conn)?;
+            Ok(store)
+        });
+        let damage = match opened {
             Ok(store) => return Ok((store, None)),
             Err(error) if error.is_damaged() && lock.is_some() => error,
             Err(error) => return Err(error),
@@ -219,6 +223,59 @@ impl Store {
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?)
     }
+}
+
+/// The tables every sidebar is read from. A bad page in one of them leaves
+/// the app without its channels at each start.
+const SIDEBAR_TABLES: [&str; 7] = [
+    "teams",
+    "channels",
+    "channel_members",
+    "categories",
+    "category_channels",
+    "preferences",
+    "users",
+];
+
+/// Looks for damage that opening does not meet: SQLite reads a table's pages
+/// only when it is asked for the table. This reads the way to the first row of
+/// every table and index, and all of [`SIDEBAR_TABLES`], which are small. A bad
+/// page deep in a large table, such as `posts`, is not found.
+///
+/// Only damage is an error. Whatever else keeps a table from being read is for
+/// the one who reads it.
+fn probe(conn: &Connection) -> Result<()> {
+    let kept: Vec<(bool, String, String)> = conn
+        .prepare(
+            "SELECT type = 'table', name, tbl_name FROM sqlite_schema
+             WHERE type IN ('table', 'index') AND rootpage > 0",
+        )?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let name = |name: &str| format!("\"{}\"", name.replace('"', "\"\""));
+    for (is_table, item, table) in kept {
+        let read = if !is_table {
+            // One over some of the rows cannot be asked for like this, and is
+            // passed over.
+            format!(
+                "SELECT 1 FROM {} INDEXED BY {} LIMIT 1",
+                name(&table),
+                name(&item)
+            )
+        } else if SIDEBAR_TABLES.contains(&item.as_str()) {
+            format!("SELECT count(*) FROM {} NOT INDEXED", name(&item))
+        } else {
+            format!("SELECT 1 FROM {} NOT INDEXED LIMIT 1", name(&item))
+        };
+        match conn
+            .query_row(&read, [], |_| Ok(()))
+            .map_err(crate::StoreError::from)
+        {
+            Err(error) if error.is_damaged() => return Err(error),
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// What [`Store::open_or_rebuild`] did about a damaged file.
@@ -385,6 +442,10 @@ fn move_aside(path: &Path) -> std::io::Result<PathBuf> {
     Ok(aside)
 }
 
+/// How the key of every cursor begins that keeps something the server does
+/// not have yet ([`crate::unsent`]).
+const UNSENT: &str = "unsent_";
+
 /// What [`salvage`] carried over.
 #[derive(Default)]
 struct Carried {
@@ -415,8 +476,8 @@ fn read_only_uri(path: &Path) -> String {
 
 /// Copies what only this computer has from the damaged database at `aside`
 /// into `conn`: the messages waiting to be sent with their rows in the
-/// channel, the drafts, and the reads made offline and held deletes among
-/// the sync cursors. Each kind by itself, so that one that cannot be read
+/// channel, the drafts, and what is unsent among the sync cursors, such as reads
+/// made offline and held deletes. Each kind by itself, so that one that cannot be read
 /// does not keep the others back. The damaged file is only read: it may be
 /// the one copy of something that could not be carried.
 fn salvage(conn: &Connection, aside: &Path) -> Carried {
@@ -436,16 +497,15 @@ fn salvage(conn: &Connection, aside: &Path) -> Carried {
         let _ = copy_rows(conn, "posts", shown);
     }
     carried.drafts = copy_rows(conn, "drafts", "1").unwrap_or(0);
-    let prefixes = [
-        crate::unsent::Read::Channel.prefix(),
-        crate::unsent::Read::Thread.prefix(),
-        crate::outbox::DELETE_PREFIX,
-    ];
-    let marks: Vec<String> = prefixes
-        .iter()
-        .map(|prefix| format!("substr(key, 1, {}) = {}", prefix.len(), quoted(prefix)))
-        .collect();
-    carried.marks = copy_rows(conn, "sync_cursors", &marks.join(" OR ")).unwrap_or(0);
+    let delete = crate::outbox::DELETE_PREFIX;
+    let marks = format!(
+        "substr(key, 1, {}) = {} OR substr(key, 1, {}) = {}",
+        UNSENT.len(),
+        quoted(UNSENT),
+        delete.len(),
+        quoted(delete)
+    );
+    carried.marks = copy_rows(conn, "sync_cursors", &marks).unwrap_or(0);
     let _ = conn.execute("DETACH DATABASE damaged", []);
     // A file SQLite made to read the `-wal` file, not part of the copy. One
     // that was there may be in use.
