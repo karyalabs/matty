@@ -552,9 +552,9 @@ impl WindowHost for MainWindow {
             }
             RightPaneEvent::SetSaved { post, saved } => {
                 let action = if *saved {
-                    "save message"
+                    "save message" // i18n-ignore: an offline key
                 } else {
-                    "unsave message"
+                    "unsave message" // i18n-ignore: an offline key
                 };
                 if !self.refused_offline(action, cx)
                     && let Some(live) = self.live.as_mut()
@@ -569,9 +569,9 @@ impl WindowHost for MainWindow {
             }
             RightPaneEvent::SetPinned { post, pinned } => {
                 let action = if *pinned {
-                    "pin message"
+                    "pin message" // i18n-ignore: an offline key
                 } else {
-                    "unpin message"
+                    "unpin message" // i18n-ignore: an offline key
                 };
                 if !self.refused_offline(action, cx)
                     && let Some(live) = self.live.as_mut()

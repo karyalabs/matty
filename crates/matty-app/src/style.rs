@@ -33,9 +33,9 @@ use crate::ui::theme::{ThemeMode, UiTheme};
 use crate::ui::tooltip::{AnchoredTooltip as _, text_tooltip};
 
 /// The interface and reading face (DESIGN.md §3).
-pub const SANS: &str = "IBM Plex Sans";
+pub const SANS: &str = "IBM Plex Sans"; // i18n-ignore: a font
 /// Code, inline and in blocks.
-pub const MONO: &str = "IBM Plex Mono";
+pub const MONO: &str = "IBM Plex Mono"; // i18n-ignore: a font
 
 /// A built-in theme (DESIGN.md §2). Each is one identity that works in
 /// light and in dark.
@@ -87,14 +87,14 @@ impl Preset {
     pub fn summary(self) -> &'static str {
         match self {
             Self::Graphite => {
-                "Graphite, the default: ink on paper, near-neutral greys and an ink accent"
+                "Graphite, the default: ink on paper, near-neutral greys and an ink accent" // i18n-ignore: for the CSS files
             }
-            Self::Porcelain => "Porcelain: cool greys with a lapis accent",
-            Self::Harbor => "Harbor: a deep blue sidebar beside a white page",
-            Self::Linen => "Linen: warm paper neutrals with a clay accent",
-            Self::Tide => "Tide: a teal accent that washes the sidebar",
-            Self::Dusk => "Dusk: violet, with violet-tinted neutrals",
-            Self::Ember => "Ember: a charcoal sidebar and an orange accent",
+            Self::Porcelain => "Porcelain: cool greys with a lapis accent", // i18n-ignore: for the CSS files
+            Self::Harbor => "Harbor: a deep blue sidebar beside a white page", // i18n-ignore: for the CSS files
+            Self::Linen => "Linen: warm paper neutrals with a clay accent", // i18n-ignore: for the CSS files
+            Self::Tide => "Tide: a teal accent that washes the sidebar", // i18n-ignore: for the CSS files
+            Self::Dusk => "Dusk: violet, with violet-tinted neutrals", // i18n-ignore: for the CSS files
+            Self::Ember => "Ember: a charcoal sidebar and an orange accent", // i18n-ignore: for the CSS files
         }
     }
 
@@ -710,15 +710,15 @@ fn emoji_fallbacks() -> gpui_kit::FontFallbacks {
     FALLBACKS
         .get_or_init(|| {
             let families: &[&str] = if cfg!(target_os = "macos") {
-                &["Apple Color Emoji"]
+                &["Apple Color Emoji"] // i18n-ignore: a font
             } else if cfg!(target_os = "windows") {
-                &["Segoe UI Emoji"]
+                &["Segoe UI Emoji"] // i18n-ignore: a font
             } else {
                 &[
-                    "Noto Color Emoji",
-                    "Twemoji",
-                    "JoyPixels",
-                    "Apple Color Emoji",
+                    "Noto Color Emoji",  // i18n-ignore: a font
+                    "Twemoji",           // i18n-ignore: a font
+                    "JoyPixels",         // i18n-ignore: a font
+                    "Apple Color Emoji", // i18n-ignore: a font
                 ]
             };
             gpui_kit::FontFallbacks::from_fonts(

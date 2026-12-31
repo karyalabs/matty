@@ -2,6 +2,11 @@
 
 # A file's kind when its name has no extension.
 attachments-file = File
+# A picture in the drafts whose file name isn't known.
+attachments-unnamed = Attachment
+# The notice after a download. { $folder } is a path, such as ~/Downloads.
+attachments-saved-to = Saved to { $folder }
+attachments-saved = Saved
 attachments-queued = Queued
 attachments-too-big-one = { $name } is { $size }. Files must be under { $limit }.
 attachments-too-big-many = { $count } files were not added. Files must be under { $limit }.

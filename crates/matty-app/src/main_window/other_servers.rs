@@ -56,10 +56,10 @@ impl MainWindow {
             PageServer::Saved { index, url: page } => {
                 if self.show_saved_server(index, window, cx) {
                     let outcome = self.go_to_link(&page, false, window, cx);
-                    super::link_line(url, outcome, ", on a saved server");
+                    super::link_line(url, outcome, ", on a saved server"); // i18n-ignore: a log message
                 } else {
                     let outcome = self.saved_server_missing(cx);
-                    super::link_line(url, outcome, ", on a saved server");
+                    super::link_line(url, outcome, ", on a saved server"); // i18n-ignore: a log message
                 }
             }
             PageServer::Unsaved { address: _ } => {
@@ -195,7 +195,7 @@ impl MainWindow {
                 super::link_line(
                     &url,
                     self.go_to_link(&url, false, window, cx),
-                    ", on a server just added",
+                    ", on a server just added", // i18n-ignore: a log message
                 );
             }
             None => tracing::info!("dropped a link to a server other than the one added"),

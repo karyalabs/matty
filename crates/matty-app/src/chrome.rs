@@ -100,7 +100,7 @@ pub(crate) fn navigation(chrome: PaneChrome, cx: &App) -> Div {
         .gap(px(2.))
         .child(nav_button(
             "chrome.back",
-            "Back",
+            "Back", // i18n-ignore: a keymap row label
             LucideIcon::ChevronLeft,
             Box::new(HistoryBack),
             chrome.back,
@@ -109,7 +109,7 @@ pub(crate) fn navigation(chrome: PaneChrome, cx: &App) -> Div {
         ))
         .child(nav_button(
             "chrome.forward",
-            "Forward",
+            "Forward", // i18n-ignore: a keymap row label
             LucideIcon::ChevronRight,
             Box::new(HistoryForward),
             chrome.forward,
@@ -196,14 +196,14 @@ pub fn panels(chrome: PaneChrome, separated: bool, cx: &App) -> Option<AnyElemen
             })
             .child(button(
                 "chrome.mentions",
-                "Recent mentions",
+                "Recent mentions", // i18n-ignore: a keymap row label
                 LucideIcon::AtSign,
                 Panel::Mentions,
                 Box::new(actions::RecentMentions),
             ))
             .child(button(
                 "chrome.saved",
-                "Saved messages",
+                "Saved messages", // i18n-ignore: a keymap row label
                 LucideIcon::Bookmark,
                 Panel::Saved,
                 Box::new(actions::SavedMessages),
@@ -490,7 +490,7 @@ fn toggle(chrome: PaneChrome, cx: &App) -> impl IntoElement {
         // On a phone the sidebar is the page under the channel: back to it.
         .child(nav_button(
             "chrome.sidebar",
-            if back { "Back" } else { "Toggle sidebar" },
+            if back { "Back" } else { "Toggle sidebar" }, // i18n-ignore: keymap row labels
             if back {
                 LucideIcon::ChevronLeft
             } else {

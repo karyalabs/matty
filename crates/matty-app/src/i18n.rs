@@ -8,8 +8,7 @@
 //! `en-XA` is English with every letter accented and each string bracketed,
 //! so text that skipped [`t!`](crate::t) stands out on screen, and `ar-XB`
 //! is the same from right to left. A test also fails on hard-coded strings
-//! in any file that uses [`t!`](crate::t): once a file is localized, it
-//! stays so.
+//! in any file, but for the few it names that show none.
 
 use std::cell::RefCell;
 use std::sync::OnceLock;
@@ -701,20 +700,65 @@ mod tests {
         }
     }
 
-    /// A file that uses `t!` has no UI text outside it: a string literal
-    /// with a word in it, outside tests, logs and element ids.
+    /// Files that put no words of their own on screen, each with what its
+    /// English is. Everything else is read for words that skip `t!`.
+    const NOT_SHOWN: [(&str, &str); 17] = [
+        ("preview.rs", "made-up data"),
+        ("actions.rs", "keys of the keymap, which `name_of` words"),
+        ("contrast.rs", "the table in docs/accessibility/contrast.md"),
+        ("web_keys.rs", "the browser's names for keys"),
+        ("report.rs", "a bug report, in English for the maintainers"),
+        ("logging.rs", "the log"),
+        ("fd_limit.rs", "the log"),
+        ("instance.rs", "the log, and a folder"),
+        ("instance/windows.rs", "the log"),
+        ("browser.rs", "the log"),
+        ("lockfile.rs", "Cargo.lock"),
+        ("login_item.rs", "files for the system"),
+        ("url_handler.rs", "files for the system"),
+        ("secrets.rs", "names in the keychain"),
+        ("idle/linux.rs", "D-Bus names"),
+        ("web_storage.rs", "the log"),
+        ("web_clipboard.rs", "the browser's names"),
+    ];
+
+    /// No file has UI text outside `t!`: a string literal with a word in
+    /// it, outside tests, logs and element ids.
     #[test]
-    fn localized_files_have_no_hard_coded_strings() {
+    fn no_file_has_hard_coded_strings() {
         let literal = regex::Regex::new(r#""((?:[^"\\]|\\.)*)""#).unwrap();
         let lookup = regex::Regex::new(r"(?:^|[^\w])t!\(").unwrap();
         let wordy = regex::Regex::new(r"[A-Za-z]{2,}[ ,!?…]|^[A-Z][a-z]").unwrap();
-        let uses_t = regex::Regex::new(r"(?m)^use crate::t;").unwrap();
+        // A test module with its body; rustfmt closes it in the first column.
+        let tests = regex::Regex::new(
+            r"(?ms)^#\[cfg\((?:all\()?test\b[^\n]*\n(?:#\[[^\n]*\n)*(?:pub(?:\(crate\))? )?mod \w+ \{.*?^\}$",
+        )
+        .unwrap();
+        // A log call, which may run over several lines: its text, and what
+        // its parentheses hold up to three deep.
+        let inside = (0..3).fold(String::new(), |deeper, _| {
+            format!(r#"(?:[^"()]|"(?:[^"\\]|\\.)*"|\({deeper}\))*"#)
+        });
+        let logged = regex::Regex::new(&format!(r"tracing::\w+!\({inside}\)")).unwrap();
+        let blank = |cut: &regex::Captures| "\n".repeat(cut[0].matches('\n').count());
+        // The pattern of a match arm, which compares and shows nothing.
+        let pattern =
+            regex::Regex::new(r#"^\s*(?:\| )?(?:Some\()?"[^"]*"\)?(?: \| "[^"]*")*(?: =>| if |$)"#)
+                .unwrap();
+        // A name for a machine: `NameOwnerChanged`.
+        let identifier = regex::Regex::new(r"^[A-Z]\w*[a-z][A-Z]\w*$").unwrap();
+        // What takes the key of an action, a keymap row or a log line.
+        let keyed = regex::Regex::new(
+            r#"(?:shortcut_for|refused_offline|say_offline|scheduling_unavailable|LinkOutcome::Dropped)\(|failure\.action\(\)|action: "[a-z]"#,
+        )
+        .unwrap();
         let mut found = Vec::new();
         for (file, source) in sources() {
-            if !uses_t.is_match(&source) {
+            if file.ends_with("_tests.rs") || NOT_SHOWN.iter().any(|(name, _)| *name == file) {
                 continue;
             }
-            let code = source.split("#[cfg(test)]").next().unwrap_or_default();
+            let code = tests.replace_all(&source, blank);
+            let code = logged.replace_all(&code, blank);
             for (number, line) in code.lines().enumerate() {
                 let trimmed = line.trim_start();
                 // Names, keys and log text are not UI text; a line that
@@ -722,15 +766,24 @@ mod tests {
                 let skipped = trimmed.starts_with("//")
                     || trimmed.starts_with("#[")
                     || lookup.is_match(line)
-                    || line.contains("tracing::")
                     || line.contains("i18n-ignore")
+                    || keyed.is_match(line)
                     || line.contains("debug_struct(")
+                    || line.contains(".expect(")
+                    || line.contains("panic!(")
+                    || line.contains("Error::other(")
                     || trimmed.starts_with(".field(");
                 if skipped {
                     continue;
                 }
-                for text in literal.captures_iter(line) {
-                    if wordy.is_match(&text[1]) {
+                let compared = pattern.find(line).map_or(0, |arm| {
+                    // A literal alone on its line is a value.
+                    let alone = line.len() == arm.end() && !trimmed.starts_with('|');
+                    if alone { 0 } else { arm.end() }
+                });
+                for text in literal.captures_iter(&line[compared..]) {
+                    let name = &text[1] == "Matty" || identifier.is_match(&text[1]);
+                    if wordy.is_match(&text[1]) && !name {
                         found.push(format!("{file}:{}: {}", number + 1, &text[1]));
                     }
                 }
@@ -743,19 +796,19 @@ mod tests {
         );
     }
 
+    /// Each source file by its path under `src/`.
     fn sources() -> Vec<(String, String)> {
         let mut files = Vec::new();
-        let mut dirs = vec![std::path::PathBuf::from(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/src"
-        ))];
+        let src = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src"));
+        let mut dirs = vec![src.to_owned()];
         while let Some(dir) = dirs.pop() {
             for entry in std::fs::read_dir(&dir).unwrap().flatten() {
                 let path = entry.path();
                 if path.is_dir() {
                     dirs.push(path);
                 } else if path.extension().is_some_and(|e| e == "rs") {
-                    let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                    let name = path.strip_prefix(src).unwrap().to_string_lossy();
+                    let name = name.replace('\\', "/");
                     files.push((name, std::fs::read_to_string(&path).unwrap()));
                 }
             }

@@ -71,7 +71,7 @@ pub(crate) fn focus_rests(window: &Window) -> bool {
         "Composer", // i18n-ignore: a key context
     ];
     window.context_stack().iter().all(|context| {
-        RESTING.iter().any(|name| context.contains(name)) && !context.contains("Input")
+        RESTING.iter().any(|name| context.contains(name)) && !context.contains("Input") // i18n-ignore: a key context
     })
 }
 

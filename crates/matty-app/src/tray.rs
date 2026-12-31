@@ -348,7 +348,7 @@ mod platform {
                     Some(WATCHER),
                     WATCHER_PATH,
                     Some("org.freedesktop.DBus.Properties"),
-                    "Get",
+                    "Get", // i18n-ignore: D-Bus's name
                     &(WATCHER, "IsStatusNotifierHostRegistered"),
                 )
                 .await;
@@ -377,7 +377,7 @@ mod platform {
             .serve_at(MENU_PATH, Menu { picks })
             .build()
             .await
-            .map_err(|error| format!("no session bus: {error}"))?;
+            .map_err(|error| format!("no session bus: {error}"))?; // i18n-ignore: a D-Bus error
         Ok(Handle { connection })
     }
 
@@ -393,7 +393,7 @@ mod platform {
     impl Item {
         #[zbus(property)]
         fn category(&self) -> &str {
-            "Communications"
+            "Communications" // i18n-ignore: D-Bus's name
         }
 
         #[zbus(property)]
@@ -408,7 +408,7 @@ mod platform {
 
         #[zbus(property)]
         fn status(&self) -> &str {
-            "Active"
+            "Active" // i18n-ignore: D-Bus's name
         }
 
         /// Panels draw a named icon over the pixmap, so a badged icon
@@ -569,7 +569,7 @@ mod platform {
         fn get_property(&self, id: i32, name: String) -> zbus::fdo::Result<OwnedVariant> {
             properties(id)
                 .remove(&name)
-                .ok_or_else(|| zbus::fdo::Error::InvalidArgs(format!("no {name} on {id}")))
+                .ok_or_else(|| zbus::fdo::Error::InvalidArgs(format!("no {name} on {id}"))) // i18n-ignore: a D-Bus error
         }
 
         fn event(&self, id: i32, event_id: String, _data: OwnedVariant, _timestamp: u32) {

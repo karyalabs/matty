@@ -379,7 +379,7 @@ fn default_channel(rows: &[crate::sidebar::ChannelRow]) -> Option<SharedString> 
     let town_square = |row: &&crate::sidebar::ChannelRow| {
         row.handle.as_deref() == Some("town-square")
             || row.name.as_ref() == "town-square"
-            || row.name.as_ref() == "Town Square"
+            || row.name.as_ref() == "Town Square" // i18n-ignore: the server's name for it
     };
     let channel = |row: &&crate::sidebar::ChannelRow| !row.kind.is_direct();
     rows.iter()
