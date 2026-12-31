@@ -57,7 +57,8 @@ headless browsers need for screenshots.
 
 On Linux, install binaryen (`wasm-opt`) before a release build. Without it the
 WebAssembly is over Cloudflare's 25 MiB limit and `scripts/web serve` stops
-with "too big". Version 123 is enough; `serve --dev` doesn't need it.
+with "too big". Version 123 was enough when this was written (CI uses 132).
+`serve --dev` doesn't need it.
 
 Why nightly: GPUI's web platform runs work on Web Workers that share the
 app's WebAssembly memory, which needs a standard library rebuilt with
