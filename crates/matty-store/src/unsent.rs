@@ -40,45 +40,93 @@ pub fn forget(conn: &Connection, what: Read, id: &str) -> Result<()> {
 
 /// Every kept read of a kind, as (id, read up to).
 pub fn kept(conn: &Connection, what: Read) -> Result<Vec<(String, i64)>> {
-    with_prefix(conn, what.prefix())
+    let kept = with_prefix(conn, what.prefix())?;
+    Ok(kept
+        .into_iter()
+        .filter_map(|(id, seen)| Some((id, seen.parse().ok()?)))
+        .collect())
 }
 
 /// The prefix of a draft's key: its channel and root post follow, with a
-/// colon between them.
+/// colon between them. The value is [`KeptDraft::at`] and, once one is known,
+/// [`KeptDraft::over`].
 const DRAFT: &str = "unsent_draft:";
+
+/// A change to a draft that the server does not have yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeptDraft {
+    /// The channel it is written in.
+    pub channel_id: String,
+    /// Empty for the channel's own draft.
+    pub root_id: String,
+    /// When it was made, by this computer's clock.
+    pub at: i64,
+    /// The server's time of an older change from here that it got since: its
+    /// copy from then is no newer than this one.
+    pub over: i64,
+}
 
 /// Keeps that the draft of a channel (`root_id` empty) or thread was changed
 /// or cleared here at `at`.
 pub fn keep_draft(conn: &Connection, channel_id: &str, root_id: &str, at: i64) -> Result<()> {
-    let key = format!("{DRAFT}{channel_id}:{root_id}");
-    crate::posts::set_cursor(conn, &key, &at.to_string())
+    let over = kept_draft(conn, channel_id, root_id)?.map_or(0, |kept| kept.over);
+    set_draft(conn, channel_id, root_id, at, over)
 }
 
-/// Forgets the change made to a draft at `at`: the server has it. One made
-/// since stays.
-pub fn forget_draft(conn: &Connection, channel_id: &str, root_id: &str, at: i64) -> Result<()> {
-    conn.prepare_cached("DELETE FROM sync_cursors WHERE key = ?1 AND value = ?2")?
-        .execute([format!("{DRAFT}{channel_id}:{root_id}"), at.to_string()])?;
+/// The server got an older change to a draft than the one kept, at `over` by
+/// its clock.
+pub fn draft_is_over(conn: &Connection, channel_id: &str, root_id: &str, over: i64) -> Result<()> {
+    match kept_draft(conn, channel_id, root_id)? {
+        Some(kept) => set_draft(conn, channel_id, root_id, kept.at, over.max(kept.over)),
+        None => Ok(()),
+    }
+}
+
+/// Forgets a kept draft change: the server has it, or knows better.
+pub fn forget_draft(conn: &Connection, channel_id: &str, root_id: &str) -> Result<()> {
+    conn.prepare_cached("DELETE FROM sync_cursors WHERE key = ?1")?
+        .execute([format!("{DRAFT}{channel_id}:{root_id}")])?;
     Ok(())
 }
 
-/// Every kept draft change, as (channel, root post, changed at).
-pub fn kept_drafts(conn: &Connection) -> Result<Vec<(String, String, i64)>> {
-    Ok(with_prefix(conn, DRAFT)?
-        .into_iter()
-        .filter_map(|(key, at)| {
-            let (channel_id, root_id) = key.split_once(':')?;
-            Some((channel_id.to_owned(), root_id.to_owned(), at))
-        })
+/// The kept change to one draft.
+pub fn kept_draft(conn: &Connection, channel_id: &str, root_id: &str) -> Result<Option<KeptDraft>> {
+    let key = format!("{channel_id}:{root_id}");
+    let value = crate::posts::cursor(conn, &format!("{DRAFT}{key}"))?;
+    Ok(value.and_then(|value| parse_draft(&key, &value)))
+}
+
+/// Every kept draft change.
+pub fn kept_drafts(conn: &Connection) -> Result<Vec<KeptDraft>> {
+    let kept = with_prefix(conn, DRAFT)?;
+    Ok(kept
+        .iter()
+        .filter_map(|(key, value)| parse_draft(key, value))
         .collect())
 }
 
+fn set_draft(conn: &Connection, channel_id: &str, root_id: &str, at: i64, over: i64) -> Result<()> {
+    let key = format!("{DRAFT}{channel_id}:{root_id}");
+    crate::posts::set_cursor(conn, &key, &format!("{at} {over}"))
+}
+
+fn parse_draft(key: &str, value: &str) -> Option<KeptDraft> {
+    let (channel_id, root_id) = key.split_once(':')?;
+    let (at, over) = value.split_once(' ')?;
+    Some(KeptDraft {
+        channel_id: channel_id.to_owned(),
+        root_id: root_id.to_owned(),
+        at: at.parse().ok()?,
+        over: over.parse().ok()?,
+    })
+}
+
 /// Every cursor whose key starts with `prefix`, as (the rest of it, value).
-fn with_prefix(conn: &Connection, prefix: &str) -> Result<Vec<(String, i64)>> {
+fn with_prefix(conn: &Connection, prefix: &str) -> Result<Vec<(String, String)>> {
     // `;` follows `:`, so this is every key with the prefix, off the index.
     let end = prefix.replace(':', ";");
     let mut statement = conn.prepare_cached(
-        "SELECT substr(key, length(?1) + 1), CAST(value AS INTEGER)
+        "SELECT substr(key, length(?1) + 1), value
          FROM sync_cursors WHERE key >= ?1 AND key < ?2 ORDER BY key",
     )?;
     let kept = statement
@@ -93,15 +141,26 @@ mod tests {
     use crate::Store;
 
     #[test]
-    fn a_draft_changed_again_stays_kept_until_that_is_told() -> Result<()> {
+    fn a_kept_draft_knows_what_it_replaces() -> Result<()> {
         let store = Store::open_in_memory()?;
         let conn = store.conn();
+        let kept_as = |root_id: &str, at, over| KeptDraft {
+            channel_id: "c1".into(),
+            root_id: root_id.into(),
+            at,
+            over,
+        };
+        draft_is_over(conn, "c1", "", 3)?;
+        assert_eq!(kept_drafts(conn)?, []);
         keep_draft(conn, "c1", "", 5)?;
         keep_draft(conn, "c1", "r1", 6)?;
+        draft_is_over(conn, "c1", "", 9)?;
+        draft_is_over(conn, "c1", "", 8)?;
         keep_draft(conn, "c1", "", 7)?;
-        forget_draft(conn, "c1", "", 5)?;
-        forget_draft(conn, "c1", "r1", 6)?;
-        assert_eq!(kept_drafts(conn)?, [("c1".to_owned(), String::new(), 7)]);
+        assert_eq!(kept_drafts(conn)?, [kept_as("", 7, 9), kept_as("r1", 6, 0)]);
+        forget_draft(conn, "c1", "")?;
+        assert_eq!(kept_draft(conn, "c1", "")?, None);
+        assert_eq!(kept_drafts(conn)?, [kept_as("r1", 6, 0)]);
         assert_eq!(kept(conn, Read::Channel)?, []);
         Ok(())
     }

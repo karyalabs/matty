@@ -988,6 +988,9 @@ pub(crate) struct Engine {
     /// could otherwise reach the server in either order; each waits for the one
     /// before it instead.
     writing: HashMap<String, async_channel::Receiver<()>>,
+    /// The drafts, by channel and root post, the server was told about since
+    /// the load began: its list may be from before that.
+    drafts_told: HashSet<(String, String)>,
     /// Uploads still sending, by the caller's id; aborting one cancels it.
     uploads: HashMap<String, Uploading>,
     /// Where images are kept between runs; without it they are fetched
@@ -1080,6 +1083,7 @@ impl Engine {
             deleting: BTreeSet::new(),
             cancelling: BTreeSet::new(),
             writing: HashMap::new(),
+            drafts_told: HashSet::new(),
             uploads: HashMap::new(),
             media: None,
             touched_media: Vec::new(),
@@ -3910,6 +3914,7 @@ impl Engine {
                 teams,
             } => {
                 let crt = collapsed_threads(capabilities.collapsed_threads, &preferences);
+                self.drafts_told.clear();
                 let tx = self.store.write()?;
                 sidebar::upsert_users(&tx, std::slice::from_ref(&*me))?;
                 // Whole, so one removed on another device goes here too. One
@@ -4112,8 +4117,12 @@ impl Engine {
                     self.writing.get(&key).is_some_and(|done| !done.is_closed())
                 };
                 let mut taken = Vec::new();
-                let tell = unsent_drafts(&tx, me, &teams, &mut drafts, &mut taken, going)?;
+                let tell = unsent_drafts(&tx, me, &teams, &mut drafts, &mut taken, !all, going)?;
                 if all {
+                    let told = std::mem::take(&mut self.drafts_told);
+                    drafts.retain(|draft| {
+                        !told.contains(&(draft.channel_id.clone(), draft.root_id.clone()))
+                    });
                     taken.append(&mut drafts);
                 }
                 // The newer copy wins, so a draft typed here while the load
@@ -4137,7 +4146,23 @@ impl Engine {
                 channel_id,
                 root_id,
                 at,
-            } => unsent::forget_draft(self.store.conn(), &channel_id, &root_id, at)?,
+                done,
+                saved_at,
+            } => {
+                let tx = self.store.write()?;
+                let kept = unsent::kept_draft(&tx, &channel_id, &root_id)?;
+                if kept.is_some_and(|kept| kept.at != at) {
+                    // Changed since: what the server has of it is older,
+                    // though its time may be later.
+                    let over = if done { saved_at } else { posts::now_ms() };
+                    unsent::draft_is_over(&tx, &channel_id, &root_id, over)?;
+                } else if done {
+                    unsent::forget_draft(&tx, &channel_id, &root_id)?;
+                    posts::draft_saved(&tx, &channel_id, &root_id, at, saved_at)?;
+                    self.drafts_told.insert((channel_id, root_id));
+                }
+                tx.commit()?;
+            }
             Loaded::StatusesDue => self.fetch_statuses(),
             Loaded::StatusesPoll { poll } if poll == self.status_poll => {
                 if self.session.is_some() {
@@ -7132,10 +7157,13 @@ fn unsent_drafts(
     teams: &[String],
     drafts: &mut Vec<Draft>,
     taken: &mut Vec<Draft>,
+    left_is_known: bool,
     going: impl Fn(&str, &str) -> bool,
 ) -> Result<Vec<Write>, StoreError> {
     let mut writes = Vec::new();
-    for (channel_id, root_id, at) in unsent::kept_drafts(conn)? {
+    for kept in unsent::kept_drafts(conn)? {
+        let newest = kept.at.max(kept.over);
+        let (channel_id, root_id, at) = (kept.channel_id, kept.root_id, kept.at);
         let here = |draft: &mut Draft| draft.channel_id == channel_id && draft.root_id == root_id;
         // A direct message's is in every team's list.
         let theirs = drafts
@@ -7145,14 +7173,22 @@ fn unsent_drafts(
             continue;
         }
         // Changed on another device since.
-        if theirs.as_ref().is_some_and(|theirs| theirs.update_at > at) {
-            unsent::forget_draft(conn, &channel_id, &root_id, at)?;
+        if theirs
+            .as_ref()
+            .is_some_and(|theirs| theirs.update_at > newest)
+        {
+            unsent::forget_draft(conn, &channel_id, &root_id)?;
             taken.extend(theirs);
             continue;
         }
         let answered = match sidebar::channel(conn, &channel_id)? {
             Some(channel) if channel.team_id.is_empty() => !teams.is_empty(),
             Some(channel) => teams.contains(&channel.team_id),
+            None if left_is_known => {
+                // Not in the channel any more.
+                unsent::forget_draft(conn, &channel_id, &root_id)?;
+                false
+            }
             None => false,
         };
         if theirs.is_none() && !answered {
@@ -7161,10 +7197,10 @@ fn unsent_drafts(
         match posts::draft(conn, &channel_id, &root_id)? {
             // It came from the server since, so the server has it.
             Some(ours) if ours.update_at != at => {
-                unsent::forget_draft(conn, &channel_id, &root_id, at)?;
+                unsent::forget_draft(conn, &channel_id, &root_id)?;
             }
             None if theirs.is_none() => {
-                unsent::forget_draft(conn, &channel_id, &root_id, at)?;
+                unsent::forget_draft(conn, &channel_id, &root_id)?;
             }
             ours => {
                 let draft = Draft {

@@ -91,11 +91,15 @@ pub(crate) enum Loaded {
         /// the server has yet to hear of.
         all: bool,
     },
-    /// The server has the change made to a draft here at `at`, or refused it.
+    /// The server was told of the change made to a draft here at `at`.
     DraftTold {
         channel_id: String,
         root_id: String,
         at: i64,
+        /// Whether that is settled: it has it, at `saved_at` by its clock (0
+        /// for one cleared), or refused it. If not, it may or may not have it.
+        done: bool,
+        saved_at: i64,
     },
     /// The status batch window closed (#135).
     StatusesDue,

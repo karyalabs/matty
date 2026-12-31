@@ -367,6 +367,8 @@ pub(crate) async fn run(
     let target = write.target(&user_id);
     let reads = write.reads();
     let draft = write.draft();
+    // When the server saved a draft, by its clock.
+    let mut saved_at = 0;
     let outcome: Result<Option<Loaded>, ApiError> = async {
         Ok(match write {
             Write::Edit {
@@ -568,7 +570,7 @@ pub(crate) async fn run(
                 }
             }
             Write::SaveDraft(draft) => {
-                client.save_draft(&draft).await?;
+                saved_at = client.save_draft(&draft).await?.update_at;
                 None
             }
             Write::DeleteDraft {
@@ -840,14 +842,14 @@ pub(crate) async fn run(
         })
     }
     .await;
-    // One the server refuses for good is not told again either.
-    if let Some((channel_id, root_id, at)) = draft
-        && outcome.as_ref().err().is_none_or(refused)
-    {
+    if let Some((channel_id, root_id, at)) = draft {
         let _ = results.send(Loaded::DraftTold {
             channel_id,
             root_id,
             at,
+            // One the server refuses for good is not told again either.
+            done: outcome.as_ref().err().is_none_or(refused),
+            saved_at,
         });
     }
     let message = match outcome {

@@ -2,15 +2,19 @@
 //! load, unless they were changed on another device since.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering::SeqCst};
 use std::time::Duration;
 
 use matty_api::models::{Channel, Draft, Team};
 use matty_store::{Store, posts, sidebar, unsent};
 use matty_sync::{ChangeSet, Command, Connection};
 use serde_json::{Value, json};
-use wiremock::{Mock, MockServer, ResponseTemplate, matchers};
+use wiremock::{Mock, MockServer, Request, ResponseTemplate, matchers};
 
-use crate::common::{ME, next, on, sent, server_with_config, spawned_over, until, wait_for};
+use crate::common::{
+    ME, next, ok, on, sent, server_with_config, spawned_over, times_asked, until, wait_for,
+};
 
 /// Later than any clock here.
 const LATER: i64 = 9_000_000_000_000;
@@ -225,4 +229,137 @@ async fn a_draft_edited_offline_stays_here_when_drafts_are_not_synced() {
         !asked.iter().any(|path| path.contains("drafts")),
         "{asked:?}"
     );
+}
+
+/// The server gives a save its own time when it gets it, which can be after
+/// the user typed on or cleared the draft: that copy is no newer, whether its
+/// answer came or not.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_own_save_that_was_slow_does_not_win_over_what_came_after() {
+    let mut tries = Vec::new();
+    for answered in [true, false] {
+        for (then, relaunch) in [("hello world", false), ("", false), ("hello world", true)] {
+            tries.push(async move {
+                let kept = after_a_slow_save(answered, then, relaunch).await;
+                assert_eq!(kept, then, "answered {answered}, relaunch {relaunch}");
+            });
+        }
+    }
+    futures_util::future::join_all(tries).await;
+}
+
+/// The draft here once "hello" was saved slowly, `then` was not, and the
+/// server's drafts were read again.
+async fn after_a_slow_save(answered: bool, then: &str, relaunch: bool) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let path = cache(dir.path());
+    let server = server_with_config(json!({"AllowSyncedDrafts": "true"})).await;
+    let saved_at = Arc::new(AtomicI64::new(0));
+    let stamp = saved_at.clone();
+    on(&server, "POST", "drafts")
+        .answer(move |request: &Request| {
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            if body["message"] != "hello" || stamp.load(SeqCst) > 0 {
+                return ResponseTemplate::new(503);
+            }
+            // On its way for most of the wait.
+            let at = posts::now_ms() + 350;
+            stamp.store(at, SeqCst);
+            let status = if answered { 201 } else { 502 };
+            ResponseTemplate::new(status)
+                .set_body_json(json!({"message": "hello", "update_at": at}))
+                .set_delay(Duration::from_millis(400))
+        })
+        .await;
+    on(&server, "DELETE", delete())
+        .answer(ResponseTemplate::new(503))
+        .await;
+    on(&server, "GET", format!("users/{ME}/teams/t1/drafts"))
+        .answer(move |_: &Request| match saved_at.load(SeqCst) {
+            0 => ok(json!([])),
+            at => ok(on_server("hello", at)),
+        })
+        .await;
+    let (sync, changes) = spawned_over(Store::open(&path).unwrap(), &server);
+    loaded(&changes).await;
+    sync.send(save("hello"));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    sync.send(save(then));
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let _next = if relaunch {
+        drop(sync);
+        let next = spawned_over(Store::open(&path).unwrap(), &server);
+        loaded(&next.1).await;
+        Some(next)
+    } else {
+        sync.send(Command::Resync);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        None
+    };
+    stored(&path).unwrap_or_default()
+}
+
+/// The draft's message is sent while the drafts load, one team slow to
+/// answer: the list from before that does not bring it back.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_cleared_during_the_load_does_not_come_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = cache(dir.path());
+    let server = server(on_server("old", 1000)).await;
+    on(&server, "GET", "users/me/teams")
+        .instead(json!([
+            {"id": "t1", "name": "one", "display_name": "One", "type": "O"},
+            {"id": "t2", "name": "two", "display_name": "Two", "type": "O"}
+        ]))
+        .await;
+    on(&server, "GET", format!("users/{ME}/teams/t2/drafts"))
+        .answer(ok(json!([])).set_delay(Duration::from_millis(600)))
+        .await;
+    let (sync, changes) = spawned_over(Store::open(&path).unwrap(), &server);
+    assert!(until(async || times_asked(&server, "teams/t1/drafts").await == 1).await);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    sync.send(save(""));
+    assert!(until(async || !sent(&server, "DELETE", &delete()).await.is_empty()).await);
+    loaded(&changes).await;
+    assert_eq!(stored(&path), None);
+}
+
+/// A catch-up while a save is on its way leaves that one to its answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_on_its_way_is_not_sent_twice() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = cache(dir.path());
+    let server = server_with_config(json!({"AllowSyncedDrafts": "true"})).await;
+    on(&server, "GET", format!("users/{ME}/teams/t1/drafts"))
+        .answer(on_server("old", 1000))
+        .await;
+    on(&server, "POST", "drafts")
+        .answer(ok(json!({})).set_delay(Duration::from_millis(600)))
+        .await;
+    let (sync, changes) = spawned_over(Store::open(&path).unwrap(), &server);
+    loaded(&changes).await;
+    sync.send(save("new"));
+    sync.send(Command::Resync);
+    assert!(until(async || times_asked(&server, "teams/t1/drafts").await == 2).await);
+    assert!(until(async || kept(&path) == 0).await);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(saved(&server).await, ["new"]);
+    assert_eq!(stored(&path).as_deref(), Some("new"));
+}
+
+/// The user is not in the draft's channel any more: it is let go, rather
+/// than asked about at every catch-up.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_of_a_channel_left_since_is_let_go() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = cache(dir.path());
+    {
+        let store = Store::open(&path).unwrap();
+        unsent::keep_draft(store.conn(), "gone", "", 1000).unwrap();
+    }
+    let server = server(json!([])).await;
+    let (sync, changes) = spawned_over(Store::open(&path).unwrap(), &server);
+    loaded(&changes).await;
+    sync.send(Command::Resync);
+    assert!(until(async || kept(&path) == 0).await);
 }
