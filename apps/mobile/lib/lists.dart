@@ -10,6 +10,7 @@ import 'conversation.dart';
 import 'core.dart';
 import 'dates.dart';
 import 'details.dart';
+import 'direction.dart';
 import 'files.dart';
 import 'home.dart';
 import 'later.dart';
@@ -890,7 +891,7 @@ class const _Drafts() extends StatelessWidget {
         itemBuilder: (context, index) {
           final DraftRow(:channel, :rootId, :text, :files, :at) = rows[index];
           return UnsentTile(
-            place: rootId.isEmpty ? channel.name : 'Thread in ${channel.name}',
+            place: rootId.isEmpty ? channel.name : 'Thread in ${isolated(channel.name)}',
             at: Moment(at).short(context),
             text: text,
             files: files,

@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'channels.dart';
 import 'core.dart';
+import 'direction.dart';
 import 'files.dart';
 import 'form.dart';
 import 'groups.dart';
@@ -331,7 +332,7 @@ Future<void> _readAll(BuildContext context, TeamTab team) async {
 Future<void> _leave(BuildContext context, TeamTab team) async {
   final sure = await confirm(
     context,
-    title: 'Leave ${team.name}?',
+    title: 'Leave ${isolated(team.name)}?',
     text: "You'll leave all of its channels. To come back, join it again or ask for an invite.",
     action: 'Leave team',
   );
@@ -857,7 +858,7 @@ class _TeamPeopleScreenState extends State<TeamPeopleScreen> with Waits {
   Future<void> _remove(PersonRow person) async {
     final sure = await confirm(
       context,
-      title: 'Remove ${person.name}?',
+      title: 'Remove ${isolated(person.name)}?',
       text: 'They leave ${widget.team.name} and all of its channels.',
       action: 'Remove',
     );

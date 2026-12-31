@@ -3,6 +3,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'core.dart';
+import 'direction.dart';
 import 'form.dart';
 import 'links.dart';
 import 'parts.dart';
@@ -43,7 +44,7 @@ class const OwnLinksScreen(final String channelId, {super.key}) extends Stateles
       ..hideCurrentSnackBar()
       ..showSnackBar(
         SnackBar(
-          content: Text('Removed “${link.name}”'),
+          content: Text('Removed “${isolated(link.name)}”'),
           persist: false,
           action: SnackBarAction(
             label: 'Undo',

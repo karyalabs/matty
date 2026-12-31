@@ -100,10 +100,14 @@ class const WholeCode(final String code, {super.key, required final String langu
       child: ListView(
         padding: rowsPadding(context, top: 16),
         children: [
-          SingleChildScrollView(
-            scrollDirection: .horizontal,
-            padding: const .symmetric(horizontal: 16),
-            child: CodeText(code, language: language, height: 1.4),
+          // It opens at the start of the lines.
+          Directionality(
+            textDirection: .ltr,
+            child: SingleChildScrollView(
+              scrollDirection: .horizontal,
+              padding: const .symmetric(horizontal: 16),
+              child: CodeText(code, language: language, height: 1.4),
+            ),
           ),
         ],
       ),

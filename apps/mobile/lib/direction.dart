@@ -36,6 +36,9 @@ bool reachesRight(String text) => _fromRight.hasMatch(text);
 /// [text] with those marks, whatever is in it.
 String alone(String text) => '${Unicode.FSI}$text${Unicode.PDI}';
 
+/// The same for code, which starts at the left whatever it is about.
+String aloneAsCode(String text) => '${Unicode.LRI}$text${Unicode.PDI}';
+
 /// The one line a list has of a message, which can begin with who wrote it.
 String isolatedLine(String line) {
   final at = line.indexOf(': ') + 2;
@@ -90,11 +93,10 @@ class _WrittenState extends State<Written> {
   @override
   Widget build(BuildContext context) {
     final (direction, empty) = _now;
-    return Semantics(
-      container: true,
-      label: empty ? null : widget.name,
-      child: widget.builder(direction),
-    );
+    final box = widget.builder(direction);
+    // A form names its boxes itself, and only what is closest to one counts.
+    if (widget.name == null) return box;
+    return Semantics(container: true, label: empty ? null : widget.name, child: box);
   }
 }
 

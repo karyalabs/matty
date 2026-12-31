@@ -227,7 +227,7 @@ class const ScheduledList({super.key}) extends StatelessWidget {
 String _place(ScheduledRow row) => switch (row) {
   ScheduledRow(channel: null) => 'A channel you are not in',
   ScheduledRow(:final channel?, rootId: '') => channel.name,
-  ScheduledRow(:final channel?) => 'Thread in ${channel.name}',
+  ScheduledRow(:final channel?) => 'Thread in ${isolated(channel.name)}',
 };
 
 /// What can be done with a scheduled message.

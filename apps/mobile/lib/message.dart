@@ -643,6 +643,10 @@ String _words(RichBlock block) => switch (block) {
 
 String _text(List<Span> spans) => spans.map((span) => span.text).join();
 
+/// Which way [spans] read. The name of an emoji that is drawn has no say.
+TextDirection? _directionOf(List<Span> spans) =>
+    directionOf(_text([...spans.where((span) => span.customEmoji == null)]));
+
 /// What [blocks] say, without how they look.
 String wordsOf(List<RichBlock> blocks) =>
     blocks.map(_words).where((words) => words.trim().isNotEmpty).join('\n');
@@ -665,11 +669,11 @@ class const Blocks(final List<RichBlock> blocks, {super.key}) extends StatelessW
   static TextDirection? _direction(RichBlock block) => switch (block) {
     RichBlock_Paragraph(:final spans) ||
     RichBlock_Heading(:final spans) ||
-    RichBlock_ListItem(:final spans) => directionOf(_text(spans)),
+    RichBlock_ListItem(:final spans) => _directionOf(spans),
     RichBlock_Quote(:final blocks) => blocks.map(_direction).nonNulls.firstOrNull,
     // Always written from the left, whatever is quoted in it.
     RichBlock_Code() => .ltr,
-    // Each cell of a table goes its own way.
+    // Each cell of a table goes its own way, on the side its column has.
     RichBlock_Table() || RichBlock_Pictures() || RichBlock_Rule() => null,
   };
 
@@ -687,6 +691,7 @@ class const Blocks(final List<RichBlock> blocks, {super.key}) extends StatelessW
 
   Widget _block(BuildContext context, RichBlock block) {
     final colors = ColorScheme.of(context);
+    final mirrored = Directionality.of(context) == .rtl;
     return switch (block) {
       RichBlock_Paragraph(:final spans) => SpanText(spans),
       RichBlock_Heading(:final level, :final spans) => Semantics(
@@ -770,10 +775,11 @@ class const Blocks(final List<RichBlock> blocks, {super.key}) extends StatelessW
                       child: DefaultTextStyle.merge(
                         style: TextTheme.of(context).bodyMedium!
                             .copyWith(fontWeight: index == 0 ? .w600 : null),
+                        // Not start and end, which each cell has on its own side.
                         textAlign: switch (sides.elementAtOrNull(column)) {
                           .center => .center,
-                          .end => .end,
-                          _ => .start,
+                          .end => mirrored ? .left : .right,
+                          _ => mirrored ? .right : .left,
                         },
                         child: SpanText(cell),
                       ),
@@ -990,25 +996,40 @@ class _SpanTextState extends State<SpanText> {
     )..onTap = () => followLink(context, url, disguise: disguise),
   );
 
+  /// What the span at [index] says. Next to Hebrew or Arabic, the @ of a name
+  /// or the slash of an address would go to the wrong end of it, so names, links
+  /// and code keep their order to themselves.
+  String _kept(int index) {
+    final spans = widget.spans;
+    final Span(:text, :url, :mention, :code) = spans[index];
+    if (url == null) return code ? aloneAsCode(text) : (mention ? alone(text) : text);
+    // A link with a bold word in it is still one.
+    bool goesOn(int by) {
+      for (var at = index + by; at >= 0 && at < spans.length && spans[at].url == url; at += by) {
+        if (spans[at].customEmoji == null) return true;
+      }
+      return false;
+    }
+
+    return '${goesOn(-1) ? '' : Unicode.FSI}$text${goesOn(1) ? '' : Unicode.PDI}';
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = ColorScheme.of(context);
     final base = DefaultTextStyle.of(context).style;
     final message = OfMessage.of(context);
     final buttons = message != null && widget.spans.any((span) => span.button != null);
-    final whole = _text(widget.spans);
-    // Next to Hebrew or Arabic, the @ of a name or the slash of an address
-    // would go to the wrong end of it.
-    final mixed = reachesRight(whole);
+    final mixed = reachesRight(_text(widget.spans));
     return Text.rich(
-      textDirection: directionOf(whole),
+      textDirection: _directionOf(widget.spans),
       // Every line the same height, with emoji or without. Buttons are higher.
       strutStyle: .fromTextStyle(base, forceStrutHeight: !buttons),
       maxLines: widget.maxLines,
       overflow: widget.maxLines == null ? null : .ellipsis,
       TextSpan(
         children: [
-          for (final span in widget.spans)
+          for (final (index, span) in widget.spans.indexed)
             if (span.customEmoji case final emoji?)
               WidgetSpan(
                 alignment: .middle,
@@ -1031,9 +1052,7 @@ class _SpanTextState extends State<SpanText> {
               TextSpan(
                 // On each piece: spans do not pass a tap down.
                 children: emojiSized(
-                  mixed && (span.mention || span.url != null || span.code)
-                      ? alone(span.text)
-                      : span.text,
+                  mixed ? _kept(index) : span.text,
                   base,
                   recognizer: switch (span.url) {
                     final url? => _link(url, span.disguise),

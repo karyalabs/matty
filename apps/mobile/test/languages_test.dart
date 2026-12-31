@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:matty/conversation.dart';
 import 'package:matty/direction.dart';
+import 'package:matty/form.dart';
 import 'package:matty/message.dart';
 import 'package:matty/suggestions.dart';
 import 'package:matty/src/rust/api/actions.dart' as rust;
@@ -72,6 +73,51 @@ void main() {
     expect(where('@'), lessThan(where('d')));
     // Code starts at the left.
     expect(drawn(tester, 'קוד').left, moreOrLessEquals(message.left + 12, epsilon: 1));
+  });
+
+  testWidgets('links, code, emoji and tables keep their order beside Hebrew', (tester) async {
+    await begin(tester);
+    await openTown(tester);
+    server.say(
+      'bea',
+      'town',
+      'ראו [first **second**](https://example.com) בב\n\n'
+          'Use `שם = 1;` here\n\n'
+          '| qq | rr |\n|---:|:---|\n| שלום | טוב |\n| x | y |',
+    );
+    await waitFor(tester, () => said('ראו').evaluate().isNotEmpty);
+    double left(String of, String sign) {
+      final words = tester.renderObject<RenderParagraph>(said(of).last);
+      final at = words.text.toPlainText().indexOf(sign);
+      final box = TextSelection(baseOffset: at, extentOffset: at + 1);
+      return words.localToGlobal(words.getBoxesForSelection(box).single.toRect().topLeft).dx;
+    }
+
+    expect(left('ראו', 'first'), lessThan(left('ראו', 'second')));
+    // It ends at the right, as code does.
+    expect(left('Use', 'ש'), lessThan(left('Use', ';')));
+    // Every cell of a column is on the side the column has.
+    expect(drawn(tester, 'שלום').right, moreOrLessEquals(drawn(tester, 'qq').right, epsilon: 1));
+    expect(drawn(tester, 'טוב').left, moreOrLessEquals(drawn(tester, 'rr').left, epsilon: 1));
+  });
+
+  testWidgets('a box in a form has its name, empty and filled in', (tester) async {
+    final handle = tester.ensureSemantics();
+    final text = TextEditingController();
+    addTearDown(text.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: LabeledField(label: 'Password', controller: text),
+        ),
+      ),
+    );
+    String name() => tester.getSemantics(find.byType(EditableText)).label;
+    expect(name(), 'Password');
+    await tester.enterText(find.byType(EditableText), 'سر');
+    await tester.pumpAndSettle();
+    expect(name(), 'Password');
+    handle.dispose();
   });
 
   testWidgets('a box follows what is written in it and keeps its name', (tester) async {

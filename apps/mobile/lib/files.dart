@@ -16,6 +16,7 @@ import 'audio.dart';
 import 'conversation.dart';
 import 'core.dart';
 import 'dates.dart';
+import 'direction.dart';
 import 'form.dart';
 import 'integrations.dart';
 import 'links.dart';
@@ -798,7 +799,8 @@ class _FileListState extends State<FileList> {
     .other => 'Other files',
   };
 
-  static String _from(String? author) => author == null ? 'From anyone' : 'From $author';
+  static String _from(String? author) =>
+      author == null ? 'From anyone' : 'From ${isolated(author)}';
 
   Future<void> _pickKind(Set<FileKind> kinds) async {
     final picked = await pickOne<(FileKind?,)>(
@@ -906,7 +908,7 @@ class const _FileTile(
     final where = switch (file.channel.kind) {
       _ when !withChannel => '',
       .direct || .group => ' in a message',
-      _ => ' in ${listedName(file.channel)}',
+      _ => ' in ${isolated(listedName(file.channel))}',
     };
     final picture = switch (file.image) {
       final image? => core.image(image),
@@ -951,7 +953,7 @@ class const _FileTile(
                           if (file.bot) BotTag.span,
                           TextSpan(
                             text:
-                                '${file.author}$where · ${Moment(file.at).short(context)}'
+                                '${isolated(file.author)}$where · ${Moment(file.at).short(context)}'
                                 ' · ${fileSize(file.size)}',
                           ),
                         ],

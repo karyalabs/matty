@@ -4,6 +4,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart' hide FormField;
 
 import 'core.dart';
+import 'direction.dart';
 import 'form.dart';
 import 'integrations.dart';
 import 'parts.dart';
@@ -145,7 +146,7 @@ class _IntegrationScreenState extends State<IntegrationScreen> with ForAccount {
     final bot = kind == .bots;
     final sure = await confirm(
       context,
-      title: '${bot ? 'Disable' : 'Delete'} ${row.title}?',
+      title: '${bot ? 'Disable' : 'Delete'} ${isolated(row.title)}?',
       text: kind.loss,
       action: bot ? 'Disable' : 'Delete',
     );

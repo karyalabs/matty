@@ -5,6 +5,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'core.dart';
+import 'direction.dart';
 import 'emoji.dart';
 import 'files.dart';
 import 'form.dart';
@@ -27,7 +28,7 @@ VoidCallback? _menu(BuildContext screen, String channelId, Bookmark bookmark) {
   Future<void> delete() async {
     final sure = await confirm(
       screen,
-      title: 'Delete “${bookmark.name}”?',
+      title: 'Delete “${isolated(bookmark.name)}”?',
       text: 'It leaves the channel for everyone in it.',
       action: 'Delete',
     );
