@@ -651,12 +651,12 @@ pub fn pinned(conn: &Connection, channel_id: &str) -> Result<Vec<Post>> {
     posts_where(conn, pinned, channel_id)
 }
 
-/// Whether any post is cached.
-pub fn any(conn: &Connection) -> Result<bool> {
-    let any = conn
-        .prepare_cached("SELECT EXISTS (SELECT 1 FROM posts)")?
-        .query_row([], |row| row.get(0))?;
-    Ok(any)
+/// Whether at least `many` posts are cached, without counting them all.
+pub fn at_least(conn: &Connection, many: usize) -> Result<bool> {
+    let found = conn
+        .prepare_cached("SELECT 1 FROM posts LIMIT 1 OFFSET ?1")?
+        .exists([many.saturating_sub(1) as i64])?;
+    Ok(found)
 }
 
 /// What [`find`] knows of a post before it is loaded whole.

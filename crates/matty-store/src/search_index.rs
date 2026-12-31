@@ -2,7 +2,9 @@
 //! no channel: without it such a search reads every post in the cache.
 //!
 //! It is not part of the numbered schema. [`build`] adds it to a cache
-//! that has none, and triggers on `posts` keep it right from then on, in
+//! that has none (the engine does once a cache is large; a small one is
+//! read whole sooner than the index would pay for itself), and triggers
+//! and SQLite itself keep it right from then on, in
 //! this Matty and in an older one that opens the same file: the schema
 //! version does not move, so an older Matty still opens the cache.
 //!
@@ -73,7 +75,7 @@ pub fn exists(conn: &Connection) -> Result<bool> {
 }
 
 /// Adds the index over every cached post, and the triggers that keep it.
-/// Nothing when it is there. One transaction: about two seconds for
+/// Nothing when it is there. One transaction: about three seconds for
 /// half a million posts.
 pub fn build(conn: &Connection) -> Result<()> {
     if exists(conn)? {

@@ -66,9 +66,13 @@ const STILL_FOR: Duration = Duration::from_secs(10);
 /// still sending what the system took, and the server may be making previews,
 /// so a reconnect in that time must not fail a file that is getting there.
 const STILL_FOR_SENT: Duration = Duration::from_secs(60);
-/// How long after it starts an engine builds a missing search index over
-/// a cache that has posts.
+/// How long after it starts, and how often after that, an engine looks
+/// whether the cache is large enough for a search index.
 const SEARCH_INDEX_AFTER: Duration = Duration::from_secs(60);
+/// The posts a cache holds before it gets a search index. Reading every
+/// post takes about a millisecond for each thousand, so a search of a
+/// smaller cache is quick without one.
+const SEARCH_INDEX_FROM: usize = 100_000;
 /// How long commands wait when the database could not take them.
 const STORE_AGAIN: Duration = Duration::from_secs(1);
 /// How long after lost events caused a full sync more of them cause another.
@@ -917,10 +921,9 @@ pub(crate) struct Engine {
     /// The cache cap Settings asked for, and when eviction last ran.
     cache_cap: Option<i64>,
     evicted_at: Option<Instant>,
-    /// When this engine started, until it has seen to the search index.
+    /// When this engine last looked whether the cache needs a search
+    /// index (when it started, at first); `None` once it has one.
     search_index_due: Option<Instant>,
-    /// Whether building it failed, so the next try waits too.
-    search_index_failed: bool,
     open_threads: BTreeSet<String>,
     open_thread_lists: BTreeSet<String>,
     subscribers: Vec<async_channel::Sender<ChangeSet>>,
@@ -1068,7 +1071,6 @@ impl Engine {
             cache_cap: None,
             evicted_at: None,
             search_index_due: Some(Instant::now()),
-            search_index_failed: false,
             open_threads: BTreeSet::new(),
             open_thread_lists: BTreeSet::new(),
             subscribers: Vec::new(),
@@ -1179,43 +1181,44 @@ impl Engine {
         }
     }
 
-    /// Gives a cache from an older Matty its search index. A new cache
-    /// gets it at once. One with posts waits a minute, so the seconds it
-    /// takes are not spent while the app starts.
+    /// Gives a large cache its search index. A small one is read whole in
+    /// less time than the index would cost it: every stored post pays for
+    /// the index. It looks a minute after the engine starts and every
+    /// minute after, so the seconds a build takes are not spent while the
+    /// app starts.
     fn index_search(&mut self) {
-        let Some(started) = self.search_index_due else {
+        let Some(last) = self.search_index_due else {
             return;
         };
-        let conn = self.store.conn();
-        let wait = match search_index::exists(conn) {
-            Ok(true) => None,
-            Ok(false) => match posts::any(conn) {
-                Ok(true) => Some(SEARCH_INDEX_AFTER),
-                Ok(false) if !self.search_index_failed => Some(Duration::ZERO),
-                Ok(false) => Some(SEARCH_INDEX_AFTER),
-                Err(_) => None,
-            },
-            Err(_) => None,
-        };
-        let Some(wait) = wait else {
+        // The browser's cache is in memory and holds what this visit
+        // loaded.
+        if cfg!(target_arch = "wasm32") {
             self.search_index_due = None;
             return;
-        };
-        if started.elapsed() < wait {
+        }
+        if last.elapsed() < SEARCH_INDEX_AFTER {
             return;
         }
+        let conn = self.store.conn();
         let began = Instant::now();
+        self.search_index_due = Some(began);
+        let large = match search_index::exists(conn) {
+            Ok(true) | Err(_) => {
+                self.search_index_due = None;
+                return;
+            }
+            Ok(false) => posts::at_least(conn, SEARCH_INDEX_FROM),
+        };
+        if !matches!(large, Ok(true)) {
+            return;
+        }
+        // Another window may hold the cache: then once more in a minute.
         match search_index::build(conn) {
             Ok(()) => {
                 self.search_index_due = None;
                 tracing::info!(took = ?began.elapsed(), "built the search index");
             }
-            // Another window may hold the cache: once more in a while.
-            Err(error) => {
-                self.search_index_due = Some(began);
-                self.search_index_failed = true;
-                tracing::warn!(%error, "could not build the search index");
-            }
+            Err(error) => tracing::warn!(%error, "could not build the search index"),
         }
     }
 
@@ -9283,28 +9286,33 @@ mod tests {
         }
     }
 
-    /// A new cache has the index before its first post. One from an older
-    /// Matty gets it once the engine has run for a while.
+    /// A small cache gets no index. A large one gets it once the engine
+    /// has run for a minute.
     #[test]
-    fn the_search_index_is_built_at_once_for_a_new_cache_and_later_for_an_old_one() {
-        let mut engine = Engine::new(Store::open_in_memory().unwrap());
-        engine.index_search();
-        assert!(search_index::exists(engine.store.conn()).unwrap());
-
+    fn the_search_index_is_built_for_a_large_cache_a_minute_in() {
+        let long_ago = || Instant::now().checked_sub(SEARCH_INDEX_AFTER).unwrap();
         let store = Store::open_in_memory().unwrap();
-        let post = Post {
-            id: "p".into(),
+        let post = |i: usize| Post {
+            id: format!("p{i}"),
             channel_id: "c".into(),
             ..Post::default()
         };
-        posts::insert_posts(store.conn(), &[post]).unwrap();
+        posts::insert_posts(store.conn(), &[post(0)]).unwrap();
         let mut engine = Engine::new(store);
+        engine.search_index_due = Some(long_ago());
         engine.index_search();
         assert!(!search_index::exists(engine.store.conn()).unwrap());
-        engine.search_index_due = Instant::now().checked_sub(SEARCH_INDEX_AFTER);
+        // It looks again in a minute.
         assert!(engine.search_index_due.is_some());
+
+        let many: Vec<Post> = (1..SEARCH_INDEX_FROM).map(post).collect();
+        posts::insert_posts(engine.store.conn(), &many).unwrap();
+        engine.index_search();
+        assert!(!search_index::exists(engine.store.conn()).unwrap());
+        engine.search_index_due = Some(long_ago());
         engine.index_search();
         assert!(search_index::exists(engine.store.conn()).unwrap());
+        assert!(engine.search_index_due.is_none());
     }
 
     #[test]

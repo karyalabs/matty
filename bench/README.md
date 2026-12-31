@@ -249,3 +249,7 @@ same `--base` and compare the medians; run each three times, since a
 laptop's medians move by a tenth between runs. The engine has no server
 here, so the steps are the offline ones: online, an older page or a thread
 also waits for the network, which this does not measure.
+
+Before the steps it builds the cache's search index on a second copy and
+prints what that costs: the time to build, the megabytes it adds, and what
+storing a page of 60 posts takes without it and with it.
