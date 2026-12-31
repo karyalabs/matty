@@ -1071,6 +1071,21 @@ pub fn mark_team_threads_read(conn: &Connection, team_id: &str, viewed_at: i64) 
     Ok(())
 }
 
+/// The threads [`mark_team_threads_read`] would mark read that are unread
+/// now, each with when its newest reply was posted.
+pub fn unread_team_threads(conn: &Connection, team_id: &str) -> Result<Vec<(String, i64)>> {
+    let unread = conn
+        .prepare_cached(
+            "SELECT id, last_reply_at FROM threads
+             WHERE (team_id = ?1 OR channel_id IN (SELECT id FROM channels WHERE team_id = ''))
+               AND is_following = 1 AND (unread_replies > 0 OR unread_mentions > 0)
+             ORDER BY id",
+        )?
+        .query_map([team_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(unread)
+}
+
 /// Records that the user read every followed thread in a channel up to
 /// `viewed_at`, as another client marking a conversation read does.
 pub fn mark_channel_threads_read(
