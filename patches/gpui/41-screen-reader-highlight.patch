@@ -78,7 +78,7 @@ index a8ee6079f92ea2d162fe0c82995af329ce7adcc5..f735ae99a71509cf62b00a18c05da590
                              .with_context(|| {
                                  format!(
 diff --git a/crates/gpui/src/window/a11y.rs b/crates/gpui/src/window/a11y.rs
-index c565bca6b8fc3124ec9fa1f214aab25b0d505aa4..77aa17d4fb20651a761ab3ff0b6217c33383ad6a 100644
+index c565bca6b8fc3124ec9fa1f214aab25b0d505aa4..fb24f4133ddb5f120f46a4726a75b38bd1071d33 100644
 --- a/crates/gpui/src/window/a11y.rs
 +++ b/crates/gpui/src/window/a11y.rs
 @@ -103,6 +103,8 @@
@@ -333,7 +333,7 @@ index c565bca6b8fc3124ec9fa1f214aab25b0d505aa4..77aa17d4fb20651a761ab3ff0b6217c3
          };
  
          let nodes = std::mem::take(&mut self.all_nodes);
-@@ -1061,6 +1194,88 @@ mod tests {
+@@ -1061,6 +1194,95 @@ mod tests {
          a11y.nodes.pop(); // container
      }
  
@@ -399,7 +399,13 @@ index c565bca6b8fc3124ec9fa1f214aab25b0d505aa4..77aa17d4fb20651a761ab3ff0b6217c3
 +    // The field keeps the focus while the arrow keys go through its suggestions, which are read.
 +    #[test]
 +    fn a_suggestion_is_read_while_the_field_has_the_focus() {
-+        for (role, read) in [(Role::TextInput, true), (Role::Button, false)] {
++        // Orca reads a selected option by itself.
++        let selected = !cfg!(any(target_os = "linux", target_os = "freebsd"));
++        for (role, chosen, read) in [
++            (Role::TextInput, false, true),
++            (Role::TextInput, true, selected),
++            (Role::Button, false, false),
++        ] {
 +            let mut a11y = new_a11y();
 +            let (field, option) = (NodeId(1), NodeId(2));
 +            assert!(a11y.nodes.push(field, accesskit::Node::new(role)));
@@ -408,6 +414,7 @@ index c565bca6b8fc3124ec9fa1f214aab25b0d505aa4..77aa17d4fb20651a761ab3ff0b6217c3
 +            a11y.nodes.pop();
 +            let mut row = accesskit::Node::new(Role::ListBoxOption);
 +            row.set_label("town-square");
++            row.set_selected(chosen);
 +            assert!(a11y.nodes.push(option, row));
 +            a11y.set_active_descendant(option);
 +            a11y.nodes.pop();
@@ -457,10 +464,10 @@ index 3f4a2ad3110558adcdfebcccaa54079c76780178..74017ae03bbed9a7a1fcbf37431e35c0
              "frame": frame,
 diff --git a/crates/gpui/src/window/a11y/platform_ids.rs b/crates/gpui/src/window/a11y/platform_ids.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..ba9fa2588d4fbf8d1bbf609bbf931d421ed4ef39
+index 0000000000000000000000000000000000000000..92b0bd801f6550ab4c242c6a92652d2e67d27fde
 --- /dev/null
 +++ b/crates/gpui/src/window/a11y/platform_ids.rs
-@@ -0,0 +1,186 @@
+@@ -0,0 +1,190 @@
 +//! The ids that the platform knows the nodes by.
 +
 +use accesskit::{ActionData, ActionRequest, Node, NodeId, TreeUpdate};
@@ -596,6 +603,8 @@ index 0000000000000000000000000000000000000000..ba9fa2588d4fbf8d1bbf609bbf931d42
 +                anchor: caret,
 +                focus: caret,
 +            });
++            field.set_labelled_by([RUN]);
++            field.set_active_descendant(RUN);
 +            nodes.push((FIELD, field));
 +            nodes.push((RUN, Node::new(Role::TextRun)));
 +        }
@@ -635,6 +644,8 @@ index 0000000000000000000000000000000000000000..ba9fa2588d4fbf8d1bbf609bbf931d42
 +        assert_eq!(window.children(), [*field]);
 +        assert_eq!(first.focus, *field);
 +        assert_eq!(node.children(), [*run]);
++        assert_eq!(node.labelled_by(), [*run]);
++        assert_eq!(node.active_descendant(), Some(*run));
 +        assert_eq!(node.text_selection().unwrap().focus.node, *run);
 +
 +        shown(false);
