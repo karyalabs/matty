@@ -454,6 +454,10 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   /// Who the admins of each channel are.
   final _admins = <String, Set<String>>{};
 
+  /// Ada has written with nobody yet.
+  void writeWithNobody() =>
+      _channels.removeWhere((_, channel) => channel.$1 != 'O' && channel.$1 != 'P');
+
   /// Ada, Bea and Cyd have a group message.
   void talkInGroup() => _channels['dm-group'] = ('G', 'ada, bea, cyd');
 
@@ -565,7 +569,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
 
   /// Who is in Ada's first team, and who is an admin of it.
   final teamPeople = {..._users.keys};
-  final _teamAdmins = <String>{};
+  final teamAdmins = <String>{};
 
   /// The addresses that were sent an invite.
   final emailed = <String>[];
@@ -573,7 +577,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   Map<String, Object?> _teamMember(String team, String user) => {
     'team_id': team,
     'user_id': user,
-    'roles': _teamAdmins.contains(user) ? 'team_user team_admin' : 'team_user',
+    'roles': teamAdmins.contains(user) ? 'team_user team_admin' : 'team_user',
     'delete_at': 0,
   };
 
@@ -733,6 +737,9 @@ class FakeServer._(final HttpServer _http, final bool _log) {
 
   /// Files wait for this before they are taken.
   Completer<void>? holdFiles;
+
+  /// The requests it has no answer for, such as `GET teams/team`.
+  final breaks = <String>{};
 
   /// What it answers only once the completer is done, such as
   /// `POST users/logout`.
@@ -1251,7 +1258,9 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     if (path.endsWith('status/custom') || path.endsWith('/patch')) await changing;
     if (path.endsWith('users/autocomplete')) await looking;
     await holds['${request.method} $path']?.future;
-    final (status, answer) = _route(request, path, body);
+    final (status, answer) = breaks.contains('${request.method} $path')
+        ? (500, {'id': 'none', 'message': 'Something broke.', 'status_code': 500})
+        : _route(request, path, body);
     if (_log) stdout.writeln('$status ${request.method} ${request.uri}');
     request.response
       ..statusCode = status
@@ -1673,7 +1682,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       }(),
       ('PUT', ['teams', 'team', 'members', final id, 'roles']) => () {
         final roles = (body! as Map<String, Object?>)['roles']! as String;
-        roles.contains('team_admin') ? _teamAdmins.add(id) : _teamAdmins.remove(id);
+        roles.contains('team_admin') ? teamAdmins.add(id) : teamAdmins.remove(id);
         return (200, done);
       }(),
       ('DELETE', ['teams', 'team', 'members', final id]) => () {
