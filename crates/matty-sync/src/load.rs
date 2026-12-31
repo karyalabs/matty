@@ -59,6 +59,8 @@ pub(crate) enum Loaded {
         /// Whether the channels, memberships and categories are all the
         /// server has: see [`whole`].
         whole: bool,
+        /// Whether `categories` is.
+        sorted: bool,
     },
     /// A team could not load; the others carry on.
     TeamFailed {
@@ -899,7 +901,8 @@ impl Together {
             categories,
             users: std::mem::take(&mut self.users),
             group_users: std::mem::take(&mut self.group_users),
-            whole: whole && self.whole,
+            whole: self.whole,
+            sorted: whole,
         }
     }
 }
@@ -971,7 +974,8 @@ pub(crate) async fn team(
         categories,
         users,
         group_users,
-        whole: all_listed && all_joined && all_sorted,
+        whole: all_listed && all_joined,
+        sorted: all_sorted,
     })
 }
 

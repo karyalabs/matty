@@ -52,7 +52,7 @@ Fixed, Removed.
 - Messages that arrive just as you open a channel no longer stay unread after you have seen them.
 - A damaged cache file no longer keeps Matty from remembering anything. Matty puts it aside, starts a new one, and carries over the unsent messages and drafts it can still read.
 - One item that the server sends in an unexpected form no longer fails a whole channel list, sign-in or catch-up. Matty leaves that item out and shows the rest.
-- A picture that is far too large to show, or a very long animation, no longer freezes or closes Matty. Long animations play at a smaller size.
+- A picture that is far too large to show, or a very long animation, no longer freezes or closes Matty. Long animations play at a smaller size, and very long ones with fewer frames.
 - Very long messages with unusual text no longer make Matty slow while it shows them.
 - Windows: attachments with names that Windows does not allow, such as `aux.txt`, can be saved.
 
