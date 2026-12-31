@@ -315,6 +315,9 @@ class MattyCore extends ChangeNotifier {
   final ownDetails = StreamController<CoreEvent_OwnDetails>.broadcast();
   final messagesMoved = StreamController<CoreEvent>.broadcast();
 
+  /// A message the user reported went to the reviewers.
+  final reported = StreamController<CoreEvent>.broadcast();
+
   /// The next of [events] once [ask] ran, or null when it failed, which the
   /// app says, or took too long.
   Future<T?> answer<T>(Stream<T> events, void Function() ask) async {
@@ -1171,6 +1174,8 @@ class MattyCore extends ChangeNotifier {
         ownDetails.add(event);
       case CoreEvent_Moved():
         messagesMoved.add(event);
+      case CoreEvent_Reported():
+        reported.add(event);
       case CoreEvent_Terms():
         terms = event.id.isEmpty ? null : event;
       case CoreEvent_Chosen():
@@ -1733,6 +1738,7 @@ class MattyCore extends ChangeNotifier {
     details.close();
     ownDetails.close();
     messagesMoved.close();
+    reported.close();
     gifs.close();
     commands.close();
     suggestions.close();

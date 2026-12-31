@@ -492,6 +492,8 @@ pub enum CoreEvent {
     },
     /// A message `move_message` took to another channel is there.
     Moved,
+    /// The message `flag_message` reported went to the reviewers.
+    Reported,
     /// The link `make_public_link` asked for.
     PublicLink {
         /// The file's id.

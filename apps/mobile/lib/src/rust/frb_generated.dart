@@ -11453,38 +11453,40 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 57:
         return CoreEvent_Moved();
       case 58:
+        return CoreEvent_Reported();
+      case 59:
         return CoreEvent_PublicLink(
           fileId: dco_decode_String(raw[1]),
           link: dco_decode_String(raw[2]),
         );
-      case 59:
+      case 60:
         return CoreEvent_Details(
           userId: dco_decode_String(raw[1]),
           rows: dco_decode_list_detail(raw[2]),
         );
-      case 60:
-        return CoreEvent_OwnDetails(rows: dco_decode_list_own_detail(raw[1]));
       case 61:
+        return CoreEvent_OwnDetails(rows: dco_decode_list_own_detail(raw[1]));
+      case 62:
         return CoreEvent_Terms(
           id: dco_decode_String(raw[1]),
           blocks: dco_decode_list_rich_block(raw[2]),
           site: dco_decode_String(raw[3]),
         );
-      case 62:
-        return CoreEvent_Chosen();
       case 63:
-        return CoreEvent_OwnEmoji(names: dco_decode_list_String(raw[1]));
+        return CoreEvent_Chosen();
       case 64:
+        return CoreEvent_OwnEmoji(names: dco_decode_list_String(raw[1]));
+      case 65:
         return CoreEvent_Image(
           fileId: dco_decode_String(raw[1]),
           bytes: dco_decode_opt_list_prim_u_8_strict(raw[2]),
         );
-      case 65:
+      case 66:
         return CoreEvent_Upload(
           id: dco_decode_String(raw[1]),
           state: dco_decode_box_autoadd_transfer(raw[2]),
         );
-      case 66:
+      case 67:
         return CoreEvent_Download(
           fileId: dco_decode_String(raw[1]),
           state: dco_decode_box_autoadd_transfer(raw[2]),
@@ -15217,35 +15219,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 57:
         return CoreEvent_Moved();
       case 58:
+        return CoreEvent_Reported();
+      case 59:
         var var_fileId = sse_decode_String(deserializer);
         var var_link = sse_decode_String(deserializer);
         return CoreEvent_PublicLink(fileId: var_fileId, link: var_link);
-      case 59:
+      case 60:
         var var_userId = sse_decode_String(deserializer);
         var var_rows = sse_decode_list_detail(deserializer);
         return CoreEvent_Details(userId: var_userId, rows: var_rows);
-      case 60:
+      case 61:
         var var_rows = sse_decode_list_own_detail(deserializer);
         return CoreEvent_OwnDetails(rows: var_rows);
-      case 61:
+      case 62:
         var var_id = sse_decode_String(deserializer);
         var var_blocks = sse_decode_list_rich_block(deserializer);
         var var_site = sse_decode_String(deserializer);
         return CoreEvent_Terms(id: var_id, blocks: var_blocks, site: var_site);
-      case 62:
-        return CoreEvent_Chosen();
       case 63:
+        return CoreEvent_Chosen();
+      case 64:
         var var_names = sse_decode_list_String(deserializer);
         return CoreEvent_OwnEmoji(names: var_names);
-      case 64:
+      case 65:
         var var_fileId = sse_decode_String(deserializer);
         var var_bytes = sse_decode_opt_list_prim_u_8_strict(deserializer);
         return CoreEvent_Image(fileId: var_fileId, bytes: var_bytes);
-      case 65:
+      case 66:
         var var_id = sse_decode_String(deserializer);
         var var_state = sse_decode_box_autoadd_transfer(deserializer);
         return CoreEvent_Upload(id: var_id, state: var_state);
-      case 66:
+      case 67:
         var var_fileId = sse_decode_String(deserializer);
         var var_state = sse_decode_box_autoadd_transfer(deserializer);
         return CoreEvent_Download(fileId: var_fileId, state: var_state);
@@ -19702,41 +19706,43 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_list_record_string_string(teams, serializer);
       case CoreEvent_Moved():
         sse_encode_i_32(57, serializer);
-      case CoreEvent_PublicLink(fileId: final fileId, link: final link):
+      case CoreEvent_Reported():
         sse_encode_i_32(58, serializer);
+      case CoreEvent_PublicLink(fileId: final fileId, link: final link):
+        sse_encode_i_32(59, serializer);
         sse_encode_String(fileId, serializer);
         sse_encode_String(link, serializer);
       case CoreEvent_Details(userId: final userId, rows: final rows):
-        sse_encode_i_32(59, serializer);
+        sse_encode_i_32(60, serializer);
         sse_encode_String(userId, serializer);
         sse_encode_list_detail(rows, serializer);
       case CoreEvent_OwnDetails(rows: final rows):
-        sse_encode_i_32(60, serializer);
+        sse_encode_i_32(61, serializer);
         sse_encode_list_own_detail(rows, serializer);
       case CoreEvent_Terms(
         id: final id,
         blocks: final blocks,
         site: final site,
       ):
-        sse_encode_i_32(61, serializer);
+        sse_encode_i_32(62, serializer);
         sse_encode_String(id, serializer);
         sse_encode_list_rich_block(blocks, serializer);
         sse_encode_String(site, serializer);
       case CoreEvent_Chosen():
-        sse_encode_i_32(62, serializer);
-      case CoreEvent_OwnEmoji(names: final names):
         sse_encode_i_32(63, serializer);
+      case CoreEvent_OwnEmoji(names: final names):
+        sse_encode_i_32(64, serializer);
         sse_encode_list_String(names, serializer);
       case CoreEvent_Image(fileId: final fileId, bytes: final bytes):
-        sse_encode_i_32(64, serializer);
+        sse_encode_i_32(65, serializer);
         sse_encode_String(fileId, serializer);
         sse_encode_opt_list_prim_u_8_strict(bytes, serializer);
       case CoreEvent_Upload(id: final id, state: final state):
-        sse_encode_i_32(65, serializer);
+        sse_encode_i_32(66, serializer);
         sse_encode_String(id, serializer);
         sse_encode_box_autoadd_transfer(state, serializer);
       case CoreEvent_Download(fileId: final fileId, state: final state):
-        sse_encode_i_32(66, serializer);
+        sse_encode_i_32(67, serializer);
         sse_encode_String(fileId, serializer);
         sse_encode_box_autoadd_transfer(state, serializer);
     }
