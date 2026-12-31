@@ -130,6 +130,8 @@ pub(crate) enum Loaded {
     MoreThreads {
         team_id: String,
         threads: Option<matty_api::models::UserThreads>,
+        /// The count of `ThreadWords` when it was asked for.
+        asked: usize,
     },
     /// An opened channel's counts.
     Stats(ChannelStats),
@@ -257,6 +259,8 @@ pub(crate) enum Loaded {
     Threads {
         team_id: String,
         threads: Vec<UserThread>,
+        /// The count of `ThreadWords` when it was asked for.
+        asked: usize,
         /// The server's count of the team's followed threads, when the
         /// answer carried it.
         total: Option<i64>,
@@ -1088,6 +1092,8 @@ pub(crate) struct ResyncPlan {
     pub(crate) gap: u64,
     /// Under Collapsed Reply Threads, each team's thread-list `since`.
     pub(crate) threads: Vec<(String, Option<i64>)>,
+    /// The count of `ThreadWords` now.
+    pub(crate) asked: usize,
 }
 
 /// Catches the cache up after missed events (#37): the channels on screen
@@ -1152,6 +1158,7 @@ pub(crate) async fn resync(client: Client, plan: ResyncPlan, results: UnboundedS
                 let _ = results.send(Loaded::Threads {
                     team_id,
                     threads: threads.threads,
+                    asked: plan.asked,
                     total: Some(threads.total),
                 });
             }

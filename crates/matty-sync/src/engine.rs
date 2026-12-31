@@ -991,6 +991,8 @@ pub(crate) struct Engine {
     /// The draft changes the server got since the load began, by channel and
     /// root post: its list may be from before that.
     drafts_told: HashMap<(String, String), KeptDraft>,
+    /// The threads the user read, marked unread or followed.
+    thread_words: ThreadWords,
     /// The threads the user last marked unread. One read before that, whose
     /// write fails after, is not kept for the next load.
     unread_again: HashSet<String>,
@@ -1087,6 +1089,7 @@ impl Engine {
             cancelling: BTreeSet::new(),
             writing: HashMap::new(),
             drafts_told: HashMap::new(),
+            thread_words: ThreadWords::default(),
             unread_again: HashSet::new(),
             uploads: HashMap::new(),
             media: None,
@@ -1598,6 +1601,7 @@ impl Engine {
                     let at = posts::now_ms().max(seen + 1);
                     posts::mark_thread_read(&tx, &root_id, at, 0, 0)?;
                     self.unread_again.remove(&root_id);
+                    self.thread_words.said(&root_id);
                     dirty.thread_lists.insert(team_id.clone());
                     writes.push(Write::ReadThread {
                         team_id,
@@ -1618,6 +1622,7 @@ impl Engine {
                         posts::mark_thread_read(&tx, &root_id, at, 1, 0)?;
                         unsent::forget(&tx, Read::Thread, &root_id)?;
                         self.unread_again.insert(root_id.clone());
+                        self.thread_words.said(&root_id);
                         dirty.thread_lists.insert(team_id.clone());
                         writes.push(Write::ReadThread {
                             team_id,
@@ -1631,6 +1636,7 @@ impl Engine {
                     let seen = posts::unread_team_threads(&tx, &team_id)?;
                     for (thread_id, _) in &seen {
                         self.unread_again.remove(thread_id);
+                        self.thread_words.said(thread_id);
                     }
                     posts::mark_team_threads_read(&tx, &team_id, posts::now_ms())?;
                     dirty.thread_lists.insert(team_id.clone());
@@ -1652,6 +1658,7 @@ impl Engine {
                         continue;
                     }
                     posts::set_following(&tx, &root_id, follow)?;
+                    self.thread_words.said(&root_id);
                     if let Some(root) = posts::post(&tx, &root_id)? {
                         dirty.channels.insert(root.channel_id);
                     }
@@ -1874,6 +1881,7 @@ impl Engine {
                         posts::mark_thread_read(&tx, &root_id, at, unread, 0)?;
                         unsent::forget(&tx, Read::Thread, &root_id)?;
                         self.unread_again.insert(root_id.clone());
+                        self.thread_words.said(&root_id);
                         dirty.thread_lists.insert(team_id.clone());
                         writes.push(Write::ReadThread {
                             team_id,
@@ -3192,6 +3200,7 @@ impl Engine {
         pages.loading = true;
         pages.failed = false;
         dirty.thread_lists.insert(team_id.clone());
+        let asked = self.thread_words.count;
         let results = self.loaded.clone();
         matty_api::rt::spawn(async move {
             let query = ThreadsQuery {
@@ -3204,7 +3213,11 @@ impl Engine {
                 .await
                 .inspect_err(|error| tracing::debug!(%error, "could not read more threads"))
                 .ok();
-            let _ = results.send(Loaded::MoreThreads { team_id, threads });
+            let _ = results.send(Loaded::MoreThreads {
+                team_id,
+                threads,
+                asked,
+            });
         });
     }
 
@@ -3215,6 +3228,7 @@ impl Engine {
         let Some((client, user_id)) = self.ask_once(format!("threads/{team_id}")) else {
             return;
         };
+        let asked = self.thread_words.count;
         let results = self.loaded.clone();
         matty_api::rt::spawn(async move {
             let changed = load::threads_since(&client, &user_id, &team_id, since).await;
@@ -3228,6 +3242,7 @@ impl Engine {
             let _ = results.send(Loaded::Threads {
                 team_id,
                 threads,
+                asked,
                 total,
             });
         });
@@ -3738,6 +3753,7 @@ impl Engine {
             behind,
             gap: session.catch_ups.gap,
             threads,
+            asked: self.thread_words.count,
         };
         session.resyncing = true;
         if with_teams {
@@ -3942,6 +3958,7 @@ impl Engine {
             } => {
                 let crt = collapsed_threads(capabilities.collapsed_threads, &preferences);
                 self.drafts_told.clear();
+                self.thread_words.last.clear();
                 let tx = self.store.write()?;
                 sidebar::upsert_users(&tx, std::slice::from_ref(&*me))?;
                 // Whole, so one removed on another device goes here too. One
@@ -4950,11 +4967,15 @@ impl Engine {
                 dirty.channels.insert(channel_id);
                 dirty.threads.extend(self.open_threads.iter().cloned());
             }
-            Loaded::MoreThreads { team_id, threads } => {
+            Loaded::MoreThreads {
+                team_id,
+                threads,
+                asked,
+            } => {
                 let pages = self.thread_list_pages.entry(team_id.clone()).or_default();
                 pages.loading = false;
                 dirty.thread_lists.insert(team_id.clone());
-                let Some(page) = threads else {
+                let Some(mut page) = threads else {
                     pages.failed = true;
                     return Ok(());
                 };
@@ -4964,12 +4985,14 @@ impl Engine {
                 pages.total = Some(page.total);
                 pages.complete = page.threads.len() < THREADS_PAGE as usize;
                 let tx = self.store.write()?;
+                self.thread_words.keep(&tx, asked, &mut page.threads)?;
                 posts::upsert_threads(&tx, &team_id, &page.threads)?;
                 tx.commit()?;
             }
             Loaded::Threads {
                 team_id,
                 threads,
+                asked,
                 total,
             } => {
                 self.fetching.remove(&format!("threads/{team_id}"));
@@ -4981,7 +5004,9 @@ impl Engine {
                 pages.total = total.or(pages.total);
                 pages.answered |= total.is_some();
                 let tx = self.store.write()?;
-                posts::upsert_threads(&tx, &team_id, &threads)?;
+                let mut shown = threads.clone();
+                self.thread_words.keep(&tx, asked, &mut shown)?;
+                posts::upsert_threads(&tx, &team_id, &shown)?;
                 let newest = threads
                     .iter()
                     .map(|t| t.last_reply_at.max(t.last_viewed_at))
@@ -4997,6 +5022,10 @@ impl Engine {
                 };
                 tx.commit()?;
                 for read in reads {
+                    // Another team's list may hold a direct message's too.
+                    if let Write::ReadThread { thread_id, .. } = &read {
+                        self.thread_words.said(thread_id);
+                    }
                     self.write(read, dirty);
                 }
                 dirty.thread_lists.insert(team_id);
@@ -7173,6 +7202,40 @@ fn unsent_channel_reads(
     Ok(writes)
 }
 
+/// Which threads the user did something to, and when, against the lists asked
+/// for before that: they answer without it.
+#[derive(Default)]
+struct ThreadWords {
+    /// How often so far. A list notes it when it is asked for.
+    count: usize,
+    /// The count each thread was last at.
+    last: HashMap<String, usize>,
+}
+
+impl ThreadWords {
+    fn said(&mut self, thread_id: &str) {
+        self.count += 1;
+        self.last.insert(thread_id.to_owned(), self.count);
+    }
+
+    /// Leaves the threads the user did something to since `asked` as they are
+    /// here.
+    fn keep(
+        &self,
+        conn: &Db,
+        asked: usize,
+        threads: &mut Vec<UserThread>,
+    ) -> Result<(), StoreError> {
+        for mut thread in std::mem::take(threads) {
+            let known = self.last.get(&thread.id).is_none_or(|at| *at <= asked);
+            if known || posts::keep_thread_state(conn, &mut thread)? {
+                threads.push(thread);
+            }
+        }
+        Ok(())
+    }
+}
+
 /// The writes that tell the server which of a team's threads were read while
 /// it could not be reached. `changed` are the threads it just sent.
 fn unsent_thread_reads(
@@ -8540,6 +8603,7 @@ mod tests {
         let answer = || Loaded::Threads {
             team_id: "t1".into(),
             threads: Vec::new(),
+            asked: 0,
             total: Some(0),
         };
         let answered = |engine: &Engine| engine.thread_list_pages["t1"].answered;
