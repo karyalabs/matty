@@ -1,0 +1,549 @@
+diff --git a/crates/gpui/src/text_system/line.rs b/crates/gpui/src/text_system/line.rs
+index 32157752255e596f0469d6fc9392736ccdfe7a0f..ece7816e0f1f6b029e8e5039a039de0728b46ca9 100644
+--- a/crates/gpui/src/text_system/line.rs
++++ b/crates/gpui/src/text_system/line.rs
+@@ -540,8 +540,10 @@ fn paint_line(
+         let padding_top = (line_height - layout.ascent - layout.descent) / 2.;
+         let baseline_offset = point(px(0.), padding_top + layout.ascent);
+         let underline_y_offset = underline_y_offset(line_height, layout.ascent, layout.descent);
+-        let mut decoration_runs = decoration_runs.iter();
++        let all_decoration_runs = decoration_runs;
++        let mut decoration_runs = all_decoration_runs.iter();
+         let mut wraps = wrap_boundaries.iter().peekable();
++        let mut run_start = 0;
+         let mut run_end = 0;
+         let mut color = black();
+         let mut current_underline: Option<(Point<Pixels>, UnderlineStyle, Range<usize>)> = None;
+@@ -588,7 +590,7 @@ fn paint_line(
+                             underline_style,
+                             window,
+                         );
+-                        if glyph.index < run_end {
++                        if (run_start..run_end).contains(&glyph.index) {
+                             underline_origin.x = origin.x;
+                             underline_origin.y += line_height;
+                         } else {
+@@ -606,7 +608,7 @@ fn paint_line(
+                             glyph_origin.x - strikethrough_origin.x,
+                             strikethrough_style,
+                         );
+-                        if glyph.index < run_end {
++                        if (run_start..run_end).contains(&glyph.index) {
+                             strikethrough_origin.x = origin.x;
+                             strikethrough_origin.y += line_height;
+                         } else {
+@@ -630,7 +632,12 @@ fn paint_line(
+                 let mut finished_underline: Option<(Point<Pixels>, UnderlineStyle, Range<usize>)> =
+                     None;
+                 let mut finished_strikethrough: Option<(Point<Pixels>, StrikethroughStyle)> = None;
+-                if glyph.index >= run_end {
++                if !(run_start..run_end).contains(&glyph.index) {
++                    // Right-to-left text goes back through its styles.
++                    if glyph.index < run_start {
++                        decoration_runs = all_decoration_runs.iter();
++                        run_end = 0;
++                    }
+                     let mut style_run = decoration_runs.next();
+ 
+                     // ignore style runs that apply to a partial glyph
+@@ -641,6 +648,7 @@ fn paint_line(
+                         run_end += run.len as usize;
+                         style_run = decoration_runs.next();
+                     }
++                    run_start = run_end;
+ 
+                     if let Some(style_run) = style_run {
+                         let style_run_start = run_end;
+@@ -649,7 +657,10 @@ fn paint_line(
+                             if style_run.underline.as_ref() != Some(underline_style) {
+                                 finished_underline = current_underline.take();
+                             } else {
+-                                underline_range.end = style_run_start + style_run.len as usize;
++                                underline_range.start = underline_range.start.min(style_run_start);
++                                underline_range.end = underline_range
++                                    .end
++                                    .max(style_run_start + style_run.len as usize);
+                             }
+                         }
+                         if let Some(run_underline) = style_run.underline.as_ref() {
+@@ -803,8 +814,10 @@ fn paint_line_background(
+     window: &mut Window,
+ ) -> Result<()> {
+     window.paint_layer(|window| {
+-        let mut decoration_runs = decoration_runs.iter();
++        let all_decoration_runs = decoration_runs;
++        let mut decoration_runs = all_decoration_runs.iter();
+         let mut wraps = wrap_boundaries.iter().peekable();
++        let mut run_start = 0;
+         let mut run_end = 0;
+         let mut current_background: Option<(Point<Pixels>, Hsla)> = None;
+         let text_system = window.text_system().clone();
+@@ -844,7 +857,7 @@ fn paint_line_background(
+                             },
+                             *background_color,
+                         ));
+-                        if glyph.index < run_end {
++                        if (run_start..run_end).contains(&glyph.index) {
+                             background_origin.x = origin.x;
+                             background_origin.y += line_height;
+                         } else {
+@@ -866,7 +879,12 @@ fn paint_line_background(
+                 }
+ 
+                 let mut finished_background: Option<(Point<Pixels>, Hsla)> = None;
+-                if glyph.index >= run_end {
++                if !(run_start..run_end).contains(&glyph.index) {
++                    // Right-to-left text goes back through its styles.
++                    if glyph.index < run_start {
++                        decoration_runs = all_decoration_runs.iter();
++                        run_end = 0;
++                    }
+                     let mut style_run = decoration_runs.next();
+ 
+                     // ignore style runs that apply to a partial glyph
+@@ -877,6 +895,7 @@ fn paint_line_background(
+                         run_end += run.len as usize;
+                         style_run = decoration_runs.next();
+                     }
++                    run_start = run_end;
+ 
+                     if let Some(style_run) = style_run {
+                         if let Some((_, background_color)) = &mut current_background
+@@ -1004,6 +1023,47 @@ mod tests {
+         }
+     }
+ 
++    /// The glyphs of right-to-left text go back through its bytes, and so
++    /// through its styles.
++    #[gpui::test]
++    fn test_right_to_left_text_keeps_its_styles(cx: &mut TestAppContext) {
++        test_underline_handler_at_scales(cx, |window, cx| {
++            let plain = DecorationRun {
++                len: 2,
++                color: black(),
++                background_color: None,
++                underline: None,
++                strikethrough: None,
++            };
++            let link = DecorationRun {
++                underline: Some(UnderlineStyle {
++                    thickness: px(1.),
++                    color: Some(black()),
++                    wavy: false,
++                }),
++                ..plain.clone()
++            };
++            let line = make_shaped_line(
++                "\u{5d0}\u{5d1}\u{5d2}",
++                &[(4, 0.), (2, 8.), (0, 16.)],
++                24.,
++                &[plain.clone(), link, plain],
++            );
++            let mut strokes = Vec::new();
++            line.paint_with_underline_handler(
++                point(px(0.), px(0.)),
++                px(20.),
++                TextAlign::Left,
++                None,
++                window,
++                cx,
++                |range, origin, width, _, _| strokes.push((range, origin.x, width)),
++            )
++            .unwrap();
++            assert_eq!(strokes, [(2..4, px(8.), px(8.))]);
++        });
++    }
++
+     #[gpui::test]
+     fn test_underline_handler_matches_default_paint(cx: &mut TestAppContext) {
+         test_underline_handler_at_scales(cx, |window, cx| {
+diff --git a/crates/gpui/src/text_system/line_layout.rs b/crates/gpui/src/text_system/line_layout.rs
+index 67adcecf18193d24000cdd512b5863833b5776f5..b0f4299801dbefea2d51bb89bc2ccab7abb3d475 100644
+--- a/crates/gpui/src/text_system/line_layout.rs
++++ b/crates/gpui/src/text_system/line_layout.rs
+@@ -469,6 +469,98 @@ impl LineLayout {
+ 
+         boundaries
+     }
++
++    /// The bytes of each row of `text` when it is broken to fit `wrap_width`,
++    /// whichever way it reads.
++    fn rows_by_text(
++        &self,
++        text: &str,
++        wrap_width: Pixels,
++        max_lines: Option<usize>,
++    ) -> Vec<Range<usize>> {
++        // The width of the glyphs of each byte.
++        let mut glyphs = self
++            .runs
++            .iter()
++            .flat_map(|run| &run.glyphs)
++            .map(|glyph| (glyph.position.x, glyph.index))
++            .collect::<Vec<_>>();
++        glyphs.sort_by(|(x, _), (other, _)| x.partial_cmp(other).unwrap_or(cmp::Ordering::Equal));
++        let ends = glyphs.iter().skip(1).map(|(x, _)| *x);
++        let ends = ends.chain([self.width]).collect::<Vec<_>>();
++        let mut widths = glyphs
++            .iter()
++            .zip(ends)
++            .map(|((x, index), end)| (*index, end - *x))
++            .collect::<Vec<_>>();
++        widths.sort_by_key(|(index, _)| *index);
++
++        let mut breaks = LineWrapper::break_indices(text).peekable();
++        let mut rows = Vec::new();
++        let mut start = 0;
++        // The last place to break at, and the width up to it.
++        let mut candidate = None;
++        let mut width = px(0.);
++        for (index, advance) in widths {
++            while let Some(at) = breaks.next_if(|at| *at <= index) {
++                if at > start && at < text.len() {
++                    candidate = Some((at, width));
++                }
++            }
++            width += advance;
++            // A space hangs past the edge.
++            if width <= wrap_width || index <= start || text[index..].starts_with(' ') {
++                continue;
++            }
++            if max_lines.is_some_and(|max_lines| rows.len() + 1 >= max_lines) {
++                break;
++            }
++            let (at, before) = candidate.take().unwrap_or((index, width - advance));
++            rows.push(start..at);
++            start = at;
++            width -= before;
++        }
++        rows.push(start..text.len());
++        rows
++    }
++}
++
++/// Whether `c` belongs to a script that reads from the right.
++fn is_right_to_left(c: char) -> bool {
++    matches!(
++        c,
++        '\u{590}'..='\u{8ff}'
++            | '\u{fb1d}'..='\u{fdff}'
++            | '\u{fe70}'..='\u{fefc}'
++            | '\u{10800}'..='\u{10fff}'
++            | '\u{1e800}'..='\u{1efff}'
++    )
++}
++
++/// Which way `text` reads by its first letter, as in the Unicode
++/// bidirectional algorithm.
++fn starts_right_to_left(text: &str) -> Option<bool> {
++    let mut letters = text.chars().filter(|c| c.is_alphabetic());
++    letters.next().map(is_right_to_left)
++}
++
++fn clip_font_runs(font_runs: &[FontRun], range: Range<usize>) -> Vec<FontRun> {
++    let mut run_start = 0;
++    font_runs
++        .iter()
++        .filter_map(|run| {
++            let run_range = run_start..run_start + run.len;
++            run_start = run_range.end;
++            let len = run_range
++                .end
++                .min(range.end)
++                .checked_sub(run_range.start.max(range.start))?;
++            (len > 0).then_some(FontRun {
++                len,
++                font_id: run.font_id,
++            })
++        })
++        .collect()
+ }
+ 
+ /// A line of text that has been wrapped to fit a given width
+@@ -926,15 +1018,23 @@ impl LineLayoutCache {
+             drop(state);
+             let text = SharedString::from(text);
+             let unwrapped_layout = self.layout_line::<&SharedString>(&text, font_size, runs, None);
+-            let wrap_boundaries = if let Some(wrap_width) = wrap_width {
+-                unwrapped_layout.compute_wrap_boundaries(
+-                    text.as_ref(),
+-                    wrap_width,
+-                    max_lines,
+-                    &mut self.wrap_scratch.borrow_mut(),
+-                )
+-            } else {
+-                SmallVec::new()
++            let (unwrapped_layout, wrap_boundaries) = match wrap_width {
++                Some(wrap_width)
++                    if unwrapped_layout.width > wrap_width
++                        && text.chars().any(is_right_to_left) =>
++                {
++                    self.layout_rows(&text, &unwrapped_layout, wrap_width, max_lines, runs)
++                }
++                Some(wrap_width) => {
++                    let boundaries = unwrapped_layout.compute_wrap_boundaries(
++                        text.as_ref(),
++                        wrap_width,
++                        max_lines,
++                        &mut self.wrap_scratch.borrow_mut(),
++                    );
++                    (unwrapped_layout, boundaries)
++                }
++                None => (unwrapped_layout, SmallVec::new()),
+             };
+             let layout = Arc::new(WrappedLineLayout {
+                 unwrapped_layout,
+@@ -961,6 +1061,78 @@ impl LineLayoutCache {
+         }
+     }
+ 
++    /// Wrap a line that has right-to-left text. Its glyphs go from the left
++    /// and its text does not, so it is broken by the text, and each row is
++    /// shaped on its own and put after the one before.
++    fn layout_rows(
++        &self,
++        text: &str,
++        unwrapped: &LineLayout,
++        wrap_width: Pixels,
++        max_lines: Option<usize>,
++        font_runs: &[FontRun],
++    ) -> (Arc<LineLayout>, SmallVec<[WrapBoundary; 1]>) {
++        let rows = unwrapped.rows_by_text(text, wrap_width, max_lines);
++        let reads_right_to_left = starts_right_to_left(text).unwrap_or_default();
++        let mut layout = LineLayout {
++            font_size: unwrapped.font_size,
++            len: text.len(),
++            ..Default::default()
++        };
++        let mut boundaries = SmallVec::new();
++        for range in rows {
++            let start = range.start;
++            let mut row = &text[range];
++            // The spaces a row ends with would push it from the left.
++            if reads_right_to_left && !row.trim_end_matches(' ').is_empty() {
++                row = row.trim_end_matches(' ');
++            }
++            let mut row_runs = clip_font_runs(font_runs, start..start + row.len());
++            // A row goes the way of its whole text, whatever it starts with.
++            let mark = match (reads_right_to_left, starts_right_to_left(row)) {
++                (true, Some(false) | None) => "\u{200f}",
++                (false, Some(true)) => "\u{200e}",
++                _ => "",
++            };
++            let marked;
++            if !mark.is_empty() {
++                marked = format!("{mark}{row}");
++                row = &marked;
++                if let Some(first) = row_runs.first_mut() {
++                    first.len += mark.len();
++                }
++            }
++            let shaped = self
++                .platform_text_system
++                .layout_line(row, unwrapped.font_size, &row_runs);
++            let first_run = layout.runs.len();
++            for run in shaped.runs {
++                let glyphs = run.glyphs.into_iter().filter_map(|mut glyph| {
++                    glyph.index = (start + glyph.index).checked_sub(mark.len())?;
++                    glyph.position.x += layout.width;
++                    (glyph.index >= start).then_some(glyph)
++                });
++                let glyphs = glyphs.collect::<ShapedGlyphs>();
++                if !glyphs.is_empty() {
++                    layout.runs.push(ShapedRun {
++                        font_id: run.font_id,
++                        glyphs,
++                    });
++                }
++            }
++            if first_run > 0 && layout.runs.len() > first_run {
++                boundaries.push(WrapBoundary {
++                    run_ix: first_run,
++                    glyph_ix: 0,
++                });
++            }
++            layout.width += shaped.width;
++            layout.ascent = layout.ascent.max(shaped.ascent);
++            layout.descent = layout.descent.max(shaped.descent);
++        }
++        (Arc::new(layout), boundaries)
++    }
++
+     pub fn layout_line<Text>(
+         &self,
+         text: Text,
+diff --git a/crates/gpui_renderer_wgpu/src/cosmic_text_system.rs b/crates/gpui_renderer_wgpu/src/cosmic_text_system.rs
+index f92695bf20430c93127b54c0ea2412bbc34b0b58..5c7171beaf6f83e68c3ea7b700b335235e98ddfb 100644
+--- a/crates/gpui_renderer_wgpu/src/cosmic_text_system.rs
++++ b/crates/gpui_renderer_wgpu/src/cosmic_text_system.rs
+@@ -836,8 +836,15 @@ impl CosmicTextSystemState {
+             )
+         });
+ 
++        // GPUI reads glyphs in the order they paint. Cosmic Text lists those of
++        // a right-to-left line by their text, from the right.
++        let mut glyphs = layout.glyphs.iter().collect::<Vec<_>>();
++        if !glyphs.is_sorted_by(|a, b| a.x <= b.x) {
++            glyphs.sort_by(|a, b| a.x.total_cmp(&b.x));
++        }
++
+         let mut runs: Vec<ShapedRun> = Vec::new();
+-        for glyph in &layout.glyphs {
++        for glyph in glyphs {
+             let mut font_id = FontId(glyph.metadata);
+             let mut loaded_font = self.loaded_font(font_id);
+             if loaded_font.font.id() != glyph.font_id {
+@@ -1775,6 +1782,95 @@ mod tests {
+         Ok(())
+     }
+ 
++    /// GPUI wraps a line and finds the letter under the pointer by reading the
++    /// glyphs from the left, whichever way their text reads.
++    #[test]
++    fn layout_line_lists_glyphs_from_the_left() -> Result<()> {
++        let text_system = text_system()?;
++        for text in [
++            "\u{05d0}\u{05d1} \u{05d2}",
++            "\u{05d0}\u{05d1} abc \u{05d2}",
++            "abc \u{05d0}\u{05d1} \u{05d2} de",
++        ] {
++            let layout = layout_text(&text_system, text)?;
++            let glyphs: Vec<_> = layout.runs.iter().flat_map(|run| &run.glyphs).collect();
++            assert_eq!(glyphs.len(), text.chars().count(), "{text:?}");
++            assert!(
++                glyphs.is_sorted_by(|a, b| a.position.x <= b.position.x),
++                "{text:?}"
++            );
++        }
++        Ok(())
++    }
++
++    /// The rows of a wrapped right-to-left line follow its text, and each fits.
++    #[test]
++    fn right_to_left_text_wraps_by_its_text() -> Result<()> {
++        let text_system = Arc::new(gpui::TextSystem::new(Arc::new(text_system()?)));
++        let window_text_system = gpui::WindowTextSystem::new(text_system);
++        let hebrew = "\u{05d0}\u{05d1}\u{05d2}\u{05d3} ".repeat(8);
++        for (text, first_of_second_row) in [
++            (hebrew.clone(), None),
++            (format!("abc {hebrew}"), None),
++            (format!("{hebrew}abc def {hebrew}"), None),
++            // Rows of numbers alone, which read from the right here.
++            (format!("\u{05d0}{}", " 123".repeat(12)), None),
++            // A row that starts in Hebrew still reads from the left here.
++            (
++                "abcdefgh \u{05d0}\u{05d1} xy".to_string(),
++                Some("abcdefgh ".len() + 2),
++            ),
++        ] {
++            let text = SharedString::from(text);
++            let runs = [gpui::TextRun {
++                len: text.len(),
++                font: gpui::font("IBM Plex Sans"),
++                ..Default::default()
++            }];
++            let wrap = gpui::px(70.);
++            let lines = window_text_system.shape_text(
++                text.clone(),
++                gpui::px(14.),
++                &runs,
++                Some(wrap),
++                None,
++            )?;
++            let line = &lines[0];
++            let layout = &line.unwrapped_layout;
++            assert!(!line.wrap_boundaries().is_empty(), "{text:?}");
++            let mut rows = vec![Vec::new()];
++            for (run_ix, run) in layout.runs.iter().enumerate() {
++                for (glyph_ix, glyph) in run.glyphs.iter().enumerate() {
++                    let boundary = gpui::WrapBoundary { run_ix, glyph_ix };
++                    if line.wrap_boundaries().contains(&boundary) {
++                        rows.push(Vec::new());
++                    }
++                    rows.last_mut()
++                        .unwrap()
++                        .push((glyph.index, glyph.position.x));
++                }
++            }
++            for pair in rows.windows(2) {
++                let last = pair[0].iter().map(|(index, _)| *index).max();
++                let first = pair[1].iter().map(|(index, _)| *index).min();
++                assert!(last < first, "{text:?}: {rows:?}");
++                // The space a row ends with may hang.
++                assert!(
++                    pair[1][0].1 - pair[0][0].1 <= wrap + gpui::px(5.),
++                    "{text:?}"
++                );
++            }
++            if text.contains("123") {
++                let row = &rows[1];
++                assert!(row[0].0 > row[row.len() - 1].0, "{rows:?}");
++            }
++            if let Some(index) = first_of_second_row {
++                assert_eq!(rows[1][0].0, index, "{rows:?}");
++            }
++        }
++        Ok(())
++    }
++
+     /// A font run boundary that does not line up with a paragraph boundary must
+     /// still be clipped to the right segments.
+     #[test]
+@@ -1936,7 +2032,10 @@ mod tests {
+         let primary = fid(0);
+         let fb = chain(&[1]);
+         let mut covers = |_: FontId, _: char| true;
+-        assert_eq!(pick_covering_slot('a', None, primary, &fb, &mut covers), None);
++        assert_eq!(
++            pick_covering_slot('a', None, primary, &fb, &mut covers),
++            None
++        );
+     }
+ 
+     #[test]
+@@ -1969,7 +2068,10 @@ mod tests {
+         let primary = fid(0);
+         let fb: SmallVec<[(FontId, SharedString); 4]> = SmallVec::new();
+         let mut covers = |_: FontId, _: char| false;
+-        assert_eq!(pick_covering_slot('a', None, primary, &fb, &mut covers), None);
++        assert_eq!(
++            pick_covering_slot('a', None, primary, &fb, &mut covers),
++            None
++        );
+     }
+ 
+     #[test]
+@@ -1979,7 +2081,15 @@ mod tests {
+         let mut covers = |_: FontId, _: char| true;
+         let is_emoji_font = |id: FontId| id == fid(2);
+         let text = "a\u{274C}b\u{2764}\u{FE0F}c\u{2764}1\u{FE0F}\u{20E3}\u{2B50}\u{FE0E}";
+-        let spans = compute_run_spans(text, 0, text.len(), primary, &fb, &mut covers, &is_emoji_font);
++        let spans = compute_run_spans(
++            text,
++            0,
++            text.len(),
++            primary,
++            &fb,
++            &mut covers,
++            &is_emoji_font,
++        );
+         let slots: Vec<_> = spans
+             .iter()
+             .map(|span| (&text[span.start..span.end], span.slot))
+@@ -2068,7 +2178,15 @@ mod tests {
+         let text = "xx字y";
+         let run_offset = 2;
+         let run_len = text.len() - run_offset;
+-        let spans = compute_run_spans(text, run_offset, run_len, primary, &fb, &mut covers, &|_| false);
++        let spans = compute_run_spans(
++            text,
++            run_offset,
++            run_len,
++            primary,
++            &fb,
++            &mut covers,
++            &|_| false,
++        );
+         assert_eq!(
+             spans.as_slice(),
+             &[span(2, 5, Some(0), fid(1)), span(5, 6, None, primary)]
