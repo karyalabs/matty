@@ -73,25 +73,19 @@ impl WindowHost for MainWindow {
         let notice = Notice::new(title)
             .description(text)
             .timeout(std::time::Duration::from_secs(8))
-            .cancel("Dismiss");
+            .cancel(crate::t!("notice-dismiss"));
         self.show_notice(format!("offline.{action}"), notice, cx);
     }
 
     fn say_link_failed(&mut self, cx: &mut Context<Self>) {
-        self.push_error(
-            "Couldn't copy the link. Try again once you're connected.",
-            cx,
-        );
+        self.push_error(crate::t!("link-copy-offline"), cx);
     }
 
     fn remind_without_sync(&mut self, at: RemindAt, cx: &mut Context<Self>) {
         if crate::preview::enabled() {
             return self.reminder_set(at, cx);
         }
-        self.push_error(
-            "Couldn't set the reminder. Try again once you're connected.",
-            cx,
-        );
+        self.push_error(crate::t!("reminder-offline"), cx);
     }
 
     fn text_kept(&mut self, cx: &mut Context<Self>) {
@@ -137,10 +131,7 @@ impl WindowHost for MainWindow {
     fn open_in_browser(&mut self, post_id: &str, cx: &mut Context<Self>) {
         match self.permalink(post_id) {
             Some(link) => crate::browser::open(&link, cx),
-            None => self.push_error(
-                "Couldn't open the message. Try again once you're connected.",
-                cx,
-            ),
+            None => self.push_error(crate::t!("link-open-offline"), cx),
         }
     }
 

@@ -83,6 +83,10 @@
             fetch(font).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`${font}: ${r.status}`)))),
           ),
         );
+        // For Arabic and Persian text, whose letters join. The app downloads
+        // `matty-web-<name>.ttf` when a message first needs one; the browser's
+        // own fonts draw the other scripts Plex doesn't have.
+        window.mattyArabicFonts = ["IBMPlexSansArabic-Regular", "IBMPlexSansArabic-SemiBold"];
         // Promise.all below reports a failed download; until it is reached,
         // the browser shouldn't log one as unhandled.
         for (const download of [code, app, fonts]) download.catch(() => {});

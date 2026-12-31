@@ -140,10 +140,7 @@ impl MainWindow {
                 let mut model = view.model().clone();
                 if matches!(model.step, LoginStep::Browser(..)) {
                     model.busy = false;
-                    model.error = Some(
-                        "Sign-in timed out: the browser did not finish within three minutes."
-                            .into(),
-                    );
+                    model.error = Some(crate::t!("sso-timed-out"));
                     view.set_model(model, window, cx);
                 }
             });
@@ -181,7 +178,8 @@ impl MainWindow {
             let started = web_time::Instant::now();
             loop {
                 cx.background_executor().timer(LOOK).await;
-                let arrived = matty_api::browser_session::mark().filter(|now| Some(now) != before.as_ref());
+                let arrived =
+                    matty_api::browser_session::mark().filter(|now| Some(now) != before.as_ref());
                 let timed_out = started.elapsed() >= SSO_TIMEOUT;
                 if arrived.is_none() && !timed_out {
                     continue;
@@ -203,10 +201,7 @@ impl MainWindow {
                             model.error = None;
                         } else if matches!(model.step, LoginStep::Browser(..)) {
                             model.busy = false;
-                            model.error = Some(
-                                "Sign-in timed out: the browser did not finish within three minutes."
-                                    .into(),
-                            );
+                            model.error = Some(crate::t!("sso-timed-out"));
                         }
                         view.set_model(model, window, cx);
                     });

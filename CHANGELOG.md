@@ -15,6 +15,9 @@ Fixed, Removed.
 
 ### Fixed
 
+- Web: typing Chinese, Japanese, Korean or another language with an input method no longer types the first key twice, sends a message early or deletes twice.
+- Web: Arabic, Hebrew, Hindi, Chinese, Japanese and Korean text shows. It was empty boxes before.
+- Hebrew and Arabic messages with code, mentions or hashtags show their words in the right order. Long ones wrap, with or without code; before, most of the text could be missing.
 - A bot's message card shows even when the bot left a text field empty or sent a number there. The whole card was missing before.
 - Forms that integrations open keep to the days and times they ask for on Mattermost 12, which sends these in a new way that Matty did not read. A form that names a time zone shows and sends its time in that zone.
 
