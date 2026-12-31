@@ -208,14 +208,14 @@ async fn a_fold_the_server_did_not_get_is_told_again() {
         } else {
             server.changed_elsewhere(&sync, &json!({"display_name": "Renamed"}));
         }
+        let want = !folded_elsewhere_too;
+        assert!(until(async || stored(&path) == want).await);
         settled().await;
-        assert_eq!(stored(&path), !folded_elsewhere_too);
+        assert_eq!(stored(&path), want);
         sync.send(Command::Resync);
+        assert!(until(async || server.kept().category["collapsed"] == want).await);
         settled().await;
-        assert_eq!(
-            server.kept().category["collapsed"],
-            json!(!folded_elsewhere_too)
-        );
+        assert_eq!(server.kept().category["collapsed"], want);
     }
 }
 
