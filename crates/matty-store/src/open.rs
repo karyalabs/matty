@@ -311,10 +311,8 @@ fn move_aside(path: &Path) -> std::io::Result<PathBuf> {
                 let (older, newer) = (numbered_copy(path, number), numbered_copy(path, number + 1));
                 for suffix in SQLITE_FILES {
                     gone(std::fs::remove_file(with_suffix(&older, suffix)))?;
-                    let moved = std::fs::rename(
-                        with_suffix(&newer, suffix),
-                        with_suffix(&older, suffix),
-                    );
+                    let moved =
+                        std::fs::rename(with_suffix(&newer, suffix), with_suffix(&older, suffix));
                     gone(moved)?;
                 }
             }
@@ -545,14 +543,20 @@ mod tests {
         std::fs::copy(&live, &aside).unwrap();
         std::fs::copy(wal(&live), wal(&aside)).unwrap();
         drop(open);
-        let before = (std::fs::read(&aside).unwrap(), std::fs::read(wal(&aside)).unwrap());
+        let before = (
+            std::fs::read(&aside).unwrap(),
+            std::fs::read(wal(&aside)).unwrap(),
+        );
         assert!(!before.1.is_empty());
 
         let new = Store::open(&dir.path().join("account.sqlite")).unwrap();
         let carried = salvage(new.conn(), &aside);
         assert_eq!(carried.marks, 1);
         drop(new);
-        let after = (std::fs::read(&aside).unwrap(), std::fs::read(wal(&aside)).unwrap());
+        let after = (
+            std::fs::read(&aside).unwrap(),
+            std::fs::read(wal(&aside)).unwrap(),
+        );
         assert!(before == after, "the damaged copy was written to");
     }
 }

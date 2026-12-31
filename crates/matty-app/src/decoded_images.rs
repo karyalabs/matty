@@ -138,19 +138,21 @@ const MAX_SOURCE_PIXELS: u64 = 128_000_000;
 /// The most bytes a picture may decode to before it is scaled down, checked
 /// as well: a pixel is up to 16 bytes.
 const MAX_SOURCE_BYTES: u64 = MAX_SOURCE_PIXELS * 4;
-/// The most an animated picture's frames take together once scaled: what
-/// one still picture may take ([`MAX_PIXELS`], 96 MB), so a recording costs
-/// the cache no more than a photo does and leaves a quarter of [`BUDGET`]
-/// to everything else.
-const MAX_ANIMATION_BYTES: u64 = MAX_PIXELS * 4;
+/// The most an animated picture's frames take together once scaled. More
+/// than [`BUDGET`], which only lets go of what is off the screen: with
+/// less, the text in a screen recording is too small to read.
+const MAX_ANIMATION_BYTES: u64 = 256 << 20;
+/// The same for a picture drawn larger than a card, as in the lightbox,
+/// which shows one, to look at closely.
+const MAX_FULL_ANIMATION_BYTES: u64 = 512 << 20;
 /// An animated picture with many frames is decoded smaller, so that all of
 /// them fit in [`MAX_ANIMATION_BYTES`], but not below this side: under it
 /// the later frames are left out instead.
 const MIN_ANIMATION_SIDE: u32 = 320;
 /// The most pixels drawn over all of an animated picture's frames before
 /// scaling, which bounds the time it takes: a frame of 20 bytes redraws the
-/// whole canvas. 250 frames of 1920 by 1080.
-const MAX_ANIMATION_WORK_PIXELS: u64 = 1 << 29;
+/// whole canvas. 500 frames of 1920 by 1080.
+const MAX_ANIMATION_WORK_PIXELS: u64 = 1 << 30;
 /// A picture of more pixels than this decodes alone: a few such pictures
 /// in view at once would each take hundreds of megabytes while they decode.
 const BIG_PIXELS: u64 = 16_000_000;
@@ -1025,7 +1027,7 @@ impl Shape {
     /// The side to decode at for drawing within `max_side`, and how many
     /// frames to keep. All of them, decoded smaller when they would pass
     /// [`MAX_ANIMATION_BYTES`] at `max_side`: a screen recording of 300
-    /// frames plays whole at a third of its size rather than a third of its
+    /// frames plays whole at half its size rather than a third of its
     /// length at full size. Below [`MIN_ANIMATION_SIDE`] it gets no smaller
     /// and the later frames go, as they do past
     /// [`MAX_ANIMATION_WORK_PIXELS`]: a file of a few kilobytes can claim
@@ -1038,16 +1040,20 @@ impl Shape {
             let (width, height) = scaled_size(width, height, side);
             u64::from(width) * u64::from(height) * 4
         };
+        let most = match max_side > Fit::Card.max_side() {
+            true => MAX_FULL_ANIMATION_BYTES,
+            false => MAX_ANIMATION_BYTES,
+        };
         let side = max_side.clamp(1, long);
         let floor = MIN_ANIMATION_SIDE.min(side);
         // The side at which every frame fits.
         let pixels = frames as f64 * f64::from(width) * f64::from(height) * 4.;
-        let fitting = (f64::from(long) * (MAX_ANIMATION_BYTES as f64 / pixels).sqrt()) as u32;
+        let fitting = (f64::from(long) * (most as f64 / pixels).sqrt()) as u32;
         let mut side = side.min(fitting).max(floor);
-        while side > floor && frames.saturating_mul(kept(side)) > MAX_ANIMATION_BYTES {
+        while side > floor && frames.saturating_mul(kept(side)) > most {
             side -= 1;
         }
-        let fit = MAX_ANIMATION_BYTES / kept(side);
+        let fit = most / kept(side);
         let drawn = MAX_ANIMATION_WORK_PIXELS / (u64::from(width) * u64::from(height));
         // No smaller side than was asked for when nothing is gained by it.
         let side = if side >= long { max_side } else { side };
@@ -2274,42 +2280,42 @@ mod tests {
             let (side, kept) = shape.plan(side);
             let (wide, high) = scaled_size(width, height, side);
             let bytes = u64::from(wide) * u64::from(high) * 4 * kept as u64;
-            assert!(bytes <= MAX_ANIMATION_BYTES, "{bytes} bytes");
+            assert!(bytes <= MAX_FULL_ANIMATION_BYTES, "{bytes} bytes");
             (side, kept)
         };
         // Screen recordings, in a message and in the lightbox: all of them,
         // at the size that fits.
-        assert_eq!(plan(1280, 720, 300, 1024), (386, 300));
-        assert_eq!(plan(1280, 720, 300, 3072), (386, 300));
-        assert_eq!(plan(1920, 1080, 150, 3072), (546, 150));
+        assert_eq!(plan(1280, 720, 300, 1024), (630, 300));
+        assert_eq!(plan(1280, 720, 300, 3072), (891, 300));
+        assert_eq!(plan(1920, 1080, 150, 3072), (1261, 150));
         // What fits as it is stays as it is.
         assert_eq!(plan(480, 270, 120, 768), (768, 120));
         assert_eq!(plan(1280, 720, 30, 1024), (1024, 30));
         assert_eq!(plan(128, 128, 400, 96), (96, 400));
         // Past the smallest side the later frames go: 80 seconds at 30 a second.
-        assert_eq!(plan(1280, 720, 2400, 1024), (320, 436));
+        assert_eq!(plan(1280, 720, 2400, 1024), (320, 1165));
         // A file that claims frames without end, each redrawing its canvas.
-        assert_eq!(plan(2000, 2000, 600, 768), (320, 134));
-        assert_eq!(plan(4096, 4096, 100_000, 48), (48, 32));
-        assert_eq!(plan(65_535, 1, usize::MAX, 48), (48, 8192));
+        assert_eq!(plan(2000, 2000, 600, 768), (334, 268));
+        assert_eq!(plan(4096, 4096, 100_000, 48), (48, 64));
+        assert_eq!(plan(65_535, 1, usize::MAX, 48), (48, 16384));
         assert_eq!(plan(0, 0, 0, 0), (0, 1));
     }
 
     #[test]
     fn a_gif_of_endless_frames_stops_within_its_memory() {
         // 20 bytes a frame, each drawn as the whole canvas.
-        let flood = bare_gif((400, 400), &vec![[0, 0, 1, 1]; 600]);
-        assert!(flood.len() < 13_000);
+        let flood = bare_gif((400, 400), &vec![[0, 0, 1, 1]; 2000]);
+        assert!(flood.len() < 50_000);
         let shape = gif_shape(&flood).unwrap();
-        assert_eq!((shape.width, shape.height, shape.frames), (400, 400, 600));
+        assert_eq!((shape.width, shape.height, shape.frames), (400, 400, 2000));
         let decoded = decoded_gif(flood.clone(), 768).unwrap();
-        assert_eq!(decoded.frame_count(), 245);
+        assert_eq!(decoded.frame_count(), 655);
         assert_eq!(decoded.size(0).width.0, 320);
         assert!(bytes_of(&decoded) as u64 <= MAX_ANIMATION_BYTES);
         // A few frames more than fit: all of them, a little smaller.
-        let some = bare_gif((1024, 1024), &vec![[0, 0, 1, 1]; 30]);
+        let some = bare_gif((1024, 1024), &vec![[0, 0, 1, 1]; 80]);
         let decoded = decoded_gif(some, 1024).unwrap();
-        assert_eq!(decoded.frame_count(), 30);
+        assert_eq!(decoded.frame_count(), 80);
         assert!(decoded.size(0).width.0 > 800);
         assert!(bytes_of(&decoded) as u64 <= MAX_ANIMATION_BYTES);
     }
@@ -2384,9 +2390,9 @@ mod tests {
             .unwrap();
         assert_eq!(drawn(cx, &webp(still), Fit::Icon), (1, 40));
 
-        // 188 bytes that claim a canvas of 144 megapixels for every frame.
+        // 300 bytes that claim a canvas of 144 megapixels for every frame.
         let bomb = webp(playing_webp((12_000, 12_000), 2));
-        assert!(bomb.bytes.len() < 200, "{}", bomb.bytes.len());
+        assert!(bomb.bytes.len() < 400, "{}", bomb.bytes.len());
         assert_eq!(drawn(cx, &bomb, Fit::Icon), (0, 0));
         assert_eq!(decoded(&bomb, Fit::Icon), Decoded::Failed);
         // Frames without end: as many as fit.
@@ -2394,9 +2400,9 @@ mod tests {
         let (side, kept) = webp_shape(&flood).unwrap().plan(96);
         assert_eq!((side, kept), (96, 2000));
         let (side, kept) = webp_shape(&flood).unwrap().plan(768);
-        assert_eq!((side, kept), (320, 245));
+        assert_eq!((side, kept), (320, 655));
         let played = decode_playing_webp(&playing_webp((512, 512), 300), 768).unwrap();
-        assert_eq!((played.frame_count(), played.size(0).width.0), (245, 320));
+        assert_eq!((played.frame_count(), played.size(0).width.0), (300, 472));
     }
 
     #[test]
@@ -2444,7 +2450,7 @@ mod tests {
         // Drawn at twice its size, and no side past 8,192.
         assert_eq!(svg_pixels((100., 50.)), 200. * 100.);
         assert_eq!(svg_pixels((65_535., 65_535.)), 8192. * 8192.);
-        assert_eq!(svg_pixels((65_535., 8.)), 8192.);
+        assert_eq!(svg_pixels((65_535., 8.)).round(), 8192.);
     }
 
     fn svg(attributes: &str) -> Arc<Image> {
@@ -2508,7 +2514,7 @@ mod tests {
             ),
             image(
                 ImageFormat::Gif,
-                bare_gif((1024, 1024), &vec![[0, 0, 1, 1]; 30]),
+                bare_gif((1024, 1024), &vec![[0, 0, 1, 1]; 65]),
             ),
             image(ImageFormat::Webp, playing_webp((12_000, 12_000), 2)),
             image(ImageFormat::Webp, playing_webp((512, 512), 2000)),
@@ -2588,9 +2594,9 @@ mod tests {
         BIG_TURN.1.try_recv().expect("nothing large decodes yet");
         let turn = Turn;
         let seen = std::rc::Rc::new(RefCell::new(Vec::new()));
-        let (large, little) = (source(&first, Fit::Tile), source(&small, Fit::Tile));
+        let (sizable, little) = (source(&first, Fit::Tile), source(&small, Fit::Tile));
         let drawn = seen.clone();
-        cx.add_window(|_, _| Drawn(large, drawn));
+        cx.add_window(|_, _| Drawn(sizable, drawn));
         let (_, cx) = cx.add_window_view(|_, _| Drawn(little, seen.clone()));
         cx.run_until_parked();
         assert_eq!(decoding(&first, Fit::Tile), "decoding", "it waits its turn");

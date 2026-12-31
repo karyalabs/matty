@@ -423,11 +423,17 @@ fn two_openers_of_one_damaged_file_rebuild_it_once() {
         assert_eq!(rebuilt.count(), 1, "round {round}");
         drop(opened);
         let copy = std::fs::read(damaged_copy(&path)).unwrap();
-        assert!(copy == before, "round {round}: the copy is not the damaged file");
+        assert!(
+            copy == before,
+            "round {round}: the copy is not the damaged file"
+        );
         let store = Store::open(&path).unwrap();
         for n in 0..2 {
             let written = posts::cursor(store.conn(), &format!("writer{n}")).unwrap();
-            assert!(written.is_some(), "round {round}: writer {n} wrote elsewhere");
+            assert!(
+                written.is_some(),
+                "round {round}: writer {n} wrote elsewhere"
+            );
         }
         assert_eq!(outbox::for_channel(store.conn(), "c1").unwrap().len(), 1);
         assert!(posts::draft(store.conn(), "c2", "").unwrap().is_some());

@@ -1183,9 +1183,10 @@ impl Engine {
         let open: Vec<&str> = self.open_channels.iter().map(String::as_str).collect();
         let evicted = evict_to(self.store.conn(), media, cap, &open, KEEP_POSTS_PER_CHANNEL);
         match evicted {
-            Ok(evicted) if evicted.media + evicted.posts > 0 => tracing::info!(
+            Ok(evicted) if evicted.media + evicted.posts + evicted.stuck > 0 => tracing::info!(
                 media = evicted.media,
                 posts = evicted.posts,
+                stuck = evicted.stuck,
                 bytes = evicted.bytes_after,
                 "kept the cache under its limit"
             ),
@@ -7713,7 +7714,7 @@ mod tests {
 
     /// The disk is full: the message to send waits in memory and is stored
     /// once there is room, and the engine neither stops nor stores half a
-    /// batch.
+    /// batch. It always did; this keeps it so.
     #[tokio::test]
     async fn a_send_waits_for_room_on_a_full_disk() {
         let dir = tempfile::tempdir().unwrap();

@@ -299,9 +299,39 @@ fn a_media_file_that_will_not_delete_does_not_stop_the_pass() {
         .collect();
     matty_store::posts::insert_posts(conn, &posts).unwrap();
 
-    assert!(evict::evict_to(conn, &cache, 0, &[], 10).is_err());
+    let evicted = evict::evict_to(conn, &cache, 0, &[], 10).unwrap();
+    assert_eq!((evicted.media, evicted.stuck), (3, 1));
     let files = std::fs::read_dir(stuck.parent().unwrap()).unwrap().count();
     assert_eq!(files, 1, "only the stuck one is left");
     assert_eq!(count(conn, "SELECT COUNT(*) FROM media"), 1);
     assert_eq!(count(conn, "SELECT COUNT(*) FROM posts"), 10);
+}
+
+#[test]
+fn another_file_goes_in_place_of_one_that_will_not_delete() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open_in_memory().unwrap();
+    let conn = store.conn();
+    let cache = MediaCache::new(dir.path());
+    let blob = vec![7u8; MB as usize];
+    let put = |i: usize| {
+        let key = media::emoji_key(&format!("e{i}"), 0);
+        cache.put(conn, &key, &blob, "image/png").unwrap();
+    };
+    put(0);
+    // The oldest, with a folder in its place.
+    let kind = std::fs::read_dir(dir.path()).unwrap().next().unwrap();
+    let stuck = std::fs::read_dir(kind.unwrap().path()).unwrap().next();
+    let stuck = stuck.unwrap().unwrap().path();
+    std::fs::remove_file(&stuck).unwrap();
+    std::fs::create_dir(&stuck).unwrap();
+    (1..6).for_each(put);
+
+    let cap = evict::usage(conn, &cache).unwrap() - MB / 2;
+    let evicted = evict::evict_to(conn, &cache, cap, &[], 10).unwrap();
+    assert_eq!((evicted.media, evicted.stuck), (1, 1));
+    assert!(evicted.bytes_after <= cap);
+    // Under the limit, the next pass has nothing to do.
+    let next = evict::evict_to(conn, &cache, cap, &[], 10).unwrap();
+    assert_eq!((next.media, next.stuck), (0, 0));
 }

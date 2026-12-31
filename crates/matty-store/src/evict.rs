@@ -19,6 +19,8 @@ pub const KEEP_POSTS_PER_CHANNEL: usize = 200;
 pub struct Evicted {
     /// Media entries dropped.
     pub media: usize,
+    /// Media files that would not delete; a later pass tries them again.
+    pub stuck: usize,
     /// Posts dropped.
     pub posts: usize,
     /// Cache size after, in bytes.
@@ -60,25 +62,36 @@ pub fn evict_to(
     }
 
     let mut used = bytes_before;
-    let mut to_remove = Vec::new();
-    for (key, size) in media.least_recent(conn)? {
-        if used <= cap_bytes {
-            break;
+    let entries = media.least_recent(conn)?;
+    let mut rest = entries.iter();
+    // A file that will not delete frees nothing: others go in its place, or
+    // one such file would keep the cache over its limit for good.
+    while used > cap_bytes && !rest.as_slice().is_empty() {
+        let mut to_remove = Vec::new();
+        while used > cap_bytes
+            && let Some((key, size)) = rest.next()
+        {
+            used -= size;
+            to_remove.push(key.clone());
         }
-        used -= size;
-        to_remove.push(key);
+        evicted.media += to_remove.len();
+        match media.remove_batch(conn, &to_remove) {
+            Ok(()) => {}
+            Err(crate::StoreError::Io(_)) => {
+                let left = media.least_recent(conn)?.len();
+                evicted.stuck = left - rest.len().min(left);
+                evicted.media = entries.len() - left;
+                used = usage(conn, media)?;
+            }
+            Err(error) => return Err(error),
+        }
     }
-    evicted.media = to_remove.len();
-    // A file that would not delete is reported at the end: the history is
-    // still trimmed, or one such file would let the database grow for good.
-    let stuck = media.remove_batch(conn, &to_remove);
 
     if used > cap_bytes {
         evicted.posts = trim_history(conn, keep, posts_per_channel, || {
             Ok(usage(conn, media)? <= cap_bytes)
         })?;
     }
-    stuck?;
     evicted.bytes_after = usage(conn, media)?;
     Ok(evicted)
 }
