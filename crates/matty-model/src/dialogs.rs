@@ -114,11 +114,8 @@ pub fn minutes_apart(element: &DialogElement) -> i64 {
         step => step,
     };
     let fits = (1..=1440).contains(&step) && 1440 % step == 0;
-    if fits && !config.manual_time_entry {
-        step
-    } else {
-        1
-    }
+    let any = config.manual_time_entry || config.allow_manual_time_entry;
+    if fits && !any { step } else { 1 }
 }
 
 /// The time zone `element` shows and takes its time in, when it is not the
@@ -370,8 +367,11 @@ mod tests {
         // One the day cannot be cut into, and one the user may type over.
         let odd = r#"{"datetime_config": {"time_interval": 7}}"#;
         assert_eq!(minutes_apart(&read(odd)), 1);
-        let typed = r#"{"datetime_config": {"time_interval": 30, "manual_time_entry": true}}"#;
-        assert_eq!(minutes_apart(&read(typed)), 1);
+        for name in ["manual_time_entry", "allow_manual_time_entry"] {
+            let typed =
+                format!(r#"{{"datetime_config": {{"time_interval": 30, "{name}": true}}}}"#);
+            assert_eq!(minutes_apart(&read(&typed)), 1, "{name}");
+        }
         let nowhere = r#"{"type": "datetime", "datetime_config": {"location_timezone": "Moon"}}"#;
         assert_eq!(help(&read(nowhere)), "");
     }

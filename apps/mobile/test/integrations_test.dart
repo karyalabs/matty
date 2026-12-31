@@ -2,10 +2,11 @@
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:material_ui/material_ui.dart' hide FormField;
 import 'package:matty/files.dart';
 import 'package:matty/integrations.dart';
 import 'package:matty/message.dart';
+import 'package:matty/src/rust/api/integrations.dart';
 import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
 
 import 'support.dart';
@@ -322,5 +323,33 @@ void main() {
     server.prefer('display_settings', 'link_previews', 'false');
     await waitFor(tester, () => !shows('The plan'));
     await stop(tester);
+  });
+
+  test('a time nobody touched is sent as it came', () {
+    // The clocks in Denver show 1:30 twice that night: this is the second.
+    const twice = '2027-11-07T08:30:00Z';
+    final answer = Answer(
+      const FormField(
+        name: 'start',
+        label: 'Start',
+        hint: '',
+        help: '',
+        required_: true,
+        refreshes: false,
+        kind: .day(
+          withTime: true,
+          start: twice,
+          first: '',
+          last: '',
+          step: 30,
+          zone: 'America/Denver',
+        ),
+      ),
+    );
+    int? sent() => (answer.filled.value as FilledValue_Time).at;
+    expect(answer.at, DateTime.utc(2027, 11, 7, 1, 30));
+    expect(sent(), DateTime.parse(twice).millisecondsSinceEpoch);
+    answer.at = DateTime.utc(2027, 11, 7, 12);
+    expect(sent(), DateTime.utc(2027, 11, 7, 19).millisecondsSinceEpoch);
   });
 }

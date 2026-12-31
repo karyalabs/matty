@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{PostActionOption, null_as_default, text_or_default};
+use super::{PostActionOption, null_as_default, only_true, text_or_default};
 
 /// What the `open_dialog` event carries: the dialog and where it goes.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
@@ -128,8 +128,12 @@ pub struct DatetimeConfig {
     pub location_timezone: String,
     /// Any time may be typed, not only those [`time_interval`](Self::time_interval)
     /// apart.
-    #[serde(deserialize_with = "null_as_default")]
+    #[serde(deserialize_with = "only_true")]
     pub manual_time_entry: bool,
+    /// What [`manual_time_entry`](Self::manual_time_entry) was called before
+    /// Mattermost 12.
+    #[serde(deserialize_with = "only_true")]
+    pub allow_manual_time_entry: bool,
 }
 
 /// `POST actions/dialogs/submit`'s body.

@@ -325,8 +325,9 @@ class Answer(var FormField field) {
     _ => const [],
   };
 
-  /// What the clocks show then, in the time zone the field names.
-  late DateTime? at = switch (field.kind) {
+  /// What the clocks show then, in the time zone the field names. It is in UTC
+  /// only because there every hour of every day exists.
+  late DateTime? _at = switch (field.kind) {
     FieldKind_Day(:final start, :final withTime, :final zone) => _moment(
       start,
       withTime: withTime,
@@ -335,6 +336,21 @@ class Answer(var FormField field) {
     _ => null,
   };
 
+  /// The moment the integration set, until the user picks another. The clocks
+  /// alone don't tell it on the night they are set back.
+  late int? _set = switch (field.kind) {
+    FieldKind_Day(:final start, withTime: true) when start.isNotEmpty => momentFrom(text: start),
+    _ => null,
+  };
+
+  DateTime? get at => _at;
+
+  set at(DateTime? value) {
+    if (value == _at) return;
+    _at = value;
+    _set = null;
+  }
+
   Filled get filled => Filled(
     name: field.name,
     value: switch (field.kind) {
@@ -342,13 +358,15 @@ class Answer(var FormField field) {
       FieldKind_Check() => .check(checked: checked),
       FieldKind_Radio() || FieldKind_Menu() => .chosen(choices: chosen),
       FieldKind_Day(withTime: true, :final zone) => .time(
-        at: switch (at) {
-          final at? when zone.isNotEmpty => momentIn(
-            zone: zone,
-            clock: WallTime(day: _day(at), hour: at.hour, minute: at.minute),
-          ),
-          final at => at?.millisecondsSinceEpoch,
-        },
+        at:
+            _set ??
+            switch (at) {
+              final at? when zone.isNotEmpty => momentIn(
+                zone: zone,
+                clock: WallTime(day: _day(at), hour: at.hour, minute: at.minute),
+              ),
+              final at => at == null ? null : _here(at).millisecondsSinceEpoch,
+            },
       ),
       FieldKind_Day() => .day(
         day: switch (at) {
@@ -362,32 +380,35 @@ class Answer(var FormField field) {
 
 Day _day(DateTime at) => Day(year: at.year, month: at.month, day: at.day);
 
-/// What the clocks in [zone] show at [at], or the phone's when it is empty.
-DateTime _clock(int at, String zone) => switch (zone.isEmpty ? null : clockIn(zone: zone, at: at)) {
-  WallTime(:final day, :final hour, :final minute) => DateTime(
-    day.year,
-    day.month,
-    day.day,
-    hour,
-    minute,
-  ),
-  null => .fromMillisecondsSinceEpoch(at),
-};
+/// The same day and time on this phone's own clocks, as the pickers take them.
+DateTime _here(DateTime at) => DateTime(at.year, at.month, at.day, at.hour, at.minute);
 
-/// The moment an integration means. A day without a time is at noon.
+/// What the clocks in [zone] show at [at], or the phone's when it is empty.
+DateTime _clock(int at, String zone) {
+  if (zone.isNotEmpty) {
+    if (clockIn(zone: zone, at: at) case WallTime(:final day, :final hour, :final minute)) {
+      return .utc(day.year, day.month, day.day, hour, minute);
+    }
+  }
+  final here = DateTime.fromMillisecondsSinceEpoch(at);
+  return .utc(here.year, here.month, here.day, here.hour, here.minute);
+}
+
+/// The clocks at the moment an integration means. A day without a time is at
+/// noon.
 DateTime? _moment(String text, {required bool withTime, required String zone}) {
   if (text.isEmpty) return null;
   if (withTime) {
     if (momentFrom(text: text) case final at?) return _clock(at, zone);
   }
   final day = dayFrom(text: text, today: _day(_clock(DateTime.now().millisecondsSinceEpoch, zone)));
-  return day == null ? null : DateTime(day.year, day.month, day.day, withTime ? 12 : 0);
+  return day == null ? null : .utc(day.year, day.month, day.day, withTime ? 12 : 0);
 }
 
 /// The time closest to [at] of those [step] minutes apart, on the same day.
 DateTime _onStep(DateTime at, int step) {
   final minutes = ((at.hour * 60 + at.minute) / step).round() * step;
-  return DateTime(at.year, at.month, at.day, 0, minutes < 24 * 60 ? minutes : minutes - step);
+  return .utc(at.year, at.month, at.day, 0, minutes < 24 * 60 ? minutes : minutes - step);
 }
 
 class _FormScreenState extends State<FormScreen> with ForAccount, FillsIn {
@@ -729,10 +750,12 @@ mixin FillsIn<T extends StatefulWidget> on State<T> {
     required int step,
     required String zone,
   }) async {
-    final today = DateUtils.dateOnly(_clock(DateTime.now().millisecondsSinceEpoch, zone));
-    // The last day counts until its end.
-    final end = last == null ? null : DateTime(last.year, last.month, last.day, 23, 59);
-    var at = start ?? (withTime ? today.add(const Duration(hours: 9)) : today);
+    final now = _clock(DateTime.now().millisecondsSinceEpoch, zone);
+    // The last day counts until its end. One before the first is no limit.
+    final end = last == null || first != null && last.isBefore(first)
+        ? null
+        : DateTime.utc(last.year, last.month, last.day, 23, 59);
+    var at = start ?? DateTime.utc(now.year, now.month, now.day, withTime ? 9 : 0);
     if (first != null && at.isBefore(first)) at = first;
     if (end != null && at.isAfter(end)) at = end;
     if (withTime) at = _onStep(at, step);
@@ -740,12 +763,12 @@ mixin FillsIn<T extends StatefulWidget> on State<T> {
       context,
       title: title,
       withTime: withTime,
-      start: at,
-      first: first,
-      last: end,
+      start: _here(at),
+      first: first == null ? null : _here(first),
+      last: end == null ? null : _here(end),
       // The wheel turns by a part of an hour.
       step: step.gcd(60),
     );
-    return picked == null || !withTime ? picked : _onStep(picked, step);
+    return picked == null ? null : _onStep(picked, withTime ? step : 1);
   }
 }
