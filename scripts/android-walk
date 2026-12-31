@@ -13,12 +13,18 @@ A walk is a function below whose name starts with `walk_`. They go in order and
 each starts on Home.
 """
 
+import json
+import random
 import re
+import socket
 import subprocess
 import sys
+import threading
 import time
 import traceback
+import urllib.parse
 import xml.etree.ElementTree as ET
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from mattermost_api import Api
@@ -221,8 +227,71 @@ def home():
 SERVER = "http://localhost:8065"
 
 
+class Line:
+    """The phone's way to the server, which can go bad: `down` refuses it,
+    `hung` lets nothing through, `deaf` loses the answers, `slow` is what it
+    says. What a phone is in the middle of ends when it goes `down`."""
+
+    def __init__(self):
+        self.now = "fine"
+        self.open = set()
+        self.door = socket.create_server(("127.0.0.1", 0))
+        self.port = self.door.getsockname()[1]
+        threading.Thread(target=self.take, daemon=True).start()
+
+    def take(self):
+        while True:
+            phone, _ = self.door.accept()
+            if self.now == "down":
+                phone.close()
+                continue
+            there = socket.create_connection(("127.0.0.1", 8065))
+            self.open |= {phone, there}
+            for ends in (phone, there, True), (there, phone, False):
+                threading.Thread(target=self.carry, args=ends, daemon=True).start()
+
+    def carry(self, start, end, up):
+        try:
+            while data := start.recv(65536):
+                while self.now == "hung":
+                    time.sleep(0.05)
+                if self.now == "slow":
+                    time.sleep(0.7 + len(data) / 20000)
+                if self.now != "deaf" or up:
+                    end.sendall(data)
+        except OSError:
+            pass
+        self.close(start, end)
+
+    def close(self, *ends):
+        for one in ends:
+            self.open.discard(one)
+            try:
+                one.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    def goes(self, how):
+        self.now = how
+        if how == "down":
+            self.close(*list(self.open))
+
+    def cut(self):
+        """What was open ends, as when the phone finds another network."""
+        self.close(*list(self.open))
+
+
+line = Line()
+
+
+def kill():
+    """Ends the app as Android does, with no warning."""
+    sh(f"su 0 kill -9 $(pidof {APP})")
+    time.sleep(1)
+
+
 def walk_sign_in():
-    adb("reverse", "tcp:8065", "tcp:8065")
+    adb("reverse", "tcp:8065", f"tcp:{line.port}")
     sh(f"pm clear {APP}")
     launch()
     shot("first")
@@ -739,6 +808,275 @@ def walk_away():
         sh("input keyevent KEYCODE_DEL")
 
 
+def said(api, place, words):
+    """How often a channel says just that on the server."""
+    posts = api.get(f"/channels/{place}/posts?per_page=100")["posts"].values()
+    return sum(post["message"] == words for post in posts)
+
+
+def once(api, place, words, wait=40):
+    """Waits for a message on the server, where it may be only once."""
+    until = time.time() + wait
+    while not said(api, place, words) and time.time() < until:
+        time.sleep(1)
+    time.sleep(3)
+    if (times := said(api, place, words)) != 1:
+        raise Missing(f"{words!r} is {times} times on the server")
+
+
+def back_online():
+    line.goes("fine")
+    line.cut()
+    sh("cmd connectivity airplane-mode disable")
+
+
+def walk_offline():
+    """What is done with no network stays when Android ends the app, and
+    reaches the server once there is one."""
+    api, me = as_user("tester")
+    place = channel(api, "off-topic")["id"]
+    sh("cmd connectivity airplane-mode enable")
+    line.goes("down")
+    try:
+        tap(row("Off-Topic"))
+        shot("offline")
+        tap(box())
+        write("Written offline")
+        tap("Send")
+        put_keyboard_away()
+        shot("offline-sent")
+        tap("Channel details")
+        for _ in range(4):
+            if find("Private note", wait=1):
+                break
+            swipe(0.5, 0.7, 0.5, 0.4)
+        tap("Private note")
+        write("Ask Ada first")
+        shot("offline-note")
+        tap("Save")
+        time.sleep(1)
+        kill()
+        launch()
+        need(re.compile("Activity, Tab "), wait=20)
+        shot("offline-again", wait=3)
+        tap(row("Off-Topic"))
+        shot("offline-still-there", wait=2)
+        need("Written offline")
+        tap("Channel details")
+        for _ in range(4):
+            if find("Ask Ada first", wait=1):
+                break
+            swipe(0.5, 0.7, 0.5, 0.4)
+        need("Ask Ada first")
+        shot("offline-note-kept")
+        kill()
+    finally:
+        back_online()
+    launch()
+    once(api, place, "Written offline")
+    mine = api.get(f"/users/{me['id']}/preferences")
+    if not any(one["name"] == place and one["value"] == "Ask Ada first" for one in mine):
+        raise Missing("the note is not on the server")
+    shot("online-again", wait=2)
+
+
+def walk_send_now():
+    """A scheduled message is sent at once, on a line that loses the answer."""
+    api, me = as_user("tester")
+    place = channel(api, "random")
+    at = int(time.time() * 1000) + 5 * 3600_000
+    if not api.post("/posts/schedule", ok_error=True, body={
+            "user_id": me["id"], "channel_id": place["id"], "message": "Planned words", "scheduled_at": at}).get("id"):
+        return print("This server has no scheduled messages.")
+    time.sleep(2)
+    tap("Drafts")
+    tap(re.compile(r"^Scheduled"))
+    shot("scheduled")
+    tap(re.compile("Planned words"))
+    shot("scheduled-menu")
+    tap("Send now")
+    shot("send-now")
+    line.goes("deaf")
+    tap("Send", kind="Button")
+    time.sleep(4)
+    shot("sent-now")
+    kill()
+    back_online()
+    launch()
+    once(api, place["id"], "Planned words")
+    time.sleep(10)
+    left = api.get(f"/posts/scheduled/team/{place['team_id']}?includeDirectChannels=true")
+    if "Planned words" in json.dumps(left):
+        raise Missing("the scheduled message would go again")
+    shot("sent-once")
+
+
+def walk_form():
+    """An integration's form, whose integration fails the first time."""
+    sent = []
+
+    class Lunch(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers["Content-Length"])).decode()
+            answer, status = {}, 200
+            if self.path == "/command":
+                asked = dict(part.split("=", 1) for part in body.split("&"))
+                admin.post("/actions/dialogs/open", {
+                    "trigger_id": urllib.parse.unquote_plus(asked["trigger_id"]), "url": f"{hook}/dialog",
+                    "dialog": {"title": "Order lunch", "submit_label": "Order", "elements": [
+                        {"display_name": "What", "name": "what", "type": "text"},
+                        {"display_name": "How many", "name": "many", "type": "select", "optional": True,
+                         "options": [{"text": "One", "value": "1"}, {"text": "Two", "value": "2"}]},
+                        {"display_name": "Vegetarian", "name": "veg", "type": "bool", "optional": True},
+                    ]}})
+            else:
+                sent.append(json.loads(body)["submission"])
+                status = 500 if len(sent) == 1 else 200
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps(answer).encode())
+
+    integration = ThreadingHTTPServer(("0.0.0.0", 0), Lunch)
+    hook = f"http://host.docker.internal:{integration.server_port}"
+    threading.Thread(target=integration.serve_forever, daemon=True).start()
+    admin, _ = as_user("admin")
+    team = channel(admin, "random")["team_id"]
+    made = admin.post("/commands", {"team_id": team, "trigger": "lunch", "method": "P", "url": f"{hook}/command",
+                                    "auto_complete": True, "auto_complete_desc": "Order lunch"})
+    try:
+        tap(row("Random"))
+        tap(box())
+        write("/lunch")
+        shot("command", wait=2)
+        tap("Send")
+        need("Order lunch", wait=15)
+        shot("form")
+        tap(box())
+        write("Soup")
+        shot("form-filled")
+        tap("Order", kind="Button")
+        shot("form-refused", wait=4)
+        need("Soup")
+        tap("Order", kind="Button")
+        time.sleep(4)
+        shot("form-sent")
+        print("submissions:", sent)
+        if [one.get("what") for one in sent] != ["Soup", "Soup"]:
+            raise Missing(f"what was typed did not arrive: {sent}")
+    finally:
+        admin.request("DELETE", f"/commands/{made['id']}")
+        integration.shutdown()
+
+
+def turn(side):
+    sh("settings put system accelerometer_rotation 0")
+    sh(f"settings put system user_rotation {side}")
+    time.sleep(2)
+
+
+def walk_turn():
+    """A small tablet, whose lists stand beside the conversation only when it
+    lies on its side. What is being written stays through the turns."""
+    api, _ = as_user("admin")
+    place = channel(api, "town-square")["id"]
+    screen_was = sh("wm size").strip().splitlines()[-1].split()[-1]
+    density_was = sh("wm density").strip().splitlines()[-1].split()[-1]
+    sh("wm size 1200x1920")
+    sh("wm density 320")
+    try:
+        time.sleep(3)
+        home()
+        turn(0)
+        shot("small-tablet")
+        tap(row("Town Square"))
+        tap(box())
+        write("Half a thought")
+        for side in 1, 0, 1, 0:
+            turn(side)
+            shot(f"turned-{side}")
+            need("Half a thought", kind="EditText")
+        api.post("/posts", {"channel_id": place, "message": "Said while it turned"})
+        turn(1)
+        shot("turned-new-message", wait=2)
+        need("Said while it turned")
+        need(re.compile(r"(^|, )Off-Topic$", re.I | re.M))
+        tap("Channel details")
+        shot("turned-details")
+        turn(0)
+        shot("details-turned-back")
+        back()
+        shot("details-left")
+        need("Half a thought", kind="EditText")
+        tap(box())
+        tap("Send")
+        once(api, place, "Half a thought")
+    finally:
+        turn(0)
+        sh(f"wm size {screen_was}")
+        sh(f"wm density {density_was}")
+        time.sleep(3)
+
+
+def walk_day():
+    """Hours of chatting in a few minutes: the line goes bad, Android ends the
+    app, others write. In the end each message is on the server once."""
+    dice = random.Random(PART)
+    tester, _ = as_user("tester")
+    ada, _ = as_user("ada.lovelace")
+    names = {"Off-Topic": "off-topic", "Random": "random", "Town Square": "town-square"}
+    places = {name: channel(tester, url)["id"] for name, url in names.items()}
+    here, wrote, others = "Random", [], 0
+    tap(row(here))
+    until = time.time() + 420
+    try:
+        while time.time() < until:
+            what = dice.choice(["write"] * 5 + ["other"] * 2 + ["line"] * 3 + ["kill", "away", "move"])
+            print(" ", what, line.now, here, flush=True)
+            if what == "write":
+                words = f"Day message {len(wrote) + 1}"
+                tap(box())
+                write(words)
+                tap("Send")
+                wrote.append((here, words))
+            elif what == "other":
+                others += 1
+                ada.post("/posts", {"channel_id": places[here], "message": f"Ada says {others}"})
+            elif what == "line":
+                line.goes(dice.choice(["fine", "fine", "down", "hung", "deaf", "slow"]))
+                if line.now == "fine":
+                    line.cut()
+            elif what == "away":
+                key("HOME")
+                time.sleep(dice.randrange(1, 12))
+                launch()
+                time.sleep(1)
+            else:
+                if what == "kill":
+                    kill()
+                    shot("day-killed", wait=0)
+                home()
+                here = dice.choice(list(places))
+                tap(row(here))
+            if len(wrote) % 5 == 0:
+                shot(f"day-{line.now}")
+    finally:
+        back_online()
+    print("wrote", len(wrote), "others", others)
+    time.sleep(25)
+    shot("day-end")
+    bad = [(place, words, times) for place, words in wrote if (times := said(tester, places[place], words)) != 1]
+    if bad:
+        raise Missing(f"not there once: {bad}")
+    home()
+    for name in places:
+        tap(row(name))
+        shot(f"day-end-{name.split()[0].lower()}", wait=2)
+        if find(re.compile("Sending|Not sent|Failed", re.I), wait=0):
+            raise Missing(f"{name} still sends")
+        home()
+
+
 def rows():
     """The rows of the screen in front that open something."""
     w, h = size()
@@ -922,6 +1260,7 @@ def main():
             walk()
         except Exception:
             traceback.print_exc()
+            line.goes("fine")
             failed.append(name)
             if name == "sign_in":
                 break
