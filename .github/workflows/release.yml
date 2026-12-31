@@ -955,20 +955,3 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: npx --yes wrangler@4 deploy
-
-  # Asks karyalabs.dev to rebuild, so the hub shows this release now instead
-  # of after its daily build. It only warns until the organization secret
-  # KARYA_DISPATCH_TOKEN exists, and it never fails the release.
-  hub:
-    needs: [publish]
-    if: "!cancelled() && needs.publish.result == 'success'"
-    runs-on: ubuntu-latest
-    timeout-minutes: 3
-    continue-on-error: true
-    env:
-      GH_TOKEN: ${{ secrets.KARYA_DISPATCH_TOKEN }}
-    steps:
-      - if: env.GH_TOKEN == ''
-        run: echo "::notice::KARYA_DISPATCH_TOKEN is not set; karyalabs.dev picks this release up with its daily build."
-      - if: env.GH_TOKEN != ''
-        run: gh api repos/karyalabs/karyalabs.dev/dispatches -f event_type=project-released
