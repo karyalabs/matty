@@ -5181,7 +5181,10 @@ impl Engine {
                 .direct
                 .push(ChangeSet::Scheduled(self.scheduled.snapshot()));
         }
-        self.calls.sort_out(|id| is_direct(self.store.conn(), id));
+        self.calls.sort_out(|id| {
+            let channel = sidebar::channel(self.store.conn(), id).ok().flatten()?;
+            Some(matches!(channel.kind.as_str(), "D" | "G"))
+        });
         if let Some(calls) = self.calls.take_change() {
             dirty.direct.push(ChangeSet::Calls(calls));
         }

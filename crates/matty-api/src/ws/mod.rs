@@ -630,8 +630,13 @@ async fn run(
                     let seq = next_seq;
                     next_seq += 1;
                     match socket.send(data.into_frame(seq, &action)).await {
+                        // A queued request has nobody waiting, and the
+                        // server answers no plugin's action: kept, each
+                        // would stay until the socket closes.
                         Ok(()) => {
-                            pending.insert(seq, reply);
+                            if !reply.is_closed() {
+                                pending.insert(seq, reply);
+                            }
                         }
                         Err(error) => {
                             let _ = reply.send(Err(from_tungstenite(error)));

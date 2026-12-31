@@ -90,3 +90,25 @@ async fn an_app_that_does_not_ask_costs_the_server_nothing() {
     let asked = requested(&server).await;
     assert!(!asked.iter().any(|path| path.contains("mattermost.calls")));
 }
+
+/// Mattermost answers 501 for every plugin's address while plugins are
+/// turned off. That is a server without Calls, not one to keep asking.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_with_plugins_off_is_asked_once() {
+    let server = server_licensed(json!({})).await;
+    let version = format!("{PLUGIN}/version");
+    wiremock::Mock::given(wiremock::matchers::method("GET"))
+        .and(wiremock::matchers::path(version.as_str()))
+        .respond_with(ResponseTemplate::new(501).set_body_json(json!({
+            "id": "api.plugin.disabled.app_error", "status_code": 501,
+            "message": "Plugins have been disabled."
+        })))
+        .mount(&server)
+        .await;
+    let (sync, _changes) = common::connected(&server).await;
+    sync.send(Command::Calls(CallsCommand::Follow));
+    assert!(until(async || asked(&server, &version).await).await);
+    // The next try would come after two seconds.
+    tokio::time::sleep(std::time::Duration::from_millis(2_600)).await;
+    assert_eq!(common::times_asked(&server, &version).await, 1);
+}

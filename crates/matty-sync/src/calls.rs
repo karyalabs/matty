@@ -1,7 +1,11 @@
 //! The calls going on in a server's channels, as the Calls plugin tells
 //! them. Joining one is `matty-calls`' work; this only watches.
 
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+    time::Duration,
+};
 
 use matty_api::{
     ApiError, Client,
@@ -127,6 +131,8 @@ pub(crate) struct Watch {
     stale: bool,
     /// Goes up as the account changes: an answer for another is nobody's.
     account: u64,
+    /// Channels with a call whose kind the store did not know yet.
+    unsorted: BTreeSet<String>,
 }
 
 impl Watch {
@@ -140,6 +146,7 @@ impl Watch {
         self.now = ServerCalls::default();
         self.fetching = false;
         self.stale = false;
+        self.unsorted.clear();
         self.account += 1;
     }
 
@@ -215,6 +222,10 @@ impl Watch {
         };
         self.changed |= now != self.now;
         self.now = now;
+        self.unsorted = (self.now.channels.iter())
+            .filter(|(_, channel)| channel.call.is_some() && !channel.direct)
+            .map(|(id, _)| id.clone())
+            .collect();
         again && self.now.config.is_some()
     }
 
@@ -224,7 +235,21 @@ impl Watch {
         if !self.following {
             return false;
         }
-        if self.fetching {
+        // Who talks, who is muted and the like change nothing here, and come
+        // many times a second: counting them would ask the server again
+        // for as long as anyone speaks.
+        let tells = matches!(
+            event,
+            CallEvent::Started { .. }
+                | CallEvent::State { .. }
+                | CallEvent::Ended { .. }
+                | CallEvent::Joined { .. }
+                | CallEvent::Left { .. }
+                | CallEvent::Host { .. }
+                | CallEvent::Dismissed { .. }
+                | CallEvent::Enabled { .. }
+        );
+        if self.fetching && tells {
             self.stale = true;
         }
         if self.now.config.is_none() {
@@ -235,15 +260,26 @@ impl Watch {
         match event {
             CallEvent::Started { channel_id, call } => {
                 let direct = is_direct(&channel_id);
+                if !direct {
+                    self.unsorted.insert(channel_id.clone());
+                }
                 let entry = channels.entry(channel_id).or_default();
                 entry.direct = direct;
                 entry.began_here = true;
                 entry.call = Some(Arc::new(*call));
                 self.changed = true;
             }
+            // A call with nobody in it is over, as it is in the server's
+            // answer: the plugin never says so in another way.
+            CallEvent::State { channel_id, call } if call.sessions.is_empty() => {
+                self.end(&channel_id);
+            }
             CallEvent::State { channel_id, call } => {
-                let entry = channels.entry(channel_id).or_default();
+                let entry = channels.entry(channel_id.clone()).or_default();
                 entry.call = Some(Arc::new(*call));
+                if !entry.direct {
+                    self.unsorted.insert(channel_id);
+                }
                 self.changed = true;
             }
             CallEvent::Ended { channel_id } => self.end(&channel_id),
@@ -326,13 +362,29 @@ impl Watch {
 
     /// Looks again which channels are direct messages: someone's first call
     /// can come before their conversation does, and should ring.
-    pub(crate) fn sort_out(&mut self, is_direct: impl Fn(&str) -> bool) {
-        for (id, channel) in &mut self.now.channels {
-            if channel.call.is_some() && !channel.direct && is_direct(id) {
-                channel.direct = true;
-                self.changed = true;
+    ///
+    /// `is_direct` is `None` for a channel the store does not have yet.
+    /// Each channel is asked about until it is known and never after, since
+    /// this runs every time the engine publishes.
+    pub(crate) fn sort_out(&mut self, is_direct: impl Fn(&str) -> Option<bool>) {
+        let (channels, changed) = (&mut self.now.channels, &mut self.changed);
+        self.unsorted.retain(|id| {
+            let Some(channel) = channels.get_mut(id) else {
+                return false;
+            };
+            if channel.call.is_none() || channel.direct {
+                return false;
             }
-        }
+            match is_direct(id) {
+                Some(true) => {
+                    channel.direct = true;
+                    *changed = true;
+                    false
+                }
+                Some(false) => false,
+                None => true,
+            }
+        });
     }
 
     /// The calls, when they changed since the last time.
@@ -354,7 +406,9 @@ async fn fetch(client: &Client) -> Result<Fetched, ApiError> {
     let version = match client.calls_version().await {
         Ok(version) => version,
         // No Calls: nothing more to ask.
+        // 501 is how Mattermost answers for any plugin while plugins are off.
         Err(error) if error.is_not_found() => return Ok(none),
+        Err(ApiError::Server { status: 501, .. }) => return Ok(none),
         Err(error) => return Err(error),
     };
     if version.uses_livekit() {
@@ -526,8 +580,75 @@ mod tests {
         let mut watch = watch();
         started(&mut watch, "town", "ben");
         assert!(rings(&watch).is_empty());
-        watch.sort_out(|_| true);
+        watch.sort_out(|_| Some(true));
         assert_eq!(rings(&watch), ["town"]);
+    }
+
+    #[test]
+    fn a_channels_kind_is_looked_up_until_known_and_never_after() {
+        use std::cell::Cell;
+        let mut watch = watch();
+        started(&mut watch, "town", "ben");
+        let asked = Cell::new(0);
+        let unknown = |_: &str| {
+            asked.set(asked.get() + 1);
+            None
+        };
+        watch.sort_out(unknown);
+        watch.sort_out(unknown);
+        assert_eq!(asked.get(), 2, "not in the store yet: asked each time");
+        let open = |_: &str| {
+            asked.set(asked.get() + 1);
+            Some(false)
+        };
+        watch.sort_out(open);
+        watch.sort_out(open);
+        watch.sort_out(open);
+        assert_eq!(asked.get(), 3, "known to be a channel: asked once");
+        assert!(rings(&watch).is_empty());
+    }
+
+    #[test]
+    fn talk_during_a_fetch_does_not_ask_the_server_again() {
+        let mut watch = watch();
+        started(&mut watch, "dm", "ben");
+        watch.fetching = true;
+        for event in [
+            CallEvent::Voice {
+                session_id: "s-ben".into(),
+                talking: true,
+            },
+            CallEvent::Muted {
+                session_id: "s-ben".into(),
+                muted: true,
+            },
+        ] {
+            assert!(!watch.apply(event, |_| true));
+        }
+        assert!(!watch.stale);
+        let same = Fetched {
+            config: watch.now.config.clone(),
+            channels: Vec::new(),
+        };
+        assert!(!watch.fetched(0, Some(same), "me", |_| true));
+        // What does change the calls still asks.
+        watch.fetching = true;
+        left(&mut watch, "dm", "ben");
+        assert!(watch.stale);
+    }
+
+    #[test]
+    fn a_state_with_nobody_in_it_ends_the_call() {
+        let mut watch = watch();
+        started(&mut watch, "dm", "ben");
+        assert_eq!(rings(&watch), ["dm"]);
+        let empty = CallEvent::State {
+            channel_id: "dm".into(),
+            call: Box::new(call("call1", "ben", &[])),
+        };
+        watch.apply(empty, |_| true);
+        assert!(watch.now.call("dm").is_none());
+        assert!(rings(&watch).is_empty());
     }
 
     #[test]
