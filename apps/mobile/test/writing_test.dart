@@ -493,6 +493,10 @@ void main() {
     await waitFor(tester, () => server.reminder != null);
     expect(minutesUntil(), inInclusiveRange(58, 60));
     server.reminder = null;
+    // The notice of it lies over the newest message, until it is swiped away.
+    await tester.drag(find.textContaining('You will b'), const Offset(0, 100));
+    await tester.pumpAndSettle();
+    expect(find.byType(SnackBar), findsNothing);
     await remind('Another time');
     if (defaultTargetPlatform == TargetPlatform.iOS) {
       await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));

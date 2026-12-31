@@ -2758,8 +2758,11 @@ impl Engine {
                 return Ok(());
             }
             let since = outgoing.created_at - posts::CLOCK_AHEAD_MS;
+            // The socket can be up before the account has loaded, and only
+            // then does the session know its user.
+            let me = self.me.as_ref().unwrap_or(&session.user_id);
             Some(outbox::Earlier {
-                user_id: session.user_id.clone(),
+                user_id: me.clone(),
                 since,
                 not: posts::other_sends(conn, channel_id, since)?,
             })
@@ -9010,6 +9013,55 @@ mod tests {
     fn last_error(engine: &Engine, id: &str) -> Option<String> {
         let send = queue::get(engine.store.conn(), id).unwrap();
         send.and_then(|send| send.last_error)
+    }
+
+    /// The socket is often back before the account has loaded, and a message
+    /// whose answer was lost goes again then. It is known on the server by its
+    /// author, who the new session does not name yet.
+    #[tokio::test]
+    async fn a_lost_send_is_found_before_the_account_has_loaded() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        let now = posts::now_ms();
+        let kept = serde_json::json!({
+            "id": "kept", "channel_id": "town", "user_id": "me", "message": "hello",
+            "create_at": now, "update_at": now
+        });
+        Mock::given(method("GET"))
+            .and(path("/api/v4/channels/town/posts"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "order": ["kept"], "posts": {"kept": kept}
+            })))
+            .mount(&server)
+            .await;
+        let mut engine = Engine::new(Store::open_in_memory().unwrap());
+        engine.me = Some("me".into());
+        let mut inbox = engine.loaded_inbox.take().unwrap();
+        let send = Outgoing {
+            channel_id: "town".into(),
+            pending_post_id: "me:1".into(),
+            message: "hello".into(),
+            created_at: now,
+            attempts: 1,
+            ..Outgoing::default()
+        };
+        queue::push(engine.store.conn(), &send).unwrap();
+        let client = Client::new(server.uri()).unwrap();
+        self::send(&mut engine, [Command::Connect { client }]);
+        write(&mut engine, connected("session"));
+        let sent = async {
+            loop {
+                match inbox.recv().await.unwrap() {
+                    Loaded::Sent { post, .. } => return Some(post.id),
+                    Loaded::SendFailed { .. } => return None,
+                    _ => {}
+                }
+            }
+        };
+        let sent = tokio::time::timeout(Duration::from_secs(5), sent).await;
+        assert_eq!(sent.unwrap().as_deref(), Some("kept"));
     }
 
     #[tokio::test]

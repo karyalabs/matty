@@ -2555,6 +2555,7 @@ impl State {
                     let format = server.teammate_name_display.as_deref();
                     self.names.server = format.and_then(NameFormat::from_server);
                     self.names.locked = server.teammate_name_display_locked;
+                    self.names.told = true;
                     names |= self.names.settle();
                     self.display.server = Some(server.clone());
                     display = true;
@@ -5957,6 +5958,9 @@ struct Names {
     server: Option<NameFormat>,
     /// The server does not let people choose.
     locked: bool,
+    /// The server said what it wants. Until then names read as they did the
+    /// last time.
+    told: bool,
     /// Where the phone keeps the format, so that names do not change a moment
     /// after the app opens.
     kept: Option<PathBuf>,
@@ -5984,6 +5988,9 @@ impl Names {
         let Some(account) = self.account else {
             return false;
         };
+        if !self.told {
+            return false;
+        }
         let format = if self.locked {
             self.server.or(account)
         } else {
