@@ -4,6 +4,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::lenient::list;
+
 /// A user, as `users/me` and `users/ids` return it.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
@@ -128,7 +130,7 @@ pub struct Group {
 #[serde(default)]
 pub struct GroupMembers {
     /// The people on this page.
-    #[serde(deserialize_with = "null_as_default")]
+    #[serde(deserialize_with = "list")]
     pub members: Vec<User>,
     /// How many people the group has in all.
     pub total_member_count: i64,
@@ -191,7 +193,7 @@ pub struct ProfileFieldAttrs {
     /// The select has too many options to send, so it can't be edited.
     pub options_omitted: bool,
     /// The choices of a select field.
-    #[serde(deserialize_with = "null_as_default")]
+    #[serde(deserialize_with = "list")]
     pub options: Vec<ProfileFieldOption>,
 }
 
@@ -542,6 +544,7 @@ pub struct SidebarCategory {
     /// Whether the category is muted.
     pub muted: bool,
     /// Channel ids in display order.
+    #[serde(deserialize_with = "list")]
     pub channel_ids: Vec<String>,
 }
 
@@ -550,8 +553,10 @@ pub struct SidebarCategory {
 #[serde(default)]
 pub struct SidebarCategories {
     /// Categories.
+    #[serde(deserialize_with = "list")]
     pub categories: Vec<SidebarCategory>,
     /// Category ids in display order.
+    #[serde(deserialize_with = "list")]
     pub order: Vec<String>,
 }
 
@@ -628,10 +633,10 @@ pub struct ChannelStats {
 pub struct UserAutocomplete {
     /// Matches: in the channel when one was given, otherwise in the team (or
     /// anywhere).
-    #[serde(deserialize_with = "null_as_default")]
+    #[serde(deserialize_with = "list")]
     pub users: Vec<User>,
     /// Matches in the team but not the channel; only when a channel was given.
-    #[serde(deserialize_with = "null_as_default")]
+    #[serde(deserialize_with = "list")]
     pub out_of_channel: Vec<User>,
 }
 

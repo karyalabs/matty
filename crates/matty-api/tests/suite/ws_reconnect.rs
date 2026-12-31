@@ -289,6 +289,35 @@ async fn a_new_connection_id_requires_one_resync_per_reconnect() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_server_that_names_no_connection_is_never_taken_as_resumed() {
+    // An old server or a fork: its `hello` has no `connection_id`, and every
+    // connection counts its events from 1.
+    let hello = json!({"event": "hello", "data": {"server_version": "5.30.0"}, "seq": 0});
+    let again = hello.clone();
+    let dialer = ScriptedDialer::new(vec![
+        accept("", |mut socket| async move {
+            events(&mut socket, 1..=5).await;
+        }),
+        // The scripted server takes the empty id as resumed and sends no
+        // hello of its own: this one sends it, as such a server would.
+        accept("", |mut socket| async move {
+            send(&mut socket, again).await;
+            events(&mut socket, 1..=2).await;
+            // A hello in the middle starts the count again too.
+            send(&mut socket, hello).await;
+            events(&mut socket, 1..=1).await;
+            while next_json(&mut socket).await.is_some() {}
+        }),
+    ]);
+    let (_client, mut signals) = WsClient::start(dialer, Backoff::default(), Max);
+    let seen = collect(&mut signals, |s| seqs(s).len() >= 8).await;
+
+    // Nothing is dropped as a replay, and each new count asks for a resync.
+    assert_eq!(seqs(&seen), vec![1, 2, 3, 4, 5, 1, 2, 1]);
+    assert_eq!(resyncs(&seen), 2);
+}
+
+#[tokio::test(start_paused = true)]
 async fn failed_dials_back_off_exponentially_up_to_30_seconds() {
     let dialer = ScriptedDialer::new(vec![]);
     let start = Instant::now();

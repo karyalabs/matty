@@ -17,6 +17,7 @@ mod http_core;
 mod initial_load;
 mod login;
 mod network_change;
+mod odd_servers;
 mod posts;
 mod ws;
 mod ws_events;

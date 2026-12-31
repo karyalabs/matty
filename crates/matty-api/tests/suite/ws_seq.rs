@@ -106,3 +106,16 @@ fn a_resumed_tracker_continues_from_its_start() {
     );
     assert_eq!(tracker.next(), 45);
 }
+
+#[test]
+fn any_seq_the_server_sends_is_judged_without_a_panic() {
+    let mut tracker = SeqTracker::default();
+    assert_eq!(
+        tracker.accept(i64::MAX),
+        SeqVerdict::Deliver {
+            gap: Some(1..i64::MAX)
+        }
+    );
+    assert_eq!(tracker.accept(i64::MIN), SeqVerdict::Stale);
+    assert_eq!(tracker.accept(-1), SeqVerdict::Stale);
+}

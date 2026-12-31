@@ -10,6 +10,7 @@ use serde_json::Value;
 use super::RawEvent;
 use crate::{
     capabilities::OldFormat,
+    lenient::reason,
     models::{
         BookmarkUpdate, Channel, ChannelBookmark, ChannelMember, ChannelUnreadAt, Draft, Emoji,
         Post, PostAcknowledgement, Preference, Reaction, ScheduledPost, SidebarCategory, Team,
@@ -329,20 +330,10 @@ fn field<T: DeserializeOwned + Default>(data: &Value, key: &str) -> Result<T, St
 fn required<T: DeserializeOwned>(data: &Value, key: &str) -> Result<T, String> {
     let value = data.get(key).ok_or_else(|| format!("missing {key}"))?;
     let read = match value {
-        Value::String(text) => serde_json::from_str(text),
-        _ => serde_json::from_value(value.clone()),
+        Value::String(text) => crate::lenient::from_str(text),
+        _ => crate::lenient::from_value(value.clone()),
     };
     read.map_err(|e| format!("{key}: {}", reason(&e)))
-}
-
-/// What is wrong with a value, for the log: serde's "invalid type: string
-/// "...", expected ..." without the value, which may be someone's message.
-fn reason(error: &serde_json::Error) -> String {
-    let text = error.to_string();
-    match text.rsplit_once(", expected ") {
-        Some((_, expected)) => format!("expected {expected}"),
-        None => text,
-    }
 }
 
 fn text(data: &Value, key: &str) -> String {
@@ -366,7 +357,7 @@ fn or_text(own: &str, fallback: &str) -> String {
 }
 
 fn whole<T: for<'de> Deserialize<'de>>(data: &Value) -> Result<T, String> {
-    serde_json::from_value(data.clone()).map_err(|e| reason(&e))
+    crate::lenient::from_value(data.clone()).map_err(|e| reason(&e))
 }
 
 fn decode_known(raw: &RawEvent) -> Result<Option<WsEvent>, String> {
@@ -379,8 +370,9 @@ fn decode_known(raw: &RawEvent) -> Result<Option<WsEvent>, String> {
             channel_display_name: text(data, "channel_display_name"),
             team_id: text(data, "team_id"),
             sender_name: text(data, "sender_name"),
-            mentions: field(data, "mentions")?,
-            followers: field(data, "followers")?,
+            // Who to notify; the post is not lost for it.
+            mentions: field(data, "mentions").unwrap_or_default(),
+            followers: field(data, "followers").unwrap_or_default(),
         })),
         "post_edited" => WsEvent::PostEdited(required(data, "post")?),
         "post_deleted" => WsEvent::PostDeleted(required(data, "post")?),

@@ -1138,8 +1138,8 @@ pub(crate) async fn catch_up(
         let path = format!("channels/{channel_id}/posts?since={since}&skipFetchThreads=true");
         let posts: PostList = match client.get_bytes(&path, None).await? {
             Fetched::Fresh { bytes, .. } if bytes.len() > MAX_SINCE_BYTES => return Ok(None),
-            Fetched::Fresh { bytes, .. } => serde_json::from_slice(&bytes)
-                .map_err(|error| ApiError::Decode(error.to_string()))?,
+            Fetched::Fresh { bytes, .. } => matty_api::lenient::from_slice(&bytes)
+                .map_err(|error| ApiError::Decode(matty_api::lenient::reason(&error)))?,
             Fetched::NotModified => PostList::default(),
         };
         Ok::<_, ApiError>((posts.posts.len() < SINCE_LIMIT).then_some(posts))

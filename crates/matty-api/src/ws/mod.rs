@@ -341,8 +341,9 @@ impl WsConnection {
                 }
                 Some(Incoming::Reply(_)) | None => {}
                 Some(Incoming::Event(event)) if event.event == "hello" => {
-                    break serde_json::from_value::<Hello>(event.data)
-                        .map_err(|e| ApiError::Decode(e.to_string()))?;
+                    // A `hello` that says nothing readable still opens the
+                    // connection; it just cannot be resumed.
+                    break crate::lenient::from_value::<Hello>(event.data).unwrap_or_default();
                 }
                 Some(Incoming::Event(event)) => early.push(event),
             }
@@ -474,9 +475,9 @@ fn parse(frame: &Message) -> Option<Incoming> {
     };
     let value: Value = serde_json::from_str(text.as_str()).ok()?;
     if value.get("seq_reply").is_some() {
-        serde_json::from_value(value).ok().map(Incoming::Reply)
+        crate::lenient::from_value(value).ok().map(Incoming::Reply)
     } else if value.get("event").is_some() {
-        serde_json::from_value(value).ok().map(Incoming::Event)
+        crate::lenient::from_value(value).ok().map(Incoming::Event)
     } else {
         None
     }
@@ -535,9 +536,8 @@ async fn run(
                         }
                     }
                     Some(Incoming::Event(event)) if event.event == "hello" => {
-                        if let Ok(hello) = serde_json::from_value(event.data) {
-                            let _ = events.send(WsMessage::Hello(hello));
-                        }
+                        let hello = crate::lenient::from_value(event.data).unwrap_or_default();
+                        let _ = events.send(WsMessage::Hello(hello));
                     }
                     Some(Incoming::Event(event)) => {
                         let _ = events.send(WsMessage::Event(event));

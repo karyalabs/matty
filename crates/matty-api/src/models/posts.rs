@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{User, null_as_default, only_true, text_or_default};
+use crate::lenient::{list, map};
 
 /// A post (a message or a thread reply).
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
@@ -38,7 +39,7 @@ pub struct Post {
     #[serde(deserialize_with = "null_as_default")]
     pub props: HashMap<String, Value>,
     /// Attached file ids.
-    #[serde(deserialize_with = "null_as_default")]
+    #[serde(deserialize_with = "list")]
     pub file_ids: Vec<String>,
     /// The client's id for a post it created, echoed back so the client can
     /// match the server's copy to its pending one (PLAN §6.5).
@@ -48,7 +49,7 @@ pub struct Post {
     /// Milliseconds since the epoch of the newest reply, on a root post.
     pub last_reply_at: i64,
     /// Users who replied, newest first, on a root post with Collapsed Reply Threads.
-    #[serde(deserialize_with = "null_as_default")]
+    #[serde(deserialize_with = "list")]
     pub participants: Vec<User>,
     /// Whether the user follows the thread, when the server says.
     pub is_following: Option<bool>,
@@ -93,21 +94,21 @@ impl Post {
 #[serde(default)]
 pub struct PostMetadata {
     /// Previews: link, image, Open Graph and message attachment embeds.
-    #[serde(deserialize_with = "null_as_default")]
+    #[serde(deserialize_with = "list")]
     pub embeds: Vec<PostEmbed>,
     /// Attached files.
-    #[serde(deserialize_with = "null_as_default")]
+    #[serde(deserialize_with = "list")]
     pub files: Vec<FileInfo>,
     /// Sizes of the images the message and its embeds show, by URL.
-    #[serde(deserialize_with = "null_as_default")]
+    #[serde(deserialize_with = "map")]
     pub images: HashMap<String, PostImage>,
     /// Reactions.
-    #[serde(deserialize_with = "null_as_default")]
+    #[serde(deserialize_with = "list")]
     pub reactions: Vec<Reaction>,
     /// Message priority, when set (licensed servers).
     pub priority: Option<PostPriority>,
     /// Who acknowledged the post, when it asked for acknowledgements.
-    #[serde(deserialize_with = "null_as_default")]
+    #[serde(deserialize_with = "list")]
     pub acknowledgements: Vec<PostAcknowledgement>,
     /// A burn-on-read post the reader revealed: when it burns for them,
     /// in milliseconds; 0 otherwise.
@@ -170,7 +171,7 @@ pub struct OpenGraph {
     /// `og:site_name`.
     pub site_name: String,
     /// `og:image` entries.
-    #[serde(deserialize_with = "null_as_default")]
+    #[serde(deserialize_with = "list")]
     pub images: Vec<OpenGraphImage>,
 }
 
@@ -237,10 +238,10 @@ pub struct FileInfo {
 #[serde(default)]
 pub struct FileInfoList {
     /// File ids in the order the server ranked them.
-    #[serde(deserialize_with = "null_as_default")]
+    #[serde(deserialize_with = "list")]
     pub order: Vec<String>,
     /// The files by id.
-    #[serde(deserialize_with = "null_as_default")]
+    #[serde(deserialize_with = "map")]
     pub file_infos: HashMap<String, FileInfo>,
 }
 
@@ -409,11 +410,11 @@ pub struct AttachmentField {
 #[serde(default)]
 pub struct PostList {
     /// Post ids, newest first for channel lists, oldest first for threads.
-    #[serde(deserialize_with = "null_as_default")]
+    #[serde(deserialize_with = "list")]
     pub order: Vec<String>,
     /// Posts by id. With `since`, this includes deleted posts and the hidden
     /// copies an edit leaves behind, both with `delete_at` set.
-    #[serde(deserialize_with = "null_as_default")]
+    #[serde(deserialize_with = "map")]
     pub posts: HashMap<String, Post>,
     /// The id of the next newer post outside this page, if any.
     pub next_post_id: String,
@@ -490,7 +491,7 @@ pub struct UserThread {
     /// Milliseconds since the epoch when the user last read the thread.
     pub last_viewed_at: i64,
     /// Users who replied.
-    #[serde(deserialize_with = "null_as_default")]
+    #[serde(deserialize_with = "list")]
     pub participants: Vec<User>,
     /// The root post.
     pub post: Post,
@@ -507,7 +508,7 @@ pub struct UserThread {
 #[serde(default)]
 pub struct UserThreads {
     /// Threads, most recently replied first.
-    #[serde(deserialize_with = "null_as_default")]
+    #[serde(deserialize_with = "list")]
     pub threads: Vec<UserThread>,
     /// Followed threads in the team.
     pub total: i64,
@@ -559,7 +560,7 @@ pub struct Draft {
     #[serde(deserialize_with = "null_as_default")]
     pub props: HashMap<String, Value>,
     /// Attached file ids.
-    #[serde(deserialize_with = "null_as_default")]
+    #[serde(deserialize_with = "list")]
     pub file_ids: Vec<String>,
 }
 
@@ -617,7 +618,7 @@ pub struct ScheduledPost {
     #[serde(deserialize_with = "null_as_default")]
     pub props: HashMap<String, Value>,
     /// Attached file ids.
-    #[serde(deserialize_with = "null_as_default")]
+    #[serde(deserialize_with = "list")]
     pub file_ids: Vec<String>,
     /// Priority, under `metadata`, as on a post.
     #[serde(deserialize_with = "null_as_default")]

@@ -7,6 +7,7 @@ use super::paged;
 use crate::{
     Client, Fetched, Result,
     client::decode,
+    lenient::Page,
     models::{
         Channel, ChannelMember, ChannelStats, Emoji, Group, GroupMembers, Preference,
         SidebarCategories, SidebarCategory, Status, Team, TeamMember, User,
@@ -169,7 +170,7 @@ impl Client {
     ) -> Result<Vec<ChannelMember>> {
         let path = format!("users/{user_id}/channel_members");
         collect_pages(channels / PAGE_SIZE + 1, |page| {
-            self.page_of(&path, &[], page as u32, PAGE_SIZE as u32)
+            self.counted_page_of(&path, &[], page as u32, PAGE_SIZE as u32)
         })
         .await
     }
@@ -178,7 +179,7 @@ impl Client {
     /// the server returns a short page. Licensed servers only.
     pub async fn mentionable_groups(&self) -> Result<Vec<Group>> {
         collect_pages(1, |page| {
-            self.page_of(
+            self.counted_page_of(
                 "groups",
                 &[
                     ("filter_allow_reference", "true"),
@@ -225,7 +226,10 @@ impl Client {
 
     /// Every custom emoji, paging until the server returns a short page.
     pub async fn all_emoji(&self) -> Result<Vec<Emoji>> {
-        collect_pages(1, |page| self.emoji_page(page)).await
+        collect_pages(1, |page| async move {
+            self.get_query("emoji", &paged(page, PAGE_SIZE)).await
+        })
+        .await
     }
 
     /// `PUT users/{user_id}/status`. `dnd_end_time` is seconds since the
@@ -278,33 +282,41 @@ impl Client {
 /// The most pages [`collect_pages`] asks for at once.
 const PAGES_AT_ONCE: usize = 8;
 
-/// Returns everything on `page(0)`, `page(1)`, ... up to the first page
-/// shorter than [`PAGE_SIZE`]. `likely` is how many there probably are. Most
-/// lists are one page. A longer one is asked for one, two, four and then
-/// eight pages at a time, since each page takes a round trip and nothing says
-/// how many there are.
+/// The most pages [`collect_pages`] asks for in all: 100,000 of anything. A
+/// server that answers every page full, such as one that does not read
+/// `page`, would otherwise be asked forever and fill the memory.
+const MAX_PAGES: usize = 500;
+
+/// Returns everything on `page(0)`, `page(1)`, ... up to the first page on
+/// which the server sent fewer than [`PAGE_SIZE`], or [`MAX_PAGES`]. `likely`
+/// is how many there probably are. Most lists are one page. A longer one is
+/// asked for one, two, four and then eight pages at a time, since each page
+/// takes a round trip and nothing says how many there are.
 async fn collect_pages<T, F, Fut>(likely: usize, mut page: F) -> Result<Vec<T>>
 where
     F: FnMut(usize) -> Fut,
-    Fut: std::future::Future<Output = Result<Vec<T>>>,
+    Fut: std::future::Future<Output = Result<Page<T>>>,
 {
     let mut all = Vec::new();
     let (mut next, mut count) = (0, likely.clamp(1, PAGES_AT_ONCE));
     loop {
         let pages = join_all((next..next + count).map(&mut page)).await;
-        for items in pages {
-            let items = items?;
-            let last = items.len() < PAGE_SIZE;
-            all.extend(items);
-            if last {
+        for answer in pages {
+            let answer = answer?;
+            all.extend(answer.items);
+            if answer.sent < PAGE_SIZE {
                 return Ok(all);
             }
         }
         next += count;
+        if next >= MAX_PAGES {
+            return Ok(all);
+        }
         count = match likely.saturating_sub(next) {
             0 => count * 2,
             left => left,
         }
-        .min(PAGES_AT_ONCE);
+        .min(PAGES_AT_ONCE)
+        .min(MAX_PAGES - next);
     }
 }

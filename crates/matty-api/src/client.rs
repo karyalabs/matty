@@ -28,6 +28,12 @@ const FIRST_FOR: Duration = Duration::from_secs(3);
 /// How long an upload may take in all; the usual timeout is for requests
 /// that send little.
 pub(crate) const UPLOAD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+/// The most JSON read from one answer. The largest real ones, every channel
+/// of a user in tens of thousands, are a few megabytes; without a limit a
+/// few kilobytes of gzip from a broken server or proxy inflate until the
+/// memory is full.
+const MAX_ANSWER: u64 = 128 * 1024 * 1024;
+const ANSWER_TOO_LARGE: &str = "the server's answer is too large";
 /// Redirects followed within the server's own host, and for an outside
 /// image, at most. On the web the browser follows them instead.
 const MAX_REDIRECTS: usize = 5;
@@ -645,11 +651,11 @@ impl Client {
         let response = self
             .send(Method::POST, path, &[], Some(encode(body)?))
             .await?;
-        let bytes = response.bytes().await.map_err(ApiError::from_transport)?;
+        let bytes = read_capped(response, MAX_ANSWER, ANSWER_TOO_LARGE).await?;
         if bytes.iter().all(u8::is_ascii_whitespace) {
             return Ok(None);
         }
-        serde_json::from_slice(&bytes).map_err(|e| ApiError::Decode(e.to_string()))
+        crate::lenient::from_slice(&bytes).map_err(|e| ApiError::Decode(crate::lenient::reason(&e)))
     }
 
     /// `GET` a list, which the server answers as `null` when it is empty.
@@ -681,6 +687,22 @@ impl Client {
             .chain(crate::endpoints::paged(page, per_page))
             .collect();
         self.query_list(path, &query).await
+    }
+
+    /// [`Self::page_of`] that also says how many elements the server sent.
+    pub(crate) async fn counted_page_of<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        filters: &[(&str, &str)],
+        page: u32,
+        per_page: u32,
+    ) -> Result<crate::lenient::Page<T>> {
+        let query: Vec<(&str, String)> = filters
+            .iter()
+            .map(|(name, value)| (*name, (*value).to_owned()))
+            .chain(crate::endpoints::paged(page, per_page))
+            .collect();
+        self.get_query(path, &query).await
     }
 
     /// Sends a request and returns the successful response, so callers can
@@ -1049,8 +1071,8 @@ pub(crate) fn encode(body: &(impl Serialize + ?Sized)) -> Result<Vec<u8>> {
 
 /// The JSON in an answer.
 pub(crate) async fn decode<T: DeserializeOwned>(response: reqwest::Response) -> Result<T> {
-    let bytes = response.bytes().await.map_err(ApiError::from_transport)?;
-    serde_json::from_slice(&bytes).map_err(|e| ApiError::Decode(e.to_string()))
+    let bytes = read_capped(response, MAX_ANSWER, ANSWER_TOO_LARGE).await?;
+    crate::lenient::from_slice(&bytes).map_err(|e| ApiError::Decode(crate::lenient::reason(&e)))
 }
 
 /// Keeps the browser's cookies off a request. When Matty is hosted at

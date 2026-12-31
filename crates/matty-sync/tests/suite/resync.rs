@@ -125,6 +125,32 @@ async fn since_adds_new_posts_and_marks_deletes() {
     server.verify().await;
 }
 
+/// A fork, or a proxy that writes the JSON again, sends one post the cache
+/// cannot read: what else was missed still comes, and nothing is asked for
+/// in its place.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_odd_post_in_what_was_missed_does_not_lose_the_rest() {
+    let server = server(4000).await;
+    let mut odd = post_json("p4", 4200, 0);
+    odd["create_at"] = json!("lately");
+    let mut nulls = post_json("p3", 4000, 0);
+    nulls["props"] = Value::Null;
+    nulls["metadata"] = Value::Null;
+    nulls["root_id"] = Value::Null;
+    nulls["edit_at"] = json!(0.0);
+    on(&server, "GET", "channels/c1/posts?since=2000")
+        .once(ok(list(&[nulls, odd, post_json("p2", 2000, 4500)])))
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = resync(&server, &cache(dir.path())).await;
+    assert_eq!(window(&store), ["p1", "p3"]);
+    assert_eq!(
+        posts::post(store.conn(), "p2").unwrap().unwrap().delete_at,
+        4500
+    );
+    server.verify().await;
+}
+
 /// The channel left open last time loads its latest page before the
 /// catch-up. A post deleted while Matty was closed that is older than the
 /// page is only in the catch-up's answer, so the page must not move where
