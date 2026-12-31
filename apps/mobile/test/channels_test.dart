@@ -259,7 +259,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).last, 'Start here');
     await tester.tap(find.text('Save'));
-    await waitFor(tester, () => shows('Start here'));
+    await waitFor(tester, () => find.byType(BookmarkScreen).evaluate().isEmpty);
+    expect(shows('Start here'), isTrue);
 
     // To the top of the list.
     List<Object?> names() => [for (final row in server.bookmarks['design']!) row['display_name']];
