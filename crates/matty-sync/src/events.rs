@@ -112,9 +112,22 @@ impl ReadAsks {
             .is_some_and(|(asked, _)| asked == changes)
     }
 
+    /// The question got no answer: the next reason to ask may.
+    pub(crate) fn unanswered(&mut self, channel_id: &str) {
+        self.asked.remove(channel_id);
+    }
+
+    /// The user viewed the channel here. The view the server tells of next
+    /// is then most likely this one, from after the posts that are here.
+    pub(crate) fn viewed_here(&mut self, channel_id: &str) {
+        self.changed(channel_id);
+        self.posted.remove(channel_id);
+    }
+
     /// The server told of a view. Whether someone's post arrived just
-    /// before: the view may be from before the server counted that post's
-    /// mention, which the view here has just cleared.
+    /// before, with no view from here since: the view may be from before
+    /// the server counted that post's mention, which the view's event has
+    /// just cleared.
     fn viewed(&mut self, channel_id: &str) -> bool {
         self.changed(channel_id);
         self.viewed
@@ -140,8 +153,10 @@ impl ReadAsks {
 const ANSWER_LOST: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// How far apart a view's event and a post's event may be for the server to
-/// have dealt with them in the other order.
-const VIEW_OUTRUNS_POSTS: std::time::Duration = std::time::Duration::from_secs(10);
+/// have dealt with them in the other order. The server sends a post's event
+/// well within a second of making it; a wider window would ask about most
+/// messages of a conversation the user is reading.
+const VIEW_OUTRUNS_POSTS: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Adds a question for a channel's membership, unless one is out or queued.
 fn ask_membership(asks: &mut ReadAsks, channel_id: &str, fetches: &mut Vec<Fetch>) {

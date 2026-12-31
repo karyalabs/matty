@@ -1306,6 +1306,64 @@ mod fetches {
         drop(sync);
     }
 
+    /// A question the server did not answer must not keep the next one from
+    /// being asked.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_question_that_failed_does_not_block_the_next() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let server = common::server().await;
+        let asked = std::sync::Arc::new(AtomicUsize::new(0));
+        let count = asked.clone();
+        on(&server, "GET", "channels/c1/members/me")
+            .answer(move |_: &wiremock::Request| {
+                if count.fetch_add(1, Ordering::Relaxed) == 0 {
+                    wiremock::ResponseTemplate::new(500)
+                } else {
+                    // Both views read everything: two messages.
+                    wiremock::ResponseTemplate::new(200).set_body_json(json!({
+                        "channel_id": "c1", "user_id": ME, "msg_count": 2, "msg_count_root": 2,
+                        "mention_count": 0, "mention_count_root": 0, "last_viewed_at": 30,
+                        "last_update_at": 30, "notify_props": {"mark_unread": "all"}
+                    }))
+                }
+            })
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("account.sqlite");
+        let (sync, changes) = spawned_over(Store::open(&path).unwrap(), &server);
+        wait_for!(changes, ChangeSet::Connection(Connection::Loaded));
+        let unread = || {
+            let store = Store::open(&path).unwrap();
+            let channel = sidebar::channel(store.conn(), "c1").unwrap().unwrap();
+            let member = sidebar::channel_member(store.conn(), "c1", ME)
+                .unwrap()
+                .unwrap();
+            channel.total_msg_count - member.msg_count
+        };
+        sync.send(event(WsEvent::MultipleChannelsViewed {
+            channel_times: HashMap::from([("c1".to_owned(), 10)]),
+        }));
+        sync.send(posted(post("p2", "c1", "", "u2", 20), &[]));
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        sync.send(event(WsEvent::MultipleChannelsViewed {
+            channel_times: HashMap::from([("c1".to_owned(), 20)]),
+        }));
+        sync.send(posted(post("p3", "c1", "", "u2", 30), &[]));
+        for _ in 0..60 {
+            if asked.load(Ordering::Relaxed) == 2 && unread() == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(
+            asked.load(Ordering::Relaxed),
+            2,
+            "asked again after the failure"
+        );
+        assert_eq!(unread(), 0, "the second view read p3");
+        drop(sync);
+    }
+
     /// The answer can be from before a later mention: the server read the
     /// membership, another mention came and was counted here, and only then
     /// did the answer arrive. It must not take the later mention back, nor

@@ -1850,7 +1850,7 @@ impl Engine {
                         let now = posts::now_ms();
                         for viewed in [&channel_id, &prev_channel_id] {
                             if !viewed.is_empty() {
-                                self.read_asks.changed(viewed);
+                                self.read_asks.viewed_here(viewed);
                                 // The server's own time comes back with
                                 // multiple_channels_viewed.
                                 sidebar::mark_viewed(&tx, viewed, me, now, None)?;
@@ -2077,7 +2077,7 @@ impl Engine {
                             && matty_model::sidebar::unreads(&channel, &member, unread_mode(&tx))
                                 .is_unread()
                         {
-                            self.read_asks.changed(&channel_id);
+                            self.read_asks.viewed_here(&channel_id);
                             sidebar::mark_viewed(&tx, &channel_id, me, posts::now_ms(), None)?;
                             dirty.unreads = true;
                             writes.push(Write::View {
@@ -4513,6 +4513,7 @@ impl Engine {
                 tx.commit()?;
                 dirty.thread_lists.insert(String::new());
             }
+            Loaded::NoMembership(channel_id) => self.read_asks.unanswered(&channel_id),
             Loaded::Membership(member) => {
                 // See `events::ReadAsks`.
                 if self.read_asks.membership_settles(&member.channel_id) {
