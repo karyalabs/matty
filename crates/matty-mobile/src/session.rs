@@ -478,6 +478,7 @@ fn open(
             moves: None,
             email: String::new(),
             moving: HashMap::new(),
+            dropped: HashMap::new(),
             offers_mfa: (false, false),
             offers_tokens: false,
             notifies_phones: false,
@@ -1153,7 +1154,10 @@ impl Session {
 
     /// Deletes a message and its replies, or drops one that was not sent.
     pub fn delete_message(&self, post_id: String) {
-        lock(&self.state).moving.remove(&post_id);
+        let mut state = lock(&self.state);
+        if let Some(moving) = state.moving.remove(&post_id) {
+            state.dropped.insert(post_id.clone(), moving);
+        }
         self.send(Command::DeletePost { post_id });
     }
 
@@ -1899,6 +1903,9 @@ struct State {
     /// Messages on their way to another channel, by the id their copy is sent
     /// with.
     moving: HashMap<String, (String, String)>,
+    /// Those of [`Self::moving`] whose copy the user deleted. One that was
+    /// already going out arrives all the same, and the move is done then.
+    dropped: HashMap<String, (String, String)>,
     team: String,
     /// The one that was open when the app was last used.
     last_team: String,
@@ -2926,7 +2933,9 @@ impl State {
                 ChangeSet::Sent {
                     pending_post_id, ..
                 } => {
-                    if let Some((post_id, _)) = self.moving.remove(&pending_post_id) {
+                    let moved = self.moving.remove(&pending_post_id);
+                    let dropped = self.dropped.remove(&pending_post_id);
+                    if let Some((post_id, _)) = moved.or(dropped) {
                         self.sync.send(Command::DeletePost { post_id });
                         events.push(CoreEvent::Moved);
                     }
@@ -3215,6 +3224,11 @@ impl State {
                     self.roles.lost();
                 }
                 ChangeSet::Failed(error) if !self.is_quiet(&error) => {
+                    if let CommandError::NotSentYet { post_id } = &error
+                        && let Some(moving) = self.dropped.remove(post_id)
+                    {
+                        self.moving.insert(post_id.clone(), moving);
+                    }
                     if error.action() == Some("save notification preferences")
                         && let Some(me) = self.users.get(&self.me.id)
                     {

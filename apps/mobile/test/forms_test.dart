@@ -8,6 +8,7 @@ import 'package:matty/bookmarks.dart';
 import 'package:matty/channels.dart';
 import 'package:matty/groups.dart';
 import 'package:matty/sections.dart';
+import 'package:matty/src/rust/api/groups.dart' as rust;
 
 import 'support.dart';
 
@@ -153,6 +154,22 @@ void main() {
     await tester.pump();
     await tryTwice(tester, 'POST groups/${made.id}/members', 'Save', 'Day watch');
     expect(server.userGroups[made.id]!.$2, {'bea', 'cyd'});
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    // A new one may take the name of one that was archived.
+    unawaited(rust.archiveGroup(groupId: made.id, archive: true));
+    await waitFor(tester, () => core.groups!.any((group) => group.id == made.id && group.archived));
+    await open(tester, const GroupEditScreen(null));
+    await tester.enterText(find.byType(TextField).first, 'Day watch');
+    // The mention is still that of its first name.
+    await tester.enterText(find.byType(TextField).at(1), made.handle);
+    await waitFor(tester, () => shows('Bea Ortiz'));
+    await tester.tap(find.text('Bea Ortiz'));
+    await tester.pump();
+    await tester.tap(find.text('Create'));
+    await waitFor(tester, () => find.byType(GroupEditScreen).evaluate().isEmpty);
+    expect(core.groups!.where((group) => group.name == 'Day watch'), hasLength(2));
     await stop(tester);
   });
 }

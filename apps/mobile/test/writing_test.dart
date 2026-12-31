@@ -150,6 +150,37 @@ void main() {
     await stop(tester);
   });
 
+  testWidgets('a move whose copy is deleted too late is still a move', (tester) async {
+    await begin(tester);
+    await enter(tester, 'Town Square');
+    await tester.tap(find.text('Town Square'));
+    await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
+    await tester.enterText(find.byType(TextField), 'For the others');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'));
+    bool isIn(String channel) =>
+        core.channels[channel]!.any((it) => it.source == 'For the others' && it.canEdit);
+    await waitFor(tester, () => isIn('town'));
+
+    final held = server.holds['POST posts'] = Completer();
+    await move(tester, 'Design');
+    await home(tester);
+    await tester.tap(find.text('Design'));
+    await waitFor(tester, () => shows('For the others'));
+    await tester.pumpAndSettle();
+    final copy = core.channels['design']!.firstWhere((it) => it.source == 'For the others');
+    unawaited(rust.deleteMessage(postId: copy.id));
+    await waitFor(tester, () => shows('That message is still being sent.'));
+    held.complete();
+    await waitFor(tester, () => isIn('design'));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Town Square'));
+    await waitFor(tester, () => core.channels['town'] != null);
+    await waitFor(tester, () => !shows('For the others'));
+    await stop(tester);
+  });
+
   testWidgets('a message that may not move there can go elsewhere', (tester) async {
     await begin(tester);
     await enter(tester, 'Town Square');

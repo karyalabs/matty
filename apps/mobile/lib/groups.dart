@@ -272,7 +272,8 @@ class _GroupEditScreenState extends State<GroupEditScreen> {
   bool _isSaved(MattyCore core) {
     final handle = _handle.text.trim();
     final id = widget.group?.id;
-    final group = core.groups?.where((group) => id == null || group.id == id);
+    // A new one may be named like one that was archived.
+    final group = core.groups?.where((group) => id == null ? !group.archived : group.id == id);
     if (!(group?.any((it) => it.handle == handle && it.name == _name.text.trim()) ?? false)) {
       return false;
     }
