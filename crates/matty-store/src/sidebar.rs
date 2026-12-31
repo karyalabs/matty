@@ -286,6 +286,49 @@ pub fn upsert_category(
     Ok(())
 }
 
+/// Where a category folded or opened here is kept until the server has it: a
+/// sync cursor, so it survives a quit without a schema change.
+const FOLD_PREFIX: &str = "unsent_fold:";
+
+/// Folds or opens a category, and keeps that until the server has it
+/// ([`settle_folds`]).
+pub fn fold_category(conn: &Connection, category_id: &str, collapsed: bool) -> Result<()> {
+    conn.execute(
+        "UPDATE categories SET collapsed = ?2 WHERE id = ?1",
+        params![category_id, collapsed],
+    )?;
+    let value = if collapsed { "1" } else { "0" };
+    crate::posts::set_cursor(conn, &format!("{FOLD_PREFIX}{category_id}"), value)
+}
+
+/// After [`replace_categories`]: puts back the folds the server does not have
+/// yet and gives those categories, as they should be saved to it. One it has
+/// is settled.
+pub fn settle_folds(
+    conn: &Connection,
+    categories: &SidebarCategories,
+) -> Result<Vec<SidebarCategory>> {
+    let mut unsent = Vec::new();
+    for category in &categories.categories {
+        let key = format!("{FOLD_PREFIX}{}", category.id);
+        let Some(kept) = crate::posts::cursor(conn, &key)? else {
+            continue;
+        };
+        let collapsed = kept == "1";
+        if collapsed == category.collapsed {
+            conn.prepare_cached("DELETE FROM sync_cursors WHERE key = ?1")?
+                .execute([key])?;
+            continue;
+        }
+        fold_category(conn, &category.id, collapsed)?;
+        unsent.push(SidebarCategory {
+            collapsed,
+            ..category.clone()
+        });
+    }
+    Ok(unsent)
+}
+
 /// One stored category with its channels in order, as the server would
 /// send it back; `None` when it is not stored.
 pub fn category(conn: &Connection, category_id: &str) -> Result<Option<SidebarCategory>> {

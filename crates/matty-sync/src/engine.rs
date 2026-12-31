@@ -2228,13 +2228,12 @@ impl Engine {
                     category_id,
                     collapsed,
                 } => {
-                    if let Some(mut category) = sidebar::category(&tx, &category_id)?
-                        && let Some(order) = sidebar::category_sort_order(&tx, &category_id)?
-                    {
+                    if let Some(mut category) = sidebar::category(&tx, &category_id)? {
                         // Kept here at once, so that closing one and opening it
-                        // again does not wait for the server.
+                        // again does not wait for the server. One the server
+                        // does not get goes with the next load.
                         category.collapsed = collapsed;
-                        sidebar::upsert_category(&tx, &category.team_id, &category, order)?;
+                        sidebar::fold_category(&tx, &category_id, collapsed)?;
                         dirty.teams.insert(category.team_id.clone());
                         if connected(self.session.as_ref()) {
                             writes.push(category_write(self.me.as_deref(), category));
@@ -3950,7 +3949,11 @@ impl Engine {
                 }
                 sidebar::upsert_channel_members(&tx, &members)?;
                 sidebar::replace_categories(&tx, &team_id, &categories)?;
+                let folded = sidebar::settle_folds(&tx, &categories)?;
                 tx.commit()?;
+                for category in folded {
+                    self.write(category_write(self.me.as_deref(), category), dirty);
+                }
                 if let Some(session) = &mut self.session {
                     let counted: Vec<String> = members
                         .into_iter()
@@ -4527,6 +4530,8 @@ impl Engine {
             } => {
                 let tx = self.store.write()?;
                 sidebar::replace_categories(&tx, &team_id, &categories)?;
+                // What is not there yet is on its way, or waits for a load.
+                sidebar::settle_folds(&tx, &categories)?;
                 tx.commit()?;
                 dirty.teams.insert(team_id);
             }
