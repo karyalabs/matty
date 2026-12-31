@@ -18,7 +18,7 @@ it would save a round trip and a model. And `rusqlite`'s ordinary
   With two engines over one file that dropped nearly every new message (#929).
   An immediate transaction waits for its turn.
 
-**What keeps it so.** `scripts/check-app-no-db.sh` fails when `matty-app`
-depends directly on the store or on `rusqlite`. The comment on `Store::write` in
+**What keeps it so.** `scripts/check-app-no-db.sh` fails when `matty-app`,
+its tests aside, depends directly on the store or on `rusqlite`. The comment on `Store::write` in
 `crates/matty-store/src/open.rs` tells the story of the second part. Nothing
 checks it, so look for a bare `transaction()` in review.

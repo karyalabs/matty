@@ -50,6 +50,6 @@ and a manual "Publish" run no longer work.
 | a bug in the code | Merge the fix and bump the version again. Only the commit that set the version can publish |
 | one 5xx from GitHub | Re-run the failed jobs |
 
-Then check what people get: the release's eight packages and `SHA256SUMS`, the
+Then check what people get: the release's eight desktop packages, the web archive and `SHA256SUMS`, the
 Homebrew cask, the Nix pull request, karyalabs.dev/matty/app, and that an
 installed version offers the update.

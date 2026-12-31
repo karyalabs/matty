@@ -56,7 +56,7 @@ diff -ruN a b > ...   # or: git init in a copy of vendor/<crate>, edit, git diff
 ```
 
 Paths in the patch are relative to the crate's root (`a/src/...`). The script
-runs outside any repository on purpose: inside Matty's, `git apply` skips such a
+runs outside any repository on purpose: inside Matty's, `git apply` can skip such a
 patch without an error.
 
 `vendor/<crate>` is written again when the crate or a patch changes, so edits

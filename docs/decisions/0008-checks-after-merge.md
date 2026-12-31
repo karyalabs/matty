@@ -1,10 +1,11 @@
 # 0008: A pull request does not run every test, and master can turn red
 
 **Decision.** One required check, `check`: Linux lints, macOS lints and tests,
-cargo-deny. The Linux tests, the browser build and the live server tests run
-after the merge; Windows and the packages run nightly. Pull requests
-have no merge queue, labels or path filters; After merge skips a push that only
-changes `site/`, `docs/` or Markdown. A failure opens an issue and is fixed forward.
+cargo-deny, and for a release train's pull request its plan. The Linux tests,
+the browser build and the live server tests run after the merge; Windows and the
+packages run nightly. Pull requests have no merge queue, labels or path filters;
+After merge skips a push that only changes `site/`, `docs/` or Markdown. A
+failure opens an issue and is fixed forward.
 
 **Why it looks wrong.** A pull request can merge green and break the browser
 build. It has happened several times.

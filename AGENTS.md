@@ -40,7 +40,7 @@ python3 -B scripts/mobile-licenses.py --check
 ```
 
 While you work, run only the test file you touch. Run the block once, at the end.
-CI runs the tests on macOS and also `cargo deny check`; the Linux tests run after
+CI runs the tests on macOS and also `cargo deny --all-features check`; the Linux tests run after
 the merge.
 
 What the change touches decides what else to run:
@@ -121,8 +121,9 @@ Some choices look like mistakes and are not. Read
   counts as an install. Unset it for `cargo test`: a usage test needs it off.
 - Code under `cfg(target_family = "wasm")` is not seen by native clippy, and
   desktop-only code in shared files breaks the web build after merge.
-- `Window::on_next_frame` callbacks, and so `focus_soon`, do not run in tests.
-  Check focus by typing and reading the field.
+- `Window::on_next_frame` callbacks, and so `focus_soon`, do not run by themselves
+  in tests. Call `window.simulate_next_frame(cx)`, then check focus by typing and
+  reading the field.
 - A dialog that focuses a field it is not drawing loses Escape and the
   click outside. Focus from render, once the field shows (`fields::focus_once`).
 - A closure that updates `MainWindow` panics when it is called inside

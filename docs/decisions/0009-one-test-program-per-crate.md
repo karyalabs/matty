@@ -20,4 +20,5 @@ Changing the profile table rebuilds the UI crates once everywhere.
 [dev-loop.md](../dev-loop.md) has the rest.
 
 `matty-sync/tests/integration` and `matty-api/tests/live.rs` are programs of their
-own so that they can be run by themselves against a server.
+own so that they can be run by themselves against a server, as is
+`matty-api/tests/record_ws.rs`, which records fixtures when asked to.
