@@ -347,6 +347,34 @@ async fn a_thread_read_offline_is_read_on_the_server_too() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn threads_all_marked_read_offline_are_read_on_the_server_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = cache(dir.path());
+    let all = Command::ReadAllThreads {
+        team_id: "t1".into(),
+    };
+    offline(&path, all).await;
+    assert_eq!(kept(&path, Read::Thread), [("root".to_owned(), 2000)]);
+
+    let server = server(2000, 5, 2000).await;
+    let threads = format!("users/{ME}/teams/t1/threads");
+    on(&server, "GET", threads.clone())
+        .answer(json!({"total": 1, "total_unread_threads": 1, "threads": [thread(1000, 1)]}))
+        .await;
+    // Each up to the reply that was there, so one that came since stays.
+    let at = format!("{threads}/root/read/2000");
+    on(&server, "PUT", at.clone()).answer(thread(2000, 0)).await;
+    let (sync, _changes) = spawned_over(Store::open(&path).unwrap(), &server);
+    sync.send(Command::OpenThreadList {
+        team_id: "t1".into(),
+    });
+    assert!(until(async || !sent(&server, "PUT", &at).await.is_empty()).await);
+    let everything = format!("{threads}/read");
+    assert_eq!(sent(&server, "PUT", &everything).await.len(), 0);
+    assert_eq!(kept(&path, Read::Thread), []);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_thread_read_further_elsewhere_is_left_alone() {
     let dir = tempfile::tempdir().unwrap();
     let path = cache(dir.path());

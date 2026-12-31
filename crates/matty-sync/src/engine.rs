@@ -1610,9 +1610,10 @@ impl Engine {
                     }
                 }
                 Command::ReadAllThreads { team_id } => {
+                    let seen = posts::unread_team_threads(&tx, &team_id)?;
                     posts::mark_team_threads_read(&tx, &team_id, posts::now_ms())?;
                     dirty.thread_lists.insert(team_id.clone());
-                    writes.push(Write::ReadAllThreads { team_id });
+                    writes.push(Write::ReadAllThreads { team_id, seen });
                 }
                 Command::FollowThread {
                     team_id,
