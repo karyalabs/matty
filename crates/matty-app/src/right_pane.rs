@@ -1661,7 +1661,7 @@ impl PostHost for RightPaneView {
 
     /// "Send to the channel too" (#1603).
     fn more_sends(&self, cx: &mut Context<Self>) -> Vec<MenuItem> {
-        if !self.may_quote() {
+        if !self.can_reply() {
             return Vec::new();
         }
         let send = cx.listener(|this, _, window, cx| {
@@ -1701,7 +1701,7 @@ impl PostHost for RightPaneView {
             delete_others: thread.rights.delete_others,
             move_thread: thread.rights.move_thread,
             flag: thread.rights.flag,
-            write: self.may_quote(),
+            write: self.can_reply(),
             private_reply: !thread.direct,
             following: thread.following,
             waiting_hidden: !thread.waiting_on.is_empty() && waiting_dismissed(&thread.root.id, cx),
@@ -1836,9 +1836,9 @@ impl PostHost for RightPaneView {
 }
 
 impl RightPaneView {
-    /// Whether a post can be quoted into the reply box: a thread whose
-    /// reply box is open.
-    fn may_quote(&self) -> bool {
+    /// Whether there is a reply box to type in or quote into: a thread that
+    /// takes replies.
+    pub fn can_reply(&self) -> bool {
         matches!(&self.content, Some(RightPaneContent::Thread(thread)) if thread.closed.is_none())
     }
 
@@ -3259,7 +3259,7 @@ impl RightPaneView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<(SharedString, Vec<crate::channel::ChannelCommand>)> {
-        if !self.may_quote() {
+        if !self.can_reply() {
             return None;
         }
         let editing = self.editing.as_ref().map(|editing| &editing.composer);
