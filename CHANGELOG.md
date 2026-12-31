@@ -13,6 +13,7 @@ Fixed, Removed.
 
 - Screen readers: messages are read out as you pick them with the arrow keys, with who wrote them, when and what, and a new message is announced while its channel or thread is open. Menus, the quick switcher, @mentions and the emoji picker say what is highlighted, dialogs say their title, and buttons name the channel or message they act on. This has been tried with Orca on Linux, and not yet with VoiceOver, NVDA or Narrator, so please report what sounds wrong.
 - "2 guests" in a channel's header has a tooltip with the number of members and guests.
+- Forms that integrations open show what Mattermost 12 added: groups and grids of checkboxes, sections that fold, more than one button to send with, and buttons that open another form on top. Closing that one brings you back to the first, with what you filled in.
 
 ### Changed
 
@@ -27,6 +28,8 @@ Fixed, Removed.
 - Linux and web: a number at the start of Hebrew or Arabic text shows. It was left out before.
 - A bot's message card shows even when the bot left a text field empty or sent a number there. The whole card was missing before.
 - Forms that integrations open keep to the days and times they ask for on Mattermost 12, which sends these in a new way that Matty did not read. A form that names a time zone shows and sends its time in that zone.
+- A form that starts with a menu of people or channels takes the keyboard as it opens. Typing and Escape did nothing before.
+- What you typed in an integration's form stays when one of its fields makes the form change.
 - Opening a channel with more than 60 unread messages shows all of them. Matty showed the first 60 only and marked the channel read.
 - What you do without a connection now reaches the server once it is back: messages and threads you read, "Mark all as read" in Threads, sidebar categories you fold, drafts you write or clear, and private notes, saved replies and settings you change. Notes, replies and settings are lost if you quit Matty before it connects again.
 - **Send now** on a scheduled message no longer sends it a second time at its planned time when the connection drops just then.

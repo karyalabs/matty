@@ -1764,10 +1764,12 @@ impl MainWindow {
                     let channel = this.selected_channel.clone().unwrap_or_default();
                     let team = live.team().unwrap_or_default().to_owned();
                     live.send(event.command(channel.to_string(), team));
-                } else if let Some(change) = preview::dialog_answer(event) {
-                    dialog.update(cx, |dialog, cx| {
-                        dialog.apply(change, true, preview::menu_sources, window, cx)
-                    });
+                } else {
+                    for change in preview::dialog_answer(event) {
+                        dialog.update(cx, |dialog, cx| {
+                            dialog.apply(change, true, preview::menu_sources, window, cx)
+                        });
+                    }
                 }
             },
         )
