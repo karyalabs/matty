@@ -1590,7 +1590,8 @@ impl Engine {
                     // The server counts what came after `at`: with this
                     // computer's clock behind, the reply just read too.
                     let seen = posts::thread_last_reply_at(&tx, &root_id)?.unwrap_or(0);
-                    let at = posts::now_ms().max(seen);
+                    // A mention in it still counts at its own time.
+                    let at = posts::now_ms().max(seen + 1);
                     posts::mark_thread_read(&tx, &root_id, at, 0, 0)?;
                     self.unread_again.remove(&root_id);
                     dirty.thread_lists.insert(team_id.clone());
@@ -7070,8 +7071,8 @@ fn unsent_thread_reads(
         }
         unsent::forget(conn, Read::Thread, &thread_id)?;
         let thread = changed.iter().find(|thread| thread.id == thread_id);
-        // Read on another device since, as far or further.
-        if thread.is_some_and(|thread| thread.last_viewed_at >= seen.max(1)) {
+        // Read further on another device since.
+        if thread.is_some_and(|thread| thread.last_viewed_at > seen) {
             continue;
         }
         if thread.is_some_and(|thread| thread.last_reply_at <= seen) {
@@ -7080,7 +7081,8 @@ fn unsent_thread_reads(
         writes.push(Write::ReadThread {
             team_id: team_id.to_owned(),
             thread_id,
-            at: seen,
+            // A mention in the reply read last still counts at its own time.
+            at: seen + 1,
             seen: Some(seen),
         });
     }

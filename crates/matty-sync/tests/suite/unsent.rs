@@ -331,8 +331,9 @@ async fn a_thread_read_offline_is_read_on_the_server_too() {
     on(&server, "GET", threads.clone())
         .answer(json!({"total": 1, "total_unread_threads": 1, "threads": [thread(1000, 1)]}))
         .await;
-    // Up to the reply that was there, not to this computer's time.
-    let at = format!("{threads}/root/read/2000");
+    // Just past the reply that was there, so a mention in it no longer
+    // counts, and not to this computer's time.
+    let at = format!("{threads}/root/read/2001");
     on(&server, "PUT", at.clone()).answer(thread(2000, 0)).await;
     let (sync, changes) = spawned_over(Store::open(&path).unwrap(), &server);
     next(&changes, |change| {
@@ -372,7 +373,7 @@ async fn threads_all_marked_read_offline_are_read_on_the_server_too() {
         .answer(json!({"total": 1, "total_unread_threads": 1, "threads": [thread(1000, 1)]}))
         .await;
     // Each up to the reply that was there, so one that came since stays.
-    let at = format!("{threads}/root/read/2000");
+    let at = format!("{threads}/root/read/2001");
     on(&server, "PUT", at.clone()).answer(thread(2000, 0)).await;
     let (sync, _changes) = spawned_over(Store::open(&path).unwrap(), &server);
     sync.send(Command::OpenThreadList {
@@ -404,7 +405,7 @@ async fn a_thread_read_further_elsewhere_is_left_alone() {
     });
     assert!(until(async || kept(&path, Read::Thread).is_empty()).await);
     tokio::time::sleep(Duration::from_millis(200)).await;
-    assert_eq!(sent(&server, "PUT", "read/2000").await.len(), 0);
+    assert_eq!(sent(&server, "PUT", "read/2001").await.len(), 0);
 }
 
 /// The read is still on its way, and will fail, when the user marks the
