@@ -38,6 +38,7 @@ main-compact | Compact messages | 1,display="compact"
 main-split | Split view | 1 | | k:ctrl+backslash; s:.6; c:67,270
 main-hidden | Sidebar hidden | 1 | | k:ctrl+shift+d
 main-focus | Focus mode | 1 | | k:ctrl+shift+h
+main-blocks | Buttons in text, and Mattermost Blocks | blocks | 1200x850 | c:722,715
 main-narrow | Narrow window | 1 | 520x800
 main-drawer | Narrow window, sidebar open | sidebar | 520x800
 main-banner | Channel banner | banner
@@ -105,6 +106,7 @@ app-actions | Buttons and menus in a message | thread-actions
 app-dialog | Form | dialog
 app-dialog-dates | Form with dates | dialog-dates
 app-dialog-steps | Form in steps | dialog-steps
+app-dialog-sections | Form with sections | dialog-sections
 
 [DesktopComposer | Composer | One bordered box: the text, the formatting bar under it, and Send at the right end.]
 cmp-typed | With text | 1 | | c:600,719; t:Ship it on **Thursday**, see `notes.md`

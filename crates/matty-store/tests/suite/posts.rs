@@ -930,7 +930,11 @@ fn find_keeps_to_the_channels_and_authors_it_is_given() {
         found.unwrap().into_iter().map(|post| post.id).collect()
     };
     let narrowed = |channels: &[&str], authors: &[&str]| -> Vec<String> {
-        let narrow = Narrow { channels, authors };
+        let narrow = Narrow {
+            channels,
+            authors,
+            rows: None,
+        };
         let found = posts::find(conn, Some("t"), narrow, 0, 100, |_| true);
         found.unwrap().into_iter().map(|post| post.id).collect()
     };
@@ -973,6 +977,7 @@ fn find_keeps_to_the_channels_and_authors_it_is_given() {
     let narrow = Narrow {
         channels: &["a"],
         authors: &[],
+        rows: None,
     };
     let page = posts::find(conn, Some("t"), narrow, 5, 3, |_| true).unwrap();
     assert_eq!(

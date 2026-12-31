@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'accounts.dart';
+import 'direction.dart';
 import 'emoji.dart' show usualEmoji;
 import 'guard.dart';
 import 'notifications.dart';
@@ -1420,8 +1421,8 @@ class MattyCore extends ChangeNotifier {
     final names = [...?_typing[(channelId, rootId)]?.values.map((typing) => typing.$1)];
     return switch (names) {
       [] => null,
-      [final one] => '$one is typing…',
-      [final one, final two] => '$one and $two are typing…',
+      [final one] => '${isolated(one)} is typing…',
+      [final one, final two] => '${isolated(one)} and ${isolated(two)} are typing…',
       _ => '${names.length} people are typing…',
     };
   }

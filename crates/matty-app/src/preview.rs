@@ -760,14 +760,15 @@ pub fn sidebar_open() -> bool {
 pub fn start_thread() -> Option<SharedString> {
     matches!(
         value().as_deref(),
-        Some("thread-actions" | "dialog" | "dialog-dates" | "dialog-steps")
+        Some("thread-actions" | "dialog" | "dialog-dates" | "dialog-steps" | "dialog-sections")
     )
     .then(|| "p3b".into())
 }
 
 /// The dialog Build Bot opens from Approve under `MATTY_PREVIEW=dialog`
 /// (#211): one field of each kind. `MATTY_PREVIEW=dialog-dates` opens one
-/// with Mattermost 11's date, date-and-time and multiselect fields instead.
+/// with Mattermost 11's date, date-and-time and multiselect fields instead,
+/// and `MATTY_PREVIEW=dialog-sections` one with what Mattermost 12 added.
 pub fn dialog() -> Option<std::sync::Arc<matty_api::models::OpenDialogRequest>> {
     let dialog = match value()?.as_str() {
         "dialog-dates" => sent_dialog(json!({
@@ -800,6 +801,62 @@ pub fn dialog() -> Option<std::sync::Arc<matty_api::models::OpenDialogRequest>> 
             ],
         })),
         "dialog-steps" => release_step(1, false),
+        "dialog-sections" => sent_dialog(json!({
+            "callback_id": "on-call-1482",
+            "title": "Staff the release",
+            "submit_buttons": "then",
+            "elements": [
+                {
+                    "display_name": "Tell", "name": "tell", "type": "checkbox_group",
+                    "default": "team,support",
+                    "options": [
+                        { "text": "The team", "value": "team" },
+                        { "text": "Support", "value": "support" },
+                        { "text": "Customers", "value": "customers" },
+                    ],
+                },
+                {
+                    "display_name": "On call", "name": "on_call", "type": "collapsible",
+                    "collapsible_config": { "elements": [{
+                        "display_name": "Shifts", "name": "shifts", "type": "checkbox_matrix",
+                        "default": "ada:mon,tue;priya:wed",
+                        "help_text": "Two people a day is plenty.",
+                        "matrix_config": {
+                            "rows": [
+                                { "text": "Ada Lovelace", "value": "ada" },
+                                { "text": "Priya Nair", "value": "priya" },
+                                { "text": "Tomás Rivera", "value": "tomas" },
+                            ],
+                            "columns": [
+                                { "text": "Mon", "value": "mon" },
+                                { "text": "Tue", "value": "tue" },
+                                { "text": "Wed", "value": "wed" },
+                                { "text": "Thu", "value": "thu" },
+                                { "text": "Fri", "value": "fri" },
+                            ],
+                        },
+                    }, {
+                        "display_name": "Add someone", "name": "add", "type": "action_button",
+                        "action_button": { "url": "https://ci.example.com/dialog/person" },
+                    }] },
+                },
+                {
+                    "display_name": "If it goes wrong", "name": "rollback",
+                    "type": "collapsible",
+                    "collapsible_config": { "collapsed": true, "elements": [{
+                        "display_name": "Go back to", "name": "back_to", "type": "text",
+                        "default": "1479", "optional": true,
+                    }] },
+                },
+                {
+                    "name": "then", "type": "select",
+                    "options": [
+                        { "text": "Save draft", "value": "draft" },
+                        { "text": "Save and post", "value": "post" },
+                    ],
+                },
+            ],
+        })),
         "dialog" => sent_dialog(json!({
             "callback_id": "deploy-1482",
             "title": "Approve deploy 1482",
@@ -910,16 +967,49 @@ fn release_step(step: u8, everyone: bool) -> matty_api::models::Dialog {
 
 /// Under `MATTY_PREVIEW=dialog-steps` there is no integration, so the
 /// preview answers the first step with the second, as a Mattermost 11
-/// integration would.
+/// integration would. Under `MATTY_PREVIEW=dialog-sections` it answers the
+/// button in the form with one that goes over it.
 pub fn dialog_answer(
+    event: &crate::interactive_dialog::InteractiveDialogEvent,
+) -> Vec<crate::interactive_dialog::DialogChange> {
+    use crate::interactive_dialog::{DialogChange, InteractiveDialogEvent};
+    match event {
+        InteractiveDialogEvent::Press(press) => {
+            let person = sent_dialog(json!({
+                "callback_id": "person", "title": "Add someone to the shifts",
+                "submit_label": "Add",
+                "elements": [{
+                    "display_name": "Person", "name": "person", "type": "select",
+                    "data_source": "users",
+                }],
+            }));
+            let trigger = "person".to_owned();
+            vec![
+                DialogChange::Pressed {
+                    number: press.number,
+                    trigger_id: trigger.clone(),
+                },
+                DialogChange::Open(std::sync::Arc::new(matty_api::models::OpenDialogRequest {
+                    trigger_id: trigger,
+                    url: press.url.clone(),
+                    dialog: person,
+                })),
+            ]
+        }
+        _ => step_answer(event).into_iter().collect(),
+    }
+}
+
+fn step_answer(
     event: &crate::interactive_dialog::InteractiveDialogEvent,
 ) -> Option<crate::interactive_dialog::DialogChange> {
     use crate::interactive_dialog::{DialogChange, InteractiveDialogEvent};
-    if !preview_is("dialog-steps") {
+    if !preview_is("dialog-steps") && !preview_is("dialog-sections") {
         return None;
     }
     let submit = match event {
         InteractiveDialogEvent::Submit(submit) => submit,
+        InteractiveDialogEvent::Press(_) => return None,
         InteractiveDialogEvent::Lookup(lookup) => {
             let clusters = [
                 ("eu-central-1a", "Frankfurt A"),
@@ -1451,6 +1541,9 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
             )
         });
     }
+    if id == "general" && preview_is("blocks") {
+        posts.extend(blocks_posts());
+    }
     let direct = matches!(row.kind, ChannelKind::Direct { .. });
     // #town-square runs sync's own transcript over server posts, so it
     // shows what system and plugin posts become (#104).
@@ -1897,6 +1990,85 @@ pub fn mentions() -> Vec<ListedPost> {
             item
         })
         .collect()
+}
+
+/// `MATTY_PREVIEW=blocks`: buttons in a message's text, and a message laid
+/// out in Mattermost Blocks.
+fn blocks_posts() -> [Post; 2] {
+    let api: matty_api::models::Post = serde_json::from_value(serde_json::json!({
+        "id": "blocks",
+        "metadata": {"images": {
+            "https://example.com/latency.png": {"width": 640, "height": 400}
+        }},
+        "props": {"mm_blocks": [
+            {"type": "column_set", "columns": [
+                {"type": "column", "width": "stretch", "gap": "none", "items": [
+                    {"type": "text", "text": "**Checkout is slow in eu-central-1**"},
+                    {"type": "text", "is_subtle": true, "size": "small",
+                     "text": "Opened by @arya 12 minutes ago"}
+                ]},
+                {"type": "column", "items": [
+                    {"type": "button", "text": "Acknowledge", "action_id": "ack",
+                     "style": "primary"}
+                ]}
+            ]},
+            {"type": "container", "accent_color": "warning", "background": "gray", "gap": "small",
+             "content": [
+                {"type": "fields", "fields": [
+                    {"label": "Status", "value": "Degraded", "short": true, "tone": "warning"},
+                    {"label": "On call", "value": "Lena Fischer", "short": true},
+                    {"label": "Runbook", "value": "Checkout latency",
+                     "url": "https://example.com/runbook"}
+                ]}
+            ]},
+            {"type": "container", "flow": "horizontal", "gap": "small", "content": [
+                {"type": "static_select", "placeholder": "Severity", "action_id": "severity",
+                 "options": [{"text": "SEV 1", "value": "1"}, {"text": "SEV 2", "value": "2"}],
+                 "initial_option": "2"},
+                {"type": "button", "text": "Roll back", "action_id": "undo", "style": "danger"},
+                {"type": "button", "text": "Snooze", "action_id": "snooze"}
+            ]},
+            {"type": "collapsible",
+             "header": [{"type": "text", "text": "**Timeline** (3 events)"}],
+             "content": [
+                {"type": "text", "text": "- 09:58 p95 passes 800 ms\n- 10:01 alert fires\n- 10:03 `checkout-2` restarts"}
+            ]},
+            {"type": "collapsible", "collapsed": true,
+             "header": [{"type": "text", "text": "**Latency, last hour**"}],
+             "content": [
+                {"type": "image", "url": "https://example.com/latency.png",
+                 "alt_text": "Latency over the last hour", "size": "large"}
+            ]}
+        ]}
+    }))
+    .unwrap_or_default();
+    let mut embeds = crate::embeds::from_post(&api);
+    for image in embeds.iter_mut().flat_map(crate::embeds::Embed::images_mut) {
+        image.loaded = Some(attachments::png(include_bytes!(
+            "../assets/preview/mockup.png"
+        )));
+    }
+    [
+        post(
+            "text-buttons",
+            "Build Bot",
+            "10:12",
+            "Today",
+            "Deploy 1482 is ready for **eu-central-1**: [Approve](mmaction://approve?deploy=1482) \
+             or [Ask for changes](mmaction://changes). It takes about six minutes, and you can \
+             [follow it](https://example.com/deploys/1482) from the start.",
+        ),
+        Post {
+            embeds,
+            ..post(
+                "blocks",
+                "Incident Bot",
+                "10:14",
+                "Today",
+                "New incident in #incidents",
+            )
+        },
+    ]
 }
 
 /// The fixtures' tooltip date for a day label, as if today were

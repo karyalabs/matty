@@ -220,14 +220,18 @@ impl InteractiveDialogView {
         options: Vec<(SharedString, SharedString)>,
         cx: &mut Context<Self>,
     ) {
-        if self
-            .shown
-            .as_ref()
-            .is_none_or(|shown| shown.number != number)
-        {
-            return;
-        }
-        let Some(lookup) = self.lookup_mut(field) else {
+        // It may be under another form by now.
+        let mut forms = self.shown.iter_mut().chain(&mut self.below);
+        let Some(Control::Lookup(lookup)) = forms
+            .find(|shown| shown.number == number)
+            .and_then(|shown| {
+                shown
+                    .fields
+                    .iter_mut()
+                    .find(|own| own.element.name == field)
+            })
+            .map(|field| &mut field.control)
+        else {
             return;
         };
         if lookup.asked.as_deref() != Some(query) {
@@ -351,7 +355,7 @@ mod tests {
                 .iter()
                 .filter_map(|event| match event {
                     InteractiveDialogEvent::Lookup(lookup) => Some(lookup.clone()),
-                    InteractiveDialogEvent::Submit(_) => None,
+                    _ => None,
                 })
                 .collect()
         };
@@ -465,14 +469,14 @@ mod tests {
             after.update(cx, |state, cx| {
                 state.set_value(Some("MM-7".into()), window, cx)
             });
-            dialog.update(cx, |dialog, cx| dialog.submit(cx));
+            dialog.update(cx, |dialog, cx| dialog.submit(None, cx));
         });
         let submitted = events
             .borrow()
             .iter()
             .find_map(|event| match event {
                 InteractiveDialogEvent::Submit(submit) => Some(submit.clone()),
-                InteractiveDialogEvent::Lookup(_) => None,
+                _ => None,
             })
             .expect("submitted");
         assert_eq!(

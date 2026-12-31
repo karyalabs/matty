@@ -30,7 +30,7 @@ class const ChosenBurn(final String channelId, {super.key}) extends StatelessWid
       spacing: 8,
       children: [
         Padding(
-          padding: const .only(left: besideButton),
+          padding: const .directional(start: besideButton),
           child: Icon(LucideIcons.flame, size: 16, color: color),
         ),
         Expanded(

@@ -621,11 +621,7 @@ pub fn flag_form() -> Option<FlagForm> {
 #[frb(sync)]
 pub fn flag_message(account: String, post_id: String, reason: String, comment: String) -> bool {
     session::act_on(&account, |session| {
-        session.send(Request::FlagPost {
-            post_id,
-            reason,
-            comment: comment.trim().to_owned(),
-        });
+        session.flag(post_id, reason, comment.trim().to_owned());
     })
 }
 

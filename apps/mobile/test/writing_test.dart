@@ -20,6 +20,42 @@ import 'support.dart';
 void main() {
   setUpAll(loadRust);
 
+  testWidgets('a notice leaves the box to write in free', (tester) async {
+    await begin(tester);
+    await enter(tester, 'Town Square');
+    await tester.tap(find.text('Town Square'));
+    await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
+    await tester.enterText(find.byType(TextField), 'One\nTwo\nThree');
+    await tester.pumpAndSettle();
+    core.failures.add('That did not work.');
+    await waitFor(tester, () => shows('That did not work.'));
+    await tester.pump(const Duration(seconds: 1));
+    final notice = tester.getRect(find.text('That did not work.'));
+    expect(notice.bottom, lessThan(tester.getRect(find.byType(Composer)).top));
+    await tester.tap(find.byTooltip('Send'));
+    await waitFor(tester, () => core.channels['town']!.last.source.startsWith('One'));
+    await stop(tester);
+  });
+
+  testWidgets('a notice stays on a small screen with the keyboard up', (tester) async {
+    await begin(tester);
+    await enter(tester, 'Town Square');
+    await tester.tap(find.text('Town Square'));
+    await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
+    // A phone on its side.
+    tester.view
+      ..physicalSize = const Size(800, 360) * tester.view.devicePixelRatio
+      ..viewInsets = FakeViewPadding(bottom: 200 * tester.view.devicePixelRatio);
+    await tester.enterText(find.byType(TextField), 'One\nTwo');
+    await tester.pumpAndSettle();
+    core.failures.add('That did not work.');
+    await waitFor(tester, () => shows('That did not work.'));
+    await tester.pump(const Duration(seconds: 1));
+    final bar = tester.getRect(find.byType(AppBar));
+    expect(tester.getRect(find.text('That did not work.')).top, greaterThan(bar.bottom));
+    await stop(tester);
+  });
+
   testWidgets('a message is tried again, edited and deleted', (tester) async {
     await begin(tester);
     await enter(tester, 'Town Square');
@@ -476,6 +512,10 @@ void main() {
     await waitFor(tester, () => server.reminder != null);
     expect(minutesUntil(), inInclusiveRange(58, 60));
     server.reminder = null;
+    // The notice of it lies over the newest message, until it is swiped away.
+    await tester.drag(find.textContaining('You will b'), const Offset(0, 100));
+    await tester.pumpAndSettle();
+    expect(find.byType(SnackBar), findsNothing);
     await remind('Another time');
     if (defaultTargetPlatform == TargetPlatform.iOS) {
       await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));

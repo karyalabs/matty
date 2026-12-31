@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'channels.dart';
 import 'core.dart';
+import 'direction.dart';
 import 'form.dart';
 import 'lists.dart';
 import 'parts.dart';
@@ -273,7 +274,7 @@ class _ForwardScreenState extends State<ForwardScreen> with ForAccount {
   Widget build(BuildContext context) => Screen(
     appBar: AppBar(
       titleSpacing: 0,
-      title: Text('Forward to ${widget.name}', overflow: .ellipsis),
+      title: Text('Forward to ${isolated(widget.name)}', overflow: .ellipsis),
       bottom: const BarLine(),
     ),
     body: ListView(

@@ -178,6 +178,31 @@ fn tab_goes_around_every_dialog(cx: &mut TestAppContext) {
     );
 }
 
+/// The form of an integration: its checkboxes, each box of a grid, what
+/// opens a section, and all its buttons.
+#[gpui_kit::test]
+fn tab_goes_around_a_form(cx: &mut TestAppContext) {
+    let (_, mut cx) = common::active_view(cx, "dialog-sections");
+    cx.settle();
+    let stops = stops(&mut cx, "Form");
+    let tree = reader::tree(&mut cx);
+    let grid = |node: &&Node| node.role() == "Group" && node.label() == "Shifts";
+    assert!(tree.reached().iter().any(grid), "the grid has its name");
+    let missed = unreached(&tree, &stops);
+    assert!(missed.is_empty(), "no key gets to {missed:#?}");
+    for name in [
+        "Support",
+        "Priya Nair, Wed",
+        "If it goes wrong",
+        "Save draft",
+    ] {
+        assert!(
+            stops.iter().any(|(_, stop)| stop == name),
+            "{name}: {stops:#?}"
+        );
+    }
+}
+
 /// The right pane's own controls come one after another, from its first
 /// button to the handle that sizes it.
 #[gpui_kit::test]
@@ -196,8 +221,12 @@ fn tab_goes_through_every_pane(cx: &mut TestAppContext) {
         let nodes = tree.reached();
         let named = |name: &str| *nodes.iter().find(|node| node.label() == name).unwrap();
         let [left, ..] = named("Resize right pane").bounds();
-        cx.simulate_accessibility_action(named("Expand").id, AccessibleAction::Focus);
-        let mut stops = vec![stop(named("Expand"))];
+        // Where Matty draws the window's own buttons, as on Windows, they
+        // are in a row with Recent mentions, above Expand.
+        let first = |node: &&&Node| ["Expand", "Recent mentions"].contains(&node.label());
+        let first = nodes.iter().find(first).unwrap();
+        cx.simulate_accessibility_action(first.id, AccessibleAction::Focus);
+        let mut stops = vec![stop(first)];
         while stops.last().unwrap().1 != "Resize right pane" {
             assert!(stops.len() < 40, "{what}: {stops:#?}");
             cx.press("tab");

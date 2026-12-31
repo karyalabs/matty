@@ -8,7 +8,7 @@ use std::sync::{Arc, Barrier};
 
 use matty_api::models::Draft;
 use matty_store::outbox::{self, Outgoing};
-use matty_store::{LATEST_VERSION, Store, StoreError, damaged_copy, posts, unsent};
+use matty_store::{LATEST_VERSION, Store, StoreError, damaged_copy, posts, search_index, unsent};
 
 use super::count;
 
@@ -141,6 +141,43 @@ fn a_bad_page_where_any_table_or_index_begins_is_found_at_the_next_start() {
             assert_eq!((rebuilt.sends, rebuilt.drafts, rebuilt.marks), (1, 1, 3));
         }
         assert_eq!(count(store.conn(), "channels"), 0);
+    }
+}
+
+/// A damaged search index is taken off by itself, so it is no reason to
+/// begin the cache again.
+#[test]
+fn a_damaged_search_index_does_not_cost_the_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let whole = dir.path().join("whole.sqlite");
+    with_unsent(&whole);
+    let store = Store::open(&whole).unwrap();
+    let post = matty_api::models::Post {
+        id: "p1".into(),
+        channel_id: "c1".into(),
+        message: "a word".into(),
+        ..Default::default()
+    };
+    posts::insert_posts(store.conn(), &[post]).unwrap();
+    search_index::build(store.conn()).unwrap();
+    let parts: Vec<String> = store
+        .conn()
+        .prepare("SELECT name FROM sqlite_schema WHERE name LIKE 'posts_search%' AND rootpage > 0")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    drop(store);
+    assert!(parts.len() > 3);
+    for (n, part) in parts.iter().enumerate() {
+        let path = dir.path().join(format!("{n}.sqlite"));
+        std::fs::copy(&whole, &path).unwrap();
+        spoil(&path, part);
+        let (store, rebuilt) = Store::open_or_rebuild(&path).unwrap();
+        assert_eq!(rebuilt, None, "{part}");
+        assert!(search_index::remove(store.conn()).unwrap(), "{part}");
+        assert!(posts::exists(store.conn(), "p1").unwrap(), "{part}");
     }
 }
 

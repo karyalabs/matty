@@ -85,6 +85,10 @@ dialog-datetime-placeholder = Select a date and time
 dialog-multiselect-placeholder = Choose one or more
 # Under an optional single-choice field in an integration dialog, once something is picked.
 dialog-radio-clear = Clear selection
+# In an integration dialog, in place of a field of a kind this Matty is too old for.
+dialog-unknown-part = Matty can't show this part of the form.
+# A screen reader's name for a button in a message's text that waits for the server.
+text-button-sending = { $name } (sending)
 notice-reminder-30-minutes = Reminder set for 30 minutes from now
 notice-reminder-1-hour = Reminder set for 1 hour from now
 notice-reminder-2-hours = Reminder set for 2 hours from now
@@ -128,3 +132,7 @@ popout-other-server = Show { $server } in the main window first, then try again.
 notice-text-not-kept = Couldn't keep your message for later. It's back in the message box.
 # So many messages wait on this computer already that one more has no room.
 notice-too-many-held = { $max } messages are already waiting to be sent. Yours is back in the message box.
+
+# A screen reader's name for a part of an integration's message that opens and
+# closes, when its heading has no words.
+blocks-fold = More

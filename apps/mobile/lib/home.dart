@@ -10,6 +10,7 @@ import 'conversation.dart';
 import 'channels.dart';
 import 'core.dart';
 import 'dates.dart';
+import 'direction.dart';
 import 'emoji.dart';
 import 'lists.dart';
 import 'mfa.dart';
@@ -562,7 +563,7 @@ class const ChannelTile(final ChannelRow row, {super.key}) extends StatelessWidg
             ),
             _ => null,
           },
-          label: row.isMe ? '${row.name} (you)' : row.name,
+          label: row.isMe ? '${isolated(row.name)} (you)' : isolated(row.name),
           status: row.status,
           about: [
             ?presenceWord(row.presence),
@@ -728,36 +729,19 @@ class _MessageTileState extends State<MessageTile> {
                   child: Column(
                     crossAxisAlignment: .start,
                     children: [
-                      Row(
-                        crossAxisAlignment: .baseline,
-                        textBaseline: .alphabetic,
-                        spacing: 8,
-                        children: [
-                          Expanded(
-                            child: Tagged(
-                              row.tag,
-                              WithStatus(
-                                row.status,
-                                Text(
-                                  row.isMe ? '${row.name} (you)' : row.name,
-                                  overflow: .ellipsis,
-                                  style: text.bodyLarge!.copyWith(
-                                    fontWeight: strong ? .w600 : .w400,
-                                  ),
-                                ),
-                              ),
+                      Dated(
+                        Tagged(
+                          row.tag,
+                          WithStatus(
+                            row.status,
+                            Text(
+                              row.isMe ? '${isolated(row.name)} (you)' : isolated(row.name),
+                              overflow: .ellipsis,
+                              style: text.bodyLarge!.copyWith(fontWeight: strong ? .w600 : .w400),
                             ),
                           ),
-                          if (row.lastPostAt > 0)
-                            ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 120),
-                              child: Text(
-                                Moment(row.lastPostAt).short(context),
-                                textAlign: .end,
-                                style: text.bodySmall!.copyWith(color: colors.onSurfaceVariant),
-                              ),
-                            ),
-                        ],
+                        ),
+                        date: row.lastPostAt > 0 ? Moment(row.lastPostAt).short(context) : null,
                       ),
                       // Also while it is on its way, or the name would move.
                       if (row.preview.isNotEmpty || row.lastPostAt > 0 || strong)
@@ -769,7 +753,7 @@ class _MessageTileState extends State<MessageTile> {
                                 TextSpan(
                                   children: [
                                     if (row.previewBot) BotTag.span,
-                                    ...emojiSized(row.preview, text.bodyMedium!),
+                                    ...emojiSized(isolatedLine(row.preview), text.bodyMedium!),
                                   ],
                                 ),
                                 maxLines: 1,

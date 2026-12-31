@@ -163,8 +163,72 @@ void _fill(FakeServer server) {
       'The offer goes out today.',
       at: .now().subtract(const Duration(hours: 1)),
       type: 'burn_on_read',
+    )
+    ..say(
+      'cyd',
+      'town',
+      'Release 7 is ready for the last check: [Approve](mmaction://ship?ticket=7) or '
+          '[Ask for changes](mmaction://changes).',
+      at: .now().subtract(const Duration(minutes: 30)),
+    )
+    ..say(
+      'bea',
+      'town',
+      'Checkout is slow again.',
+      at: .now().subtract(const Duration(minutes: 20)),
+      props: const {'mm_blocks': _incident},
     );
 }
+
+/// A message laid out with Mattermost Blocks.
+const _incident = [
+  {
+    'type': 'container',
+    'accent_color': 'warning',
+    'background': 'gray',
+    'gap': 'small',
+    'content': [
+      {
+        'type': 'fields',
+        'fields': [
+          {'label': 'Status', 'value': 'Degraded', 'short': true, 'tone': 'warning'},
+          {'label': 'On call', 'value': 'Eve Lindqvist', 'short': true},
+        ],
+      },
+    ],
+  },
+  {
+    'type': 'container',
+    'flow': 'horizontal',
+    'gap': 'small',
+    'content': [
+      {'type': 'button', 'text': 'Acknowledge', 'action_id': 'ship', 'style': 'primary'},
+      {'type': 'button', 'text': 'Roll back', 'action_id': 'undo', 'style': 'danger'},
+    ],
+  },
+  {
+    'type': 'collapsible',
+    'header': [
+      {'type': 'text', 'text': '**Timeline** (3 events)'},
+    ],
+    'content': [
+      {
+        'type': 'text',
+        'text': '- 09:58 p95 passes 800 ms\n- 10:01 alert fires\n- 10:03 `checkout-2` restarts',
+      },
+    ],
+  },
+  {
+    'type': 'collapsible',
+    'collapsed': true,
+    'header': [
+      {'type': 'text', 'text': '**What we tried**'},
+    ],
+    'content': [
+      {'type': 'text', 'text': 'A restart.'},
+    ],
+  },
+];
 
 Map<String, Object?> _hook(String id, String channel, String name, String about) => {
   'id': id,

@@ -1,13 +1,16 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:cupertino_ui/cupertino_ui.dart'
     show CupertinoDatePicker, CupertinoSlidingSegmentedControl;
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/rendering.dart' show RenderProxyBox;
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'core.dart';
+import 'direction.dart';
 import 'files.dart';
 import 'form.dart';
 import 'sign_in.dart';
@@ -118,7 +121,7 @@ class const BotTag({super.key}) extends StatelessWidget {
   static final InlineSpan span = WidgetSpan(
     alignment: .middle,
     child: Padding(
-      padding: const .only(right: 8),
+      padding: const .directional(end: 8),
       // It grows with the line it is in.
       child: MediaQuery.withNoTextScaling(child: const BotTag()),
     ),
@@ -201,9 +204,9 @@ class const PresenceAvatar({
       children: [
         Avatar(userId: userId, name: name, size: size),
         if (presence != null)
-          Positioned(
+          PositionedDirectional(
             // On the edge of the circle.
-            right: size * .146 - dot / 2,
+            end: size * .146 - dot / 2,
             bottom: size * .146 - dot / 2,
             child: Container(
               width: dot,
@@ -267,7 +270,9 @@ class const ListHeading(
 }) extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
-    padding: end == null ? const .fromLTRB(16, 16, 16, 4) : const .only(left: 16, top: 4, right: 4),
+    padding: end == null
+        ? const .fromLTRB(16, 16, 16, 4)
+        : const .directional(start: 16, top: 4, end: 4),
     child: Row(
       children: [
         Expanded(
@@ -321,6 +326,40 @@ class const LineIcon(
       child: Icon(icon, size: size, color: color ?? style.color, semanticLabel: label),
     ),
   );
+}
+
+/// A [title] with when it was at the end of its line. A date with its year
+/// takes two lines when text is large, and goes below when it is so large that
+/// little of the title would be left.
+class const Dated(final Widget title, {super.key, required final String? date})
+    extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final style = TextTheme.of(context).bodySmall!
+        .copyWith(color: ColorScheme.of(context).onSurfaceVariant);
+    if (MediaQuery.textScalerOf(context).scale(16) > 32) {
+      return Column(
+        crossAxisAlignment: .start,
+        children: [
+          title,
+          if (date case final date?) Text(date, style: style),
+        ],
+      );
+    }
+    return Row(
+      crossAxisAlignment: .baseline,
+      textBaseline: .alphabetic,
+      spacing: 8,
+      children: [
+        Expanded(child: title),
+        if (date case final date?)
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 120),
+            child: Text(date, textAlign: .end, style: style),
+          ),
+      ],
+    );
+  }
 }
 
 /// The end of a list that goes on. It asks for more when it comes on screen.
@@ -406,33 +445,38 @@ class _SearchBoxState extends State<SearchBox> {
     final quiet = ColorScheme.of(context).onSurfaceVariant;
     return Padding(
       padding: const .fromLTRB(16, 4, 16, 8),
-      child: TextField(
-        controller: _text,
-        focusNode: _focus,
-        autofocus: widget.autofocus,
-        textInputAction: .search,
-        onSubmitted: (text) => widget.onSearch?.call(text.trim()),
-        autocorrect: false,
-        decoration: InputDecoration(
-          hintText: widget.hint,
-          prefixIcon: Padding(
-            padding: const .only(left: 12, right: 8),
-            child: Icon(LucideIcons.search, size: 20, color: quiet),
+      child: Written(
+        _text,
+        name: widget.hint,
+        builder: (direction) => TextField(
+          controller: _text,
+          textDirection: direction,
+          focusNode: _focus,
+          autofocus: widget.autofocus,
+          textInputAction: .search,
+          onSubmitted: (text) => widget.onSearch?.call(text.trim()),
+          autocorrect: false,
+          decoration: InputDecoration(
+            hintText: widget.hint,
+            prefixIcon: Padding(
+              padding: const .directional(start: 12, end: 8),
+              child: Icon(LucideIcons.search, size: 20, color: quiet),
+            ),
+            prefixIconConstraints: const BoxConstraints(),
+            suffixIcon: ValueListenableBuilder(
+              valueListenable: _text,
+              builder: (context, value, _) => value.text.isEmpty
+                  ? const SizedBox.shrink()
+                  : IconButton(
+                      tooltip: 'Clear',
+                      onPressed: _clear,
+                      icon: Icon(LucideIcons.x, size: 20, color: quiet),
+                    ),
+            ),
+            suffixIconConstraints: const BoxConstraints(),
+            contentPadding: const .symmetric(vertical: fieldInset),
+            border: boxBorder,
           ),
-          prefixIconConstraints: const BoxConstraints(),
-          suffixIcon: ValueListenableBuilder(
-            valueListenable: _text,
-            builder: (context, value, _) => value.text.isEmpty
-                ? const SizedBox.shrink()
-                : IconButton(
-                    tooltip: 'Clear',
-                    onPressed: _clear,
-                    icon: Icon(LucideIcons.x, size: 20, color: quiet),
-                  ),
-          ),
-          suffixIconConstraints: const BoxConstraints(),
-          contentPadding: const .symmetric(vertical: fieldInset),
-          border: boxBorder,
         ),
       ),
     );
@@ -967,7 +1011,7 @@ class const SettingRow(
                   ],
                 ),
               ),
-              if (leads && onTap != null) Icon(LucideIcons.chevronRight, size: 16, color: quiet),
+              if (leads && onTap != null) Icon(LucideIcons.chevronRightDir, size: 16, color: quiet),
             ],
           ),
         ),
@@ -978,15 +1022,93 @@ class const SettingRow(
 
 /// A screen with its bar. On its side, a phone has its camera in the way of
 /// what is at the edge, so the screen stays clear of it, as its bar does.
-class const Screen({super.key, final PreferredSizeWidget? appBar, final Widget? body})
-    extends StatelessWidget {
+///
+/// Notices show above [foot], such as the box to write in, however tall it is.
+class const Screen({
+  super.key,
+  final PreferredSizeWidget? appBar,
+  final Widget? body,
+  final Widget? foot,
+}) extends StatefulWidget {
   @override
-  Widget build(BuildContext context) => OwnKeyboard(
-    child: Scaffold(
-      appBar: appBar,
-      body: SafeArea(top: false, bottom: false, child: body ?? const SizedBox()),
-    ),
-  );
+  State<Screen> createState() => _ScreenState();
+}
+
+class _ScreenState extends State<Screen> {
+  double _foot = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final body = widget.body ?? const SizedBox();
+    final foot = widget.foot;
+    Widget screen(Widget body) => OwnKeyboard(
+      child: Scaffold(
+        appBar: widget.appBar,
+        body: SafeArea(top: false, bottom: false, child: body),
+      ),
+    );
+    if (foot == null) return screen(body);
+    final theme = Theme.of(context);
+    final notices = theme.snackBarTheme;
+    final media = MediaQuery.of(context);
+    // On its side with the keyboard up, a phone has no room left above a tall
+    // foot: the notice then lies over it, rather than off the screen.
+    final free =
+        media.size.height -
+        media.viewInsets.bottom -
+        media.padding.top -
+        (widget.appBar?.preferredSize.height ?? 0) -
+        media.textScaler.scale(72);
+    return Theme(
+      data: theme.copyWith(
+        snackBarTheme: notices.copyWith(
+          insetPadding: notices.insetPadding!.copyWith(
+            bottom: math.max(0, math.min(_foot - media.padding.bottom, free)) + 8,
+          ),
+        ),
+      ),
+      child: screen(
+        // What is on the screen is not drawn again as the foot grows.
+        Theme(
+          data: theme,
+          child: Column(
+            children: [
+              Expanded(child: body),
+              _Measured(
+                onHeight: (height) {
+                  if (mounted && height != _foot) setState(() => _foot = height);
+                },
+                child: foot,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Tells how tall [child] is once it changed.
+class const _Measured({required final ValueChanged<double> onHeight, super.child})
+    extends SingleChildRenderObjectWidget {
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderMeasured(onHeight);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderMeasured renderObject) =>
+      renderObject.onHeight = onHeight;
+}
+
+class _RenderMeasured(var ValueChanged<double> onHeight) extends RenderProxyBox {
+  double? _told;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    if (size.height == _told) return;
+    _told = size.height;
+    WidgetsBinding.instance.addPostFrameCallback((_) => onHeight(size.height));
+  }
 }
 
 /// Makes room for the keyboard only when a field in [child] opened it. The
@@ -1526,7 +1648,7 @@ class const SwitchRow(
 }) extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SwitchListTile.adaptive(
-    contentPadding: inForm ? .zero : const .only(left: 16, right: 12),
+    contentPadding: inForm ? .zero : const .directional(start: 16, end: 12),
     minTileHeight: about.isEmpty ? 52 : 60,
     value: value,
     onChanged: onChanged,

@@ -159,7 +159,9 @@ fn trim_history(
             Ok(removed)
         }
         Err(error) => {
-            conn.execute_batch("ROLLBACK")?;
+            // On a full disk SQLite has rolled back by itself, and there is
+            // nothing left to undo: the first error is the one to tell.
+            let _ = conn.execute_batch("ROLLBACK");
             Err(error)
         }
     }

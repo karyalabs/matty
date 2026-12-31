@@ -1,5 +1,7 @@
 // What integrations send and ask.
 
+import 'dart:async';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' hide FormField;
@@ -332,11 +334,21 @@ void main() {
     expect(shows(' Not for everyone. '), isTrue);
     server.breaks.clear();
     await tester.pumpAndSettle();
+    // A second try while the server is slow is not a second report.
+    final held = server.holds['POST content_flagging/post/${post.id}/flag'] = Completer();
     await tester.tap(find.text('Submit'));
+    await tester.pump(const Duration(seconds: 31));
+    await waitFor(tester, () => shows('The server did not answer. Try again.'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Submit'));
+    await tester.pump();
+    held.complete();
     await waitFor(tester, () => server.reports.isNotEmpty);
     expect(server.reports.single.$1, post.id);
     expect(server.reports.single.$2, {'reason': 'Other', 'comment': 'Not for everyone.'});
     await waitFor(tester, () => shows('Message sent to Content Reviewers.'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 500)));
+    expect(server.reports, hasLength(1));
     await stop(tester);
   });
 

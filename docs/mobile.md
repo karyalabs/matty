@@ -19,7 +19,14 @@ look like the chat apps people already know, and need no learning.
 - Colors and text sizes are in `lib/theme.dart`. Screens take them from
   `ColorScheme.of(context)` and `TextTheme.of(context)`.
 - Everything that can be tapped is 44 points or more, and every screen has to
-  fit text at twice the size.
+  fit text at 3.1 times the size, the most an iPhone has.
+- Say start and end, not left and right (`.directional`, `centerStart`, the
+  icons that end in `Dir`), so that a screen can be mirrored. Text that people
+  wrote goes its own way: `Blocks` and `SpanText` see to it in messages. A name
+  in a line of other words needs `isolated`, and a box to type in `Written`, both
+  in `lib/direction.dart`.
+- What needs a real phone is in
+  [phone-accessibility.md](journeys/phone-accessibility.md).
 - Text is 28 for a tab's title, 20 for the team, 17 for a channel's title, 16
   for messages and rows, 14 for headers and counts, and 13 for times. Boxes to
   type in are 44 high, bars 52, the tab bar 54, and a pill or a row of filters
@@ -388,8 +395,13 @@ gh workflow run mobile.yml --ref my-branch -f phones=new -f walks="channel files
 
 It takes about half an hour, and the pictures are in the run's `walk-*`
 artifacts. `-f app_from=<run>` takes the app an earlier run built, for when only
-the walks changed. A walk is a function in that script. It is no test: nothing
-runs it on its own, and somebody has to look at the pictures.
+the walks changed. The app reaches the server over a line the script holds, so
+walks can lose it, hang it or slow it down, and end the app as Android does:
+`offline`, `send_now`, `turn` and `day`, which is seven minutes of chatting on
+a line that keeps going bad.
+
+A walk is a function in that script. It is no test: nothing runs it on its own,
+and somebody has to look at the pictures.
 
 ## Licenses
 

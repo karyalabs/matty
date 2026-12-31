@@ -1,11 +1,12 @@
-//! What the user read, and the drafts they changed, that the server does not
-//! have yet. Each is a sync cursor, so it survives a quit without a schema
+//! What the user read, and the drafts and preferences they changed, that the
+//! server does not have yet. Each is a sync cursor, so it survives a quit without a schema
 //! change, and goes to the server with the next load.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use matty_api::models::Draft;
+use matty_api::models::{Draft, Preference};
 use rusqlite::{Connection, params};
+use serde::{Deserialize, Serialize};
 
 use crate::Result;
 
@@ -176,6 +177,112 @@ fn parse_draft(key: &str, value: &str) -> Option<KeptDraft> {
     })
 }
 
+/// The prefix of a preference's key: its category and name follow, with a line
+/// break between them.
+const PREFERENCE: &str = "unsent_preference:";
+
+/// A change to a preference that the server may not have yet.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptPreference {
+    /// What it was set to, or what was removed.
+    pub preference: Preference,
+    /// Whether it was removed.
+    pub removed: bool,
+    /// What the server may still have of it: what it was before, then each
+    /// change made here since, this one last.
+    known: Vec<String>,
+}
+
+impl KeptPreference {
+    fn is(&self, preference: &Preference, removed: bool) -> bool {
+        self.preference == *preference && self.removed == removed
+    }
+
+    /// Whether `theirs`, the server's value, is what this was made on or came
+    /// from here, rather than from another device since.
+    pub fn is_newer_than(&self, theirs: Option<&str>) -> bool {
+        self.known.contains(&value_hash(theirs))
+    }
+}
+
+/// A preference's value, short; none is a removed one. As with [`content`],
+/// another Rust version may give another answer: the server's value then wins.
+fn value_hash(value: Option<&str>) -> String {
+    let mut hasher = DefaultHasher::new();
+    value.hash(&mut hasher);
+    format!("{:x}", hasher.finish())
+}
+
+fn preference_key(preference: &Preference) -> String {
+    format!("{PREFERENCE}{}\n{}", preference.category, preference.name)
+}
+
+/// The kept change to one preference.
+fn kept_preference(conn: &Connection, preference: &Preference) -> Result<Option<KeptPreference>> {
+    let value = crate::posts::cursor(conn, &preference_key(preference))?;
+    Ok(value.and_then(|value| serde_json::from_str(&value).ok()))
+}
+
+fn store_preference(conn: &Connection, kept: &KeptPreference) -> Result<()> {
+    let value = serde_json::json!(kept).to_string();
+    crate::posts::set_cursor(conn, &preference_key(&kept.preference), &value)
+}
+
+/// Keeps a change to a preference until the server has it. It must run before
+/// the change is stored: the value there is what it was made on.
+pub fn keep_preference(conn: &Connection, preference: &Preference, removed: bool) -> Result<()> {
+    let mut known = match kept_preference(conn, preference)? {
+        Some(before) => before.known,
+        None => {
+            let stored = crate::sidebar::preference(conn, &preference.category, &preference.name)?;
+            vec![value_hash(stored.as_deref())]
+        }
+    };
+    known.push(value_hash((!removed).then_some(preference.value.as_str())));
+    // As in [`KeptDraft::new`].
+    if known.len() > SENT {
+        known.remove(SENT / 2);
+    }
+    let kept = KeptPreference {
+        preference: preference.clone(),
+        removed,
+        known,
+    };
+    store_preference(conn, &kept)
+}
+
+/// Forgets a kept change that will not be sent again, unless the preference
+/// changed here once more.
+pub fn forget_preference(conn: &Connection, preference: &Preference, removed: bool) -> Result<()> {
+    if kept_preference(conn, preference)?.is_some_and(|kept| kept.is(preference, removed)) {
+        conn.prepare_cached("DELETE FROM sync_cursors WHERE key = ?1")?
+            .execute([preference_key(preference)])?;
+    }
+    Ok(())
+}
+
+/// The server took a change. One made here since stays kept, on top of it.
+pub fn preference_sent(conn: &Connection, preference: &Preference, removed: bool) -> Result<()> {
+    forget_preference(conn, preference, removed)?;
+    if let Some(mut kept) = kept_preference(conn, preference)? {
+        let sent = value_hash((!removed).then_some(preference.value.as_str()));
+        if let Some(at) = kept.known.iter().position(|known| *known == sent) {
+            kept.known.drain(..at);
+            store_preference(conn, &kept)?;
+        }
+    }
+    Ok(())
+}
+
+/// Every kept preference change.
+pub fn kept_preferences(conn: &Connection) -> Result<Vec<KeptPreference>> {
+    let kept = with_prefix(conn, PREFERENCE)?;
+    Ok(kept
+        .iter()
+        .filter_map(|(_, value)| serde_json::from_str(value).ok())
+        .collect())
+}
+
 /// Every cursor whose key starts with `prefix`, as (the rest of it, value).
 fn with_prefix(conn: &Connection, prefix: &str) -> Result<Vec<(String, String)>> {
     // `;` follows `:`, so this is every key with the prefix, off the index.
@@ -238,6 +345,48 @@ mod tests {
         forget_draft(conn, "c1", "")?;
         assert_eq!(kept_draft(conn, "c1", "")?, None);
         assert_eq!(kept(conn, Read::Channel)?, []);
+        Ok(())
+    }
+
+    #[test]
+    fn a_kept_preference_knows_what_came_from_here() -> Result<()> {
+        let store = Store::open_in_memory()?;
+        let conn = store.conn();
+        let note = |value: &str| Preference {
+            user_id: "me".into(),
+            category: "matty_notes".into(),
+            name: "ada, the first".into(),
+            value: value.into(),
+        };
+        let change = |value: &str| -> Result<()> {
+            keep_preference(conn, &note(value), false)?;
+            crate::sidebar::upsert_preferences(conn, &[note(value)])
+        };
+        let only = || -> Result<KeptPreference> { Ok(kept_preferences(conn)?.remove(0)) };
+        crate::sidebar::upsert_preferences(conn, &[note("old")])?;
+        change("one")?;
+        change("two")?;
+        let kept = only()?;
+        assert_eq!(kept.preference, note("two"));
+        assert!(kept.is_newer_than(Some("old")) && kept.is_newer_than(Some("one")));
+        assert!(!kept.is_newer_than(Some("theirs")) && !kept.is_newer_than(None));
+        // The first one arrived; what came before it can't come back.
+        preference_sent(conn, &note("one"), false)?;
+        assert!(!only()?.is_newer_than(Some("old")) && only()?.is_newer_than(Some("one")));
+        forget_preference(conn, &note("one"), false)?;
+        assert_eq!(kept_preferences(conn)?.len(), 1);
+        // Removed, and a new one after it.
+        keep_preference(conn, &note("two"), true)?;
+        crate::sidebar::delete_preferences(conn, &[note("two")])?;
+        preference_sent(conn, &note("two"), false)?;
+        assert!(only()?.removed && only()?.is_newer_than(None));
+        for n in 0..100 {
+            change(&n.to_string())?;
+        }
+        assert_eq!(only()?.known.len(), SENT);
+        assert!(only()?.is_newer_than(Some("two")) && only()?.is_newer_than(Some("99")));
+        preference_sent(conn, &note("99"), false)?;
+        assert_eq!(kept_preferences(conn)?, []);
         Ok(())
     }
 

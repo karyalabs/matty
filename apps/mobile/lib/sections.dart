@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'channels.dart';
 import 'core.dart';
+import 'direction.dart';
 import 'form.dart';
 import 'notes.dart';
 import 'parts.dart';
@@ -96,7 +97,7 @@ Future<void> showChannelMenu(BuildContext context, ChannelRow row) {
         ),
     ],
     last: row.canLeave ? ('Leave channel', () => leaveChannel(context, row)) : null,
-    lastIcon: LucideIcons.logOut,
+    lastIcon: LucideIcons.logOutDir,
   );
 }
 
@@ -134,7 +135,7 @@ Future<void> chooseMute(BuildContext context, ChannelRow row) async {
   final now = DateTime.now();
   final choice = await pickOne<(bool, DateTime?)>(
     context,
-    title: 'Mute ${row.name}',
+    title: 'Mute ${isolated(row.name)}',
     choices: [
       if (row.muted) ((false, null), 'Unmute'),
       ((true, now.add(const Duration(hours: 1))), 'For 1 hour'),
@@ -185,7 +186,7 @@ Future<void> _moveTo(BuildContext context, ChannelRow row, rust.ChannelPlace pla
 Future<void> _delete(BuildContext context, ChannelSection section) async {
   final sure = await confirm(
     context,
-    title: 'Delete ${section.title}?',
+    title: 'Delete ${isolated(section.title)}?',
     text: 'Its channels go back to Channels and Direct Messages. You stay in every channel.',
     action: 'Delete',
   );

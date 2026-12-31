@@ -1,0 +1,108 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 2821e48ebcd6483e3cd17e8d552aaa56ed2ec4fb..33420d6446ccc7abd7481f0ed59d4bc0026fa2be 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -364,16 +364,13 @@ dependencies = [
+ 
+ [[package]]
+ name = "fontdb"
+-version = "0.23.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "457e789b3d1202543297a350643cf459f836cade38934e7a4cf6a39e7cde2905"
++version = "0.24.0"
+ dependencies = [
+  "fontconfig-parser",
+  "log",
+  "memmap2",
+  "slotmap",
+  "tinyvec",
+- "ttf-parser",
+ ]
+ 
+ [[package]]
+@@ -994,15 +991,6 @@ version = "0.1.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "1f3ccbac311fea05f86f61904b462b55fb3df8837a366dfc601a0161d0532f20"
+ 
+-[[package]]
+-name = "ttf-parser"
+-version = "0.25.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
+-dependencies = [
+- "core_maths",
+-]
+-
+ [[package]]
+ name = "unicode-bidi"
+ version = "0.3.18"
+diff --git a/Cargo.toml b/Cargo.toml
+index 4fa0b2bb5e957c64b064269329633bc7ecbbb00c..23536e6ebfe75671ed4dad5c985b304ac88a8741 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -216,3 +216,7 @@ opt-level = 1
+ [[test]]
+ name = "fallback_fonts"
+ path = "tests/fallback_fonts.rs"
++
++[[test]]
++name = "numbers_first"
++path = "tests/numbers_first.rs"
+diff --git a/src/shape.rs b/src/shape.rs
+index c4c0854b0d68d80e631551b34e0c844d2b35af35..87c546fb93d942cda1253e5766df76139671a671 100644
+--- a/src/shape.rs
++++ b/src/shape.rs
+@@ -1755,7 +1755,13 @@ impl ShapeLine {
+         let start = if let Some(s) = start_opt {
+             s
+         } else {
+-            SpanWordGlyphPos::ZERO
++            // The words of a span against the line's direction are taken from
++            // its last, so the line starts after that one.
++            let mut start = SpanWordGlyphPos::ZERO;
++            if let Some(first) = spans.first().filter(|span| span.level.is_rtl() != rtl) {
++                start.word = first.words.len();
++            }
++            start
+         };
+ 
+         let span_indices: Vec<usize> = if matches!(direction, LayoutDirection::Forward) {
+diff --git a/tests/numbers_first.rs b/tests/numbers_first.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..447eaa0b644d487eadafe16e4416134ff34837f2
+--- /dev/null
++++ b/tests/numbers_first.rs
+@@ -0,0 +1,33 @@
++use cosmic_text::{Attrs, AttrsList, Family, FontSystem, ShapeLine, Shaping, Wrap};
++
++// A number reads from the left in right-to-left text. At its start, where it
++// is the first thing laid out, its last word was left out.
++#[test]
++fn a_number_before_right_to_left_text_is_laid_out() {
++    let mut font_system =
++        FontSystem::new_with_locale_and_db("en-US".into(), fontdb::Database::new());
++    font_system.db_mut().load_fonts_dir("fonts");
++    let attrs = Attrs::new().family(Family::Name("Noto Sans Hebrew"));
++    for text in [
++        "5שנה",
++        "2024 שנה טובה",
++        "12:30 +5 שנה",
++        "שנה 2024",
++        "1 2 שנה",
++    ] {
++        let line = ShapeLine::new(
++            &mut font_system,
++            text,
++            &AttrsList::new(&attrs),
++            Shaping::Advanced,
++            4,
++        );
++        for wrap in [Wrap::None, Wrap::Word] {
++            let lines = line.layout(16., None, wrap, None, None, Default::default());
++            let mut starts: Vec<_> = lines[0].glyphs.iter().map(|glyph| glyph.start).collect();
++            starts.sort();
++            let expected: Vec<_> = text.char_indices().map(|(at, _)| at).collect();
++            assert_eq!(starts, expected, "{text} {wrap:?}");
++        }
++    }
++}
