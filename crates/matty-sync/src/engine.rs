@@ -817,6 +817,16 @@ impl Dirty {
     }
 }
 
+/// The server's copy of a scheduled message that was sent early.
+enum Early {
+    /// It is being deleted.
+    First(Box<matty_api::models::ScheduledPost>),
+    /// The server could not be reached, so it goes with the next connection.
+    Waits,
+    /// It is being deleted again. The first try may have come through.
+    Again,
+}
+
 /// An image asked for before the account loaded.
 enum WaitingImage {
     /// An attached one.
@@ -977,6 +987,9 @@ pub(crate) struct Engine {
     deleting: BTreeSet<String>,
     /// Scheduled rows stay visible until the server confirms cancellation.
     cancelling: BTreeSet<String>,
+    /// Of those, the ones sent early. The server's copy has to go, or it sends
+    /// the message a second time when its moment comes.
+    sent_early: BTreeMap<String, Early>,
     /// The newest write to each thing ([`Write::changes`]) still on its way: it
     /// closes when that write's request is done. Each write runs as its own
     /// task, so two of them (an edit and its Undo, a reaction and its removal)
@@ -1073,6 +1086,7 @@ impl Engine {
             holds: HashMap::new(),
             deleting: BTreeSet::new(),
             cancelling: BTreeSet::new(),
+            sent_early: BTreeMap::new(),
             writing: HashMap::new(),
             uploads: HashMap::new(),
             media: None,
@@ -2465,6 +2479,8 @@ impl Engine {
                     else {
                         continue;
                     };
+                    let early = Early::First(Box::new(post.clone()));
+                    self.sent_early.insert(id.clone(), early);
                     let now = posts::now_ms();
                     let outgoing = Outgoing {
                         pending_post_id: outbox::pending_id(&tx, &me, now)?,
@@ -3345,7 +3361,8 @@ impl Engine {
 
     /// Sends the held deletes whose time has come (#1542): every one held
     /// before this run started, too. Without a session they wait for the
-    /// next connection; a later one gets its own wake.
+    /// next connection; a later one gets its own wake. So do the scheduled
+    /// copies of messages that were sent early.
     fn send_held_deletes(&mut self, dirty: &mut Dirty) -> Result<(), StoreError> {
         if self.signed_in().is_none() {
             return Ok(());
@@ -3360,6 +3377,16 @@ impl Engine {
             } else if self.deleting.insert(post_id.clone()) {
                 self.write(Write::Delete { post_id }, dirty);
             }
+        }
+        let mut again = Vec::new();
+        for (id, early) in &mut self.sent_early {
+            if matches!(early, Early::Waits) {
+                *early = Early::Again;
+                again.push(id.clone());
+            }
+        }
+        for id in again {
+            self.write(Write::DeleteScheduled { id }, dirty);
         }
         if let Some(due) = next_due {
             self.wake_for_deletes(u64::try_from(due - now).unwrap_or(0));
@@ -4980,6 +5007,23 @@ impl Engine {
                 error,
             } => {
                 if action == "delete scheduled message" {
+                    match self.sent_early.remove(&target) {
+                        Some(_) if error.is_none() => {
+                            self.sent_early.insert(target, Early::Waits);
+                            self.wake_for_deletes(15_000);
+                            return Ok(());
+                        }
+                        // It is still there, for the user to delete.
+                        Some(Early::First(post)) => {
+                            dirty.scheduled.push(ScheduledChange::Upsert(post));
+                        }
+                        // An earlier try did reach the server, so it is gone.
+                        Some(_) => {
+                            self.cancelling.remove(&target);
+                            return Ok(());
+                        }
+                        None => {}
+                    }
                     self.cancelling.remove(&target);
                 }
                 // A held delete the server refused is not tried again; one
@@ -5029,9 +5073,16 @@ impl Engine {
                 }
                 dirty.refused(action, target, error);
             }
-            Loaded::Scheduled(change) => {
-                if let ScheduledChange::Remove(id) = &change {
-                    self.cancelling.remove(id);
+            Loaded::Scheduled(mut change) => {
+                match &mut change {
+                    ScheduledChange::Remove(id) => {
+                        self.cancelling.remove(id);
+                        self.sent_early.remove(id);
+                    }
+                    ScheduledChange::Replace(posts) => {
+                        posts.retain(|post| !self.sent_early.contains_key(&post.id));
+                    }
+                    ScheduledChange::Upsert(_) => {}
                 }
                 dirty.scheduled.push(change);
             }
@@ -7087,6 +7138,53 @@ mod tests {
         let kept = all_preferences(engine.store.conn()).unwrap();
         let names: Vec<&str> = kept.iter().map(|one| one.name.as_str()).collect();
         assert_eq!(names, ["here"]);
+    }
+
+    /// The server's copy of a message sent early goes even when the network is
+    /// away just then, or it would send the message again.
+    #[tokio::test]
+    async fn a_scheduled_message_sent_early_is_not_sent_again() {
+        let failed = |error: Option<&str>| Loaded::WriteFailed {
+            action: "delete scheduled message",
+            target: "s1".into(),
+            error: error.map(str::to_owned),
+        };
+        let sent = || {
+            let mut engine = connecting();
+            write(&mut engine, account(Vec::new()));
+            write(&mut engine, connected("one"));
+            let post = Box::new(matty_api::models::ScheduledPost {
+                id: "s1".into(),
+                channel_id: "c1".into(),
+                message: "standup notes".into(),
+                ..Default::default()
+            });
+            engine.scheduled.apply(vec![ScheduledChange::Upsert(post)]);
+            send(&mut engine, [Command::SendScheduledNow { id: "s1".into() }]);
+            assert!(matches!(engine.sent_early["s1"], Early::First(_)));
+            engine
+        };
+        let told = |engine: &mut Engine, loaded| {
+            let mut dirty = Dirty::default();
+            engine.write_loaded(loaded, &mut dirty).unwrap();
+            let failed = |one: &&ChangeSet| matches!(one, ChangeSet::Failed(_));
+            (
+                dirty.direct.iter().filter(failed).count(),
+                dirty.scheduled.len(),
+            )
+        };
+
+        let mut engine = sent();
+        assert_eq!(told(&mut engine, failed(None)), (0, 0));
+        write(&mut engine, Loaded::DeleteDue);
+        assert!(matches!(engine.sent_early["s1"], Early::Again));
+        // The first try had come through.
+        assert_eq!(told(&mut engine, failed(Some("Not found"))), (0, 0));
+        assert!(engine.sent_early.is_empty() && engine.cancelling.is_empty());
+
+        // One that the server keeps is there to delete by hand.
+        let mut engine = sent();
+        assert_eq!(told(&mut engine, failed(Some("Denied"))), (1, 1));
     }
 
     /// A channel's counts that came while none of its threads was open wait
