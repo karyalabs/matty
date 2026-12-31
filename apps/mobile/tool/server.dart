@@ -214,6 +214,9 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   Map<String, Object?>? status;
   bool refusesProfile = false;
 
+  /// A new email address takes the link sent to it before it counts.
+  bool verifiesEmail = false;
+
   /// The message Ada is to be reminded of, and when, in seconds.
   (String, int)? reminder;
 
@@ -1317,6 +1320,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
           'EnableSignInWithEmail': '$ownAccounts',
           'EnableSignInWithUsername': '$ownAccounts',
           'EnableLdap': '$ldap',
+          'RequireEmailVerification': '$verifiesEmail',
           'EnableMultifactorAuthentication': '$mfa',
           'EnforceMultifactorAuthentication': '$mfaRequired',
           'EnableUserAccessTokens': '$hasTokens',
@@ -1404,7 +1408,8 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         if (change['notify_props'] case final Map<String, Object?> chosen) {
           settings = chosen.cast();
         } else {
-          _profile.addAll(patched = change);
+          patched = change;
+          _profile.addAll({...change}..removeWhere((name, _) => name == 'email' && verifiesEmail));
         }
         return (200, {..._user('ada'), 'notify_props': ?settings});
       }(),
