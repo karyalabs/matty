@@ -135,7 +135,7 @@ class const SideBySide({super.key, required final Widget child}) extends Statefu
 }
 
 class _SideBySideState extends State<SideBySide> {
-  late final MattyCore _core = Core.read(context);
+  late final MattyCore _core;
   final _list = GlobalKey<NavigatorState>();
 
   /// Keeps the tabs as they are when the room changes.
@@ -144,6 +144,12 @@ class _SideBySideState extends State<SideBySide> {
   /// Null until there is room for two.
   Pane? _pane;
   bool? _wide;
+
+  @override
+  void initState() {
+    super.initState();
+    _core = Core.read(context);
+  }
 
   @override
   void didChangeDependencies() {
@@ -191,7 +197,7 @@ class _SideBySideState extends State<SideBySide> {
 
   @override
   void dispose() {
-    if (_core.pane == _pane) _core.pane = null;
+    if (_pane != null && _core.pane == _pane) _core.pane = null;
     super.dispose();
   }
 
