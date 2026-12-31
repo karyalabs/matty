@@ -50,6 +50,30 @@ void main() {
     await stop(tester);
   });
 
+  testWidgets('a section that arrives after all is not made twice', (tester) async {
+    await begin(tester);
+    await enter(tester);
+    const request = 'POST users/me/teams/team/channels/categories';
+    await open(tester, const SectionNameScreen());
+    await tester.enterText(find.byType(TextField), 'Projects');
+    await tester.pump();
+    final held = server.holds[request] = Completer();
+    await tester.tap(find.text('Create'));
+    await tester.pump();
+    // Something else fails meanwhile.
+    core.failures.add('That did not work.');
+    await tester.pumpAndSettle();
+    int made() => core.sections.where((section) => section.title == 'Projects').length;
+    held.complete();
+    await waitFor(tester, () => made() == 1);
+    await tester.tap(find.text('Create'));
+    await waitFor(tester, () => find.byType(SectionNameScreen).evaluate().isEmpty);
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+    await tester.pumpAndSettle();
+    expect(made(), 1);
+    await stop(tester);
+  });
+
   testWidgets('a bookmark waits for the server', (tester) async {
     await begin(tester);
     server.keepBookmarks();
@@ -70,9 +94,19 @@ void main() {
       tester,
       BookmarkScreen('design', bookmark: core.about['design']!.bookmarks.rows.last),
     );
+    // Nor when it is only written another way.
+    await tester.enterText(find.byType(TextField).first, ' docs.example.com/start');
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     expect(find.byType(BookmarkScreen), findsNothing);
+    // Someone else's gets another id.
+    final others = core.about['design']!.bookmarks.rows.first;
+    await open(tester, BookmarkScreen('design', bookmark: others));
+    await tester.enterText(find.byType(TextField).last, 'How we write');
+    await tester.tap(find.text('Save'));
+    await waitFor(tester, () => find.byType(BookmarkScreen).evaluate().isEmpty);
+    expect(core.about['design']!.bookmarks.rows.map((row) => row.id), isNot(contains(others.id)));
+    expect(core.about['design']!.bookmarks.rows.map((row) => row.name), contains('How we write'));
     await stop(tester);
   });
 

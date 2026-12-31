@@ -269,6 +269,9 @@ class _BookmarkScreenState extends State<BookmarkScreen> with ForAccount {
   BookmarkProblem? _problem;
   bool _saving = false;
 
+  /// The bookmarks there were before this one was sent.
+  Set<String>? _known;
+
   bool get _isFile => widget.file != null || widget.bookmark?.file != null;
 
   @override
@@ -300,18 +303,21 @@ class _BookmarkScreenState extends State<BookmarkScreen> with ForAccount {
       return;
     }
     final before = widget.bookmark;
-    if (before != null &&
-        before.name == _name.text.trim() &&
-        (_isFile || before.link == _link.text.trim()) &&
-        before.emojiName == _emoji.$1) {
-      return Navigator.pop(context);
-    }
+    final (name, link) = rust.bookmarkAsSaved(name: _name.text, link: _isFile ? null : _link.text);
     final core = Core.read(context);
+    List<Bookmark> rows() => core.about[widget.channelId]?.bookmarks.rows ?? const [];
+    final known = _known ??= {for (final row in rows()) row.id};
+    // It gets another id when it was someone else's.
+    bool saved() => rows().any(
+      (row) =>
+          (row.link ?? link) == link &&
+          (row.id == before?.id
+              ? row.name == name && row.emojiName == _emoji.$1
+              : !known.contains(row.id)),
+    );
+    if (saved()) return Navigator.pop(context);
     // What was wrong the last time.
     ScaffoldMessenger.of(context).removeCurrentSnackBar();
-    List<Bookmark> rows() => core.about[widget.channelId]?.bookmarks.rows ?? const [];
-    final known = [...rows()];
-    bool saved() => rows().any((row) => !known.contains(row) && (before?.id ?? row.id) == row.id);
     setState(() => _saving = true);
     rust.saveBookmark(
       account: account,

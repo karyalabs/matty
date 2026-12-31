@@ -323,6 +323,11 @@ Future<void> loadPinned({required String channelId}) =>
 BookmarkProblem? bookmarkProblem({required String name, String? link}) =>
     RustLib.instance.api.crateApiActionsBookmarkProblem(name: name, link: link);
 
+/// A bookmark's name and link as the server gets them. An empty name becomes
+/// the link's site, as the web app does it. `link` is null for a file.
+(String, String?) bookmarkAsSaved({required String name, String? link}) =>
+    RustLib.instance.api.crateApiActionsBookmarkAsSaved(name: name, link: link);
+
 /// Adds a link to a channel's bookmarks, or changes the bookmark
 /// `bookmark_id`. `link` is empty for a file's, and `emoji` is a name. False
 /// when the open account is not the one with the key `account`.

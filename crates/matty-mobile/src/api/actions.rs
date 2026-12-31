@@ -347,6 +347,22 @@ pub fn bookmark_problem(name: String, link: Option<String>) -> Option<BookmarkPr
     }
 }
 
+/// A bookmark's name and link as the server gets them. An empty name becomes
+/// the link's site, as the web app does it. `link` is null for a file.
+#[frb(sync)]
+pub fn bookmark_as_saved(name: String, link: Option<String>) -> (String, Option<String>) {
+    let link = link.and_then(|link| matty_model::bookmarks::bookmark_link(&link));
+    let name = match name.trim() {
+        "" => link
+            .as_deref()
+            .and_then(|link| url::Url::parse(link).ok())
+            .and_then(|url| url.host_str().map(str::to_owned))
+            .unwrap_or_default(),
+        name => name.to_owned(),
+    };
+    (name, link)
+}
+
 /// Adds a link to a channel's bookmarks, or changes the bookmark
 /// `bookmark_id`. `link` is empty for a file's, and `emoji` is a name. False
 /// when the open account is not the one with the key `account`.
@@ -359,15 +375,8 @@ pub fn save_bookmark(
     link: String,
     emoji: String,
 ) -> bool {
-    let link_url = matty_model::bookmarks::bookmark_link(&link).unwrap_or_default();
-    let display_name = match name.trim() {
-        // As the web app names it.
-        "" => url::Url::parse(&link_url)
-            .ok()
-            .and_then(|url| url.host_str().map(str::to_owned))
-            .unwrap_or_default(),
-        name => name.to_owned(),
-    };
+    let (display_name, link_url) = bookmark_as_saved(name, Some(link));
+    let link_url = link_url.unwrap_or_default();
     let command = Command::Bookmark(match bookmark_id {
         Some(bookmark_id) => BookmarkCommand::Edit {
             channel_id,

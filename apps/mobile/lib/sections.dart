@@ -222,6 +222,9 @@ class _SectionNameScreenState extends State<SectionNameScreen> {
 
   bool _saving = false;
 
+  /// The sections there were before this one was sent.
+  Set<String>? _before;
+
   Future<void> _save() async {
     if (!_ready) return;
     final core = Core.read(context);
@@ -229,7 +232,7 @@ class _SectionNameScreenState extends State<SectionNameScreen> {
     ScaffoldMessenger.of(context).removeCurrentSnackBar();
     final name = _name.text.trim();
     final id = widget.section?.id;
-    final before = {for (final section in core.sections) section.id};
+    final before = _before ??= {for (final section in core.sections) section.id};
     bool saved() => core.sections.any(
       (section) =>
           section.title == name && (id == null ? !before.contains(section.id) : section.id == id),

@@ -535,6 +535,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
 
   Map<String, Object?> _bookmark(String channel, Map<String, Object?> made) => {
     'type': 'link',
+    'owner_id': 'bea',
     ...made,
     'id': 'bookmark${_bookmarksMade++}',
     'channel_id': channel,
@@ -724,6 +725,10 @@ class FakeServer._(final HttpServer _http, final bool _log) {
 
   /// Files wait for this before they are taken.
   Completer<void>? holdFiles;
+
+  /// What it answers only once the completer is done, such as
+  /// `POST users/logout`.
+  final holds = <String, Completer<void>>{};
 
   /// The requests it has no answer for, such as `GET teams/team`.
   final breaks = <String>{};
@@ -1140,6 +1145,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     if (path.endsWith('commands/execute')) await running;
     if (path.endsWith('status/custom') || path.endsWith('/patch')) await changing;
     if (path.endsWith('users/autocomplete')) await looking;
+    await holds['${request.method} $path']?.future;
     final (status, answer) = breaks.contains('${request.method} $path')
         ? (500, {'id': 'none', 'message': 'Something broke.', 'status_code': 500})
         : _route(request, path, body);
@@ -1911,14 +1917,18 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       }(),
       ('GET', ['channels', final id, 'bookmarks']) => (200, bookmarks[id] ?? const <Object>[]),
       ('POST', ['channels', final id, 'bookmarks']) => () {
-        final made = _bookmark(id, body! as Map<String, Object?>);
+        final made = _bookmark(id, body! as Map<String, Object?>)..['owner_id'] = 'ada';
         (bookmarks[id] ??= []).add(made);
         return (201, made);
       }(),
       ('PATCH', ['channels', final id, 'bookmarks', final bookmark]) => () {
         final changed = bookmarks[id]!.firstWhere((other) => other['id'] == bookmark)
           ..addAll(body! as Map<String, Object?>);
-        return (200, {'updated': changed});
+        if (changed['owner_id'] == 'ada') return (200, {'updated': changed});
+        // The server replaces what another user made.
+        final before = {...changed, 'delete_at': 2};
+        changed.addAll({'id': 'bookmark${_bookmarksMade++}', 'owner_id': 'ada'});
+        return (200, {'updated': changed, 'deleted': before});
       }(),
       ('DELETE', ['channels', final id, 'bookmarks', final bookmark]) => () {
         final gone = bookmarks[id]!.firstWhere((other) => other['id'] == bookmark);
