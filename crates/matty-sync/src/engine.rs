@@ -1946,13 +1946,15 @@ impl Engine {
                         draft: stored.map(Arc::new),
                         saved_here: true,
                     });
-                    // The server allows it, and the user did not turn it off.
-                    let synced = self
-                        .capabilities
-                        .as_ref()
-                        .is_some_and(|capabilities| capabilities.synced_drafts)
-                        && sidebar::preference(&tx, "advanced_settings", "sync_drafts")?
-                            .is_none_or(|value| value != "false");
+                    // The server allows it, which is not known before it
+                    // answers, and the user did not turn it off.
+                    let allowed = self.capabilities.as_ref().map(|c| c.synced_drafts);
+                    let wanted = drafts_wanted(&tx)?;
+                    if wanted && allowed != Some(false) {
+                        let (channel_id, root_id) = (&draft.channel_id, &draft.root_id);
+                        unsent::keep_draft(&tx, channel_id, root_id, draft.update_at)?;
+                    }
+                    let synced = wanted && allowed == Some(true);
                     writes.extend(commands::draft_write(synced, draft));
                 }
                 Command::Typing {
@@ -3713,6 +3715,25 @@ impl Engine {
         Ok(())
     }
 
+    /// Asks for the server's drafts when some changed here have not reached
+    /// it, to tell it about those that are still the newest.
+    fn settle_drafts(&self) -> Result<(), StoreError> {
+        let conn = self.store.conn();
+        let allowed = self.capabilities.as_ref().is_some_and(|c| c.synced_drafts);
+        if !allowed || unsent::kept_drafts(conn)?.is_empty() || !drafts_wanted(conn)? {
+            return Ok(());
+        }
+        let Some((client, user_id)) = self.signed_in() else {
+            return Ok(());
+        };
+        let teams = cached_team_ids(conn)?;
+        let results = self.loaded.clone();
+        matty_api::rt::spawn(async move {
+            load::drafts(&client, &user_id, &teams, false, &results).await;
+        });
+        Ok(())
+    }
+
     /// The last peek shows again now that its channel has caught up, unless
     /// another waits for its posts.
     fn peek_again(&mut self, channel_id: &str) {
@@ -4059,11 +4080,27 @@ impl Engine {
                 }
             }
             Loaded::UsersFailed(ids) => self.asked_users.retain(|id| !ids.contains(id)),
-            Loaded::Drafts(drafts) => {
+            Loaded::Drafts {
+                teams,
+                mut drafts,
+                all,
+            } => {
+                drafts.retain(|draft| draft.delete_at == 0);
+                let tx = self.store.write()?;
+                let me = self.me.as_deref().unwrap_or_default();
+                // One on its way to the server is settled by its answer.
+                let going = |channel_id: &str, root_id: &str| {
+                    let key = commands::draft_key(channel_id, root_id);
+                    self.writing.get(&key).is_some_and(|done| !done.is_closed())
+                };
+                let mut taken = Vec::new();
+                let tell = unsent_drafts(&tx, me, &teams, &mut drafts, &mut taken, going)?;
+                if all {
+                    taken.append(&mut drafts);
+                }
                 // The newer copy wins, so a draft typed here while the load
                 // ran stays.
-                let tx = self.store.write()?;
-                for draft in drafts.into_iter().filter(|draft| draft.delete_at == 0) {
+                for draft in taken {
                     posts::upsert_draft(&tx, &draft)?;
                     let stored = posts::draft(&tx, &draft.channel_id, &draft.root_id)?;
                     dirty.direct.push(ChangeSet::Draft {
@@ -4074,7 +4111,15 @@ impl Engine {
                     });
                 }
                 tx.commit()?;
+                for write in tell {
+                    self.write(write, dirty);
+                }
             }
+            Loaded::DraftTold {
+                channel_id,
+                root_id,
+                at,
+            } => unsent::forget_draft(self.store.conn(), &channel_id, &root_id, at)?,
             Loaded::StatusesDue => self.fetch_statuses(),
             Loaded::StatusesPoll { poll } if poll == self.status_poll => {
                 if self.session.is_some() {
@@ -5093,6 +5138,7 @@ impl Engine {
                     }
                 }
                 self.fetch_open_thread_lists()?;
+                self.settle_drafts()?;
             }
             Loaded::Stats(stats) => {
                 self.member_counts
@@ -6952,6 +6998,74 @@ fn unsent_thread_reads(
             at: seen,
             seen: Some(seen),
         });
+    }
+    Ok(writes)
+}
+
+/// Whether the user wants their drafts on the server, as they do unless they
+/// turned it off.
+fn drafts_wanted(conn: &Db) -> Result<bool, StoreError> {
+    Ok(
+        sidebar::preference(conn, "advanced_settings", "sync_drafts")?
+            .is_none_or(|value| value != "false"),
+    )
+}
+
+/// The writes that tell the server about drafts changed or cleared here while
+/// it could not be reached. `drafts` is what it has in `teams`: those older
+/// than the change here leave it, and those newer move to `taken`.
+fn unsent_drafts(
+    conn: &Db,
+    me: &str,
+    teams: &[String],
+    drafts: &mut Vec<Draft>,
+    taken: &mut Vec<Draft>,
+    going: impl Fn(&str, &str) -> bool,
+) -> Result<Vec<Write>, StoreError> {
+    let mut writes = Vec::new();
+    for (channel_id, root_id, at) in unsent::kept_drafts(conn)? {
+        let here = |draft: &mut Draft| draft.channel_id == channel_id && draft.root_id == root_id;
+        // A direct message's is in every team's list.
+        let theirs = drafts
+            .extract_if(.., here)
+            .max_by_key(|draft| draft.update_at);
+        if going(&channel_id, &root_id) {
+            continue;
+        }
+        // Changed on another device since.
+        if theirs.as_ref().is_some_and(|theirs| theirs.update_at > at) {
+            unsent::forget_draft(conn, &channel_id, &root_id, at)?;
+            taken.extend(theirs);
+            continue;
+        }
+        let answered = match sidebar::channel(conn, &channel_id)? {
+            Some(channel) if channel.team_id.is_empty() => !teams.is_empty(),
+            Some(channel) => teams.contains(&channel.team_id),
+            None => false,
+        };
+        if theirs.is_none() && !answered {
+            continue;
+        }
+        match posts::draft(conn, &channel_id, &root_id)? {
+            // It came from the server since, so the server has it.
+            Some(ours) if ours.update_at != at => {
+                unsent::forget_draft(conn, &channel_id, &root_id, at)?;
+            }
+            None if theirs.is_none() => {
+                unsent::forget_draft(conn, &channel_id, &root_id, at)?;
+            }
+            ours => {
+                let draft = Draft {
+                    create_at: at,
+                    update_at: at,
+                    user_id: me.to_owned(),
+                    channel_id,
+                    root_id,
+                    ..ours.unwrap_or_default()
+                };
+                writes.extend(commands::draft_write(true, draft));
+            }
+        }
     }
     Ok(writes)
 }

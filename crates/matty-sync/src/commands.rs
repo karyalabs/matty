@@ -73,6 +73,8 @@ pub(crate) enum Write {
     DeleteDraft {
         channel_id: String,
         root_id: String,
+        /// When it was cleared here.
+        at: i64,
     },
     /// Reads, not writes, but likewise asked for by a view and answered
     /// once.
@@ -214,11 +216,12 @@ impl Write {
             Self::React { reaction, .. } => {
                 format!("reaction {} {}", reaction.post_id, reaction.emoji_name)
             }
-            Self::SaveDraft(draft) => format!("draft {} {}", draft.channel_id, draft.root_id),
+            Self::SaveDraft(draft) => draft_key(&draft.channel_id, &draft.root_id),
             Self::DeleteDraft {
                 channel_id,
                 root_id,
-            } => format!("draft {channel_id} {root_id}"),
+                ..
+            } => draft_key(channel_id, root_id),
             Self::Preferences(_) | Self::DeletePreferences(_) => "preferences".into(),
             Self::ReadThread { .. } | Self::ReadAllThreads { .. } | Self::Follow { .. } => {
                 "threads".into()
@@ -257,6 +260,24 @@ impl Write {
                 ..
             } => vec![(Read::Thread, thread_id.clone(), *seen)],
             _ => Vec::new(),
+        }
+    }
+
+    /// The draft this tells the server about: its channel, root post and when
+    /// it was changed.
+    fn draft(&self) -> Option<(String, String, i64)> {
+        match self {
+            Self::SaveDraft(draft) => Some((
+                draft.channel_id.clone(),
+                draft.root_id.clone(),
+                draft.update_at,
+            )),
+            Self::DeleteDraft {
+                channel_id,
+                root_id,
+                at,
+            } => Some((channel_id.clone(), root_id.clone(), *at)),
+            _ => None,
         }
     }
 
@@ -314,6 +335,11 @@ fn saved_post(preferences: &[matty_api::models::Preference]) -> bool {
     matches!(preferences, [one] if one.category == crate::engine::SAVED_CATEGORY)
 }
 
+/// What a write to a draft changes ([`Write::changes`]).
+pub(crate) fn draft_key(channel_id: &str, root_id: &str) -> String {
+    format!("draft {channel_id} {root_id}")
+}
+
 /// The server call that keeps a draft in sync: none unless the server allows
 /// synced drafts, and a delete for an empty one.
 pub(crate) fn draft_write(synced: bool, draft: Draft) -> Option<Write> {
@@ -324,6 +350,7 @@ pub(crate) fn draft_write(synced: bool, draft: Draft) -> Option<Write> {
         Write::DeleteDraft {
             channel_id: draft.channel_id,
             root_id: draft.root_id,
+            at: draft.update_at,
         }
     } else {
         Write::SaveDraft(Box::new(draft))
@@ -339,6 +366,7 @@ pub(crate) async fn run(
     let action = write.action();
     let target = write.target(&user_id);
     let reads = write.reads();
+    let draft = write.draft();
     let outcome: Result<Option<Loaded>, ApiError> = async {
         Ok(match write {
             Write::Edit {
@@ -546,6 +574,7 @@ pub(crate) async fn run(
             Write::DeleteDraft {
                 channel_id,
                 root_id,
+                ..
             } => {
                 client.delete_draft(&user_id, &channel_id, &root_id).await?;
                 None
@@ -811,6 +840,16 @@ pub(crate) async fn run(
         })
     }
     .await;
+    // One the server refuses for good is not told again either.
+    if let Some((channel_id, root_id, at)) = draft
+        && outcome.as_ref().err().is_none_or(refused)
+    {
+        let _ = results.send(Loaded::DraftTold {
+            channel_id,
+            root_id,
+            at,
+        });
+    }
     let message = match outcome {
         Ok(Some(message)) => message,
         Ok(None) => return,
@@ -962,7 +1001,7 @@ mod tests {
         ));
         assert!(matches!(
             draft_write(true, draft("")),
-            Some(Write::DeleteDraft { channel_id, root_id }) if channel_id == "c1" && root_id == "r1"
+            Some(Write::DeleteDraft { channel_id, root_id, .. }) if channel_id == "c1" && root_id == "r1"
         ));
         let with_file = Draft {
             file_ids: vec!["f1".into()],
