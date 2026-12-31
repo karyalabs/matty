@@ -13,7 +13,7 @@ Shortcuts in this guide are written for Linux and Windows. On a Mac, press Cmd w
 ## Install
 
 - **macOS**: download the `.dmg` from the [download page](/matty/#download), open it and drag Matty to Applications. It updates itself.
-- **Windows**: run the `.msi` installer. It isn't signed yet, so if Windows SmartScreen stops it, choose **More info › Run anyway**. To update, install the newer `.msi` from the download page.
+- **Windows**: run `winget install KaryaLabs.Matty` in a terminal, or download and run the `.msi` installer. The installer isn't signed yet, so if Windows SmartScreen stops it, choose **More info › Run anyway**. Once installed, Matty updates itself.
 - **Linux**: install the `.deb` or `.rpm`, run the AppImage, or use the package for your distribution (AUR `matty-bin`, or `nix run github:karyalabs/matty`). Update through your package manager, or download the newer file.
 - **Web**: open [karyalabs.dev/matty/app](/matty/app/) in a recent browser. Nothing to install, though your server's admin has to allow Matty's web address once. See [Matty on the web](/matty/guide/web/) for what differs.
 
