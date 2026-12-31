@@ -6,9 +6,8 @@ use gpui_kit::{AnyElement, FocusHandle, StatefulInteractiveElement as _, relativ
 use matty_api::models::Dialog;
 
 use super::*;
-use crate::style::{TypeStyleExt as _, UI, metrics, muted_icon, scaled};
+use crate::style::{UI, metrics, muted_icon, scaled};
 use crate::ui::collapsible::{collapsible, collapsible_trigger};
-use crate::ui::theme::locale::DirectionalStyled as _;
 
 /// Something the form shows.
 pub(super) enum Part {
