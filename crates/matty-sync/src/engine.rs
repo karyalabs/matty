@@ -919,6 +919,8 @@ pub(crate) struct Engine {
     evicted_at: Option<Instant>,
     /// When this engine started, until it has seen to the search index.
     search_index_due: Option<Instant>,
+    /// Whether building it failed, so the next try waits too.
+    search_index_failed: bool,
     open_threads: BTreeSet<String>,
     open_thread_lists: BTreeSet<String>,
     subscribers: Vec<async_channel::Sender<ChangeSet>>,
@@ -1066,6 +1068,7 @@ impl Engine {
             cache_cap: None,
             evicted_at: None,
             search_index_due: Some(Instant::now()),
+            search_index_failed: false,
             open_threads: BTreeSet::new(),
             open_thread_lists: BTreeSet::new(),
             subscribers: Vec::new(),
@@ -1188,7 +1191,8 @@ impl Engine {
             Ok(true) => None,
             Ok(false) => match posts::any(conn) {
                 Ok(true) => Some(SEARCH_INDEX_AFTER),
-                Ok(false) => Some(Duration::ZERO),
+                Ok(false) if !self.search_index_failed => Some(Duration::ZERO),
+                Ok(false) => Some(SEARCH_INDEX_AFTER),
                 Err(_) => None,
             },
             Err(_) => None,
@@ -1209,6 +1213,7 @@ impl Engine {
             // Another window may hold the cache: once more in a while.
             Err(error) => {
                 self.search_index_due = Some(began);
+                self.search_index_failed = true;
                 tracing::warn!(%error, "could not build the search index");
             }
         }
@@ -9134,6 +9139,8 @@ mod tests {
         "\u{307}",
         "İ",
         "\u{212a}",
+        "\u{212a}\u{212a}",
+        "kk",
         "ß",
         "ẞ",
         "Σ",

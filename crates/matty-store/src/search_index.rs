@@ -19,8 +19,11 @@ use crate::Result;
 /// index and the search do not agree on which of those characters are
 /// part of a word (the index takes any it does not know for a letter), so
 /// its word list cannot be trusted for these posts: a search reads them
-/// all. Also any post with a NUL, where `GLOB` stops reading.
+/// all. Also any post with a Kelvin sign, the one character outside
+/// ASCII whose lowercase is an ASCII letter, and any with a NUL, where
+/// `GLOB` stops reading.
 const MIXED: &str = "(message GLOB ('*[^' || char(1) || '-' || char(127) || '][0-9A-Za-z_]*')
+    OR instr(message, char(8490)) > 0
     OR instr(CAST(message AS BLOB), x'00') > 0)";
 
 /// `detail=none` keeps only which posts hold a word, a quarter of the size
