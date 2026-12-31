@@ -815,10 +815,7 @@ pub(crate) async fn run(
         Ok(Some(message)) => message,
         Ok(None) => return,
         Err(error) => {
-            // A server that restarts answers 5xx, or what is in front of it
-            // does.
-            let later = unreachable(&error)
-                || matches!(&error, ApiError::Server { status, .. } if *status >= 500);
+            let later = !refused(&error);
             let error = told(action, &error);
             if later && !reads.is_empty() {
                 let _ = results.send(Loaded::ReadUnsent(reads));
@@ -889,6 +886,13 @@ where
 pub(crate) fn told(action: &str, error: &ApiError) -> Option<String> {
     tracing::warn!(%error, action, "the server did not do what was asked");
     (!unreachable(error)).then(|| error.user_reason())
+}
+
+/// Whether the server refused for good: neither down, busy nor waiting for
+/// the user to sign in again.
+fn refused(error: &ApiError) -> bool {
+    matches!(error, ApiError::Server { status, .. }
+        if (400..500).contains(status) && !matches!(status, 401 | 408 | 429))
 }
 
 /// Whether the network is down or the request timed out.
