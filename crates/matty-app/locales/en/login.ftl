@@ -68,6 +68,8 @@ login-password-show = Show password
 login-password-hide = Hide password
 login-sign-in = Sign in
 login-continue-with = Continue with { $provider }
+# Between the ways to sign in.
+login-or = OR
 login-token-show = Use a personal access token
 login-token-hide-toggle = Hide personal access token
 login-token-show-toggle = Use a personal access token instead

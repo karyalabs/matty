@@ -134,7 +134,7 @@ pub struct Theme {
 impl Theme {
     /// Denim, Mattermost's default theme.
     pub fn denim() -> Self {
-        Self::built_in("Denim").expect("Denim is built in")
+        Self::built_in("Denim").expect("Denim is built in") // i18n-ignore: a theme's name
     }
 
     /// A built-in theme by `type`, such as "Onyx".

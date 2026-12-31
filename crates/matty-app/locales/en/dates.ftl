@@ -70,3 +70,7 @@ date-short-month-first = { $month } { $day }
 date-short-day-first = { $day } { $month }
 date-short-on-weekday = { $weekday } { $date }
 date-short-month-year = { $month } { $year }
+
+# A time on a twelve-hour clock, such as 8:02 PM.
+time-am = { $time } AM
+time-pm = { $time } PM

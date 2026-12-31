@@ -1045,7 +1045,7 @@ impl MainWindow {
         let me: SharedString = if preview::enabled() {
             "Arya".into() // i18n-ignore: preview data
         } else {
-            t!("author-you")
+            t!("popout-you")
         };
         if preview::enabled() {
             preview::seed_drafts(cx);

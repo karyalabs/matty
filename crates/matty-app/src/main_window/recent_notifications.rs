@@ -57,8 +57,8 @@ pub fn remember(recent: &mut VecDeque<Recent>, notification: &Notification, at: 
 
 /// The two rows under the list (#1689), by value; a post id never
 /// starts with a space.
-const MARK_READ: &str = " mark-read";
-const CLEAR: &str = " clear";
+const MARK_READ: &str = " mark-read"; // i18n-ignore: a value
+const CLEAR: &str = " clear"; // i18n-ignore: a value
 
 /// What the dialog asks of the window besides opening a message.
 #[derive(Clone, Debug, PartialEq, Eq)]

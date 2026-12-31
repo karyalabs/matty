@@ -165,12 +165,16 @@ impl ClockFormat {
         match self {
             Self::TwentyFourHour => format!("{hour:02}:{minute:02}"),
             Self::TwelveHour => {
-                let suffix = if hour < 12 { "AM" } else { "PM" };
-                let hour = match hour % 12 {
+                let shown = match hour % 12 {
                     0 => 12,
                     hour => hour,
                 };
-                format!("{hour}:{minute:02} {suffix}")
+                let time = format!("{shown}:{minute:02}");
+                if hour < 12 {
+                    crate::t!("time-am", time = time).to_string()
+                } else {
+                    crate::t!("time-pm", time = time).to_string()
+                }
             }
         }
     }

@@ -243,15 +243,26 @@ pub fn install_builtin(cx: &mut gpui_kit::App) {
             if matches!(text, UiText::MessageFailed) {
                 return Some(crate::t!("chan-not-sent-row"));
             }
-            with_strings(|strings| component(strings.own.as_ref()?, text))
+            component_text(text)
         });
     }
 }
 
-/// `bundle`'s string for a word gpuicn draws, by its key.
-fn component(bundle: &FluentBundle<FluentResource>, text: &UiText) -> Option<SharedString> {
+/// The current language's own string for a word gpuicn draws, by its key;
+/// `None` in English.
+fn component_text(text: &UiText) -> Option<SharedString> {
+    with_strings(|strings| strings.own.is_some().then_some(()))?;
+    // Not inside `with_strings`: the names of days and months are texts too.
     let args = component_args(text);
-    format(bundle, &format!("ui-{}", text.key()), &args).map(Into::into)
+    with_strings(|strings| component(strings.own.as_ref()?, text, &args))
+}
+
+fn component(
+    bundle: &FluentBundle<FluentResource>,
+    text: &UiText,
+    args: &[(&str, FluentValue<'_>)],
+) -> Option<SharedString> {
+    format(bundle, &format!("ui-{}", text.key()), args).map(Into::into)
 }
 
 /// The values a word gpuicn draws carries, by the names a translation has
@@ -490,7 +501,7 @@ mod tests {
         for text in components(&word) {
             covered.insert(format!("ui-{}", text.key()));
             assert_eq!(
-                component(&bundle, &text),
+                component(&bundle, &text, &component_args(&text)),
                 Some(text.english()),
                 "ui-{}",
                 text.key()
@@ -500,6 +511,24 @@ mod tests {
         for id in listed.captures_iter(english) {
             assert!(covered.contains(&id[1]), "gpuicn has no {}", &id[1]);
         }
+    }
+
+    /// gpuicn's words in a language of their own, also those that hold the
+    /// name of a day or month, which is a text itself.
+    #[test]
+    fn components_read_in_a_translation() {
+        let german = Locale {
+            tag: "de",
+            pseudo: false,
+        };
+        let english = english_source();
+        assert_eq!(component_text(&UiText::Close), None);
+        let strings = Strings::from_sources(german, Some(english), english);
+        STRINGS.with(|cell| *cell.borrow_mut() = Some(strings));
+        for text in components(&|| "Ada".into()) {
+            assert_eq!(component_text(&text), Some(text.english()));
+        }
+        STRINGS.with(|cell| *cell.borrow_mut() = None);
     }
 
     /// One of each word gpuicn draws, and more where its form depends on a
@@ -707,7 +736,10 @@ mod tests {
         ("actions.rs", "keys of the keymap, which `name_of` words"),
         ("contrast.rs", "the table in docs/accessibility/contrast.md"),
         ("web_keys.rs", "the browser's names for keys"),
-        ("report.rs", "a bug report, in English for the maintainers"),
+        (
+            "report.rs",
+            "a bug report, in English, and the system's name in About",
+        ),
         ("logging.rs", "the log"),
         ("fd_limit.rs", "the log"),
         ("instance.rs", "the log, and a folder"),
@@ -726,9 +758,10 @@ mod tests {
     /// it, outside tests, logs and element ids.
     #[test]
     fn no_file_has_hard_coded_strings() {
-        let literal = regex::Regex::new(r#""((?:[^"\\]|\\.)*)""#).unwrap();
+        // To its closing quote, or to the backslash that carries it on.
+        let literal = regex::Regex::new(r#""((?:[^"\\]|\\.)*)(?:"|\\$)"#).unwrap();
         let lookup = regex::Regex::new(r"(?:^|[^\w])t!\(").unwrap();
-        let wordy = regex::Regex::new(r"[A-Za-z]{2,}[ ,!?…]|^[A-Z][a-z]").unwrap();
+        let wordy = regex::Regex::new(r"[A-Za-z]{2,}[ ,!?…]| \(?[A-Za-z]{2,}|^[A-Z][a-z]").unwrap();
         // A test module with its body; rustfmt closes it in the first column.
         let tests = regex::Regex::new(
             r"(?ms)^#\[cfg\((?:all\()?test\b[^\n]*\n(?:#\[[^\n]*\n)*(?:pub(?:\(crate\))? )?mod \w+ \{.*?^\}$",
@@ -747,9 +780,10 @@ mod tests {
                 .unwrap();
         // A name for a machine: `NameOwnerChanged`.
         let identifier = regex::Regex::new(r"^[A-Z]\w*[a-z][A-Z]\w*$").unwrap();
-        // What takes the key of an action, a keymap row or a log line.
+        // A key of an action or a keymap row, a log line, or what a bug says
+        // when it stops Matty: the literal with the call that takes it.
         let keyed = regex::Regex::new(
-            r#"(?:shortcut_for|refused_offline|say_offline|scheduling_unavailable|LinkOutcome::Dropped)\(|failure\.action\(\)|action: "[a-z]"#,
+            r#"(?:shortcut_for|refused_offline|say_offline|scheduling_unavailable|LinkOutcome::Dropped|\.expect|panic!|Error::other)\("[^"]*"|failure\.action\(\) [!=]= Some\("[^"]*"|action: "[a-z ]*"(?: \| "[a-z ]*")*"#,
         )
         .unwrap();
         let mut found = Vec::new();
@@ -759,6 +793,7 @@ mod tests {
             }
             let code = tests.replace_all(&source, blank);
             let code = logged.replace_all(&code, blank);
+            let code = keyed.replace_all(&code, blank);
             for (number, line) in code.lines().enumerate() {
                 let trimmed = line.trim_start();
                 // Names, keys and log text are not UI text; a line that
@@ -767,11 +802,7 @@ mod tests {
                     || trimmed.starts_with("#[")
                     || lookup.is_match(line)
                     || line.contains("i18n-ignore")
-                    || keyed.is_match(line)
                     || line.contains("debug_struct(")
-                    || line.contains(".expect(")
-                    || line.contains("panic!(")
-                    || line.contains("Error::other(")
                     || trimmed.starts_with(".field(");
                 if skipped {
                     continue;
@@ -782,7 +813,9 @@ mod tests {
                     if alone { 0 } else { arm.end() }
                 });
                 for text in literal.captures_iter(&line[compared..]) {
-                    let name = &text[1] == "Matty" || identifier.is_match(&text[1]);
+                    let name = &text[1] == "Matty"
+                        || text[1].starts_with("data:")
+                        || identifier.is_match(&text[1]);
                     if wordy.is_match(&text[1]) && !name {
                         found.push(format!("{file}:{}: {}", number + 1, &text[1]));
                     }

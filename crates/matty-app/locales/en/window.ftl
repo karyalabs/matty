@@ -50,5 +50,3 @@ log-level-trace = Everything
 # The author of a post when the server hasn't said who, and of the server's own lines.
 author-unknown = Someone
 author-system = System
-# The user, until the server has said their name.
-author-you = You
