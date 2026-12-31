@@ -56,7 +56,7 @@ class Notifications(final MattyCore _core, final GlobalKey<NavigatorState> _navi
     _channel.setMethodCallHandler((call) async {
       switch (call.method) {
         case 'tapped':
-          unawaited(_open());
+          unawaited(_open(tapped()));
         case 'asked':
           unawaited(_answer());
         case 'renewed':
@@ -70,7 +70,7 @@ class Notifications(final MattyCore _core, final GlobalKey<NavigatorState> _navi
       ..addListener(_follow)
       ..places.addListener(_quiet);
     _notices = _core.notices.stream.listen(_notify);
-    unawaited(_open());
+    unawaited(_open(_core.startedBy.future));
     unawaited(_answer());
   }
 
@@ -282,11 +282,16 @@ class Notifications(final MattyCore _core, final GlobalKey<NavigatorState> _navi
     await _channel.invokeMethod('done');
   }
 
+  /// The notification that was tapped. The phone names each only once.
+  static Future<Map<String, Object>?> tapped() async => switch (defaultTargetPlatform) {
+    .iOS || .android => await _channel.invokeMapMethod<String, Object>('tapped'),
+    _ => null,
+  };
+
   /// Goes to the message whose notification was tapped, also when that is what
   /// opened the app.
-  Future<void> _open() async {
-    final tapped = await _channel.invokeMapMethod<String, Object>('tapped');
-    if (tapped case {'account': final String key, 'post': final String post}) {
+  Future<void> _open(Future<Map<String, Object>?> tapped) async {
+    if (await tapped case {'account': final String key, 'post': final String post}) {
       await _core.until(() => _core.stage != .starting, const Duration(seconds: 15));
       final account = _core.accounts.all.where((account) => account.key == key).firstOrNull;
       if (account == null || account.expired) return;
