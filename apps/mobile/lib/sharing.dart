@@ -25,6 +25,10 @@ class Sharing(final MattyCore _core, final GlobalKey<NavigatorState> _navigator)
 
   /// What was shared waits for someone to sign in.
   bool _waits = false;
+
+  /// What the phone handed over, which it does only once, until it has a place
+  /// or the user does not want it anymore.
+  Future<Shared>? _taken;
   bool _looking = false;
 
   void start() {
@@ -49,7 +53,12 @@ class Sharing(final MattyCore _core, final GlobalKey<NavigatorState> _navigator)
     _ => false,
   };
 
-  bool get _ready => _core.stage == .open && (_core.loaded || _core.sections.isNotEmpty);
+  bool get _ready =>
+      _core.stage == .open &&
+      _core.terms == null &&
+      // The sign-in screens close first.
+      !_core.entering &&
+      (_core.loaded || _core.sections.isNotEmpty);
 
   void _follow() {
     if (_waits && _ready) unawaited(look());
@@ -60,7 +69,8 @@ class Sharing(final MattyCore _core, final GlobalKey<NavigatorState> _navigator)
     if (_looking) return;
     _looking = true;
     try {
-      if (await _channel.invokeMethod<bool>('waiting') != true) return;
+      final isNew = await _channel.invokeMethod<bool>('waiting') == true;
+      if (!isNew && _taken == null) return;
       await _core.until(() => _core.stage == .signedOut || _ready, const Duration(seconds: 15));
       if (!_ready) {
         if (!_waits && _core.stage == .signedOut) {
@@ -70,15 +80,26 @@ class Sharing(final MattyCore _core, final GlobalKey<NavigatorState> _navigator)
         return;
       }
       _waits = false;
-      // The sign-in screens close first.
       await WidgetsBinding.instance.endOfFrame;
-      // Taken once: the phone hands it over only the first time.
-      final shared = _take();
-      _navigator.currentState
-        ?..popUntil((route) => route.isFirst)
-        ..push(MaterialPageRoute<void>(builder: (_) => ShareScreen(shared)));
+      final shared = _taken = isNew ? _take() : _taken!;
+      final navigator = _navigator.currentState!..popUntil((route) => route.isFirst);
+      final screen = MaterialPageRoute<void>(builder: (_) => ShareScreen(shared));
+      final workspace = _core.workspace;
+      unawaited(navigator.push(screen).then((_) => _closed(shared, workspace)));
     } finally {
       _looking = false;
+    }
+  }
+
+  /// Offers [shared] again when it was not the user who closed the screen, but
+  /// a session that ended, terms to accept or another server.
+  void _closed(Future<Shared> shared, int workspace) {
+    // Another app shared something since.
+    if (_taken != shared) return;
+    if (_ready && _core.workspace == workspace) {
+      _taken = null;
+    } else {
+      unawaited(look());
     }
   }
 
@@ -158,9 +179,9 @@ class _ShareScreenState extends State<ShareScreen> {
         ready: () => _fill(core, row, shared, stays),
       );
     }
-    if (!stays()) core.moved('Share it again.');
     if (!mounted) return;
     if (stays()) return setState(() => _picked = false);
+    // It is offered again on the server that is open now.
     if (ModalRoute.isCurrentOf(context) ?? false) Navigator.pop(context);
   }
 
@@ -205,7 +226,6 @@ class _ShareScreenState extends State<ShareScreen> {
   /// Shares to a place on another server instead.
   Future<void> _switch() async {
     final core = Core.read(context);
-    final navigator = Navigator.of(context);
     final accounts = [...core.accounts.all.where((account) => !account.expired)];
     // Someone can have two accounts on one server.
     bool isAlone(SavedAccount account) =>
@@ -220,11 +240,10 @@ class _ShareScreenState extends State<ShareScreen> {
       chosen: core.accounts.current,
     );
     if (chosen == null || chosen == core.accounts.current || !mounted) return;
+    // The places here are not on that server.
+    setState(() => _picked = true);
+    // Closes this, and it is offered again there.
     await openServer(context, chosen);
-    bool here() => core.accounts.open == chosen.key;
-    await core.until(() => core.sections.isNotEmpty || !here(), const Duration(seconds: 15));
-    if (!here() || !navigator.mounted) return;
-    await navigator.push(MaterialPageRoute<void>(builder: (_) => ShareScreen(widget.shared)));
   }
 
   @override
