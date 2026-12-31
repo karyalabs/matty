@@ -107,6 +107,17 @@ impl KeptDraft {
         self.sent.last() == Some(&content(theirs))
     }
 
+    /// The time a draft saved at `saved_at` by the server's clock has from
+    /// then on: newer than the copy it was made on, whose echo may still
+    /// come, should that clock step back.
+    pub fn saved_as(&self, saved_at: i64) -> i64 {
+        if saved_at > 0 {
+            saved_at.max(self.base + 1)
+        } else {
+            self.at
+        }
+    }
+
     /// The server saved what was sent before this, at `saved_at` by its clock.
     #[must_use]
     pub fn based_on(mut self, saved_at: i64) -> Self {
@@ -211,6 +222,11 @@ mod tests {
                 .is_older_than(&draft("theirs", 95))
         );
         assert!(second.is(&draft("", 95)) && !second.is(&draft("hel", 95)));
+        // Its time from then on, also when the server's clock stepped back.
+        let third = KeptDraft::new(&draft("a", 99), None, Some(&draft("", 90)));
+        assert_eq!(third.saved_as(95), 95);
+        assert_eq!(third.saved_as(80), 91);
+        assert_eq!(third.saved_as(0), 99);
         // However much is typed on, a slow first save is still known.
         let mut last = second;
         for n in 0..100 {
