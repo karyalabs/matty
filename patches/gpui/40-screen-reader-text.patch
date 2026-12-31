@@ -116,7 +116,7 @@ index 49a93c1705aa188a333073707fe2cb9ed939a6c5..cf6e0b218fcb196e09185406176be3e5
          handle: AnyWindowHandle,
          params: WindowParams,
 diff --git a/crates/gpui/src/window/a11y.rs b/crates/gpui/src/window/a11y.rs
-index 882e661f1f94c4df14d8aee90b31371be5032cd6..84c5636b1e05c2e5a35e4996597b243d21149cc7 100644
+index 882e661f1f94c4df14d8aee90b31371be5032cd6..c565bca6b8fc3124ec9fa1f214aab25b0d505aa4 100644
 --- a/crates/gpui/src/window/a11y.rs
 +++ b/crates/gpui/src/window/a11y.rs
 @@ -121,6 +121,86 @@ pub(crate) const ROOT_NODE_ID: NodeId = NodeId(0);
@@ -206,7 +206,34 @@ index 882e661f1f94c4df14d8aee90b31371be5032cd6..84c5636b1e05c2e5a35e4996597b243d
  /// Per-window accessibility state.
  ///
  /// Manages the AccessKit tree that is built each frame and the mappings
-@@ -373,6 +453,9 @@ impl<'a> A11ySubtreeBuilder<'a> {
+@@ -230,7 +310,7 @@ impl A11y {
+     /// Report `node_id` as the currently-focused node, if it is present in the
+     /// tree.
+     ///
+-    /// Must only be called once per frame.
++    /// Must only be called once per frame for the same focus handle.
+     pub(crate) fn set_focus(&mut self, node_id: NodeId) {
+         // A focused node must have been registered as focusable this frame.
+         if !self.focus_ids.contains_key(&node_id) {
+@@ -247,6 +327,17 @@ impl A11y {
+             // The focused element is properly exposed; reset the dedup so a
+             // later focus on a node-less element logs again.
+             self.last_focus_without_node = None;
++            // An element can take the focus while the frame is drawn, after another one was drawn
++            // with it. The later one has it.
++            let focus_id = |node: &NodeId| self.focus_ids.get(node);
++            if self
++                .nodes
++                .focus
++                .is_some_and(|before| focus_id(&before) != focus_id(&node_id))
++            {
++                self.nodes.focus = None;
++                self.nodes.active_descendant = None;
++            }
+             self.nodes.set_focus(node_id);
+         } else {
+             // The element registered a focus handle and an id, but never got a
+@@ -373,6 +464,9 @@ impl<'a> A11ySubtreeBuilder<'a> {
  pub(crate) struct A11yNodeBuilder {
      ids_stack: SmallVec<[NodeId; 16]>,
      nodes_stack: SmallVec<[accesskit::Node; 16]>,
@@ -216,7 +243,7 @@ index 882e661f1f94c4df14d8aee90b31371be5032cd6..84c5636b1e05c2e5a35e4996597b243d
      /// This is the exact type required by accesskit, so we can't just make it a
      /// `FxHashMap<NodeId, Node>` to remove the need for `seen_ids`
      all_nodes: Vec<(NodeId, accesskit::Node)>,
-@@ -394,6 +477,7 @@ impl A11yNodeBuilder {
+@@ -394,6 +488,7 @@ impl A11yNodeBuilder {
          Self {
              ids_stack: SmallVec::new(),
              nodes_stack: SmallVec::new(),
@@ -224,7 +251,7 @@ index 882e661f1f94c4df14d8aee90b31371be5032cd6..84c5636b1e05c2e5a35e4996597b243d
              all_nodes: Vec::new(),
              seen_ids: FxHashSet::default(),
              focus: None,
-@@ -438,6 +522,7 @@ impl A11yNodeBuilder {
+@@ -438,6 +533,7 @@ impl A11yNodeBuilder {
          }
          self.ids_stack.push(id);
          self.nodes_stack.push(node);
@@ -232,7 +259,7 @@ index 882e661f1f94c4df14d8aee90b31371be5032cd6..84c5636b1e05c2e5a35e4996597b243d
          true
      }
  
-@@ -458,6 +543,48 @@ impl A11yNodeBuilder {
+@@ -458,6 +554,48 @@ impl A11yNodeBuilder {
          true
      }
  
@@ -281,7 +308,7 @@ index 882e661f1f94c4df14d8aee90b31371be5032cd6..84c5636b1e05c2e5a35e4996597b243d
      pub(crate) fn current_node_mut(&mut self) -> Option<&mut accesskit::Node> {
          self.nodes_stack.last_mut()
      }
-@@ -467,7 +594,27 @@ impl A11yNodeBuilder {
+@@ -467,7 +605,27 @@ impl A11yNodeBuilder {
      pub(crate) fn pop(&mut self) {
          debug_assert!(self.ids_stack.len() > 1, "pop would remove the root node");
  
@@ -310,7 +337,7 @@ index 882e661f1f94c4df14d8aee90b31371be5032cd6..84c5636b1e05c2e5a35e4996597b243d
              self.all_nodes.push((id, node));
          }
      }
-@@ -477,6 +624,7 @@ impl A11yNodeBuilder {
+@@ -477,6 +635,7 @@ impl A11yNodeBuilder {
          self.all_nodes.clear();
          self.ids_stack.clear();
          self.nodes_stack.clear();
@@ -318,7 +345,7 @@ index 882e661f1f94c4df14d8aee90b31371be5032cd6..84c5636b1e05c2e5a35e4996597b243d
          self.seen_ids.clear();
          #[cfg(debug_assertions)]
          self.node_info.clear();
-@@ -487,6 +635,7 @@ impl A11yNodeBuilder {
+@@ -487,6 +646,7 @@ impl A11yNodeBuilder {
  
          self.ids_stack.push(ROOT_NODE_ID);
          self.nodes_stack.push(root_node);
@@ -326,7 +353,7 @@ index 882e661f1f94c4df14d8aee90b31371be5032cd6..84c5636b1e05c2e5a35e4996597b243d
          self.focus = None;
          self.active_descendant = None;
      }
-@@ -641,7 +790,7 @@ mod tests {
+@@ -641,7 +801,7 @@ mod tests {
      // in gpui's own `test` attribute macro and shadow the standard one.
      use super::{A11y, A11yNodeBuilder, ROOT_NODE_ID};
      use crate::FocusId;
@@ -335,7 +362,34 @@ index 882e661f1f94c4df14d8aee90b31371be5032cd6..84c5636b1e05c2e5a35e4996597b243d
      use std::sync::{Arc, atomic::AtomicBool};
  
      fn test_node() -> accesskit::Node {
-@@ -904,4 +1053,117 @@ mod tests {
+@@ -839,6 +999,26 @@ mod tests {
+         a11y.set_focus(node);
+     }
+ 
++    // Focus that moves while the frame is drawn ends up where it moved to.
++    #[test]
++    fn focus_moved_while_drawing() {
++        let mut handles = slotmap::SlotMap::<FocusId, ()>::with_key();
++        let mut a11y = new_a11y();
++        let (list, item, field) = (NodeId(1), NodeId(2), NodeId(3));
++        assert!(a11y.nodes.push(list, test_node()));
++        a11y.set_focusable(list, handles.insert(()));
++        a11y.set_focus(list);
++        assert!(a11y.nodes.push(item, test_node()));
++        a11y.set_active_descendant(item);
++        a11y.nodes.pop();
++        a11y.nodes.pop();
++        assert!(a11y.nodes.push(field, test_node()));
++        a11y.set_focusable(field, handles.insert(()));
++        a11y.set_focus(field);
++        a11y.nodes.pop();
++        assert_eq!(a11y.nodes.finalize().focus, field);
++    }
++
+     // The focused node cannot also be its own active descendant: panic in
+     // debug, warn in release.
+     #[test]
+@@ -904,4 +1084,117 @@ mod tests {
          let update = a11y.end_frame(Default::default());
          assert_eq!(update.focus, a);
      }

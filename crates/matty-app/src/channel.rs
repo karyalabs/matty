@@ -5059,7 +5059,8 @@ impl ChannelView {
             && let Some(model) = &self.model
         {
             let model = model.clone();
-            self.news.tell(model.posts[from..].iter(), cx);
+            let shown = model.posts[from..].iter().filter(|post| !hide.hides(post));
+            self.news.tell(shown, cx);
         }
         self.follow_meanwhile(reading, cx);
         self.prepare_newest_thread(cx);
@@ -5659,6 +5660,7 @@ impl ChannelView {
 
     /// Leaves the edit of a post that went, and draws without them.
     fn posts_gone(&mut self, ids: &[SharedString], cx: &mut Context<Self>) {
+        self.news.forget(ids);
         if let Some(editing) = &self.editing
             && ids.contains(&editing.post)
         {
@@ -6316,6 +6318,9 @@ impl ChannelView {
     /// view, focused. A post arriving while it doesn't isn't seen.
     pub fn set_in_view(&mut self, in_view: bool) {
         self.in_view = in_view;
+        if !in_view {
+            self.news.clear();
+        }
     }
 
     pub fn in_view(&self) -> bool {
@@ -13453,13 +13458,107 @@ mod tests {
 
         cx.update(|_, cx| view.update(cx, |view, _| view.set_in_view(false)));
         arrives(&view, "behind", 1_000, cx);
-        assert_eq!(news(cx), again, "Threads is open over the channel");
+        assert!(news(cx).is_empty(), "Threads is open over the channel");
+        cx.update(|_, cx| view.update(cx, |view, _| view.set_in_view(true)));
+        assert!(news(cx).is_empty(), "back in the channel, it is no news");
 
         cx.update(|window, cx| {
             let random = crate::preview::channel("random").unwrap();
             view.update(cx, |view, cx| view.set_model(Some(random), window, cx));
         });
         assert!(news(cx).is_empty(), "another channel opened");
+    }
+
+    fn from(id: &str, author: &str) -> Post {
+        Post {
+            author_id: author.into(),
+            author: author.to_string().into(),
+            body: format!("Words of {id}").into(),
+            files: vec![crate::attachments::PostFile {
+                name: format!("{id}.pdf").into(),
+                ..Default::default()
+            }],
+            ..post(id, TODAY)
+        }
+    }
+
+    /// The accessibility tree and the news once `posts` landed in `view`.
+    fn land(
+        view: &Entity<ChannelView>,
+        posts: Vec<Post>,
+        cx: &mut VisualTestContext,
+    ) -> (String, String) {
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                let ms = outgoing::newest_post_ms(&view.model.as_ref().unwrap().posts);
+                let posts = posts.into_iter().zip(1..).map(|(post, n)| Post {
+                    created_ms: ms + n * 1_000,
+                    ..post
+                });
+                view.append_posts(posts.collect(), cx)
+            });
+            window.draw(cx).clear(cx);
+        });
+        let tree = cx.update(|window, _| window.debug_a11y_tree_json().unwrap());
+        (
+            tree,
+            view.read_with(cx, |view, _| view.news.text().to_owned()),
+        )
+    }
+
+    /// What a screen reader is told of messages is what the rows show
+    /// (#171): nothing of one the user hid or has not opened, nothing of
+    /// their own, and a count when many land at once.
+    #[gpui_kit::test]
+    fn a_message_kept_from_view_is_kept_from_the_reader(cx: &mut TestAppContext) {
+        let (view, cx) = writing_in_general(cx);
+        cx.update(|window, _| window.activate_window());
+        cx.simulate_accessibility_activation();
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            cx.set_global(crate::hidden_users::HiddenUsers::default());
+            crate::hidden_users::set("harry", true, cx);
+        });
+
+        let (tree, news) = land(&view, vec![from("plain", "ada")], cx);
+        assert_eq!(news, "ada: Words of plain");
+        assert!(tree.contains("1 file: plain.pdf"));
+
+        let own = Post {
+            mine: true,
+            ..from("own", "me")
+        };
+        let sealed = Post {
+            burn: Some(Burn::Concealed),
+            files: Vec::new(),
+            ..from("sealed", "ada")
+        };
+        let (_, after_own) = land(&view, vec![own], cx);
+        assert_eq!(after_own, news, "one's own message is no news");
+        let (tree, after_hidden) = land(&view, vec![from("folded", "harry")], cx);
+        assert_eq!(after_hidden, news, "nor is a hidden person's");
+        assert!(!tree.contains("Words of folded") && !tree.contains("folded.pdf"));
+        let (tree, news) = land(&view, vec![sealed], cx);
+        assert_eq!(news, "New message from ada");
+        assert!(!tree.contains("Words of sealed"));
+
+        view.update_in(cx, |view, window, cx| view.toggle_integrations(window, cx));
+        let bot = Post {
+            webhook: Some(Default::default()),
+            ..from("bot", "ci")
+        };
+        let (tree, after_bot) = land(&view, vec![bot], cx);
+        assert_eq!(after_bot, news, "bots are hidden here");
+        assert!(!tree.contains("Words of bot"));
+
+        let many = (0..4).map(|n| from(&format!("many-{n}"), "ada"));
+        let (_, news) = land(&view, many.collect(), cx);
+        assert_eq!(news, "4 new messages");
+        view.update(cx, |view, cx| view.mark_deleted(&["many-2".into()], cx));
+        assert_eq!(
+            view.read_with(cx, |view, _| view.news.text().to_owned()),
+            ""
+        );
     }
 
     /// #1894, reworked: a message that lands while the user writes with

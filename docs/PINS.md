@@ -185,7 +185,8 @@ drawn as an element) is in the accessibility tree now: on its own, or as the
 name of the button, heading or status that draws it, and a dialog without a
 name goes by its heading. An alert or a status is announced on every platform
 when it appears or changes. A button that opens on the mouse press says that
-it can be pressed.
+it can be pressed. Focus that moves while a frame is drawn ends up where it
+moved to.
 Cargo points all 19 GPUI
 packages at the same workspace because sibling crates use path dependencies.
 Mixing sources would give the same GPUI types separate identities. gpuicn

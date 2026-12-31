@@ -16,14 +16,22 @@ use crate::t;
 /// More messages than this at once are counted instead of read out.
 const READ_OUT: usize = 3;
 
-/// The words of `post`, unless the row keeps them from being seen: a
-/// burn-on-read message not opened yet, or one from someone hidden.
+/// Whether the row keeps what `post` says from being seen: a burn-on-read
+/// message not opened yet, or one the user folded away.
+fn concealed(post: &Post, cx: &App) -> bool {
+    post.burn == Some(Burn::Concealed) || folded(post, cx)
+}
+
+/// Whether the user hid the message, its author or a word in it.
+fn folded(post: &Post, cx: &App) -> bool {
+    !post.mine
+        && !post.is_system()
+        && crate::hidden_users::folds(&post.author_id, &post.id, &post.body, cx).is_some()
+}
+
+/// The words of `post`, unless they are [`concealed`].
 fn words(post: &Post, cx: &App) -> Option<String> {
-    let hidden = post.burn == Some(Burn::Concealed)
-        || !post.mine
-            && !post.is_system()
-            && crate::hidden_users::folds(&post.author_id, &post.id, &post.body, cx).is_some();
-    if hidden {
+    if concealed(post, cx) {
         return None;
     }
     // What a bot or a forward says is often only in a card under the message.
@@ -54,7 +62,7 @@ pub(crate) fn message(post: &Post, cx: &App) -> SharedString {
     }
     said.push(ClockFormat::current(cx).format(post.time));
     said.extend(words(post, cx));
-    if !post.files.is_empty() {
+    if !post.files.is_empty() && !concealed(post, cx) {
         let names: Vec<&str> = post.files.iter().map(|file| file.name.as_ref()).collect();
         said.push(
             t!(
@@ -126,22 +134,50 @@ pub(crate) fn messages(
         .size_full()
         .child(list)
         .child(
-            LiveRegion::new("news", news.0.clone())
+            LiveRegion::new("news", news.text.clone())
                 .absolute()
                 .size_0()
                 .overflow_hidden(),
         )
 }
 
+/// The messages read out last, wherever that was: a reply can land in its
+/// channel and in its open thread, and one of them says it.
+#[derive(Default)]
+struct Told(std::collections::VecDeque<SharedString>);
+
+impl gpui_kit::Global for Told {}
+
+impl Told {
+    /// Whether `post` is news still.
+    fn first(&mut self, post: &SharedString) -> bool {
+        let first = !self.0.contains(post);
+        if first {
+            self.0.truncate(63);
+            self.0.push_front(post.clone());
+        }
+        first
+    }
+}
+
 /// The messages that came in last, to read out.
 #[derive(Default)]
-pub(crate) struct News(SharedString);
+pub(crate) struct News {
+    text: SharedString,
+    posts: Vec<SharedString>,
+}
 
 impl News {
-    /// Reads out those of `posts` that others wrote.
-    pub(crate) fn tell<'a>(&mut self, posts: impl Iterator<Item = &'a Post>, cx: &App) {
+    /// Reads out those of `posts` that others wrote and the user didn't
+    /// hide.
+    pub(crate) fn tell<'a>(&mut self, posts: impl Iterator<Item = &'a Post>, cx: &mut App) {
         let posts: Vec<&Post> = posts
-            .filter(|post| !post.mine && !post.is_system())
+            .filter(|post| !post.mine && !post.is_system() && !folded(post, cx))
+            .collect();
+        let told = cx.default_global::<Told>();
+        let posts: Vec<&Post> = posts
+            .into_iter()
+            .filter(|post| told.first(&post.id))
             .collect();
         if posts.is_empty() {
             return;
@@ -161,15 +197,29 @@ impl News {
             said.collect::<Vec<_>>().join("\n")
         };
         // Only a change is read out, and "ok" may well follow "ok".
-        self.0 = if self.0 == text {
+        self.text = if self.text == text {
             format!("{text}\u{a0}").into()
         } else {
             text.into()
         };
+        self.posts = posts.iter().map(|post| post.id.clone()).collect();
     }
 
-    /// Nothing is new any more, as in a channel that just opened.
+    /// Nothing is new any more: another channel opened, or this one went
+    /// out of view and its news would be read again as it comes back.
     pub(crate) fn clear(&mut self) {
-        self.0 = SharedString::default();
+        *self = Self::default();
+    }
+
+    /// Drops the news if one of the messages `gone` is in it.
+    pub(crate) fn forget(&mut self, gone: &[SharedString]) {
+        if self.posts.iter().any(|post| gone.contains(post)) {
+            self.clear();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn text(&self) -> &str {
+        &self.text
     }
 }

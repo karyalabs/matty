@@ -54,6 +54,19 @@ fn picking_a_message_reads_it(cx: &mut TestAppContext) {
     assert_eq!(focus(&reader::tree(&mut cx)), composer);
 }
 
+/// Replying to the picked message moves the focus into the thread's box, in
+/// the middle of a frame that drew the picked message with it.
+#[gpui_kit::test]
+fn a_reply_moves_the_reader_into_the_thread(cx: &mut TestAppContext) {
+    let mut cx = open(cx);
+    cx.press_and_settle("shift-tab");
+    cx.press_and_settle("r");
+    let tree = reader::tree(&mut cx);
+    let field = tree.focused().unwrap();
+    assert_eq!(field.role(), "TextInput");
+    assert_eq!(field.placeholder(), "Reply to this thread…");
+}
+
 /// A dialog is announced by its title, and what it says can be read.
 #[gpui_kit::test]
 fn a_dialog_reads_its_title_and_its_words(cx: &mut TestAppContext) {

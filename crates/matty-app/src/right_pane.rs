@@ -2907,6 +2907,9 @@ impl RightPaneView {
                     .map(|(index, _)| THREAD_HEAD + older + index)
                     .collect()
             });
+        if thread.replies.len() < shown.replies.len() {
+            self.news.clear();
+        }
         if !opening && newer > 0 && cx.active_window().is_some() {
             let from = thread.replies.len() - newer;
             self.news.tell(thread.replies[from..].iter(), cx);
@@ -8631,6 +8634,38 @@ mod tests {
     fn show(view: &Entity<RightPaneView>, model: ThreadModel, cx: &mut VisualTestContext) {
         view.update(cx, |pane, cx| pane.set_thread(model, cx));
         draw(cx);
+    }
+
+    /// A screen reader reads the reply that is picked, and one that lands
+    /// in the open thread, unless the channel read it out already (#171).
+    #[gpui_kit::test]
+    fn a_thread_is_read_as_a_channel_is(cx: &mut TestAppContext) {
+        let (view, cx) = open(cx);
+        cx.update(|window, _| window.activate_window());
+        cx.simulate_accessibility_activation();
+        cx.run_until_parked();
+        let news =
+            |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.news.text().to_owned());
+        show(&view, thread(5..8, false, false), cx);
+        assert_eq!(news(cx), "", "the thread just opened");
+        show(&view, thread(5..9, false, false), cx);
+        assert!(news(cx).ends_with("Reply r8"), "{}", news(cx));
+
+        let told = news(cx);
+        let next = post("r9");
+        let mut channel = crate::spoken::News::default();
+        cx.update(|_, cx| channel.tell(std::iter::once(&next), cx));
+        assert!(channel.text().ends_with("Reply r9"));
+        show(&view, thread(5..10, false, false), cx);
+        assert_eq!(news(cx), told, "the channel said it");
+
+        view.update_in(cx, |view, window, cx| view.select_newest(window, cx));
+        draw(cx);
+        let tree = cx.update(|window, _| window.debug_a11y_tree_json().unwrap());
+        let tree: serde_json::Value = serde_json::from_str(&tree).unwrap();
+        let picked = tree["active_descendant_focus"].as_str().unwrap();
+        let name = tree["nodes"][picked]["aria"]["label"].as_str().unwrap();
+        assert!(name.contains("Reply r9"), "{name}");
     }
 
     fn focus_composer(view: &Entity<RightPaneView>, cx: &mut VisualTestContext) {

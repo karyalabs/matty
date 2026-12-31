@@ -34,6 +34,10 @@ impl Node {
         self.get("value")
     }
 
+    pub fn placeholder(&self) -> &str {
+        self.get("placeholder")
+    }
+
     /// The node in a failed test's words.
     pub fn text(&self) -> String {
         format!(
