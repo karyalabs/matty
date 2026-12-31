@@ -11,6 +11,8 @@ Fixed, Removed.
 
 ### Added
 
+- Screen readers: messages are read out as you pick them with the arrow keys, with who wrote them, when and what, and a new message is announced while its channel or thread is open. Menus, the quick switcher, @mentions and the emoji picker say what is highlighted, dialogs say their title, and buttons name the channel or message they act on. This has been tried with Orca on Linux, and not yet with VoiceOver, NVDA or Narrator, so please report what sounds wrong.
+- "2 guests" in a channel's header has a tooltip with the number of members and guests.
 - Forms that integrations open show what Mattermost 12 added: groups and grids of checkboxes, sections that fold, more than one button to send with, and buttons that open another form on top. Closing that one brings you back to the first, with what you filled in.
 
 ### Changed
@@ -27,12 +29,15 @@ Fixed, Removed.
 - A form that starts with a menu of people or channels takes the keyboard as it opens. Typing and Escape did nothing before.
 - What you typed in an integration's form stays when one of its fields makes the form change.
 - Opening a channel with more than 60 unread messages shows all of them. Matty showed the first 60 only and marked the channel read.
-- What you do without a connection now reaches the server once it is back: messages and threads you read, "Mark all as read" in Threads, sidebar categories you fold, and drafts you write or clear.
+- What you do without a connection now reaches the server once it is back: messages and threads you read, "Mark all as read" in Threads, sidebar categories you fold, drafts you write or clear, and private notes, saved replies and settings you change. Notes, replies and settings are lost if you quit Matty before it connects again.
+- **Send now** on a scheduled message no longer sends it a second time at its planned time when the connection drops just then.
 - Your first message to someone no longer sits under "Loading older messages" for good.
 - A draft sent from another tab or device no longer stays in the message box.
 - A draft's pictures and files show their picture, name and size after a restart or on another device.
 - Ctrl+K (⌘K on a Mac) while the emoji picker is open goes to the quick switcher, and the picker closes.
 - Web: a picture pasted while editing a message, in a split view or in Threads goes where the caret is.
+- A thread you read or stop following while the Threads list is still loading no longer comes back as unread. "Mark all as read" there also covers threads that were not loaded yet.
+- A draft you edit on another device shows here too when this computer's clock is ahead.
 
 ## [1.7.0] - 2026-12-30
 

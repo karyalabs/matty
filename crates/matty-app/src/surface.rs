@@ -337,6 +337,8 @@ pub struct Surface {
     pub(crate) list: Entity<MessageListState>,
     /// Focus of the posts while a row is keyboard-selected.
     pub(crate) list_focus: FocusHandle,
+    /// The posts that just came in, for a screen reader.
+    pub(crate) news: crate::spoken::News,
     /// The row chosen with the keyboard (PLAN §4.2); single keys act on it.
     pub(crate) selection: Option<usize>,
     /// The selection before a post's menu opened on its row and selected
@@ -635,6 +637,7 @@ impl Surface {
             offline: connection == crate::main_window::ConnectionState::Offline,
             list,
             list_focus: cx.focus_handle(),
+            news: Default::default(),
             selection: None,
             selection_before_menu: None,
             selected_at: Default::default(),
