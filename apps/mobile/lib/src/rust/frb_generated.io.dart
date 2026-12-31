@@ -15,6 +15,7 @@ import 'api/finding.dart';
 import 'api/groups.dart';
 import 'api/hooks.dart';
 import 'api/integrations.dart';
+import 'api/layout.dart';
 import 'api/own_emoji.dart';
 import 'api/rows.dart';
 import 'api/search.dart';
@@ -42,6 +43,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AnyhowException dco_decode_AnyhowException(dynamic raw);
+
+  @protected
+  Map<String, String> dco_decode_Map_String_String_None(dynamic raw);
 
   @protected
   Map<String, List<String>> dco_decode_Map_String_list_String_None(dynamic raw);
@@ -113,6 +117,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Acknowledgements dco_decode_box_autoadd_acknowledgements(dynamic raw);
 
   @protected
+  ActionLook dco_decode_box_autoadd_action_look(dynamic raw);
+
+  @protected
   AdminNote dco_decode_box_autoadd_admin_note(dynamic raw);
 
   @protected
@@ -132,6 +139,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Burn dco_decode_box_autoadd_burn(dynamic raw);
+
+  @protected
+  CardAction dco_decode_box_autoadd_card_action(dynamic raw);
 
   @protected
   ChannelAbout dco_decode_box_autoadd_channel_about(dynamic raw);
@@ -281,6 +291,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Webhook dco_decode_box_autoadd_webhook(dynamic raw);
 
   @protected
+  WordButton dco_decode_box_autoadd_word_button(dynamic raw);
+
+  @protected
   Me dco_decode_box_me(dynamic raw);
 
   @protected
@@ -423,6 +436,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Form dco_decode_form(dynamic raw);
+
+  @protected
+  FormCame dco_decode_form_came(dynamic raw);
 
   @protected
   FormField dco_decode_form_field(dynamic raw);
@@ -608,10 +624,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<JoinableTeam> dco_decode_list_joinable_team(dynamic raw);
 
   @protected
+  List<List<String>> dco_decode_list_list_String(dynamic raw);
+
+  @protected
   List<List<List<Span>>> dco_decode_list_list_list_span(dynamic raw);
 
   @protected
   List<List<Span>> dco_decode_list_list_span(dynamic raw);
+
+  @protected
+  List<MatrixRow> dco_decode_list_matrix_row(dynamic raw);
 
   @protected
   List<NewFile> dco_decode_list_new_file(dynamic raw);
@@ -627,6 +649,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<OwnLink> dco_decode_list_own_link(dynamic raw);
+
+  @protected
+  List<Part> dco_decode_list_part(dynamic raw);
+
+  @protected
+  List<PartColumn> dco_decode_list_part_column(dynamic raw);
+
+  @protected
+  List<PartFact> dco_decode_list_part_fact(dynamic raw);
 
   @protected
   List<PersonRow> dco_decode_list_person_row(dynamic raw);
@@ -694,6 +725,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<WrittenPicture> dco_decode_list_written_picture(dynamic raw);
 
   @protected
+  MatrixRow dco_decode_matrix_row(dynamic raw);
+
+  @protected
   Me dco_decode_me(dynamic raw);
 
   @protected
@@ -736,6 +770,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   OpenChannel dco_decode_open_channel(dynamic raw);
 
   @protected
+  Map<String, String>? dco_decode_opt_Map_String_String_None(dynamic raw);
+
+  @protected
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
@@ -743,6 +780,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Acknowledgements? dco_decode_opt_box_autoadd_acknowledgements(dynamic raw);
+
+  @protected
+  ActionLook? dco_decode_opt_box_autoadd_action_look(dynamic raw);
 
   @protected
   AdminNote? dco_decode_opt_box_autoadd_admin_note(dynamic raw);
@@ -859,6 +899,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Webhook? dco_decode_opt_box_autoadd_webhook(dynamic raw);
 
   @protected
+  WordButton? dco_decode_opt_box_autoadd_word_button(dynamic raw);
+
+  @protected
   List<String>? dco_decode_opt_list_String(dynamic raw);
 
   @protected
@@ -875,6 +918,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OwnLink dco_decode_own_link(dynamic raw);
+
+  @protected
+  Part dco_decode_part(dynamic raw);
+
+  @protected
+  PartColumn dco_decode_part_column(dynamic raw);
+
+  @protected
+  PartFact dco_decode_part_fact(dynamic raw);
 
   @protected
   PasswordProblem dco_decode_password_problem(dynamic raw);
@@ -979,6 +1031,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ServerPages dco_decode_server_pages(dynamic raw);
 
   @protected
+  Side dco_decode_side(dynamic raw);
+
+  @protected
   SignInAnswer dco_decode_sign_in_answer(dynamic raw);
 
   @protected
@@ -1039,6 +1094,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Webhook dco_decode_webhook(dynamic raw);
 
   @protected
+  WordButton dco_decode_word_button(dynamic raw);
+
+  @protected
   WrittenPicture dco_decode_written_picture(dynamic raw);
 
   @protected
@@ -1046,6 +1104,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
+
+  @protected
+  Map<String, String> sse_decode_Map_String_String_None(
+    SseDeserializer deserializer,
+  );
 
   @protected
   Map<String, List<String>> sse_decode_Map_String_list_String_None(
@@ -1125,6 +1188,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ActionLook sse_decode_box_autoadd_action_look(SseDeserializer deserializer);
+
+  @protected
   AdminNote sse_decode_box_autoadd_admin_note(SseDeserializer deserializer);
 
   @protected
@@ -1150,6 +1216,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Burn sse_decode_box_autoadd_burn(SseDeserializer deserializer);
+
+  @protected
+  CardAction sse_decode_box_autoadd_card_action(SseDeserializer deserializer);
 
   @protected
   ChannelAbout sse_decode_box_autoadd_channel_about(
@@ -1313,6 +1382,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Webhook sse_decode_box_autoadd_webhook(SseDeserializer deserializer);
 
   @protected
+  WordButton sse_decode_box_autoadd_word_button(SseDeserializer deserializer);
+
+  @protected
   Me sse_decode_box_me(SseDeserializer deserializer);
 
   @protected
@@ -1455,6 +1527,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Form sse_decode_form(SseDeserializer deserializer);
+
+  @protected
+  FormCame sse_decode_form_came(SseDeserializer deserializer);
 
   @protected
   FormField sse_decode_form_field(SseDeserializer deserializer);
@@ -1658,12 +1733,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<List<String>> sse_decode_list_list_String(SseDeserializer deserializer);
+
+  @protected
   List<List<List<Span>>> sse_decode_list_list_list_span(
     SseDeserializer deserializer,
   );
 
   @protected
   List<List<Span>> sse_decode_list_list_span(SseDeserializer deserializer);
+
+  @protected
+  List<MatrixRow> sse_decode_list_matrix_row(SseDeserializer deserializer);
 
   @protected
   List<NewFile> sse_decode_list_new_file(SseDeserializer deserializer);
@@ -1679,6 +1760,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<OwnLink> sse_decode_list_own_link(SseDeserializer deserializer);
+
+  @protected
+  List<Part> sse_decode_list_part(SseDeserializer deserializer);
+
+  @protected
+  List<PartColumn> sse_decode_list_part_column(SseDeserializer deserializer);
+
+  @protected
+  List<PartFact> sse_decode_list_part_fact(SseDeserializer deserializer);
 
   @protected
   List<PersonRow> sse_decode_list_person_row(SseDeserializer deserializer);
@@ -1756,6 +1846,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  MatrixRow sse_decode_matrix_row(SseDeserializer deserializer);
+
+  @protected
   Me sse_decode_me(SseDeserializer deserializer);
 
   @protected
@@ -1798,6 +1891,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   OpenChannel sse_decode_open_channel(SseDeserializer deserializer);
 
   @protected
+  Map<String, String>? sse_decode_opt_Map_String_String_None(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
@@ -1807,6 +1905,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Acknowledgements? sse_decode_opt_box_autoadd_acknowledgements(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ActionLook? sse_decode_opt_box_autoadd_action_look(
     SseDeserializer deserializer,
   );
 
@@ -1957,6 +2060,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Webhook? sse_decode_opt_box_autoadd_webhook(SseDeserializer deserializer);
 
   @protected
+  WordButton? sse_decode_opt_box_autoadd_word_button(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<String>? sse_decode_opt_list_String(SseDeserializer deserializer);
 
   @protected
@@ -1973,6 +2081,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OwnLink sse_decode_own_link(SseDeserializer deserializer);
+
+  @protected
+  Part sse_decode_part(SseDeserializer deserializer);
+
+  @protected
+  PartColumn sse_decode_part_column(SseDeserializer deserializer);
+
+  @protected
+  PartFact sse_decode_part_fact(SseDeserializer deserializer);
 
   @protected
   PasswordProblem sse_decode_password_problem(SseDeserializer deserializer);
@@ -2085,6 +2202,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ServerPages sse_decode_server_pages(SseDeserializer deserializer);
 
   @protected
+  Side sse_decode_side(SseDeserializer deserializer);
+
+  @protected
   SignInAnswer sse_decode_sign_in_answer(SseDeserializer deserializer);
 
   @protected
@@ -2145,6 +2265,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Webhook sse_decode_webhook(SseDeserializer deserializer);
 
   @protected
+  WordButton sse_decode_word_button(SseDeserializer deserializer);
+
+  @protected
   WrittenPicture sse_decode_written_picture(SseDeserializer deserializer);
 
   @protected
@@ -2153,6 +2276,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_AnyhowException(
     AnyhowException self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_Map_String_String_None(
+    Map<String, String> self,
     SseSerializer serializer,
   );
 
@@ -2250,6 +2379,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_action_look(
+    ActionLook self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_admin_note(
     AdminNote self,
     SseSerializer serializer,
@@ -2284,6 +2419,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_box_autoadd_burn(Burn self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_card_action(
+    CardAction self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_channel_about(
@@ -2526,6 +2667,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_webhook(Webhook self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_word_button(
+    WordButton self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_me(Me self, SseSerializer serializer);
 
   @protected
@@ -2671,6 +2818,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_form(Form self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_form_came(FormCame self, SseSerializer serializer);
 
   @protected
   void sse_encode_form_field(FormField self, SseSerializer serializer);
@@ -2946,6 +3096,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_list_String(
+    List<List<String>> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_list_list_span(
     List<List<List<Span>>> self,
     SseSerializer serializer,
@@ -2954,6 +3110,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_list_span(
     List<List<Span>> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_matrix_row(
+    List<MatrixRow> self,
     SseSerializer serializer,
   );
 
@@ -2977,6 +3139,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_own_link(List<OwnLink> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_part(List<Part> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_part_column(
+    List<PartColumn> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_part_fact(List<PartFact> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_person_row(
@@ -3081,6 +3255,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_matrix_row(MatrixRow self, SseSerializer serializer);
+
+  @protected
   void sse_encode_me(Me self, SseSerializer serializer);
 
   @protected
@@ -3126,6 +3303,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_open_channel(OpenChannel self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_Map_String_String_None(
+    Map<String, String>? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
@@ -3137,6 +3320,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_acknowledgements(
     Acknowledgements? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_action_look(
+    ActionLook? self,
     SseSerializer serializer,
   );
 
@@ -3351,6 +3540,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_word_button(
+    WordButton? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_list_String(List<String>? self, SseSerializer serializer);
 
   @protected
@@ -3373,6 +3568,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_own_link(OwnLink self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_part(Part self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_part_column(PartColumn self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_part_fact(PartFact self, SseSerializer serializer);
 
   @protected
   void sse_encode_password_problem(
@@ -3495,6 +3699,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_server_pages(ServerPages self, SseSerializer serializer);
 
   @protected
+  void sse_encode_side(Side self, SseSerializer serializer);
+
+  @protected
   void sse_encode_sign_in_answer(SignInAnswer self, SseSerializer serializer);
 
   @protected
@@ -3556,6 +3763,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_webhook(Webhook self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_word_button(WordButton self, SseSerializer serializer);
 
   @protected
   void sse_encode_written_picture(

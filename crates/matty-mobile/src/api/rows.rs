@@ -2,12 +2,14 @@
 //! Markdown is parsed, and emoji are characters.
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 use super::commands::CommandRow;
 use super::details::{Detail, OwnDetail};
 use super::groups::GroupRow;
 use super::hooks::{IntegrationList, IntegrationMade};
 use super::integrations::{CardAction, Choice, Form, FormProblem};
+use super::layout::Part;
 use super::sections::SectionSort;
 use super::suggestions::Suggestion;
 use super::teams::{JoinableTeam, TeamAbout};
@@ -198,6 +200,8 @@ pub enum CoreEvent {
         post_id: String,
         /// The button or the menu.
         action_id: String,
+        /// Where the integration sends the user now, for `follow_link`.
+        goes_to: Option<String>,
     },
     /// An integration has a form to fill in, or changed the one on screen. It
     /// goes in place of the one before it.
@@ -1675,6 +1679,9 @@ pub struct PostRow {
     pub files: Vec<FileRow>,
     /// What an integration attached.
     pub cards: Vec<Card>,
+    /// What an integration laid out under the text. There are no cards and no
+    /// preview then, as in Mattermost's own apps.
+    pub parts: Vec<Part>,
     /// The meeting its first such link joins.
     pub meeting: Option<Meeting>,
     /// What its first link leads to.
@@ -1860,6 +1867,18 @@ pub struct Span {
     /// A custom emoji's name. `CoreEvent::CustomEmoji` has the picture;
     /// `text` is what to show without it.
     pub custom_emoji: Option<String>,
+    /// It is all of a button's name, for `run_action`. Outside a message it is
+    /// only text.
+    pub button: Option<WordButton>,
+}
+
+/// A button an integration put in a message's text.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WordButton {
+    /// Its action.
+    pub id: String,
+    /// What goes to the integration with a press.
+    pub query: HashMap<String, String>,
 }
 
 /// One emoji under a message and how many people used it.

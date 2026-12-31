@@ -988,6 +988,9 @@ pub(crate) struct Engine {
     /// could otherwise reach the server in either order; each waits for the one
     /// before it instead.
     writing: HashMap<String, async_channel::Receiver<()>>,
+    /// The threads the user last marked unread. One read before that, whose
+    /// write fails after, is not kept for the next load.
+    unread_again: HashSet<String>,
     /// Uploads still sending, by the caller's id; aborting one cancels it.
     uploads: HashMap<String, Uploading>,
     /// Where images are kept between runs; without it they are fetched
@@ -1080,6 +1083,7 @@ impl Engine {
             deleting: BTreeSet::new(),
             cancelling: BTreeSet::new(),
             writing: HashMap::new(),
+            unread_again: HashSet::new(),
             uploads: HashMap::new(),
             media: None,
             touched_media: Vec::new(),
@@ -1588,6 +1592,7 @@ impl Engine {
                     let seen = posts::thread_last_reply_at(&tx, &root_id)?.unwrap_or(0);
                     let at = posts::now_ms().max(seen);
                     posts::mark_thread_read(&tx, &root_id, at, 0, 0)?;
+                    self.unread_again.remove(&root_id);
                     dirty.thread_lists.insert(team_id.clone());
                     writes.push(Write::ReadThread {
                         team_id,
@@ -1605,6 +1610,7 @@ impl Engine {
                     {
                         posts::mark_thread_read(&tx, &root_id, at, 1, 0)?;
                         unsent::forget(&tx, Read::Thread, &root_id)?;
+                        self.unread_again.insert(root_id.clone());
                         dirty.thread_lists.insert(team_id.clone());
                         writes.push(Write::ReadThread {
                             team_id,
@@ -1615,9 +1621,13 @@ impl Engine {
                     }
                 }
                 Command::ReadAllThreads { team_id } => {
+                    let seen = posts::unread_team_threads(&tx, &team_id)?;
+                    for (thread_id, _) in &seen {
+                        self.unread_again.remove(thread_id);
+                    }
                     posts::mark_team_threads_read(&tx, &team_id, posts::now_ms())?;
                     dirty.thread_lists.insert(team_id.clone());
-                    writes.push(Write::ReadAllThreads { team_id });
+                    writes.push(Write::ReadAllThreads { team_id, seen });
                 }
                 Command::FollowThread {
                     team_id,
@@ -1856,6 +1866,7 @@ impl Engine {
                     {
                         posts::mark_thread_read(&tx, &root_id, at, unread, 0)?;
                         unsent::forget(&tx, Read::Thread, &root_id)?;
+                        self.unread_again.insert(root_id.clone());
                         dirty.thread_lists.insert(team_id.clone());
                         writes.push(Write::ReadThread {
                             team_id,
@@ -2238,16 +2249,17 @@ impl Engine {
                     category_id,
                     collapsed,
                 } => {
-                    if let Some(mut category) = sidebar::category(&tx, &category_id)?
-                        && let Some(order) = sidebar::category_sort_order(&tx, &category_id)?
-                    {
-                        // Kept here at once, so that closing one and opening it
-                        // again does not wait for the server.
-                        category.collapsed = collapsed;
-                        sidebar::upsert_category(&tx, &category.team_id, &category, order)?;
+                    if let Some(category) = sidebar::category(&tx, &category_id)? {
+                        // Shown at once, so that closing one and opening it
+                        // again does not wait for the server. One the server
+                        // does not get goes with the next load.
+                        let fold = sidebar::fold_category(&tx, &category_id, collapsed)?;
                         dirty.teams.insert(category.team_id.clone());
                         if connected(self.session.as_ref()) {
-                            writes.push(category_write(self.me.as_deref(), category));
+                            writes.push(Write::Fold {
+                                team_id: category.team_id,
+                                fold,
+                            });
                         }
                     }
                 }
@@ -3990,9 +4002,14 @@ impl Engine {
                     }
                     None => Vec::new(),
                 };
+                let folds = keep_folds(&tx, &categories)?;
                 tx.commit()?;
                 for read in reads {
                     self.write(read, dirty);
+                }
+                for fold in folds {
+                    let team_id = team_id.clone();
+                    self.write(Write::Fold { team_id, fold }, dirty);
                 }
                 if let Some(session) = &mut self.session {
                     let counted: Vec<String> = members
@@ -4577,8 +4594,16 @@ impl Engine {
             } => {
                 let tx = self.store.write()?;
                 sidebar::replace_categories(&tx, &team_id, &categories)?;
+                // What the server lacks is on its way, or waits for a load.
+                keep_folds(&tx, &categories)?;
                 tx.commit()?;
                 dirty.teams.insert(team_id);
+            }
+            Loaded::Folded { fold, categories } => {
+                sidebar::forget_fold(self.store.conn(), &fold)?;
+                if let Some(loaded) = categories {
+                    self.write_loaded(*loaded, dirty)?;
+                }
             }
             Loaded::Capabilities(capabilities) => {
                 let preferences = all_preferences(self.store.conn())?;
@@ -5023,7 +5048,12 @@ impl Engine {
                 sidebar::set_read_state(conn, &unread.channel_id, &unread.user_id, &unread)?;
                 events::touch_channel(conn, &unread.channel_id, dirty)?;
             }
-            Loaded::ReadUnsent(reads) => keep_reads(self.store.conn(), reads)?,
+            Loaded::ReadUnsent(mut reads) => {
+                reads.retain(|(what, id, _)| {
+                    *what != Read::Thread || !self.unread_again.contains(id)
+                });
+                keep_reads(self.store.conn(), reads)?;
+            }
             Loaded::ReactFailed {
                 reaction,
                 added,
@@ -6976,6 +7006,19 @@ fn teams_of(tx: &Db, channel: &Channel) -> Result<Vec<String>, StoreError> {
         }
     }
     Ok(teams)
+}
+
+/// Puts back the folds the server may not have yet, after its categories were
+/// stored, and gives them.
+fn keep_folds(
+    conn: &Db,
+    categories: &matty_api::models::SidebarCategories,
+) -> Result<Vec<sidebar::Fold>, StoreError> {
+    let mut folds = Vec::new();
+    for category in &categories.categories {
+        folds.extend(sidebar::keep_fold(conn, &category.id)?);
+    }
+    Ok(folds)
 }
 
 /// Tells the server that the user read a channel, and the one they left.

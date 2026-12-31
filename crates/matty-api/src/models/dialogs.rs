@@ -45,6 +45,14 @@ pub struct Dialog {
     /// (Mattermost 11) Where a field with [`DialogElement::refresh`] asks
     /// for the form again when it changes.
     pub source_url: String,
+    /// (Mattermost 12.2) The `select` whose options are the buttons that send
+    /// the form, in place of the one. It is not shown itself.
+    #[serde(deserialize_with = "text_or_default")]
+    pub submit_buttons: String,
+    /// (Mattermost 12.2) When a form opened over this one closes, the one at
+    /// [`source_url`](Self::source_url) is asked for this one again.
+    #[serde(deserialize_with = "only_true")]
+    pub refresh_on_return: bool,
 }
 
 /// One field of a [`Dialog`].
@@ -56,7 +64,8 @@ pub struct DialogElement {
     /// The key its value is submitted under.
     pub name: String,
     /// `text`, `textarea`, `select`, `bool`, `radio`, or (Mattermost 11)
-    /// `date` or `datetime`.
+    /// `date` or `datetime`, or (Mattermost 12) `checkbox_group`,
+    /// `checkbox_matrix` or `collapsible`, or an `action_button`.
     #[serde(rename = "type")]
     pub kind: String,
     /// For `text` and `textarea`: `email`, `number`, `password`, `tel`,
@@ -107,6 +116,68 @@ pub struct DialogElement {
     /// Mattermost 12 the server drops the three above, and only sends this.
     #[serde(deserialize_with = "null_as_default")]
     pub datetime_config: DatetimeConfig,
+    /// For `checkbox_matrix`.
+    #[serde(deserialize_with = "null_as_default")]
+    pub matrix_config: MatrixConfig,
+    /// For `collapsible`, which has no value of its own.
+    #[serde(deserialize_with = "null_as_default")]
+    pub collapsible_config: CollapsibleConfig,
+    /// For `action_button`, which has no value.
+    #[serde(deserialize_with = "null_as_default")]
+    pub action_button: DialogButton,
+}
+
+/// What an `action_button` does: its integration opens another form over the
+/// one it is in.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct DialogButton {
+    /// The integration's URL; the server tells it about the press.
+    #[serde(deserialize_with = "text_or_default")]
+    pub url: String,
+    /// What the integration wants to hear with it.
+    #[serde(deserialize_with = "null_as_default")]
+    pub context: HashMap<String, String>,
+}
+
+/// `POST actions/dialogs/execute`'s body: a press on an `action_button`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct DialogPress {
+    /// The button's [`DialogButton::url`].
+    pub url: String,
+    /// The button's [`DialogButton::context`].
+    pub context: HashMap<String, String>,
+    /// Where the user was.
+    pub channel_id: String,
+    /// The team of that channel.
+    pub team_id: String,
+}
+
+/// The checkboxes of a `checkbox_matrix`.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct MatrixConfig {
+    /// What each row is about.
+    #[serde(deserialize_with = "null_as_default")]
+    pub rows: Vec<PostActionOption>,
+    /// What can be checked in each row.
+    #[serde(deserialize_with = "null_as_default")]
+    pub columns: Vec<PostActionOption>,
+    /// `single` when a row takes no more than one.
+    #[serde(deserialize_with = "text_or_default")]
+    pub row_selection: String,
+}
+
+/// The part of a form in a `collapsible`.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct CollapsibleConfig {
+    /// Its fields, of which some may be such parts themselves.
+    #[serde(deserialize_with = "null_as_default")]
+    pub elements: Vec<DialogElement>,
+    /// Whether it starts closed.
+    #[serde(deserialize_with = "only_true")]
+    pub collapsed: bool,
 }
 
 /// How the days and times of a [`DialogElement`] are picked.
@@ -193,4 +264,28 @@ impl SubmitDialogResponse {
             .as_deref()
             .filter(|_| self.accepted() && self.kind == "form")
     }
+}
+
+/// A press on an interactive message's button, or a choice from its menu.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ActionPress {
+    /// The menu option picked; `None` for a button.
+    pub selected_option: Option<String>,
+    /// The action's [`cookie`](crate::models::PostAction::cookie), which an
+    /// ephemeral post needs. Empty leaves it out.
+    pub cookie: String,
+    /// For one that `props.mm_blocks_actions` describes (Mattermost 11.10):
+    /// what the message adds to its integration's address.
+    pub query: Option<HashMap<String, String>>,
+}
+
+/// What the server answers a press.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct ActionPressed {
+    /// That of a dialog the integration may open.
+    pub trigger_id: String,
+    /// Where the integration sends the user: a web page, or a path on the
+    /// server.
+    pub goto_location: String,
 }

@@ -289,6 +289,12 @@ pub(crate) enum Loaded {
     Deleted { post_id: String },
     /// The read state after marking a post unread.
     Unread(Box<matty_api::models::ChannelUnreadAt>),
+    /// The server has a category's fold, or refused it. The categories as it
+    /// has them now come along.
+    Folded {
+        fold: matty_store::sidebar::Fold,
+        categories: Option<Box<Loaded>>,
+    },
     /// What the user read, up to where: the server could not be reached, so
     /// it is told with the next load.
     ReadUnsent(Vec<(matty_store::unsent::Read, String, i64)>),

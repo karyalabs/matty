@@ -31,6 +31,10 @@ enum Shut {
 class Guard(final MattyCore _core) extends ChangeNotifier {
   static const _channel = MethodChannel('matty/guard');
 
+  /// What time it is, which a test sets forward.
+  @visibleForTesting
+  static DateTime Function() now = DateTime.now;
+
   /// Away for less, the app opens without asking again.
   static const _short = Duration(minutes: 5);
 
@@ -61,6 +65,12 @@ class Guard(final MattyCore _core) extends ChangeNotifier {
 
   /// The phone is to ask once the app is in front.
   bool _due = false;
+
+  /// Opens the server the user comes back for, before the phone asks for this one.
+  Future<void> Function() arrive = () async {};
+
+  /// The user gave up on a screen of the phone that still covers the app.
+  bool _dismissed = false;
 
   /// What the phone was told last about pictures of the app.
   (bool, bool) _told = (false, false);
@@ -94,7 +104,7 @@ class Guard(final MattyCore _core) extends ChangeNotifier {
   void _follow() {
     final account = _account;
     if (account?.key != _key) {
-      final now = DateTime.now();
+      final now = Guard.now();
       if (_key case final left? when _opened.containsKey(left)) _opened[left] = now;
       _key = account?.key;
       problem = null;
@@ -116,7 +126,7 @@ class Guard(final MattyCore _core) extends ChangeNotifier {
   /// Also when the phone's clock was set back meanwhile.
   static bool _isLong(DateTime? since) {
     if (since == null) return false;
-    final away = DateTime.now().difference(since);
+    final away = now().difference(since);
     return away.isNegative || away >= _short;
   }
 
@@ -164,7 +174,7 @@ class Guard(final MattyCore _core) extends ChangeNotifier {
     _look();
   });
 
-  void _hide() => _hidden = .now();
+  void _hide() => _hidden = now();
 
   void _show() {
     if (_isLong(_hidden)) {
@@ -174,8 +184,10 @@ class Guard(final MattyCore _core) extends ChangeNotifier {
     if (_isIPhone) unawaited(_ask<String>('biometry').then(_know));
     // It may have a passcode by now.
     if (shut == .unsecured) shut = .locked;
-    // Android can ask on a screen of its own, which this comes back from.
-    if (shut == .locked && !_asking) _due = true;
+    // Older Androids ask on a screen of their own, and this comes back from it.
+    // Asking again would keep the user from what else the lock offers.
+    if (shut == .locked && !_asking && !_dismissed) _due = true;
+    _dismissed = false;
     _look();
     notifyListeners();
   }
@@ -185,7 +197,31 @@ class Guard(final MattyCore _core) extends ChangeNotifier {
     if (_told != (false, false)) {
       unawaited(WidgetsBinding.instance.endOfFrame.then((_) => _ask<void>('uncover')));
     }
-    if (_due) unawaited(unlock());
+    if (_due) unawaited(_askThere());
+  }
+
+  Future<void> _askThere() async {
+    await arrive();
+    _follow();
+    if (_due) await unlock();
+  }
+
+  /// Whether what the open account has can show, once the user unlocked it.
+  /// False when they went to another one or signed out instead.
+  Future<bool> opened() async {
+    final key = _key;
+    if (shut == null) return true;
+    final done = Completer<bool>();
+    void look() {
+      if (!done.isCompleted && (shut == null || _key != key)) done.complete(_key == key);
+    }
+
+    addListener(look);
+    try {
+      return await done.future;
+    } finally {
+      removeListener(look);
+    }
   }
 
   /// Has the phone ask who this is.
@@ -194,7 +230,7 @@ class Guard(final MattyCore _core) extends ChangeNotifier {
     if (_asking || account == null || shut != .locked && shut != .unsecured) return;
     final answer = await _unlock(account.name);
     if (answer == .open) {
-      _opened[account.key] = .now();
+      _opened[account.key] = now();
       problem = null;
     } else if (account.key == _key) {
       answered = true;
@@ -212,7 +248,12 @@ class Guard(final MattyCore _core) extends ChangeNotifier {
     _due = false;
     final answer = await _ask<String>('unlock', {'reason': 'Unlock $site'});
     _asking = false;
-    return _Answer.values.asNameMap()[answer] ?? .canceled;
+    if (answer != 'dismissed') return _Answer.values.asNameMap()[answer] ?? .canceled;
+    _dismissed = switch (WidgetsBinding.instance.lifecycleState) {
+      .hidden || .paused => true,
+      _ => false,
+    };
+    return .canceled;
   }
 
   /// Lets someone go on to sign in on the server at [address], or says why not.
@@ -225,7 +266,7 @@ class Guard(final MattyCore _core) extends ChangeNotifier {
     if (_asking) return '';
     switch (await _unlock(site)) {
       case .open:
-        _admitted = (address, .now());
+        _admitted = (address, now());
         return null;
       case .unsecured:
         return _unsecured(site);
