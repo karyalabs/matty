@@ -1042,6 +1042,8 @@ pub(crate) struct Engine {
     /// started over from, and may not join the latest posts; the latest
     /// snapshot leaves them out until older pages reach them.
     floors: HashMap<String, i64>,
+    /// See [`events::ReadAsks`].
+    read_asks: events::ReadAsks,
     /// Thumbnails on their way from the server.
     fetching: BTreeSet<String>,
     /// The pictures of pages of posts, which take turns.
@@ -1118,6 +1120,7 @@ impl Engine {
             uploads: HashMap::new(),
             media: None,
             touched_media: Vec::new(),
+            read_asks: events::ReadAsks::default(),
             fetching: BTreeSet::new(),
             images: ImageQueue::default(),
             muted_tried: HashSet::new(),
@@ -1707,7 +1710,14 @@ impl Engine {
                     self.open_thread_lists.remove(&team_id);
                 }
                 Command::Event(event) => {
-                    events::apply(&tx, *event, self.me.as_deref(), dirty, &mut fetches)?;
+                    events::apply(
+                        &tx,
+                        *event,
+                        self.me.as_deref(),
+                        dirty,
+                        &mut fetches,
+                        &mut self.read_asks,
+                    )?;
                 }
                 Command::Resync => {
                     if let Some(session) = &mut self.session {
@@ -1808,7 +1818,14 @@ impl Engine {
                             ..post
                         });
                         let me = self.me.as_deref();
-                        events::apply(&tx, WsEvent::PostEdited(post), me, dirty, &mut fetches)?;
+                        events::apply(
+                            &tx,
+                            WsEvent::PostEdited(post),
+                            me,
+                            dirty,
+                            &mut fetches,
+                            &mut self.read_asks,
+                        )?;
                     }
                 }
                 Command::DeletePost { post_id }
@@ -1820,7 +1837,14 @@ impl Engine {
                             ..post
                         });
                         let me = self.me.as_deref();
-                        events::apply(&tx, WsEvent::PostDeleted(post), me, dirty, &mut fetches)?;
+                        events::apply(
+                            &tx,
+                            WsEvent::PostDeleted(post),
+                            me,
+                            dirty,
+                            &mut fetches,
+                            &mut self.read_asks,
+                        )?;
                     }
                 }
                 Command::EditPost {
@@ -1893,6 +1917,7 @@ impl Engine {
                         let now = posts::now_ms();
                         for viewed in [&channel_id, &prev_channel_id] {
                             if !viewed.is_empty() {
+                                self.read_asks.viewed_here(viewed);
                                 // The server's own time comes back with
                                 // multiple_channels_viewed.
                                 sidebar::mark_viewed(&tx, viewed, me, now, None)?;
@@ -2140,6 +2165,7 @@ impl Engine {
                             && matty_model::sidebar::unreads(&channel, &member, unread_mode(&tx))
                                 .is_unread()
                         {
+                            self.read_asks.viewed_here(&channel_id);
                             sidebar::mark_viewed(&tx, &channel_id, me, posts::now_ms(), None)?;
                             dirty.unreads = true;
                             writes.push(view_write(&tx, channel_id, String::new())?);
@@ -2589,7 +2615,14 @@ impl Engine {
                             ..post
                         });
                         let me = self.me.as_deref();
-                        events::apply(&tx, WsEvent::PostEdited(post), me, dirty, &mut fetches)?;
+                        events::apply(
+                            &tx,
+                            WsEvent::PostEdited(post),
+                            me,
+                            dirty,
+                            &mut fetches,
+                            &mut self.read_asks,
+                        )?;
                     }
                 }
                 Command::Request(request) => writes.push(Write::Asked(request)),
@@ -3800,7 +3833,14 @@ impl Engine {
                     _ => {}
                 }
             }
-            events::apply(&tx, event, self.me.as_deref(), dirty, &mut fetches)?;
+            events::apply(
+                &tx,
+                event,
+                self.me.as_deref(),
+                dirty,
+                &mut fetches,
+                &mut self.read_asks,
+            )?;
         }
         tx.commit()?;
         fetches.dedup();
@@ -4814,6 +4854,22 @@ impl Engine {
                 tx.commit()?;
                 dirty.thread_lists.insert(String::new());
             }
+            Loaded::NoMembership(channel_id) => self.read_asks.unanswered(&channel_id),
+            Loaded::Membership(member) => {
+                // See `events::ReadAsks`.
+                if self.read_asks.membership_settles(&member.channel_id) {
+                    let tx = self.store.write()?;
+                    sidebar::set_read_state_from(&tx, &member)?;
+                    events::touch_channel(&tx, &member.channel_id, dirty)?;
+                    tx.commit()?;
+                } else if self.read_asks.asks_membership(&member.channel_id) {
+                    // Something changed the read state while the answer was
+                    // on its way, and the answer may be from before it. Ask
+                    // again: once for each such change at most, so a channel
+                    // that is busy for a while is asked about for as long.
+                    self.fetch(Fetch::Membership(member.channel_id.clone()));
+                }
+            }
             Loaded::Channel {
                 mut channel,
                 member,
@@ -5317,6 +5373,7 @@ impl Engine {
                     self.me.as_deref(),
                     dirty,
                     &mut fetches,
+                    &mut self.read_asks,
                 )?;
             }
             Loaded::DeleteDue => {
@@ -5357,6 +5414,7 @@ impl Engine {
                         self.me.as_deref(),
                         dirty,
                         &mut fetches,
+                        &mut self.read_asks,
                     )?;
                 }
             }

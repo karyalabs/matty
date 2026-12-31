@@ -508,17 +508,29 @@ impl DraftsView {
         draft: Option<(usize, &Draft)>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let (id, label, draft) = match draft {
+        let (id, tip, label, draft) = match draft {
             Some((i, draft)) => (
                 format!("drafts.{i}.options"),
                 t!("draft-options"),
+                t!(
+                    "draft-options-label",
+                    reply = if draft.thread_root.is_some() {
+                        "yes"
+                    } else {
+                        "no"
+                    },
+                    channel = draft.channel_name.to_string()
+                ),
                 Some(draft.clone()),
             ),
-            None => ("drafts.options".to_string(), t!("drafts-options"), None),
+            None => {
+                let label = t!("drafts-options");
+                ("drafts.options".to_string(), label.clone(), label, None)
+            }
         };
         let theme = UiTheme::read(cx);
         style::tipped(
-            label.clone(),
+            tip,
             ghost_icon(gpui_kit::ElementId::Name(id.into()), label)
                 .child(muted_icon(LucideIcon::Ellipsis, metrics::ICON, theme))
                 .opens_menu()
