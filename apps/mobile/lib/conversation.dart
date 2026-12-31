@@ -231,7 +231,10 @@ void _close(MattyCore core, ChannelRow channel, String rootId) {
   if (rootId.isEmpty) {
     core.channels.remove(channel.id);
     core.notLoaded.remove(channel.id);
-    rust.closeChannel(channelId: channel.id);
+    // Rust may run two calls made at once in either order.
+    rust.closeChannel(channelId: channel.id).then((_) {
+      if (core.watched.contains(channel.id)) rust.watchChannel(channelId: channel.id);
+    });
   } else {
     core.threads.remove(rootId);
     core.notLoaded.remove(rootId);
