@@ -218,7 +218,8 @@ that turned the words around: what came after a code span stood at its wrong
 side. The pieces now go in the order the Unicode bidirectional algorithm gives
 them (`unicode-bidi`, which the crate already used), and a piece is cut where
 the direction changes. Such text also measured as wide as its first letter, so
-a long message never wrapped. Text with no right-to-left letter takes the same
+a long message never wrapped. A drag across the pieces selects the text between
+its two ends, which need not be what is between them on the screen. Text with no right-to-left letter takes the same
 path as before.
 
 It also unpacks [Karya PDF](https://github.com/karyalabs/karya-pdf), which
