@@ -243,6 +243,12 @@ impl Write {
         })
     }
 
+    /// Whether the user is not told when the server could not be reached: what
+    /// they asked for lasts, and goes with the next load.
+    pub(crate) fn waits(&self) -> bool {
+        matches!(self, Self::ReadAllThreads { .. })
+    }
+
     /// What this says the user read, up to where. It is kept for the next
     /// load when the server could not be reached.
     pub(crate) fn reads(&self) -> Vec<(Read, String, i64)> {
@@ -346,6 +352,7 @@ pub(crate) async fn run(
     let action = write.action();
     let target = write.target(&user_id);
     let reads = write.reads();
+    let waits = write.waits();
     let outcome: Result<Option<Loaded>, ApiError> = async {
         Ok(match write {
             Write::Edit {
@@ -826,6 +833,9 @@ pub(crate) async fn run(
             let error = told(action, &error);
             if later && !reads.is_empty() {
                 let _ = results.send(Loaded::ReadUnsent(reads));
+            }
+            if later && waits {
+                return;
             }
             Loaded::WriteFailed {
                 action,

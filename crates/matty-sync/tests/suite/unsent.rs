@@ -353,7 +353,17 @@ async fn threads_all_marked_read_offline_are_read_on_the_server_too() {
     let all = Command::ReadAllThreads {
         team_id: "t1".into(),
     };
-    offline(&path, all).await;
+    {
+        let sync = matty_sync::spawn_at(path.clone(), None).unwrap();
+        let changes = sync.subscribe();
+        sync.send(all);
+        assert!(until(async || !kept(&path, Read::Thread).is_empty()).await);
+        // It lasts, so no notice says that it did not work.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        while let Ok(change) = changes.try_recv() {
+            assert!(!matches!(change, ChangeSet::Failed(_)), "{change:?}");
+        }
+    }
     assert_eq!(kept(&path, Read::Thread), [("root".to_owned(), 2000)]);
 
     let server = server(2000, 5, 2000).await;

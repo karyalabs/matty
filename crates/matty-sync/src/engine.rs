@@ -3426,6 +3426,9 @@ impl Engine {
             if let Err(error) = keep_reads(self.store.conn(), write.reads()) {
                 tracing::error!(%error, "could not keep what was read");
             }
+            if write.waits() {
+                return;
+            }
             dirty.failed(CommandError::Offline {
                 action: write.action(),
             });
