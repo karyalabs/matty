@@ -84,7 +84,7 @@ class const OwnLinksScreen(final String channelId, {super.key}) extends Stateles
                 final link = links[index];
                 return ListTile(
                   minTileHeight: 60,
-                  contentPadding: const .only(left: 16, right: 4),
+                  contentPadding: const .directional(start: 16, end: 4),
                   leading: Icon(LucideIcons.link, size: 20, color: quiet),
                   title: Text(
                     link.name,

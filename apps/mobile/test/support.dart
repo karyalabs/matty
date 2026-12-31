@@ -93,9 +93,15 @@ class _Core extends MattyCore {
 }
 
 /// Starts the app, as if someone tapped its icon.
-Future<void> start(WidgetTester tester) async {
+Future<void> start(WidgetTester tester, {TextDirection? direction}) async {
   core = _Core();
-  await tester.pumpWidget(Core(key: UniqueKey(), core: core, child: const MattyApp()));
+  await tester.pumpWidget(
+    Core(
+      key: UniqueKey(),
+      core: core,
+      child: MattyApp(direction: direction),
+    ),
+  );
   await tester.runAsync(core.start);
   await tester.pump();
 }

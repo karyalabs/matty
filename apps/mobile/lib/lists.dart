@@ -755,7 +755,7 @@ class const _SearchHelp({
   Widget _again(MattyCore core, String terms, {required bool pinned, bool canPin = true}) =>
       ListTile(
         minTileHeight: 52,
-        contentPadding: const .only(left: 16, right: 4),
+        contentPadding: const .directional(start: 16, end: 4),
         leading: Icon(pinned ? LucideIcons.pin : LucideIcons.history, size: 20),
         title: Text(terms, maxLines: 2, overflow: .ellipsis),
         trailing: canPin
@@ -1250,7 +1250,7 @@ class _NewMessageScreenState extends State<NewMessageScreen> with Waits {
             ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 44),
               child: Align(
-                alignment: .centerLeft,
+                alignment: .centerStart,
                 child: SingleChildScrollView(
                   scrollDirection: .horizontal,
                   padding: const .symmetric(horizontal: 16),

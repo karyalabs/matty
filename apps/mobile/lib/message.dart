@@ -15,6 +15,7 @@ import 'code.dart';
 import 'conversation.dart' show mentions;
 import 'core.dart';
 import 'dates.dart';
+import 'direction.dart';
 import 'emoji.dart';
 import 'files.dart';
 import 'integrations.dart' show InTextButton, OfMessage;
@@ -63,7 +64,7 @@ class const Message(
     final name = _author(
       context,
       Text(
-        post.author,
+        isolated(post.author),
         overflow: .ellipsis,
         style: text.bodyLarge!.copyWith(fontWeight: .w600),
       ),
@@ -125,7 +126,7 @@ class const Message(
                           onTap: onOpenThread,
                           child: Container(
                             constraints: const BoxConstraints(minHeight: 44),
-                            alignment: .centerLeft,
+                            alignment: .centerStart,
                             child: Text.rich(
                               TextSpan(
                                 children: [
@@ -133,8 +134,8 @@ class const Message(
                                   if (root.bot) BotTag.span,
                                   TextSpan(
                                     text:
-                                        '${root.author}: '
-                                        '${root.text.isEmpty ? 'Attachment' : root.text}',
+                                        '${isolated(root.author)}: '
+                                        '${root.text.isEmpty ? 'Attachment' : isolated(root.text)}',
                                   ),
                                 ],
                               ),
@@ -168,10 +169,7 @@ class const Message(
                           padding: const .symmetric(vertical: 8),
                           child: Text.rich(
                             TextSpan(
-                              text: switch (why) {
-                                .person => 'Message from someone you hid. ',
-                                .word => 'Message with a muted word. ',
-                              },
+                              text: '${hiddenWords(why)} ',
                               children: [
                                 TextSpan(
                                   text: 'Show',
@@ -218,7 +216,7 @@ class const Message(
                           excludeFromSemantics: true,
                           onTap: post.hasVersions ? () => openVersions(context, post) : null,
                           child: Padding(
-                            padding: const .only(right: 24),
+                            padding: const .directional(end: 24),
                             child: Text('Edited', style: quiet),
                           ),
                         ),
@@ -415,7 +413,7 @@ class const _Replies(final PostRow post, {required final VoidCallback onTap})
                   ...counts,
                   if (ago != null) Flexible(child: ago),
                 ],
-                Icon(LucideIcons.chevronRight, size: 16, color: colors.onSurfaceVariant),
+                Icon(LucideIcons.chevronRightDir, size: 16, color: colors.onSurfaceVariant),
               ],
             ),
           ),
@@ -454,8 +452,8 @@ class const _Faces(final List<Replier> people, {required final int more}) extend
         clipBehavior: .none,
         children: [
           for (final (at, face) in faces.indexed)
-            Positioned(
-              left: at * _step - 2,
+            PositionedDirectional(
+              start: at * _step - 2,
               top: -2,
               child: DecoratedBox(
                 decoration: ShapeDecoration(color: colors.surface, shape: const CircleBorder()),
@@ -628,14 +626,64 @@ Iterable<ImageTile> writtenImages(List<RichBlock> blocks) => blocks.expand(
   },
 );
 
+/// The words of [block], as they are read out.
+String _words(RichBlock block) => switch (block) {
+  RichBlock_Paragraph(:final spans) || RichBlock_Heading(:final spans) => _text(spans),
+  RichBlock_ListItem(:final marker, :final spans) => switch (marker) {
+    '☑' => 'Done: ${_text(spans)}',
+    '☐' => 'Not done: ${_text(spans)}',
+    _ => _text(spans),
+  },
+  RichBlock_Quote(:final blocks) => wordsOf(blocks),
+  RichBlock_Code() => 'Code',
+  RichBlock_Table(:final rows) => rows.map((row) => row.map(_text).join(', ')).join('. '),
+  RichBlock_Pictures(:final pictures) => pictures.map((picture) => picture.image.name).join(', '),
+  RichBlock_Rule() => '',
+};
+
+String _text(List<Span> spans) => spans.map((span) => span.text).join();
+
+/// What [blocks] say, without how they look.
+String wordsOf(List<RichBlock> blocks) =>
+    blocks.map(_words).where((words) => words.trim().isNotEmpty).join('\n');
+
+/// Says that a message is hidden, and why.
+String hiddenWords(Hidden why) => switch (why) {
+  .person => 'Message from someone you hid.',
+  .word => 'Message with a muted word.',
+};
+
 /// A message's text.
 class const Blocks(final List<RichBlock> blocks, {super.key}) extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: .start,
     spacing: 8,
-    children: [for (final block in blocks) _block(context, block)],
+    children: [for (final block in blocks) _directed(context, block)],
   );
+
+  static TextDirection? _direction(RichBlock block) => switch (block) {
+    RichBlock_Paragraph(:final spans) ||
+    RichBlock_Heading(:final spans) ||
+    RichBlock_ListItem(:final spans) => directionOf(_text(spans)),
+    RichBlock_Quote(:final blocks) => blocks.map(_direction).nonNulls.firstOrNull,
+    // Always written from the left, whatever is quoted in it.
+    RichBlock_Code() => .ltr,
+    // Each cell of a table goes its own way.
+    RichBlock_Table() || RichBlock_Pictures() || RichBlock_Rule() => null,
+  };
+
+  /// Each part goes the way it is written: Hebrew begins at the right, with its
+  /// bullets and the bar of a quote, also between lines of English.
+  Widget _directed(BuildContext context, RichBlock block) {
+    final direction = _direction(block);
+    final drawn = _block(context, block);
+    if (direction == null || direction == Directionality.of(context)) return drawn;
+    return Directionality(
+      textDirection: direction,
+      child: Align(alignment: .centerStart, heightFactor: 1, child: drawn),
+    );
+  }
 
   Widget _block(BuildContext context, RichBlock block) {
     final colors = ColorScheme.of(context);
@@ -683,14 +731,14 @@ class const Blocks(final List<RichBlock> blocks, {super.key}) extends StatelessW
         ),
       ),
       RichBlock_Quote(:final blocks) => Container(
-        padding: const .only(left: 12),
+        padding: const .directional(start: 12),
         decoration: BoxDecoration(
-          border: Border(left: BorderSide(color: colors.outlineVariant, width: 3)),
+          border: BorderDirectional(start: BorderSide(color: colors.outlineVariant, width: 3)),
         ),
         child: Blocks(blocks),
       ),
       RichBlock_ListItem(:final depth, :final marker, :final spans) => Padding(
-        padding: .only(left: depth * 16),
+        padding: .directional(start: depth * 16),
         child: Row(
           crossAxisAlignment: .start,
           spacing: 8,
@@ -949,6 +997,7 @@ class _SpanTextState extends State<SpanText> {
     final message = OfMessage.of(context);
     final buttons = message != null && widget.spans.any((span) => span.button != null);
     return Text.rich(
+      textDirection: directionOf(_text(widget.spans)),
       // Every line the same height, with emoji or without. Buttons are higher.
       strutStyle: .fromTextStyle(base, forceStrutHeight: !buttons),
       maxLines: widget.maxLines,
@@ -1108,7 +1157,7 @@ Future<void> showMessageMenu(
       for (final (icon, label, act) in [
         if (post.failed != null)
           (LucideIcons.rotateCw, 'Try again', () => rust.retryMessage(postId: post.id)),
-        if (sent && onReply != null) (LucideIcons.reply, 'Reply in thread', onReply),
+        if (sent && onReply != null) (LucideIcons.replyDir, 'Reply in thread', onReply),
         if (sent && onReply != null && post.rootId.isEmpty && !post.system)
           (
             post.following ? LucideIcons.bellOff : LucideIcons.bell,
@@ -1117,7 +1166,7 @@ Future<void> showMessageMenu(
           ),
         if (post.reactions.isNotEmpty)
           (LucideIcons.smile, 'See who reacted', () => showReactions(screen, post)),
-        if (sent) (LucideIcons.forward, 'Forward', () => forwardMessage(screen, post.id)),
+        if (sent) (LucideIcons.forwardDir, 'Forward', () => forwardMessage(screen, post.id)),
         if (post.canEdit) (LucideIcons.pencil, 'Edit message', onEdit),
         if (post.moves case final what?)
           (

@@ -580,12 +580,12 @@ class const AttachedFiles(
               ),
               if (file.state case Transfer_Moving(:final progress))
                 Padding(
-                  padding: const .only(left: 8),
+                  padding: const .directional(start: 8),
                   child: _Progress(progress, label: 'Uploading'),
                 )
               else if (failed != null)
                 Padding(
-                  padding: const .only(left: 8),
+                  padding: const .directional(start: 8),
                   child: Icon(
                     LucideIcons.rotateCw,
                     size: 20,
@@ -918,7 +918,7 @@ class const _FileTile(
       child: InkWell(
         onTap: onTap,
         child: Padding(
-          padding: const .fromLTRB(16, 8, 4, 8),
+          padding: const .directional(start: 16, top: 8, end: 4, bottom: 8),
           child: Row(
             children: [
               ClipRSuperellipse(
@@ -1323,10 +1323,10 @@ class const IntegrationCard(final Card card, {super.key, required final PostRow 
         Blocks(card.above),
         Container(
           margin: const .only(top: 8, bottom: 4),
-          padding: const .only(left: 12),
+          padding: const .directional(start: 12),
           decoration: BoxDecoration(
-            border: Border(
-              left: BorderSide(
+            border: BorderDirectional(
+              start: BorderSide(
                 color: switch (card.color) {
                   final color? => Color(0xff000000 | color),
                   null => colors.outlineVariant,

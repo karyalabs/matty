@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'conversation.dart';
 import 'core.dart';
 import 'dates.dart';
+import 'direction.dart';
 import 'forward.dart';
 import 'message.dart';
 import 'parts.dart';
@@ -193,7 +194,7 @@ Future<void> showFoundMenu(BuildContext context, ActivityRow row, {bool unpins =
   final saved = core.saved?.any((other) => other.postId == row.postId) ?? false;
   final channel = row.channel;
   return showActions(context, 'Message', [
-    (LucideIcons.forward, 'Forward', () => forwardMessage(context, row.postId)),
+    (LucideIcons.forwardDir, 'Forward', () => forwardMessage(context, row.postId)),
     (
       saved ? LucideIcons.bookmarkMinus : LucideIcons.bookmark,
       saved ? 'Remove from saved' : 'Save message',
@@ -323,18 +324,18 @@ class _ActivityTabState extends State<ActivityTab> {
 class const ActivityTile(final ActivityRow row, {super.key, final VoidCallback? onHold})
     extends StatelessWidget {
   String get _what {
-    final who = row.mine ? 'You' : row.firstName;
+    final who = row.mine ? 'You' : isolated(row.firstName);
     final where = switch (row.channel.kind) {
       .direct => 'a direct message',
       .group => 'a group message',
-      _ => listedName(row.channel),
+      _ => isolated(listedName(row.channel)),
     };
     return switch (row.kind) {
       .mention => '$who mentioned you in $where',
       .replyToMe when !row.mine => '$who replied to you in $where',
       .replyToMe || .reply => '$who replied in $where',
       .thread => '$who started a thread in $where',
-      .message => '${row.mine ? 'You' : row.author} in $where',
+      .message => '${row.mine ? 'You' : isolated(row.author)} in $where',
     };
   }
 

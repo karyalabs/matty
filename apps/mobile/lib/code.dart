@@ -55,10 +55,11 @@ class _CodeTextState extends State<CodeText> {
     // Off the scale: code is read by its columns, so more of a line fits.
     final style = mono.copyWith(fontSize: 13, height: widget.height);
     final pieces = _read[(widget.language, widget.code)];
-    if (pieces == null) return Text(widget.code, style: style);
+    if (pieces == null) return Text(widget.code, style: style, textDirection: .ltr);
     final dark = Theme.of(context).brightness == .dark;
     return Text.rich(
       style: style,
+      textDirection: .ltr,
       TextSpan(
         children: [
           for (final CodePiece(:text, :look) in pieces)

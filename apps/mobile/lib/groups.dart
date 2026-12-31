@@ -171,7 +171,7 @@ class _GroupScreenState extends State<GroupScreen> with Waits {
     group.name,
     [
       (
-        group.mine ? LucideIcons.logOut : LucideIcons.userPlus,
+        group.mine ? LucideIcons.logOutDir : LucideIcons.userPlus,
         group.mine ? 'Leave group' : 'Join group',
         () => rust.joinGroup(groupId: group.id, join: !group.mine),
       ),

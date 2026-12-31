@@ -96,7 +96,7 @@ Future<void> showChannelMenu(BuildContext context, ChannelRow row) {
         ),
     ],
     last: row.canLeave ? ('Leave channel', () => leaveChannel(context, row)) : null,
-    lastIcon: LucideIcons.logOut,
+    lastIcon: LucideIcons.logOutDir,
   );
 }
 

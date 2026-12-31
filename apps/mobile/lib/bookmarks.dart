@@ -210,7 +210,7 @@ class _BookmarksScreenState extends State<BookmarksScreen> with ForAccount {
     return ListTile(
       key: ValueKey(bookmark.id),
       minTileHeight: 60,
-      contentPadding: const .only(left: 16, right: 4),
+      contentPadding: const .directional(start: 16, end: 4),
       leading: _BookmarkIcon(bookmark, size: 20),
       title: Text(
         bookmark.name,

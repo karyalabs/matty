@@ -14,7 +14,7 @@ import 'src/rust/api/integrations.dart';
 extension on rust.IntegrationKind {
   IconData get icon => switch (this) {
     .incoming => LucideIcons.webhook,
-    .outgoing => LucideIcons.send,
+    .outgoing => LucideIcons.sendDir,
     .commands => LucideIcons.squareSlash,
     .bots => LucideIcons.bot,
     .apps => LucideIcons.keyRound,
