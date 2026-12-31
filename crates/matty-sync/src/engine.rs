@@ -967,6 +967,9 @@ pub(crate) struct Engine {
     /// Whether those an earlier run kept ([`unsent::kept_preferences`]) are
     /// among them, as after the first load.
     preferences_restored: bool,
+    /// Those of them the server's answer said nothing sure of: the next one
+    /// is the first for them.
+    preferences_passed_over: BTreeSet<(String, String)>,
     /// The preferences of closed conversations opened before the account has
     /// loaded, which show them again. The server does not have them yet.
     shown_early: Vec<Preference>,
@@ -1114,6 +1117,7 @@ impl Engine {
             changed_preferences: BTreeSet::new(),
             unsent_preferences: BTreeMap::new(),
             preferences_restored: false,
+            preferences_passed_over: BTreeSet::new(),
             shown_early: Vec::new(),
             load_done: false,
             held_links: Vec::new(),
@@ -3627,12 +3631,14 @@ impl Engine {
         whole: bool,
     ) -> Result<(), StoreError> {
         let first = !std::mem::replace(&mut self.preferences_restored, true);
+        let mut passed_over = std::mem::take(&mut self.preferences_passed_over);
         for kept in unsent::kept_preferences(self.store.conn())? {
             let (one, removed) = (kept.preference.clone(), kept.removed);
             let key = (one.category.clone(), one.name.clone());
             if self.unsent_preferences.contains_key(&key) {
                 continue;
             }
+            let first = passed_over.remove(&key) || first;
             let at = preferences
                 .iter()
                 .position(|theirs| theirs.category == one.category && theirs.name == one.name);
@@ -3640,6 +3646,9 @@ impl Engine {
             // One missing from an answer that left something out may be the
             // one that did not decode: nothing is known of it, so it stays.
             if theirs.is_none() && !whole && one.user_id == me {
+                if first {
+                    self.preferences_passed_over.insert(key);
+                }
                 continue;
             }
             let same = theirs == (!removed).then_some(one.value.as_str());
@@ -3771,6 +3780,16 @@ impl Engine {
             });
             return;
         };
+        if let Write::UpdateCategory { team_id, .. } | Write::CategoryOrder { team_id, .. } = &write
+            && categories_are_partial(self.store.conn(), team_id)
+        {
+            let _ = self.loaded.send(Loaded::WriteFailed {
+                action: write.action(),
+                target: write.target(&session.user_id),
+                error: Some("Part of the server's list of categories could not be read.".into()),
+            });
+            return;
+        }
         // What was kept of an earlier try no longer counts.
         for (what, id, _) in write.reads() {
             if let Err(error) = unsent::forget(self.store.conn(), what, &id) {
@@ -4372,6 +4391,7 @@ impl Engine {
                 users,
                 group_users,
                 whole,
+                sorted,
             } => {
                 let tx = self.store.write()?;
                 sidebar::upsert_users(&tx, &users)?;
@@ -4382,7 +4402,7 @@ impl Engine {
                     sidebar::forget_other_memberships(&tx, &team_id, me, &members)?;
                 }
                 sidebar::upsert_channel_members(&tx, &members)?;
-                replace_categories(&tx, &team_id, &categories, whole)?;
+                replace_categories(&tx, &team_id, &categories, sorted)?;
                 let reads = match &self.me {
                     Some(me) => {
                         unsent_channel_reads(&tx, me, &self.open_channels, &channels, &members)?
@@ -7662,7 +7682,8 @@ fn no_room(sends: &[Command]) -> CommandError {
 /// sent a category or one of its channels that did not decode (`whole` is
 /// false) and the cache has the team's: those stay as they are, since what
 /// the answer lacks would be deleted, and its channels would leave their
-/// categories.
+/// categories. Without any the sidebar would be empty, so what there is
+/// shows, and [`PARTIAL_CATEGORIES`] keeps it from going back to the server.
 fn replace_categories(
     conn: &Db,
     team_id: &str,
@@ -7671,8 +7692,23 @@ fn replace_categories(
 ) -> Result<(), StoreError> {
     if whole || sidebar::category_order(conn, team_id)?.is_empty() {
         sidebar::replace_categories(conn, team_id, categories)?;
+        let partial = if whole { "" } else { "1" };
+        let key = format!("{PARTIAL_CATEGORIES}{team_id}");
+        if posts::cursor(conn, &key)?.unwrap_or_default() != partial {
+            posts::set_cursor(conn, &key, partial)?;
+        }
     }
     Ok(())
+}
+
+/// The cursor that is set while a team's cached categories lack something the
+/// server has. A change to one sends all its channels, so the server would
+/// lose what is missing here.
+const PARTIAL_CATEGORIES: &str = "partial_categories:";
+
+fn categories_are_partial(conn: &Db, team_id: &str) -> bool {
+    posts::cursor(conn, &format!("{PARTIAL_CATEGORIES}{team_id}"))
+        .is_ok_and(|partial| partial.as_deref() == Some("1"))
 }
 
 /// Puts back the folds the server may not have yet, after its categories were
@@ -8304,6 +8340,14 @@ mod tests {
         let conn = engine.store.conn();
         assert_eq!(unsent::kept_preferences(conn).unwrap().len(), 1);
         assert_eq!(all_preferences(conn).unwrap()[0].value, "new");
+        // The next answer that is whole lets it go, in the same run.
+        write(&mut engine, account(vec![note("old")]));
+        let waits: Vec<&Preference> = engine
+            .unsent_preferences
+            .values()
+            .map(|(one, _)| one)
+            .collect();
+        assert_eq!(waits, [&note("new")]);
     }
 
     /// What was changed offline goes to the server after Matty closed too,

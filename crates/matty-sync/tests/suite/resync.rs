@@ -500,7 +500,17 @@ async fn a_category_or_preference_without_its_name_does_not_remove_the_cached_on
     odd_category_and_preference(("id", Value::Null), ("name", Value::Null)).await;
 }
 
-async fn odd_category_and_preference(in_category: (&str, Value), in_preference: (&str, Value)) {
+/// Nor a preference that says nothing of its value.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_preference_without_its_value_does_not_empty_the_cached_one() {
+    let store = odd_category_and_preference(("id", Value::Null), ("value", Value::Null)).await;
+    assert_eq!(store, "1");
+}
+
+async fn odd_category_and_preference(
+    in_category: (&str, Value),
+    in_preference: (&str, Value),
+) -> String {
     let server = server(2000).await;
     let dir = tempfile::tempdir().unwrap();
     let path = cache(dir.path());
@@ -546,6 +556,7 @@ async fn odd_category_and_preference(in_category: (&str, Value), in_preference: 
         3,
         "a, the cached b, and the new c"
     );
+    let cached = sidebar::preference(store.conn(), "kept", "b").unwrap();
     assert_eq!(
         sidebar::category_order(store.conn(), "t1").unwrap(),
         ["one", "two"]
@@ -566,4 +577,5 @@ async fn odd_category_and_preference(in_category: (&str, Value), in_preference: 
         sidebar::category_order(store.conn(), "t1").unwrap(),
         ["one"]
     );
+    cached.unwrap()
 }

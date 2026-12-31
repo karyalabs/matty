@@ -147,12 +147,12 @@ const MAX_ANIMATION_BYTES: u64 = 256 << 20;
 const MAX_FULL_ANIMATION_BYTES: u64 = 512 << 20;
 /// An animated picture with many frames is decoded smaller, so that all of
 /// them fit in [`MAX_ANIMATION_BYTES`], but not below this side: under it
-/// the later frames are left out instead.
+/// some of the frames are left out instead, all along it.
 const MIN_ANIMATION_SIDE: u32 = 320;
 /// The most pixels drawn over all of an animated picture's frames before
 /// scaling, which bounds the time it takes: a frame of 20 bytes redraws the
-/// whole canvas. 500 frames of 1920 by 1080.
-const MAX_ANIMATION_WORK_PIXELS: u64 = 1 << 30;
+/// whole canvas. 1,000 frames of 1920 by 1080; a longer one stops there.
+const MAX_ANIMATION_WORK_PIXELS: u64 = 1 << 31;
 /// A picture of more pixels than this decodes alone: a few such pictures
 /// in view at once would each take hundreds of megabytes while they decode.
 const BIG_PIXELS: u64 = 16_000_000;
@@ -936,10 +936,7 @@ async fn decode_gif(
     cx: &mut gpui_kit::AsyncApp,
 ) -> Result<RenderImage, String> {
     let max_side = filling(key.1, side, &image.bytes).min(Fit::Full.max_side());
-    let (max_side, most) = match gif_shape(&image.bytes) {
-        Some(shape) => shape.plan(max_side),
-        None => (max_side, 1),
-    };
+    let plan = gif_shape(&image.bytes).map(|shape| shape.plan(max_side));
     let mut frames: Vec<Frame> = Vec::new();
     let mut keep = |frame: Frame, cx: &mut gpui_kit::AsyncApp| {
         if frames.is_empty() {
@@ -949,14 +946,23 @@ async fn decode_gif(
         frames.push(frame);
     };
     let mut here = true;
-    if let Some(answers) = crate::browser_decode::decode(&image.bytes, image.format, max_side) {
-        let mut kept = 0;
-        while kept < most
-            && let Ok(Ok(picture)) = answers.recv().await
+    let side = plan.map_or(max_side, |plan| plan.side);
+    if let Some(answers) = crate::browser_decode::decode(&image.bytes, image.format, side) {
+        let (most, every) = plan.map_or((1, 1), |plan| (plan.read, plan.every));
+        let mut read = 0;
+        while read < most
+            && let Ok(Ok(mut picture)) = answers.recv().await
         {
-            keep(browser_frame(picture)?, cx);
             here = false;
-            kept += 1;
+            read += 1;
+            for _ in 1..every.min(most - read + 1) {
+                let Ok(Ok(skipped)) = answers.recv().await else {
+                    break;
+                };
+                picture.delay = picture.delay.saturating_add(skipped.delay);
+                read += 1;
+            }
+            keep(browser_frame(picture)?, cx);
         }
     }
     if here {
@@ -998,17 +1004,51 @@ fn gif_frames(
         frames,
         within: true,
     };
-    let (max_side, most) = shape.plan(max_side);
+    let plan = shape.plan(max_side);
     let mut failed = 0;
-    let whole = decoder.into_frames().take(most).map_while(move |frame| {
-        failed = if frame.is_ok() { 0 } else { failed + 1 };
-        (failed < MAX_FAILED_FRAMES).then_some(frame.ok())
-    });
-    Ok(whole.flatten().map(move |frame| {
+    let whole = decoder
+        .into_frames()
+        .take(plan.read)
+        .map_while(move |frame| {
+            failed = if frame.is_ok() { 0 } else { failed + 1 };
+            (failed < MAX_FAILED_FRAMES).then_some(frame.ok())
+        });
+    Ok(thinned(whole.flatten(), plan.every).map(move |frame| {
         let delay = frame.delay();
-        let buffer = bgra(shrunk(frame.into_buffer().into(), max_side)?);
+        let buffer = bgra(shrunk(frame.into_buffer().into(), plan.side)?);
         Ok(Frame::from_parts(buffer, 0, 0, delay))
     }))
+}
+
+/// Every `every`th of `frames`, each shown for as long as those after it that
+/// are left out too, so that the animation takes as long as it did.
+fn thinned(mut frames: impl Iterator<Item = Frame>, every: usize) -> impl Iterator<Item = Frame> {
+    std::iter::from_fn(move || {
+        let first = frames.next()?;
+        if every <= 1 {
+            return Some(first);
+        }
+        let delay = |frame: &Frame| std::time::Duration::from(frame.delay());
+        let shown = frames
+            .by_ref()
+            .take(every - 1)
+            .fold(delay(&first), |sum, frame| {
+                sum.saturating_add(delay(&frame))
+            });
+        let shown = image::Delay::from_saturating_duration(shown);
+        Some(Frame::from_parts(first.into_buffer(), 0, 0, shown))
+    })
+}
+
+/// How to decode an animated picture so that it fits in memory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Plan {
+    /// The longest side of a frame.
+    side: u32,
+    /// How many frames to read.
+    read: usize,
+    /// One in how many of those to keep ([`thinned`]).
+    every: usize,
 }
 
 /// What an animated picture's file says of it before any of it is decoded.
@@ -1024,15 +1064,14 @@ struct Shape {
 }
 
 impl Shape {
-    /// The side to decode at for drawing within `max_side`, and how many
-    /// frames to keep. All of them, decoded smaller when they would pass
+    /// How to decode it for drawing within `max_side`. All of its frames, decoded smaller when they would pass
     /// [`MAX_ANIMATION_BYTES`] at `max_side`: a screen recording of 300
     /// frames plays whole at half its size rather than a third of its
-    /// length at full size. Below [`MIN_ANIMATION_SIDE`] it gets no smaller
-    /// and the later frames go, as they do past
-    /// [`MAX_ANIMATION_WORK_PIXELS`]: a file of a few kilobytes can claim
-    /// any number of frames.
-    fn plan(self, max_side: u32) -> (u32, usize) {
+    /// length at full size. Below [`MIN_ANIMATION_SIDE`] it gets no smaller,
+    /// and keeps every second frame, or third, so that it still plays to its
+    /// end. Only past [`MAX_ANIMATION_WORK_PIXELS`] does it stop early: a file
+    /// of a few kilobytes can claim any number of frames.
+    fn plan(self, max_side: u32) -> Plan {
         let (width, height) = (self.width.max(1), self.height.max(1));
         let long = width.max(height);
         let frames = self.frames.max(1) as u64;
@@ -1057,7 +1096,12 @@ impl Shape {
         let drawn = MAX_ANIMATION_WORK_PIXELS / (u64::from(width) * u64::from(height));
         // No smaller side than was asked for when nothing is gained by it.
         let side = if side >= long { max_side } else { side };
-        (side, fit.min(drawn).clamp(1, frames) as usize)
+        let read = drawn.clamp(1, frames);
+        Plan {
+            side,
+            read: read as usize,
+            every: read.div_ceil(fit.max(1)) as usize,
+        }
     }
 
     /// The bytes all its frames take undecoded at their own size.
@@ -1170,15 +1214,15 @@ fn decode_playing_webp(bytes: &[u8], max_side: u32) -> Result<RenderImage, Strin
         frames,
         within: true,
     };
-    let (max_side, most) = shape.plan(max_side);
+    let plan = shape.plan(max_side);
     // Clear behind the first frame, as it is drawn over the message.
     let _ = decoder.set_background_color(image::Rgba([0, 0, 0, 0]));
     let mut frames = Vec::new();
-    for frame in decoder.into_frames().take(most) {
-        // A damaged frame ends it: the ones before it play.
-        let Ok(frame) = frame else { break };
+    // A damaged frame ends it: the ones before it play.
+    let whole = decoder.into_frames().take(plan.read).map_while(Result::ok);
+    for frame in thinned(whole, plan.every) {
         let delay = frame.delay();
-        let buffer = bgra(shrunk(frame.into_buffer().into(), max_side)?);
+        let buffer = bgra(shrunk(frame.into_buffer().into(), plan.side)?);
         frames.push(Frame::from_parts(buffer, 0, 0, delay));
     }
     if frames.is_empty() {
@@ -2277,28 +2321,51 @@ mod tests {
                 frames,
                 within: true,
             };
-            let (side, kept) = shape.plan(side);
+            let Plan { side, read, every } = shape.plan(side);
+            let kept = read.div_ceil(every);
             let (wide, high) = scaled_size(width, height, side);
             let bytes = u64::from(wide) * u64::from(high) * 4 * kept as u64;
             assert!(bytes <= MAX_FULL_ANIMATION_BYTES, "{bytes} bytes");
-            (side, kept)
+            (side, kept, read)
         };
         // Screen recordings, in a message and in the lightbox: all of them,
         // at the size that fits.
-        assert_eq!(plan(1280, 720, 300, 1024), (630, 300));
-        assert_eq!(plan(1280, 720, 300, 3072), (891, 300));
-        assert_eq!(plan(1920, 1080, 150, 3072), (1261, 150));
+        assert_eq!(plan(1280, 720, 300, 1024), (630, 300, 300));
+        assert_eq!(plan(1280, 720, 300, 3072), (891, 300, 300));
+        assert_eq!(plan(1920, 1080, 150, 3072), (1261, 150, 150));
         // What fits as it is stays as it is.
-        assert_eq!(plan(480, 270, 120, 768), (768, 120));
-        assert_eq!(plan(1280, 720, 30, 1024), (1024, 30));
-        assert_eq!(plan(128, 128, 400, 96), (96, 400));
-        // Past the smallest side the later frames go: 80 seconds at 30 a second.
-        assert_eq!(plan(1280, 720, 2400, 1024), (320, 1165));
+        assert_eq!(plan(480, 270, 120, 768), (768, 120, 120));
+        assert_eq!(plan(1280, 720, 30, 1024), (1024, 30, 30));
+        assert_eq!(plan(128, 128, 400, 96), (96, 400, 400));
+        // At the smallest side it keeps one in two or three, to its end: 80
+        // and 50 seconds at 30 a second.
+        assert_eq!(plan(1280, 720, 2329, 1024), (320, 1165, 2329));
+        assert_eq!(plan(320, 180, 1500, 768), (768, 750, 1500));
+        assert_eq!(plan(1920, 1080, 600, 768), (445, 600, 600));
         // A file that claims frames without end, each redrawing its canvas.
-        assert_eq!(plan(2000, 2000, 600, 768), (334, 268));
-        assert_eq!(plan(4096, 4096, 100_000, 48), (48, 64));
-        assert_eq!(plan(65_535, 1, usize::MAX, 48), (48, 16384));
-        assert_eq!(plan(0, 0, 0, 0), (0, 1));
+        assert_eq!(plan(2000, 2000, 600, 768), (334, 536, 536));
+        assert_eq!(plan(4096, 4096, 100_000, 48), (48, 128, 128));
+        assert_eq!(plan(65_535, 1, usize::MAX, 48), (48, 32768, 32768));
+        assert_eq!(plan(0, 0, 0, 0), (0, 1, 1));
+    }
+
+    #[test]
+    fn a_thinned_animation_takes_as_long_as_it_did() {
+        let frames = [10, 20, 30, 40, 50].map(|ms| {
+            let delay = image::Delay::from_numer_denom_ms(ms, 1);
+            Frame::from_parts(RgbaImage::new(ms, 1), 0, 0, delay)
+        });
+        let shown = |every| -> Vec<(u32, u32)> {
+            thinned(frames.clone().into_iter(), every)
+                .map(|frame| {
+                    let (ms, per) = frame.delay().numer_denom_ms();
+                    (frame.buffer().width(), ms / per)
+                })
+                .collect()
+        };
+        assert_eq!(shown(2), [(10, 30), (30, 70), (50, 50)]);
+        assert_eq!(shown(1).len(), 5);
+        assert_eq!(shown(usize::MAX), [(10, 150)]);
     }
 
     #[test]
@@ -2309,7 +2376,8 @@ mod tests {
         let shape = gif_shape(&flood).unwrap();
         assert_eq!((shape.width, shape.height, shape.frames), (400, 400, 2000));
         let decoded = decoded_gif(flood.clone(), 768).unwrap();
-        assert_eq!(decoded.frame_count(), 655);
+        // One in four: with one in three, 667, they would not fit.
+        assert_eq!(decoded.frame_count(), 500);
         assert_eq!(decoded.size(0).width.0, 320);
         assert!(bytes_of(&decoded) as u64 <= MAX_ANIMATION_BYTES);
         // A few frames more than fit: all of them, a little smaller.
@@ -2395,12 +2463,14 @@ mod tests {
         assert!(bomb.bytes.len() < 400, "{}", bomb.bytes.len());
         assert_eq!(drawn(cx, &bomb, Fit::Icon), (0, 0));
         assert_eq!(decoded(&bomb, Fit::Icon), Decoded::Failed);
-        // Frames without end: as many as fit.
+        // Frames without end: one in as many as it takes for them to fit.
         let flood = playing_webp((512, 512), 2000);
-        let (side, kept) = webp_shape(&flood).unwrap().plan(96);
-        assert_eq!((side, kept), (96, 2000));
-        let (side, kept) = webp_shape(&flood).unwrap().plan(768);
-        assert_eq!((side, kept), (320, 655));
+        let plan = |side| {
+            let Plan { side, read, every } = webp_shape(&flood).unwrap().plan(side);
+            (side, read, every)
+        };
+        assert_eq!(plan(96), (96, 2000, 1));
+        assert_eq!(plan(768), (320, 2000, 4));
         let played = decode_playing_webp(&playing_webp((512, 512), 300), 768).unwrap();
         assert_eq!((played.frame_count(), played.size(0).width.0), (300, 472));
     }

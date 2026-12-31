@@ -246,8 +246,14 @@ fn one_spoiled_place_never_takes_the_rest_of_a_list() {
                     panic!("{name}: {how:?} at {at} lost the whole answer");
                 };
                 let least = match how {
-                    // A preference without its name could be any.
-                    Spoil::Null if name == "preferences" && at.ends_with("/name") => whole - 1,
+                    // A preference without its name could be any, and one
+                    // without its value says nothing.
+                    Spoil::Null
+                        if name == "preferences"
+                            && (at.ends_with("/name") || at.ends_with("/value")) =>
+                    {
+                        whole - 1
+                    }
                     // Nothing is lost to a null or a float.
                     Spoil::Null | Spoil::Float if place.len() > depth => whole,
                     _ => whole.saturating_sub(1),
@@ -414,11 +420,12 @@ fn a_null_or_a_float_anywhere_in_an_event_still_decodes_it() {
                 let Some(read) = read else {
                     panic!("{name}: {how:?} at {at} lost the frame");
                 };
-                // What says which channel or preference it is about: without
-                // it, the app asks for them all.
+                // What says which channel or preference it is about, or what the
+                // preference is now: without it, the app asks for them all.
                 let nameless = name == "sidebar_category_updated"
                     && (at.contains("channel_ids/") || place.len() == 3)
-                    || name.starts_with("preference") && at.ends_with("/name");
+                    || name.starts_with("preference")
+                        && (at.ends_with("/name") || at.ends_with("/value"));
                 if how == Spoil::Null && nameless {
                     assert!(matches!(read, WsEvent::Undecodable { .. }), "{name}: {at}");
                     continue;

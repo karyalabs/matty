@@ -8,7 +8,7 @@ use crate::common::{
 use matty_api::models::{Post, Preference};
 use matty_api::ws::{Posted, WsEvent};
 use matty_model::sidebar::SidebarSection;
-use matty_sync::{ChangeSet, Command, Request};
+use matty_sync::{ChangeSet, Command, CommandError, Request};
 use serde_json::{Value, json};
 use wiremock::MockServer;
 
@@ -236,6 +236,31 @@ async fn favoriting_a_channel_in_a_folder_takes_it_out_of_the_folder() {
     assert!(updated.contains(&("mine".into(), json!([]))), "{updated:?}");
     // A preference is not what moves it.
     assert!(sent(&server, "PUT", "preferences").await.is_empty());
+}
+
+/// A channel of Favorites did not decode. With nothing cached the rest shows,
+/// but is not written back: the server would lose the odd one.
+#[tokio::test(flavor = "multi_thread")]
+async fn categories_that_are_not_whole_are_not_sent_back() {
+    let categories = json!([
+        category("fav", "favorites", json!(["c2", {"id": "c3"}])),
+        category("cat", "channels", json!(["c1"]))
+    ]);
+    let server = server_with(categories, json!(["fav", "cat"])).await;
+    let (sync, changes) = connected(&server).await;
+
+    sync.send(Command::SetFavorite {
+        channel_id: "c1".into(),
+        favorite: true,
+    });
+    wait_for!(
+        changes,
+        ChangeSet::Failed(CommandError::Server {
+            action: "change category",
+            ..
+        })
+    );
+    assert!(sent(&server, "PUT", "categories").await.is_empty());
 }
 
 /// A channel already first in Favorites and nowhere else is left alone:

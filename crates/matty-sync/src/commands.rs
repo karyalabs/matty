@@ -305,7 +305,7 @@ impl Write {
     }
 
     /// The post, channel or user it was about.
-    fn target(&self, user_id: &str) -> String {
+    pub(crate) fn target(&self, user_id: &str) -> String {
         match self {
             Self::Edit { post_id, .. }
             | Self::Delete { post_id }
