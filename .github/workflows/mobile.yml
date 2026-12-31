@@ -80,6 +80,14 @@ jobs:
           path: target/mobile-tools/bin
           key: ${{ steps.tools.outputs.cache-primary-key }}
       - run: scripts/mobile check
+      - name: The list of the Android app's libraries is up to date
+        run: |
+          scripts/mobile libraries
+          if [[ -n "$(git status --porcelain -- apps/mobile/android/app/gradle.lockfile)" ]]; then
+            git diff -- apps/mobile/android/app/gradle.lockfile
+            echo "::error::Run scripts/mobile libraries and commit gradle.lockfile"
+            exit 1
+          fi
 
   # A machine of its own, since the tests build the Rust library another way.
   test:

@@ -480,8 +480,8 @@ class _ConversationState extends State<Conversation> with ForAccount {
       _keepPlace();
     }
     if (_hasBookmarks == null || _center == null) {
-      final about = _isThread ? null : _core.about[widget.channel.id];
-      _hasBookmarks = about?.bookmarks.rows.isNotEmpty ?? false;
+      final about = _core.about[widget.channel.id];
+      _hasBookmarks = !_isThread && (about?.bookmarks.rows.isNotEmpty ?? false);
       _banner = about?.banner;
     }
     final posts = _posts ?? const <PostRow>[];

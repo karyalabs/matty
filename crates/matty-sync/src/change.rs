@@ -272,8 +272,8 @@ pub enum ChangeSet {
         remover_id: String,
     },
     /// An open channel as stored: name, header and purpose, with the
-    /// user's membership (notification properties). Sent when it opens and
-    /// when either changes.
+    /// user's membership (notification properties). Sent when it or a thread
+    /// in it opens, and when either changes.
     Channel {
         /// The channel.
         channel: Arc<Channel>,

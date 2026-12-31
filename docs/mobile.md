@@ -347,6 +347,11 @@ that touches the app or its bridge, the `Mobile` workflow runs `scripts/mobile
 check`: the generated code is up to date, formatting, sizes and `flutter
 analyze`. Beside it, `scripts/mobile test` runs the app's tests.
 
+It also checks that `android/app/gradle.lockfile` lists what the Android app's
+release holds. After adding or updating a plugin, or anything in
+`android/*.gradle.kts`, run `scripts/mobile libraries` and commit the file. Only the
+[look for security flaws](CI.md#known-security-flaws) reads it; builds do not.
+
 The tests in `apps/mobile/test` drive the real screens over the real Rust
 library, against `apps/mobile/tool/server.dart`, a small stand-in for a
 Mattermost server. Each one goes through a feature as a person would. Add to the
