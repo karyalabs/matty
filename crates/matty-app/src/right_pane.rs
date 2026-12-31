@@ -2454,6 +2454,16 @@ impl RightPaneView {
             .contains_focused(window, cx)
     }
 
+    /// Whether the caret is in a message being edited in the pane.
+    #[cfg(any(target_family = "wasm", test))]
+    pub(crate) fn editor_focused(&self, window: &Window, cx: &App) -> bool {
+        self.editing.as_ref().is_some_and(|editing| {
+            use gpui_kit::Focusable as _;
+            let focus = editing.composer.read(cx).focus_handle(cx);
+            focus.contains_focused(window, cx)
+        })
+    }
+
     /// Adds `text` to the reply box of the thread under `root` once that
     /// thread shows, after its draft is back (#1727).
     pub fn reply_with(&mut self, root: SharedString, text: String, cx: &mut Context<Self>) {
@@ -6076,7 +6086,7 @@ impl RightPaneView {
                     Button::new(id!("right-pane.search.suggestion.{index}"))
                         .variant(lit(self.suggestion_at == Some(index), ButtonVariant::Ghost))
                         .w_full()
-                        .justify_start()
+                        .justify_reading_start(&theme)
                         .aria_label(t!(
                             "pane-search-suggestion",
                             query = suggestion.insert.to_string()
@@ -6239,7 +6249,7 @@ impl RightPaneView {
             Button::new(id!("{id}"))
                 .variant(ButtonVariant::Ghost)
                 .fill_w()
-                .justify_start()
+                .justify_reading_start(&theme)
                 .aria_label(t!("pane-recent-again", query = query.to_string()))
                 .child(label)
                 .on_click(sends(RightPaneEvent::Search(query.to_string().into()), cx)),

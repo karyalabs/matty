@@ -288,8 +288,12 @@ Matty builds with the Rust toolchain pinned in `rust-toolchain.toml`
 (rustup installs it on the first build).
 
 ```sh
+python3 scripts/prepare-gpui.py   # first, and again after pulling
 cargo run -p matty
 ```
+
+Cargo fails until `prepare-gpui.py` has written the patched GPUI into
+`vendor/`.
 
 Linux needs the X11, Wayland and fontconfig headers. On Debian or Ubuntu:
 `libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig-dev`.

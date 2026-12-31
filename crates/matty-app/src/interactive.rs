@@ -437,9 +437,9 @@ pub fn actions(
                     }
                 };
                 let placeholder = if action.pending {
-                    SharedString::from("Sending…")
+                    crate::t!("integration-sending")
                 } else if action.name.is_empty() {
-                    SharedString::from("Choose an option")
+                    crate::t!("integration-choose")
                 } else {
                     action.name.clone()
                 };
@@ -449,7 +449,7 @@ pub fn actions(
                         .child(
                             select
                                 .aria_label(if action.name.is_empty() {
-                                    SharedString::from("Choose an option")
+                                    crate::t!("integration-choose")
                                 } else {
                                     action.name.clone()
                                 })
@@ -709,7 +709,7 @@ mod tests {
             &ChangeSet::PostActionDone {
                 post_id: "p1".into(),
                 action_id: "go".into(),
-                trigger_id: String::new(),
+                answer: Default::default(),
             },
             None,
         );

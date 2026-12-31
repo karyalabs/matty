@@ -375,10 +375,7 @@ class _EditScheduledScreenState extends State<EditScheduledScreen> with ForAccou
                   decoration: const InputDecoration(
                     hintText: 'Message',
                     contentPadding: .symmetric(horizontal: 12, vertical: fieldInset),
-                    border: OutlineInputBorder(
-                      borderRadius: .all(.circular(10)),
-                      borderSide: .none,
-                    ),
+                    border: boxBorder,
                   ),
                 ),
               ),

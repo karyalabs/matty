@@ -96,6 +96,7 @@ use crate::timed_mute::{MuteExpiries, MuteFor};
 use crate::ui::checkbox::Checkbox;
 use crate::ui::field::Field;
 use crate::ui::menu::MenuState;
+use crate::ui::theme::locale::DirectionalStyled as _;
 use crate::ui::toast::NoticeDismissal;
 use crate::ui::{
     button::{Button, ButtonSize, ButtonVariant},
@@ -158,13 +159,13 @@ struct PendingOpen {
 /// How long a spaced channel stays quiet after it notifies (#1711).
 pub const NOTIFY_SPACING_MINUTES: i64 = 30;
 
-/// The log detail choices: the setting, the picker's value and its label.
+/// The log detail choices: the setting, the picker's value and its label's id.
 const LOG_LEVELS: [(LogLevel, &str, &str); 5] = [
-    (LogLevel::Error, "error", "Errors only"),
-    (LogLevel::Warn, "warn", "Warnings"),
-    (LogLevel::Info, "info", "Normal"),
-    (LogLevel::Debug, "debug", "Detailed"),
-    (LogLevel::Trace, "trace", "Everything"),
+    (LogLevel::Error, "error", "log-level-error"),
+    (LogLevel::Warn, "warn", "log-level-warn"),
+    (LogLevel::Info, "info", "log-level-info"),
+    (LogLevel::Debug, "debug", "log-level-debug"),
+    (LogLevel::Trace, "trace", "log-level-trace"),
 ];
 
 /// Whether Matty can reach the server (PLAN §4.5: network errors become a
@@ -309,29 +310,17 @@ fn banner_text(state: &ConnectionState) -> Option<(SharedString, bool)> {
     let (text, offline): (SharedString, bool) = match state {
         ConnectionState::Online => return None,
         ConnectionState::Reconnecting { attempt } if *attempt <= 1 => {
-            ("Connection lost. Reconnecting…".into(), false)
+            (t!("banner-reconnecting"), false)
         }
-        ConnectionState::Reconnecting { attempt } => (
-            format!("Connection lost. Reconnecting (attempt {attempt})…").into(),
-            false,
-        ),
-        ConnectionState::Offline => (
-            "You're offline. Matty shows what it has and sends when you're back.".into(),
-            true,
-        ),
+        ConnectionState::Reconnecting { attempt } => {
+            (t!("banner-reconnecting-again", attempt = *attempt), false)
+        }
+        ConnectionState::Offline => (t!("banner-offline"), true),
         ConnectionState::LoadFailed => (t!("offline-load-failed"), true),
         ConnectionState::Locked => (t!("offline-locked"), false),
         ConnectionState::NeedsSecret => (t!("offline-needs-secret"), true),
-        ConnectionState::Demo if cfg!(target_family = "wasm") => (
-            "This is a demo workspace with sample data. Nothing you do here leaves your browser."
-                .into(),
-            false,
-        ),
-        ConnectionState::Demo => (
-            "This is a demo workspace with sample data. Nothing you do here leaves this device."
-                .into(),
-            false,
-        ),
+        ConnectionState::Demo if cfg!(target_family = "wasm") => (t!("banner-demo-browser"), false),
+        ConnectionState::Demo => (t!("banner-demo-device"), false),
     };
     Some((text, offline))
 }
@@ -968,19 +957,14 @@ impl MainWindow {
         .detach();
         #[cfg(target_family = "wasm")]
         {
-            // Files dropped or pasted in the browser go to the reply box
-            // when it has the caret, else to the channel's.
             let incoming = crate::web_files::incoming();
             cx.spawn_in(window, async move |this, cx| {
-                while let Ok(files) = incoming.recv().await {
+                while let Ok(crate::web_files::Incoming { files, pasted }) = incoming.recv().await {
                     let added = this.update_in(cx, |this, window, cx| {
-                        if this.right_pane.read(cx).reply_focused(window, cx) {
-                            this.right_pane
-                                .update(cx, |pane, cx| pane.add_sources(files, cx));
+                        if pasted {
+                            this.take_pasted_files(files, window, cx);
                         } else {
-                            this.channel.update(cx, |channel, cx| {
-                                channel.add_sources(files, cx);
-                            });
+                            this.take_dropped_files(files, window, cx);
                         }
                     });
                     if added.is_err() {
@@ -2391,7 +2375,11 @@ impl MainWindow {
                         |(_, name, _)| name.to_string(),
                     );
                 self.push_error_with(
-                    t!("attachments-download-refused", name = name, reason = error),
+                    t!(
+                        "attachments-download-refused",
+                        name = name,
+                        reason = crate::offline::reason(&error).to_string()
+                    ),
                     Some(Box::new(move |_, cx| {
                         view.update(cx, |this, cx| this.download_file(&file_id, cx))
                             .ok();
@@ -3529,8 +3517,8 @@ impl MainWindow {
         let text = text.into();
         let notice = Notice::new(text.clone()).timeout(Duration::from_secs(8));
         let notice = match retry {
-            Some(retry) => notice.action("Retry", retry),
-            None => notice.cancel("Dismiss"),
+            Some(retry) => notice.action(t!("notice-retry"), retry),
+            None => notice.cancel(t!("notice-dismiss")),
         };
         self.show_notice(format!("error.{text}"), notice, cx);
     }
@@ -3550,6 +3538,9 @@ impl MainWindow {
         self.take_back_deleted(change);
         if let ChangeSet::Wrote { channel_id } = change {
             self.answer_direct(channel_id);
+        }
+        if let ChangeSet::SentElsewhere(post) = change {
+            self.draft_sent(post, window, cx);
         }
         if let ChangeSet::Sent {
             pending_post_id, ..
@@ -4360,6 +4351,7 @@ impl MainWindow {
                 self.expired_behind_card = true;
             }
         }
+        self.fill_draft_files(&update.draft_files, cx);
         if let Some((key, draft)) = update.draft {
             self.draft_arrived(key, draft, window, cx);
         }
@@ -6385,16 +6377,20 @@ impl MainWindow {
             return self.channel_area(layout, cx);
         }
         let extent = layout.body - SPLIT_HANDLE;
-        Resizable::new("main.right-split", "Resize right pane", px(layout.channels))
-            .first(self.channel_area(layout, cx))
-            .second(cached_pane(&self.right_pane))
-            .first_limits(PaneLimits::new(px(layout.channel_min), px(100_000.)))
-            .second_limits(PaneLimits::new(px(RIGHT_PANE_MIN), px(RIGHT_PANE_MAX)))
-            .on_resize(move |width: &Pixels, _, cx| {
-                let right = (extent - f32::from(*width)).clamp(RIGHT_PANE_MIN, RIGHT_PANE_MAX);
-                settings::change(cx, |s| s.right_pane_width = right);
-            })
-            .into_any_element()
+        Resizable::new(
+            "main.right-split",
+            t!("window-resize-right-pane"),
+            px(layout.channels),
+        )
+        .first(self.channel_area(layout, cx))
+        .second(cached_pane(&self.right_pane))
+        .first_limits(PaneLimits::new(px(layout.channel_min), px(100_000.)))
+        .second_limits(PaneLimits::new(px(RIGHT_PANE_MIN), px(RIGHT_PANE_MAX)))
+        .on_resize(move |width: &Pixels, _, cx| {
+            let right = (extent - f32::from(*width)).clamp(RIGHT_PANE_MIN, RIGHT_PANE_MAX);
+            settings::change(cx, |s| s.right_pane_width = right);
+        })
+        .into_any_element()
     }
 
     /// Whether the right pane shows in the channel's place.
@@ -6650,7 +6646,7 @@ impl MainWindow {
         Drawer::new("main.sidebar-drawer", &self.sidebar_drawer)
             .direction(DrawerSide::Left)
             .content(
-                DrawerContent::new("main.sidebar-drawer.panel", "Sidebar")
+                DrawerContent::new("main.sidebar-drawer.panel", t!("window-sidebar"))
                     .w(px(width))
                     .child(self.sidebar.clone()),
             )
@@ -6662,7 +6658,7 @@ impl MainWindow {
         Drawer::new("main.right-drawer", &self.right_drawer)
             .direction(DrawerSide::Right)
             .content(
-                DrawerContent::new("main.right-drawer.panel", "Right pane")
+                DrawerContent::new("main.right-drawer.panel", t!("window-right-pane"))
                     .w(px(width))
                     .child(selection_scope::pane(
                         &self.right_pane,
@@ -6848,7 +6844,7 @@ impl MainWindow {
         let edge = div()
             .id("main.sidebar.edge")
             .absolute()
-            .left_0()
+            .inset_start(theme.direction, px(0.))
             .top(top)
             .bottom_0()
             .w(px(14.))
@@ -6861,11 +6857,11 @@ impl MainWindow {
                 .absolute()
                 .top(top)
                 .bottom_0()
-                .left(-width * (1. - shown))
+                .inset_start(theme.direction, -width * (1. - shown))
                 .w(width)
                 .occlude()
                 .shadow_lg()
-                .border_r(style::hairline())
+                .rule_end(&theme)
                 .border_color(theme.colors.sidebar_border)
                 .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                     this.peek_hover(PeekPart::Panel, *hovered, cx)
@@ -7279,8 +7275,11 @@ impl MainWindow {
                 .id("sharing-banner")
                 .flex_shrink_0()
                 .h(theme.space(8.))
-                .pr(scaled(&theme, metrics::GUTTER))
-                .pl(std::mem::take(inset).max(scaled(&theme, metrics::GUTTER)))
+                .padding_end(theme.direction, scaled(&theme, metrics::GUTTER))
+                .padding_start(
+                    theme.direction,
+                    std::mem::take(inset).max(scaled(&theme, metrics::GUTTER)),
+                )
                 .centered()
                 .gap(theme.space(2.))
                 .bg(theme.colors.muted)
@@ -7361,8 +7360,11 @@ impl MainWindow {
                 .id("announcement")
                 .flex_shrink_0()
                 .min_h(theme.space(8.))
-                .pr(scaled(&theme, metrics::GUTTER))
-                .pl(std::mem::take(inset).max(scaled(&theme, metrics::GUTTER)))
+                .padding_end(theme.direction, scaled(&theme, metrics::GUTTER))
+                .padding_start(
+                    theme.direction,
+                    std::mem::take(inset).max(scaled(&theme, metrics::GUTTER)),
+                )
                 .bg(background)
                 .text_color(foreground)
                 .type_style(style::UI, &theme)
@@ -7451,8 +7453,11 @@ impl MainWindow {
         let row = div()
             .flex_shrink_0()
             .h(theme.space(8.))
-            .pr(scaled(&theme, metrics::GUTTER))
-            .pl((*inset).max(scaled(&theme, metrics::GUTTER)))
+            .padding_end(theme.direction, scaled(&theme, metrics::GUTTER))
+            .padding_start(
+                theme.direction,
+                (*inset).max(scaled(&theme, metrics::GUTTER)),
+            )
             .centered()
             .gap(theme.space(2.))
             .bg(if offline {
@@ -7463,7 +7468,13 @@ impl MainWindow {
             .border_b(style::hairline())
             .border_color(theme.colors.border)
             .text(style::UI, foreground, &theme)
-            .child(div().flex_shrink_0().flex().child(icon))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .flex()
+                    .mirror_row(theme.direction)
+                    .child(icon),
+            )
             // In a narrow window the words give way, so the button after
             // them stays on screen.
             .children(text.map(one_line))
@@ -10213,16 +10224,20 @@ impl Render for MainWindow {
         self.sync_title(window, cx);
         let content = self.content(layout, cx);
         let frame = if self.sidebar_shown() && !narrow_sidebar {
-            Resizable::new("main.sidebar-split", "Resize sidebar", sidebar_width)
-                .first(cached_pane(&self.sidebar))
-                .second(content)
-                .first_limits(PaneLimits::new(px(SIDEBAR_MIN), px(SIDEBAR_MAX)))
-                .second_limits(PaneLimits::new(px(layout.body_min), px(100_000.)))
-                .on_resize(move |width: &Pixels, _, cx| {
-                    let width = f32::from(*width);
-                    settings::change(cx, |s| s.sidebar_width = width);
-                })
-                .into_any_element()
+            Resizable::new(
+                "main.sidebar-split",
+                t!("window-resize-sidebar"),
+                sidebar_width,
+            )
+            .first(cached_pane(&self.sidebar))
+            .second(content)
+            .first_limits(PaneLimits::new(px(SIDEBAR_MIN), px(SIDEBAR_MAX)))
+            .second_limits(PaneLimits::new(px(layout.body_min), px(100_000.)))
+            .on_resize(move |width: &Pixels, _, cx| {
+                let width = f32::from(*width);
+                settings::change(cx, |s| s.sidebar_width = width);
+            })
+            .into_any_element()
         } else {
             content
         };
@@ -10470,6 +10485,7 @@ impl Render for MainWindow {
             .text_color(theme.colors.foreground)
             .font_family(theme.fonts.body.clone())
             .type_style(style::UI, &theme)
+            .text_start(theme.direction)
             .color_emoji()
             // On a phone the content stays clear of the status bar, the
             // notch, the home indicator and the keyboard.

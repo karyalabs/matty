@@ -432,7 +432,7 @@ class _SearchBoxState extends State<SearchBox> {
           ),
           suffixIconConstraints: const BoxConstraints(),
           contentPadding: const .symmetric(vertical: fieldInset),
-          border: const OutlineInputBorder(borderRadius: .all(.circular(10)), borderSide: .none),
+          border: boxBorder,
         ),
       ),
     );
@@ -1246,6 +1246,9 @@ Future<DateTime?> pickDate(
   required DateTime start,
   required DateTime? first,
   required DateTime? last,
+
+  /// The minutes from one time on the wheel to the next.
+  int step = 1,
 }) async {
   if (defaultTargetPlatform != .iOS) {
     final day = await showDatePicker(
@@ -1289,6 +1292,7 @@ Future<DateTime?> pickDate(
         initialDateTime: at,
         minimumDate: first,
         maximumDate: last,
+        minuteInterval: withTime ? step : 1,
         use24hFormat: MediaQuery.alwaysUse24HourFormatOf(context),
         onDateTimeChanged: (value) => at = value,
       ),

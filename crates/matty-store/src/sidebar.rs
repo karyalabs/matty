@@ -286,6 +286,68 @@ pub fn upsert_category(
     Ok(())
 }
 
+/// Where a category folded or opened here is kept until the server has it: a
+/// sync cursor, so it survives a quit without a schema change.
+const FOLD_PREFIX: &str = "unsent_fold:";
+
+/// A category folded or opened here that the server may not have yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fold {
+    /// The category.
+    pub category_id: String,
+    /// Folded or open.
+    pub collapsed: bool,
+    /// When, which tells it from a later one that says the same.
+    pub at: i64,
+}
+
+/// Folds or opens a category, and keeps that until [`forget_fold`].
+pub fn fold_category(conn: &Connection, category_id: &str, collapsed: bool) -> Result<Fold> {
+    let earlier = keep_fold(conn, category_id)?.map_or(0, |fold| fold.at);
+    let fold = Fold {
+        category_id: category_id.to_owned(),
+        collapsed,
+        at: crate::posts::now_ms().max(earlier + 1),
+    };
+    show_fold(conn, &fold)?;
+    let value = format!("{} {}", u8::from(collapsed), fold.at);
+    crate::posts::set_cursor(conn, &format!("{FOLD_PREFIX}{category_id}"), &value)?;
+    Ok(fold)
+}
+
+fn show_fold(conn: &Connection, fold: &Fold) -> Result<()> {
+    conn.prepare_cached("UPDATE categories SET collapsed = ?2 WHERE id = ?1")?
+        .execute(params![fold.category_id, fold.collapsed])?;
+    Ok(())
+}
+
+/// Puts back the fold kept for a category, after the server's copy of it was
+/// stored, and gives it.
+pub fn keep_fold(conn: &Connection, category_id: &str) -> Result<Option<Fold>> {
+    let value = crate::posts::cursor(conn, &format!("{FOLD_PREFIX}{category_id}"))?;
+    let Some((collapsed, at)) = value.as_deref().and_then(|value| value.split_once(' ')) else {
+        return Ok(None);
+    };
+    let fold = Fold {
+        category_id: category_id.to_owned(),
+        collapsed: collapsed == "1",
+        at: at.parse().unwrap_or(0),
+    };
+    show_fold(conn, &fold)?;
+    Ok(Some(fold))
+}
+
+/// The server has `fold`, or refused it: it is kept no longer, unless a later
+/// one took its place.
+pub fn forget_fold(conn: &Connection, fold: &Fold) -> Result<()> {
+    conn.prepare_cached("DELETE FROM sync_cursors WHERE key = ?1 AND value = ?2")?
+        .execute([
+            format!("{FOLD_PREFIX}{}", fold.category_id),
+            format!("{} {}", u8::from(fold.collapsed), fold.at),
+        ])?;
+    Ok(())
+}
+
 /// One stored category with its channels in order, as the server would
 /// send it back; `None` when it is not stored.
 pub fn category(conn: &Connection, category_id: &str) -> Result<Option<SidebarCategory>> {
@@ -1129,7 +1191,7 @@ pub fn mark_viewed(
 }
 
 /// Sets the user's read position in a channel to what the server says, after
-/// marking a post unread.
+/// marking a post unread. That takes back a read kept for the server.
 pub fn set_read_state(
     conn: &Connection,
     channel_id: &str,
@@ -1151,7 +1213,7 @@ pub fn set_read_state(
         state.mention_count_root,
         state.urgent_mention_count
     ])?;
-    Ok(())
+    crate::unsent::forget(conn, crate::unsent::Read::Channel, channel_id)
 }
 
 /// Archives a channel (`channel_deleted`), or restores it with 0. Archived

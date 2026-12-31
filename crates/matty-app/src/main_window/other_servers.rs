@@ -72,10 +72,7 @@ impl MainWindow {
     /// asks for sign-in first: a notice says so, and the link does not
     /// open (#206, #2458).
     fn saved_server_missing(&mut self, cx: &mut Context<Self>) -> LinkOutcome {
-        self.push_error(
-            "That link is on a saved server you are signed out of. Sign in to it, then open the link again.",
-            cx,
-        );
+        self.push_error(crate::t!("link-signed-out-server"), cx);
         LinkOutcome::Dropped("a saved server that needs sign-in")
     }
 

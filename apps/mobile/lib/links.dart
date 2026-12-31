@@ -62,6 +62,8 @@ Future<void> followLink(
   required Disguise? disguise,
   bool elsewhere = true,
 }) async {
+  // What it leads to would be read behind the lock.
+  if (!await Core.read(context).guard.opened() || !context.mounted) return;
   if (disguise case Disguise(:final shown, :final real)) {
     final sure = await confirm(
       context,
@@ -384,7 +386,7 @@ class const _Box({
   Widget build(BuildContext context) => Padding(
     padding: const .only(top: 8, bottom: 4),
     child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 420),
+      constraints: const BoxConstraints(maxWidth: 480),
       child: Semantics(
         container: true,
         link: isLink,

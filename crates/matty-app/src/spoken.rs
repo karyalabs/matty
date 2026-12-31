@@ -63,7 +63,7 @@ pub(crate) fn message(post: &Post, cx: &App) -> SharedString {
         said.push(shown.level.label().into());
     }
     said.push(post.author.to_string());
-    if post.day != crate::channel::TODAY {
+    if post.day != crate::transcript::today_label() {
         said.push(post.day.to_string());
     }
     said.push(ClockFormat::current(cx).format(post.time));

@@ -469,7 +469,7 @@ extension FieldKindPatterns on FieldKind {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( FieldKind_Text value)?  text,TResult Function( FieldKind_Check value)?  check,TResult Function( FieldKind_Radio value)?  radio,TResult Function( FieldKind_Menu value)?  menu,TResult Function( FieldKind_Day value)?  day,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( FieldKind_Text value)?  text,TResult Function( FieldKind_Check value)?  check,TResult Function( FieldKind_Radio value)?  radio,TResult Function( FieldKind_Menu value)?  menu,TResult Function( FieldKind_Day value)?  day,TResult Function( FieldKind_Checks value)?  checks,TResult Function( FieldKind_Matrix value)?  matrix,TResult Function( FieldKind_Section value)?  section,TResult Function( FieldKind_Button value)?  button,TResult Function( FieldKind_Unknown value)?  unknown,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case FieldKind_Text() when text != null:
@@ -477,7 +477,12 @@ return text(_that);case FieldKind_Check() when check != null:
 return check(_that);case FieldKind_Radio() when radio != null:
 return radio(_that);case FieldKind_Menu() when menu != null:
 return menu(_that);case FieldKind_Day() when day != null:
-return day(_that);case _:
+return day(_that);case FieldKind_Checks() when checks != null:
+return checks(_that);case FieldKind_Matrix() when matrix != null:
+return matrix(_that);case FieldKind_Section() when section != null:
+return section(_that);case FieldKind_Button() when button != null:
+return button(_that);case FieldKind_Unknown() when unknown != null:
+return unknown(_that);case _:
   return orElse();
 
 }
@@ -495,7 +500,7 @@ return day(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( FieldKind_Text value)  text,required TResult Function( FieldKind_Check value)  check,required TResult Function( FieldKind_Radio value)  radio,required TResult Function( FieldKind_Menu value)  menu,required TResult Function( FieldKind_Day value)  day,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( FieldKind_Text value)  text,required TResult Function( FieldKind_Check value)  check,required TResult Function( FieldKind_Radio value)  radio,required TResult Function( FieldKind_Menu value)  menu,required TResult Function( FieldKind_Day value)  day,required TResult Function( FieldKind_Checks value)  checks,required TResult Function( FieldKind_Matrix value)  matrix,required TResult Function( FieldKind_Section value)  section,required TResult Function( FieldKind_Button value)  button,required TResult Function( FieldKind_Unknown value)  unknown,}){
 final _that = this;
 switch (_that) {
 case FieldKind_Text():
@@ -503,7 +508,12 @@ return text(_that);case FieldKind_Check():
 return check(_that);case FieldKind_Radio():
 return radio(_that);case FieldKind_Menu():
 return menu(_that);case FieldKind_Day():
-return day(_that);}
+return day(_that);case FieldKind_Checks():
+return checks(_that);case FieldKind_Matrix():
+return matrix(_that);case FieldKind_Section():
+return section(_that);case FieldKind_Button():
+return button(_that);case FieldKind_Unknown():
+return unknown(_that);}
 }
 /// A variant of `map` that fallback to returning `null`.
 ///
@@ -517,7 +527,7 @@ return day(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( FieldKind_Text value)?  text,TResult? Function( FieldKind_Check value)?  check,TResult? Function( FieldKind_Radio value)?  radio,TResult? Function( FieldKind_Menu value)?  menu,TResult? Function( FieldKind_Day value)?  day,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( FieldKind_Text value)?  text,TResult? Function( FieldKind_Check value)?  check,TResult? Function( FieldKind_Radio value)?  radio,TResult? Function( FieldKind_Menu value)?  menu,TResult? Function( FieldKind_Day value)?  day,TResult? Function( FieldKind_Checks value)?  checks,TResult? Function( FieldKind_Matrix value)?  matrix,TResult? Function( FieldKind_Section value)?  section,TResult? Function( FieldKind_Button value)?  button,TResult? Function( FieldKind_Unknown value)?  unknown,}){
 final _that = this;
 switch (_that) {
 case FieldKind_Text() when text != null:
@@ -525,7 +535,12 @@ return text(_that);case FieldKind_Check() when check != null:
 return check(_that);case FieldKind_Radio() when radio != null:
 return radio(_that);case FieldKind_Menu() when menu != null:
 return menu(_that);case FieldKind_Day() when day != null:
-return day(_that);case _:
+return day(_that);case FieldKind_Checks() when checks != null:
+return checks(_that);case FieldKind_Matrix() when matrix != null:
+return matrix(_that);case FieldKind_Section() when section != null:
+return section(_that);case FieldKind_Button() when button != null:
+return button(_that);case FieldKind_Unknown() when unknown != null:
+return unknown(_that);case _:
   return null;
 
 }
@@ -542,14 +557,19 @@ return day(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String start,  TextInput input,  bool long)?  text,TResult Function( bool start)?  check,TResult Function( ChoiceList list)?  radio,TResult Function( ChoiceList list,  bool many)?  menu,TResult Function( bool withTime,  String start,  String first,  String last)?  day,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String start,  TextInput input,  bool long)?  text,TResult Function( bool start)?  check,TResult Function( ChoiceList list)?  radio,TResult Function( ChoiceList list,  bool many)?  menu,TResult Function( bool withTime,  String start,  String first,  String last,  int step,  String zone)?  day,TResult Function( ChoiceList list)?  checks,TResult Function( List<MatrixRow> rows,  List<Choice> columns,  bool many)?  matrix,TResult Function( List<FormField> fields,  bool open)?  section,TResult Function()?  button,TResult Function()?  unknown,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case FieldKind_Text() when text != null:
 return text(_that.start,_that.input,_that.long);case FieldKind_Check() when check != null:
 return check(_that.start);case FieldKind_Radio() when radio != null:
 return radio(_that.list);case FieldKind_Menu() when menu != null:
 return menu(_that.list,_that.many);case FieldKind_Day() when day != null:
-return day(_that.withTime,_that.start,_that.first,_that.last);case _:
+return day(_that.withTime,_that.start,_that.first,_that.last,_that.step,_that.zone);case FieldKind_Checks() when checks != null:
+return checks(_that.list);case FieldKind_Matrix() when matrix != null:
+return matrix(_that.rows,_that.columns,_that.many);case FieldKind_Section() when section != null:
+return section(_that.fields,_that.open);case FieldKind_Button() when button != null:
+return button();case FieldKind_Unknown() when unknown != null:
+return unknown();case _:
   return orElse();
 
 }
@@ -567,14 +587,19 @@ return day(_that.withTime,_that.start,_that.first,_that.last);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String start,  TextInput input,  bool long)  text,required TResult Function( bool start)  check,required TResult Function( ChoiceList list)  radio,required TResult Function( ChoiceList list,  bool many)  menu,required TResult Function( bool withTime,  String start,  String first,  String last)  day,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String start,  TextInput input,  bool long)  text,required TResult Function( bool start)  check,required TResult Function( ChoiceList list)  radio,required TResult Function( ChoiceList list,  bool many)  menu,required TResult Function( bool withTime,  String start,  String first,  String last,  int step,  String zone)  day,required TResult Function( ChoiceList list)  checks,required TResult Function( List<MatrixRow> rows,  List<Choice> columns,  bool many)  matrix,required TResult Function( List<FormField> fields,  bool open)  section,required TResult Function()  button,required TResult Function()  unknown,}) {final _that = this;
 switch (_that) {
 case FieldKind_Text():
 return text(_that.start,_that.input,_that.long);case FieldKind_Check():
 return check(_that.start);case FieldKind_Radio():
 return radio(_that.list);case FieldKind_Menu():
 return menu(_that.list,_that.many);case FieldKind_Day():
-return day(_that.withTime,_that.start,_that.first,_that.last);}
+return day(_that.withTime,_that.start,_that.first,_that.last,_that.step,_that.zone);case FieldKind_Checks():
+return checks(_that.list);case FieldKind_Matrix():
+return matrix(_that.rows,_that.columns,_that.many);case FieldKind_Section():
+return section(_that.fields,_that.open);case FieldKind_Button():
+return button();case FieldKind_Unknown():
+return unknown();}
 }
 /// A variant of `when` that fallback to returning `null`
 ///
@@ -588,14 +613,19 @@ return day(_that.withTime,_that.start,_that.first,_that.last);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String start,  TextInput input,  bool long)?  text,TResult? Function( bool start)?  check,TResult? Function( ChoiceList list)?  radio,TResult? Function( ChoiceList list,  bool many)?  menu,TResult? Function( bool withTime,  String start,  String first,  String last)?  day,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String start,  TextInput input,  bool long)?  text,TResult? Function( bool start)?  check,TResult? Function( ChoiceList list)?  radio,TResult? Function( ChoiceList list,  bool many)?  menu,TResult? Function( bool withTime,  String start,  String first,  String last,  int step,  String zone)?  day,TResult? Function( ChoiceList list)?  checks,TResult? Function( List<MatrixRow> rows,  List<Choice> columns,  bool many)?  matrix,TResult? Function( List<FormField> fields,  bool open)?  section,TResult? Function()?  button,TResult? Function()?  unknown,}) {final _that = this;
 switch (_that) {
 case FieldKind_Text() when text != null:
 return text(_that.start,_that.input,_that.long);case FieldKind_Check() when check != null:
 return check(_that.start);case FieldKind_Radio() when radio != null:
 return radio(_that.list);case FieldKind_Menu() when menu != null:
 return menu(_that.list,_that.many);case FieldKind_Day() when day != null:
-return day(_that.withTime,_that.start,_that.first,_that.last);case _:
+return day(_that.withTime,_that.start,_that.first,_that.last,_that.step,_that.zone);case FieldKind_Checks() when checks != null:
+return checks(_that.list);case FieldKind_Matrix() when matrix != null:
+return matrix(_that.rows,_that.columns,_that.many);case FieldKind_Section() when section != null:
+return section(_that.fields,_that.open);case FieldKind_Button() when button != null:
+return button();case FieldKind_Unknown() when unknown != null:
+return unknown();case _:
   return null;
 
 }
@@ -892,7 +922,7 @@ as bool,
 
 
 class FieldKind_Day extends FieldKind {
-  const FieldKind_Day({required this.withTime, required this.start, required this.first, required this.last}): super._();
+  const FieldKind_Day({required this.withTime, required this.start, required this.first, required this.last, required this.step, required this.zone}): super._();
   
 
 /// The time of the day too.
@@ -903,6 +933,10 @@ class FieldKind_Day extends FieldKind {
  final  String first;
 /// The last day it takes, or empty.
  final  String last;
+/// The minutes between the times it takes, counted from midnight.
+ final  int step;
+/// The time zone its time is in, or empty for the user's own.
+ final  String zone;
 
 /// Create a copy of FieldKind
 /// with the given fields replaced by the non-null parameter values.
@@ -914,18 +948,18 @@ $FieldKind_DayCopyWith<FieldKind_Day> get copyWith => _$FieldKind_DayCopyWithImp
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is FieldKind_Day&&(identical(other.withTime, withTime) || other.withTime == withTime)&&(identical(other.start, start) || other.start == start)&&(identical(other.first, first) || other.first == first)&&(identical(other.last, last) || other.last == last));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FieldKind_Day&&(identical(other.withTime, withTime) || other.withTime == withTime)&&(identical(other.start, start) || other.start == start)&&(identical(other.first, first) || other.first == first)&&(identical(other.last, last) || other.last == last)&&(identical(other.step, step) || other.step == step)&&(identical(other.zone, zone) || other.zone == zone));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,withTime,start,first,last);
+    return Object.hash(runtimeType,withTime,start,first,last,step,zone);
 }
 
 @override
 String toString() {
-    return 'FieldKind.day(withTime: $withTime, start: $start, first: $first, last: $last)';
+    return 'FieldKind.day(withTime: $withTime, start: $start, first: $first, last: $last, step: $step, zone: $zone)';
 }
 
 
@@ -936,7 +970,7 @@ abstract mixin class $FieldKind_DayCopyWith<$Res> implements $FieldKindCopyWith<
   factory $FieldKind_DayCopyWith(FieldKind_Day value, $Res Function(FieldKind_Day) _then) = _$FieldKind_DayCopyWithImpl;
 @useResult
 $Res call({
- bool withTime, String start, String first, String last
+ bool withTime, String start, String first, String last, int step, String zone
 });
 
 
@@ -953,18 +987,321 @@ class _$FieldKind_DayCopyWithImpl<$Res>
 
 /// Create a copy of FieldKind
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? withTime = null,Object? start = null,Object? first = null,Object? last = null,}) {
+@pragma('vm:prefer-inline') $Res call({Object? withTime = null,Object? start = null,Object? first = null,Object? last = null,Object? step = null,Object? zone = null,}) {
   return _then(FieldKind_Day(
 withTime: null == withTime ? _self.withTime : withTime // ignore: cast_nullable_to_non_nullable
 as bool,start: null == start ? _self.start : start // ignore: cast_nullable_to_non_nullable
 as String,first: null == first ? _self.first : first // ignore: cast_nullable_to_non_nullable
 as String,last: null == last ? _self.last : last // ignore: cast_nullable_to_non_nullable
+as String,step: null == step ? _self.step : step // ignore: cast_nullable_to_non_nullable
+as int,zone: null == zone ? _self.zone : zone // ignore: cast_nullable_to_non_nullable
 as String,
   ));
 }
 
 
 }
+
+/// @nodoc
+
+
+class FieldKind_Checks extends FieldKind {
+  const FieldKind_Checks({required this.list}): super._();
+  
+
+/// The choices.
+ final  ChoiceList list;
+
+/// Create a copy of FieldKind
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$FieldKind_ChecksCopyWith<FieldKind_Checks> get copyWith => _$FieldKind_ChecksCopyWithImpl<FieldKind_Checks>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FieldKind_Checks&&(identical(other.list, list) || other.list == list));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,list);
+}
+
+@override
+String toString() {
+    return 'FieldKind.checks(list: $list)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $FieldKind_ChecksCopyWith<$Res> implements $FieldKindCopyWith<$Res> {
+  factory $FieldKind_ChecksCopyWith(FieldKind_Checks value, $Res Function(FieldKind_Checks) _then) = _$FieldKind_ChecksCopyWithImpl;
+@useResult
+$Res call({
+ ChoiceList list
+});
+
+
+
+
+}
+/// @nodoc
+class _$FieldKind_ChecksCopyWithImpl<$Res>
+    implements $FieldKind_ChecksCopyWith<$Res> {
+  _$FieldKind_ChecksCopyWithImpl(this._self, this._then);
+
+  final FieldKind_Checks _self;
+  final $Res Function(FieldKind_Checks) _then;
+
+/// Create a copy of FieldKind
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? list = null,}) {
+  return _then(FieldKind_Checks(
+list: null == list ? _self.list : list // ignore: cast_nullable_to_non_nullable
+as ChoiceList,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class FieldKind_Matrix extends FieldKind {
+  const FieldKind_Matrix({required  List<MatrixRow> rows, required  List<Choice> columns, required this.many}): _rows = rows,_columns = columns,super._();
+  
+
+/// The things, each with the values chosen at the start.
+ final  List<MatrixRow> _rows;
+/// The things, each with the values chosen at the start.
+ List<MatrixRow> get rows {
+  if (_rows is EqualUnmodifiableListView) return _rows;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_rows);
+}
+
+/// The choices.
+ final  List<Choice> _columns;
+/// The choices.
+ List<Choice> get columns {
+  if (_columns is EqualUnmodifiableListView) return _columns;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_columns);
+}
+
+/// A row takes more than one.
+ final  bool many;
+
+/// Create a copy of FieldKind
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$FieldKind_MatrixCopyWith<FieldKind_Matrix> get copyWith => _$FieldKind_MatrixCopyWithImpl<FieldKind_Matrix>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FieldKind_Matrix&&const DeepCollectionEquality().equals(other.rows, _rows)&&const DeepCollectionEquality().equals(other.columns, _columns)&&(identical(other.many, many) || other.many == many));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,const DeepCollectionEquality().hash(_rows),const DeepCollectionEquality().hash(_columns),many);
+}
+
+@override
+String toString() {
+    return 'FieldKind.matrix(rows: $rows, columns: $columns, many: $many)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $FieldKind_MatrixCopyWith<$Res> implements $FieldKindCopyWith<$Res> {
+  factory $FieldKind_MatrixCopyWith(FieldKind_Matrix value, $Res Function(FieldKind_Matrix) _then) = _$FieldKind_MatrixCopyWithImpl;
+@useResult
+$Res call({
+ List<MatrixRow> rows, List<Choice> columns, bool many
+});
+
+
+
+
+}
+/// @nodoc
+class _$FieldKind_MatrixCopyWithImpl<$Res>
+    implements $FieldKind_MatrixCopyWith<$Res> {
+  _$FieldKind_MatrixCopyWithImpl(this._self, this._then);
+
+  final FieldKind_Matrix _self;
+  final $Res Function(FieldKind_Matrix) _then;
+
+/// Create a copy of FieldKind
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? rows = null,Object? columns = null,Object? many = null,}) {
+  return _then(FieldKind_Matrix(
+rows: null == rows ? _self._rows : rows // ignore: cast_nullable_to_non_nullable
+as List<MatrixRow>,columns: null == columns ? _self._columns : columns // ignore: cast_nullable_to_non_nullable
+as List<Choice>,many: null == many ? _self.many : many // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class FieldKind_Section extends FieldKind {
+  const FieldKind_Section({required  List<FormField> fields, required this.open}): _fields = fields,super._();
+  
+
+/// Its fields.
+ final  List<FormField> _fields;
+/// Its fields.
+ List<FormField> get fields {
+  if (_fields is EqualUnmodifiableListView) return _fields;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_fields);
+}
+
+/// It starts open.
+ final  bool open;
+
+/// Create a copy of FieldKind
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$FieldKind_SectionCopyWith<FieldKind_Section> get copyWith => _$FieldKind_SectionCopyWithImpl<FieldKind_Section>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FieldKind_Section&&const DeepCollectionEquality().equals(other.fields, _fields)&&(identical(other.open, open) || other.open == open));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,const DeepCollectionEquality().hash(_fields),open);
+}
+
+@override
+String toString() {
+    return 'FieldKind.section(fields: $fields, open: $open)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $FieldKind_SectionCopyWith<$Res> implements $FieldKindCopyWith<$Res> {
+  factory $FieldKind_SectionCopyWith(FieldKind_Section value, $Res Function(FieldKind_Section) _then) = _$FieldKind_SectionCopyWithImpl;
+@useResult
+$Res call({
+ List<FormField> fields, bool open
+});
+
+
+
+
+}
+/// @nodoc
+class _$FieldKind_SectionCopyWithImpl<$Res>
+    implements $FieldKind_SectionCopyWith<$Res> {
+  _$FieldKind_SectionCopyWithImpl(this._self, this._then);
+
+  final FieldKind_Section _self;
+  final $Res Function(FieldKind_Section) _then;
+
+/// Create a copy of FieldKind
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? fields = null,Object? open = null,}) {
+  return _then(FieldKind_Section(
+fields: null == fields ? _self._fields : fields // ignore: cast_nullable_to_non_nullable
+as List<FormField>,open: null == open ? _self.open : open // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class FieldKind_Button extends FieldKind {
+  const FieldKind_Button(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FieldKind_Button);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'FieldKind.button()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class FieldKind_Unknown extends FieldKind {
+  const FieldKind_Unknown(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FieldKind_Unknown);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'FieldKind.unknown()';
+}
+
+
+}
+
+
+
 
 /// @nodoc
 mixin _$FilledValue {
@@ -1010,7 +1347,7 @@ extension FilledValuePatterns on FilledValue {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( FilledValue_Text value)?  text,TResult Function( FilledValue_Check value)?  check,TResult Function( FilledValue_Chosen value)?  chosen,TResult Function( FilledValue_Day value)?  day,TResult Function( FilledValue_Time value)?  time,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( FilledValue_Text value)?  text,TResult Function( FilledValue_Check value)?  check,TResult Function( FilledValue_Chosen value)?  chosen,TResult Function( FilledValue_Day value)?  day,TResult Function( FilledValue_Time value)?  time,TResult Function( FilledValue_Rows value)?  rows,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case FilledValue_Text() when text != null:
@@ -1018,7 +1355,8 @@ return text(_that);case FilledValue_Check() when check != null:
 return check(_that);case FilledValue_Chosen() when chosen != null:
 return chosen(_that);case FilledValue_Day() when day != null:
 return day(_that);case FilledValue_Time() when time != null:
-return time(_that);case _:
+return time(_that);case FilledValue_Rows() when rows != null:
+return rows(_that);case _:
   return orElse();
 
 }
@@ -1036,7 +1374,7 @@ return time(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( FilledValue_Text value)  text,required TResult Function( FilledValue_Check value)  check,required TResult Function( FilledValue_Chosen value)  chosen,required TResult Function( FilledValue_Day value)  day,required TResult Function( FilledValue_Time value)  time,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( FilledValue_Text value)  text,required TResult Function( FilledValue_Check value)  check,required TResult Function( FilledValue_Chosen value)  chosen,required TResult Function( FilledValue_Day value)  day,required TResult Function( FilledValue_Time value)  time,required TResult Function( FilledValue_Rows value)  rows,}){
 final _that = this;
 switch (_that) {
 case FilledValue_Text():
@@ -1044,7 +1382,8 @@ return text(_that);case FilledValue_Check():
 return check(_that);case FilledValue_Chosen():
 return chosen(_that);case FilledValue_Day():
 return day(_that);case FilledValue_Time():
-return time(_that);}
+return time(_that);case FilledValue_Rows():
+return rows(_that);}
 }
 /// A variant of `map` that fallback to returning `null`.
 ///
@@ -1058,7 +1397,7 @@ return time(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( FilledValue_Text value)?  text,TResult? Function( FilledValue_Check value)?  check,TResult? Function( FilledValue_Chosen value)?  chosen,TResult? Function( FilledValue_Day value)?  day,TResult? Function( FilledValue_Time value)?  time,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( FilledValue_Text value)?  text,TResult? Function( FilledValue_Check value)?  check,TResult? Function( FilledValue_Chosen value)?  chosen,TResult? Function( FilledValue_Day value)?  day,TResult? Function( FilledValue_Time value)?  time,TResult? Function( FilledValue_Rows value)?  rows,}){
 final _that = this;
 switch (_that) {
 case FilledValue_Text() when text != null:
@@ -1066,7 +1405,8 @@ return text(_that);case FilledValue_Check() when check != null:
 return check(_that);case FilledValue_Chosen() when chosen != null:
 return chosen(_that);case FilledValue_Day() when day != null:
 return day(_that);case FilledValue_Time() when time != null:
-return time(_that);case _:
+return time(_that);case FilledValue_Rows() when rows != null:
+return rows(_that);case _:
   return null;
 
 }
@@ -1083,14 +1423,15 @@ return time(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String text)?  text,TResult Function( bool checked)?  check,TResult Function( List<Choice> choices)?  chosen,TResult Function( Day? day)?  day,TResult Function( PlatformInt64? at)?  time,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String text)?  text,TResult Function( bool checked)?  check,TResult Function( List<Choice> choices)?  chosen,TResult Function( Day? day)?  day,TResult Function( PlatformInt64? at)?  time,TResult Function( List<List<String>> rows)?  rows,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case FilledValue_Text() when text != null:
 return text(_that.text);case FilledValue_Check() when check != null:
 return check(_that.checked);case FilledValue_Chosen() when chosen != null:
 return chosen(_that.choices);case FilledValue_Day() when day != null:
 return day(_that.day);case FilledValue_Time() when time != null:
-return time(_that.at);case _:
+return time(_that.at);case FilledValue_Rows() when rows != null:
+return rows(_that.rows);case _:
   return orElse();
 
 }
@@ -1108,14 +1449,15 @@ return time(_that.at);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String text)  text,required TResult Function( bool checked)  check,required TResult Function( List<Choice> choices)  chosen,required TResult Function( Day? day)  day,required TResult Function( PlatformInt64? at)  time,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String text)  text,required TResult Function( bool checked)  check,required TResult Function( List<Choice> choices)  chosen,required TResult Function( Day? day)  day,required TResult Function( PlatformInt64? at)  time,required TResult Function( List<List<String>> rows)  rows,}) {final _that = this;
 switch (_that) {
 case FilledValue_Text():
 return text(_that.text);case FilledValue_Check():
 return check(_that.checked);case FilledValue_Chosen():
 return chosen(_that.choices);case FilledValue_Day():
 return day(_that.day);case FilledValue_Time():
-return time(_that.at);}
+return time(_that.at);case FilledValue_Rows():
+return rows(_that.rows);}
 }
 /// A variant of `when` that fallback to returning `null`
 ///
@@ -1129,14 +1471,15 @@ return time(_that.at);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String text)?  text,TResult? Function( bool checked)?  check,TResult? Function( List<Choice> choices)?  chosen,TResult? Function( Day? day)?  day,TResult? Function( PlatformInt64? at)?  time,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String text)?  text,TResult? Function( bool checked)?  check,TResult? Function( List<Choice> choices)?  chosen,TResult? Function( Day? day)?  day,TResult? Function( PlatformInt64? at)?  time,TResult? Function( List<List<String>> rows)?  rows,}) {final _that = this;
 switch (_that) {
 case FilledValue_Text() when text != null:
 return text(_that.text);case FilledValue_Check() when check != null:
 return check(_that.checked);case FilledValue_Chosen() when chosen != null:
 return chosen(_that.choices);case FilledValue_Day() when day != null:
 return day(_that.day);case FilledValue_Time() when time != null:
-return time(_that.at);case _:
+return time(_that.at);case FilledValue_Rows() when rows != null:
+return rows(_that.rows);case _:
   return null;
 
 }
@@ -1490,6 +1833,82 @@ class _$FilledValue_TimeCopyWithImpl<$Res>
   return _then(FilledValue_Time(
 at: freezed == at ? _self.at : at // ignore: cast_nullable_to_non_nullable
 as PlatformInt64?,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class FilledValue_Rows extends FilledValue {
+  const FilledValue_Rows({required  List<List<String>> rows}): _rows = rows,super._();
+  
+
+/// The values, in the order of the rows.
+ final  List<List<String>> _rows;
+/// The values, in the order of the rows.
+ List<List<String>> get rows {
+  if (_rows is EqualUnmodifiableListView) return _rows;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_rows);
+}
+
+
+/// Create a copy of FilledValue
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$FilledValue_RowsCopyWith<FilledValue_Rows> get copyWith => _$FilledValue_RowsCopyWithImpl<FilledValue_Rows>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FilledValue_Rows&&const DeepCollectionEquality().equals(other.rows, _rows));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,const DeepCollectionEquality().hash(_rows));
+}
+
+@override
+String toString() {
+    return 'FilledValue.rows(rows: $rows)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $FilledValue_RowsCopyWith<$Res> implements $FilledValueCopyWith<$Res> {
+  factory $FilledValue_RowsCopyWith(FilledValue_Rows value, $Res Function(FilledValue_Rows) _then) = _$FilledValue_RowsCopyWithImpl;
+@useResult
+$Res call({
+ List<List<String>> rows
+});
+
+
+
+
+}
+/// @nodoc
+class _$FilledValue_RowsCopyWithImpl<$Res>
+    implements $FilledValue_RowsCopyWith<$Res> {
+  _$FilledValue_RowsCopyWithImpl(this._self, this._then);
+
+  final FilledValue_Rows _self;
+  final $Res Function(FilledValue_Rows) _then;
+
+/// Create a copy of FilledValue
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? rows = null,}) {
+  return _then(FilledValue_Rows(
+rows: null == rows ? _self._rows : rows // ignore: cast_nullable_to_non_nullable
+as List<List<String>>,
   ));
 }
 

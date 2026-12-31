@@ -517,11 +517,20 @@ pub fn newest_in_channels(
 /// Cached posts that meet `condition`, SQL that `?1` belongs to, with
 /// reactions and files.
 fn posts_where(conn: &Connection, condition: &str, arg: &str) -> Result<Vec<Post>> {
+    posts_matching(conn, condition, [arg])
+}
+
+/// [`posts_where`] for a condition with more than `?1` in it.
+fn posts_matching(
+    conn: &Connection,
+    condition: &str,
+    args: impl rusqlite::Params,
+) -> Result<Vec<Post>> {
     let mut posts: Vec<Post> = conn
         .prepare_cached(&format!(
             "SELECT {POST_COLUMNS} FROM posts WHERE {condition}"
         ))?
-        .query_map([arg], post_from_row)?
+        .query_map(args, post_from_row)?
         .collect::<rusqlite::Result<_>>()?;
     attach(conn, &mut posts)?;
     Ok(posts)
@@ -556,6 +565,26 @@ pub fn count_after(
         .prepare_cached(&sql)?
         .query_row(params![channel_id, after], |row| row.get(0))?;
     Ok(usize::try_from(count).unwrap_or(0))
+}
+
+/// Whether `channel_id` has more than `shown` live posts cached, without
+/// counting a long history to its end.
+pub fn has_more_than(
+    conn: &Connection,
+    channel_id: &str,
+    shown: usize,
+    roots_only: bool,
+) -> Result<bool> {
+    let roots = if roots_only { "AND root_id = ''" } else { "" };
+    let sql = format!(
+        "SELECT COUNT(*) FROM (SELECT 1 FROM posts
+         WHERE channel_id = ?1 AND delete_at = 0 {roots} LIMIT ?2)"
+    );
+    let limit = sql_limit(shown).saturating_add(1);
+    let count: i64 = conn
+        .prepare_cached(&sql)?
+        .query_row(params![channel_id, limit], |row| row.get(0))?;
+    Ok(count == limit)
 }
 
 /// Lightweight `create_at` index matching [`posts_window`] ordering and
@@ -600,6 +629,20 @@ pub fn thread(conn: &Connection, root_id: &str) -> Result<Vec<Post>> {
     Ok(posts)
 }
 
+/// [`thread`] without the replies before the one created at `at` with the
+/// id `id`: what an open thread shows while older replies are still to
+/// load. A long thread that is all cached is not read whole each time a
+/// reply or a reaction arrives.
+pub fn thread_since(conn: &Connection, root_id: &str, at: i64, id: &str) -> Result<Vec<Post>> {
+    let live = "(id = ?1 OR (root_id = ?1 AND (create_at, id) >= (?2, ?3))) AND delete_at = 0
+         ORDER BY root_id != '', create_at, id";
+    let mut posts = posts_matching(conn, live, params![root_id, at, id])?;
+    if posts.first().is_some_and(|first| first.id == root_id) {
+        with_followed_threads(conn, &mut posts[..1])?;
+    }
+    Ok(posts)
+}
+
 /// A channel's live pinned posts as cached, with reactions and files, in
 /// no particular order: the Pinned pane offline (#163).
 pub fn pinned(conn: &Connection, channel_id: &str) -> Result<Vec<Post>> {
@@ -622,29 +665,62 @@ pub struct Scanned<'a> {
     pub create_at: i64,
 }
 
+/// The channels and authors a [`find`] keeps to. An empty list keeps to
+/// none: every channel, or every author.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Narrow<'a> {
+    /// Only posts in these channels.
+    pub channels: &'a [&'a str],
+    /// Only posts by these people.
+    pub authors: &'a [&'a str],
+}
+
 /// Live cached posts in `team_id`'s channels and in direct and group
 /// messages (all teams for `None`), newest first. Skip the first `skip`
-/// results for which `matches` holds.
+/// results for which `matches` holds. `narrow` leaves channels and authors
+/// out before `matches` sees a post: a search in one channel reads that
+/// channel's posts, not the whole cache.
 pub fn find(
     conn: &Connection,
     team_id: Option<&str>,
+    narrow: Narrow<'_>,
     skip: usize,
     limit: usize,
     mut matches: impl FnMut(&Scanned<'_>) -> bool,
 ) -> Result<Vec<Post>> {
+    // One channel reads its own index in order. More are few enough to
+    // sort; none walks every live post, newest first.
+    let channels = match narrow.channels.len() {
+        0 => "?2 IS NOT NULL",
+        1 => "channel_id = (SELECT value FROM json_each(?2))",
+        _ => "channel_id IN (SELECT value FROM json_each(?2))",
+    };
+    // The `+` keeps SQLite on the order above: authors have no index.
+    let authors = if narrow.authors.is_empty() {
+        "?3 IS NOT NULL"
+    } else {
+        "+user_id IN (SELECT value FROM json_each(?3))"
+    };
     // Keep JSON and other metadata out of the sort. Only decode the requested page.
-    let mut statement = conn.prepare_cached(
+    let mut statement = conn.prepare_cached(&format!(
         "SELECT rowid, channel_id, user_id, message, kind, create_at FROM posts
-         WHERE delete_at = 0 AND +channel_id IN
+         WHERE delete_at = 0 AND {channels} AND {authors} AND +channel_id IN
              (SELECT id FROM channels WHERE ?1 IS NULL OR team_id = ?1 OR team_id = '')
-         ORDER BY create_at DESC",
-    )?;
+         -- Posts made in the same millisecond come in the order they were
+         -- stored, whichever index is read: a page must not depend on it.
+         ORDER BY create_at DESC, rowid ASC"
+    ))?;
     let mut load = conn.prepare_cached(&format!(
         "SELECT {POST_COLUMNS} FROM posts WHERE rowid = ?1"
     ))?;
     let mut found = Vec::new();
     let mut skipped = 0;
-    let rows = statement.query_map([team_id], |row| {
+    let bound = params![
+        team_id,
+        id_list(narrow.channels.iter().copied()),
+        id_list(narrow.authors.iter().copied())
+    ];
+    let rows = statement.query_map(bound, |row| {
         let post = Scanned {
             channel_id: row.get_ref(1)?.as_str()?,
             user_id: row.get_ref(2)?.as_str()?,
@@ -830,6 +906,23 @@ pub fn upsert_draft(conn: &Connection, draft: &Draft) -> Result<()> {
     Ok(())
 }
 
+/// The server saved the draft of `at` with a time of its own: a change made
+/// from here on is newer than that, whatever this computer's clock says.
+pub fn draft_saved(
+    conn: &Connection,
+    channel_id: &str,
+    root_id: &str,
+    at: i64,
+    saved_at: i64,
+) -> Result<()> {
+    conn.prepare_cached(
+        "UPDATE drafts SET update_at = MAX(update_at, ?4)
+         WHERE channel_id = ?1 AND root_id = ?2 AND update_at = ?3",
+    )?
+    .execute(params![channel_id, root_id, at, saved_at])?;
+    Ok(())
+}
+
 /// The draft for a channel or thread.
 pub fn draft(conn: &Connection, channel_id: &str, root_id: &str) -> Result<Option<Draft>> {
     Ok(conn
@@ -976,6 +1069,21 @@ pub fn mark_team_threads_read(conn: &Connection, team_id: &str, viewed_at: i64) 
     )?
     .execute(params![team_id, viewed_at])?;
     Ok(())
+}
+
+/// The threads [`mark_team_threads_read`] would mark read that are unread
+/// now, each with when its newest reply was posted.
+pub fn unread_team_threads(conn: &Connection, team_id: &str) -> Result<Vec<(String, i64)>> {
+    let unread = conn
+        .prepare_cached(
+            "SELECT id, last_reply_at FROM threads
+             WHERE (team_id = ?1 OR channel_id IN (SELECT id FROM channels WHERE team_id = ''))
+               AND is_following = 1 AND (unread_replies > 0 OR unread_mentions > 0)
+             ORDER BY id",
+        )?
+        .query_map([team_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(unread)
 }
 
 /// Records that the user read every followed thread in a channel up to

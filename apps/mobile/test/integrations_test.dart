@@ -2,10 +2,11 @@
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:material_ui/material_ui.dart' hide FormField;
 import 'package:matty/files.dart';
 import 'package:matty/integrations.dart';
 import 'package:matty/message.dart';
+import 'package:matty/src/rust/api/integrations.dart';
 import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
 
 import 'support.dart';
@@ -82,6 +83,28 @@ void main() {
     expect(find.text('This field is required.'), findsOneWidget);
     expect(server.sent, isEmpty);
 
+    // Days and times are those the integration takes, where it means them.
+    await tap(find.text('Mon, Jan 11, 2027'));
+    await tester.pumpAndSettle();
+    final days = tester.widget<CalendarDatePicker>(find.byType(CalendarDatePicker));
+    expect((days.firstDate, days.lastDate.day), (DateTime(2027, 1, 4), 15));
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    expect(find.text('Mon, Jan 11, 2027 at 3:00 PM'), findsOneWidget);
+    expect(find.text('Times are in Asia/Kolkata time.'), findsOneWidget);
+    await tap(find.text('Mon, Jan 11, 2027 at 3:00 PM'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Switch to text input mode'));
+    await tester.pumpAndSettle();
+    final time = find.descendant(of: find.byType(Dialog), matching: find.byType(TextField));
+    await tester.enterText(time.at(0), '4');
+    await tester.enterText(time.at(1), '17');
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    expect(find.text('Mon, Jan 11, 2027 at 4:30 PM'), findsOneWidget);
+
     // The integration finds what the user looks for.
     await tap(find.text('Pick a cluster'));
     await waitFor(tester, () => shows('Oslo') && shows('Mumbai'));
@@ -113,25 +136,68 @@ void main() {
       'cluster': 'mumbai',
       'reviewers': hasLength(2),
       'day': '2027-01-11',
-      'start': '2027-01-11T09:30:00Z',
+      'start': '2027-01-11T11:00:00Z',
     });
     expect(server.sent.last['channel_id'], 'design');
     expect(server.sent.last['team_id'], 'team');
 
-    // A choice changes the form.
-    await tester.tap(find.text('Everyone at once'));
+    // A choice changes the form, and leaves what is open in it open.
+    await tap(find.text('Details'));
+    await tap(find.text('Everyone at once'));
     await waitFor(tester, () => shows('I am sure'));
+    await tester.pumpAndSettle();
+    expect(find.text('Goes to').hitTestable(), findsOneWidget);
+    await tap(find.text('Details'));
+    await tester.pumpAndSettle();
     final changed = server.sent.last['submission']! as Map<String, Object?>;
     expect(changed['selected_field'], 'rollout');
-    await tester.tap(find.text('Plan it'));
+    // A closed part of it opens when something is missing there.
+    expect(find.text('Goes to').hitTestable(), findsNothing);
+    expect(shows('When'), isFalse);
+    await tap(find.text('Plan it'));
     await tester.pumpAndSettle();
-    expect(find.text('This field is required.'), findsOneWidget);
-    await tester.tap(find.text('I am sure'));
+    expect(find.text('This field is required.'), findsNWidgets(2));
+    expect(find.text('Matty can’t show this part of the form.'), findsOneWidget);
+    await tap(find.text('Phone'));
+    await tap(find.text('Web'));
+    await tap(find.text('Desktop'));
+    await tap(find.text('Desktop'));
+    await tap(find.text('None'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Plan it'));
+    await tester.tap(find.widgetWithText(ListTile, 'Tue'));
+    await tester.tap(find.widgetWithText(ListTile, 'Mon'));
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    expect(find.text('Mon, Tue'), findsOneWidget);
+
+    // A button opens another form over this one, which hears when it is gone.
+    await tap(find.text('Add a note'));
+    await waitFor(tester, () => shows('Note'));
+    await tester.pumpAndSettle();
+    expect(server.sent.last['context'], {'what': 'note'});
+    expect(server.sent.last['channel_id'], 'design');
+    final note = find.byType(FormScreen).last;
+    await tester.enterText(find.descendant(of: note, matching: find.byType(TextField)), 'Ship it');
+    await tester.tap(find.text('Add'));
+    await waitFor(tester, () => shows('Notes: Ship it.'));
+    await tester.pumpAndSettle();
+    expect(find.byType(FormScreen), findsOneWidget);
+    final returned = server.sent.last['submission']! as Map<String, Object?>;
+    expect(returned['places'], ['web', 'phone']);
+    expect(returned['on_call'], ['ada:mon', 'bea:mon,tue']);
+    expect(returned.containsKey('selected_field'), isFalse);
+    // What was filled in is still there.
+    expect(find.text('Goes to').hitTestable(), findsOneWidget);
+    expect(find.text('Mon, Tue'), findsOneWidget);
+    await tap(find.text('I am sure'));
+    await tap(find.text('Plan it for later'));
     await waitFor(tester, () => find.byType(FormScreen).evaluate().isEmpty);
     final last = server.sent.last['submission']! as Map<String, Object?>;
     expect((last['name'], last['rollout'], last['sure']), ('Winter', 'all', true));
+    expect(last['places'], ['web', 'phone']);
+    expect(last['on_call'], ['ada:mon', 'bea:mon,tue']);
+    expect(last['when'], 'later');
+    expect(last.keys, isNot(contains('plan')));
 
     // Closing it is told to the integration that asked for that.
     await tap(find.text('Plan'));
@@ -300,5 +366,245 @@ void main() {
     server.prefer('display_settings', 'link_previews', 'false');
     await waitFor(tester, () => !shows('The plan'));
     await stop(tester);
+  });
+
+  test('a time nobody touched is sent as it came', () {
+    // The clocks in Denver show 1:30 twice that night: this is the second.
+    const twice = '2027-11-07T08:30:00Z';
+    final answer = Answer(
+      const FormField(
+        name: 'start',
+        label: 'Start',
+        hint: '',
+        help: '',
+        required_: true,
+        refreshes: false,
+        kind: .day(
+          withTime: true,
+          start: twice,
+          first: '',
+          last: '',
+          step: 30,
+          zone: 'America/Denver',
+        ),
+      ),
+    );
+    int? sent() => (answer.filled.value as FilledValue_Time).at;
+    expect(answer.at, DateTime.utc(2027, 11, 7, 1, 30));
+    expect(sent(), DateTime.parse(twice).millisecondsSinceEpoch);
+    answer.at = DateTime.utc(2027, 11, 7, 12);
+    expect(sent(), DateTime.utc(2027, 11, 7, 19).millisecondsSinceEpoch);
+  });
+
+  testWidgets('a button in the text of a message is pressed there', (tester) async {
+    await begin(tester);
+    server.say(
+      'bea',
+      'design',
+      'Build 7 is done: [Ship *it*](mmaction://ship?ticket=7&to=eu) [Not](mmaction://n.o)',
+    );
+    await enter(tester);
+    await tester.tap(find.text('Design'));
+    await waitFor(tester, () => find.byType(InTextButton).evaluate().isNotEmpty);
+    await tester.pumpAndSettle();
+    // What the server would refuse is only text.
+    expect(tester.widget<InTextButton>(find.byType(InTextButton)).name, 'Ship it');
+    // It grows with the text, once.
+    final size = tester.getSize(find.text('Ship it'));
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    final large = tester.getRect(find.text('Ship it'));
+    expect(large.width / size.width, moreOrLessEquals(2, epsilon: .1));
+    tester.platformDispatcher.clearTextScaleFactorTestValue();
+    await tester.pumpAndSettle();
+
+    // Its integration then sends the user to another channel.
+    await tester.tap(find.text('Ship it'));
+    await tester.tap(find.text('Ship it'));
+    await tester.pump();
+    expect(core.acting, hasLength(1));
+    await waitFor(tester, () => server.pressed.isNotEmpty && core.acting.isEmpty);
+    expect(server.pressed, ['ship {ticket: 7, to: eu}']);
+    await waitFor(tester, () => shows('Message Hiring'));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(shows('Message Hiring'), isFalse);
+  });
+
+  testWidgets('a message laid out in blocks works like one with cards', (tester) async {
+    Map<String, Object?> says(String text) => {'type': 'text', 'text': text};
+    await begin(tester);
+    server.say(
+      'bea',
+      'design',
+      'Release 7 is ready.',
+      props: {
+        'mm_blocks': [
+          {
+            'type': 'container',
+            'flow': 'horizontal',
+            'border': true,
+            'gap': 'small',
+            'content': [
+              {
+                'type': 'button',
+                'text': '**Promote**',
+                'action_id': 'promote',
+                'query': {'to': 'eu'},
+              },
+              {
+                'type': 'static_select',
+                'placeholder': 'Next step',
+                'action_id': 'next',
+                'options': [
+                  {'text': 'Wait a day', 'value': 'wait'},
+                ],
+              },
+            ],
+          },
+          {'type': 'something new'},
+          {
+            'type': 'column_set',
+            'columns': [
+              {
+                'type': 'column',
+                'items': [
+                  {'type': 'button', 'text': 'Off', 'action_id': 'off', 'disabled': true},
+                ],
+              },
+              {
+                'type': 'column',
+                'width': 'stretch',
+                'items': [says('It takes the width that the button leaves')],
+              },
+            ],
+          },
+          {
+            'type': 'collapsible',
+            'collapsed': true,
+            'header': [says('12 changes')],
+            'content': [says('Faster search')],
+          },
+          {
+            'type': 'container',
+            'max_height': 'small',
+            'content': [for (var line = 1; line < 20; line++) says('Line $line')],
+          },
+        ],
+      },
+    );
+    await enter(tester);
+    await tester.tap(find.text('Design'));
+    await waitFor(tester, () => shows('Promote'));
+    await toNewest(tester);
+
+    // Not on the message either, which would open its thread.
+    await tester.ensureVisible(find.text('Off'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Off'));
+    await tester.pumpAndSettle();
+    expect(shows('Thread'), isFalse);
+    final off = tester.getRect(
+      find.ancestor(of: find.text('Off'), matching: find.byType(OutlinedButton)),
+    );
+    final beside = tester.getRect(
+      find.text('It takes the width that the button leaves', findRichText: true),
+    );
+    expect(beside.left, off.right + 12);
+
+    expect(shows('Faster search'), isFalse);
+    await tester.ensureVisible(find.text('12 changes'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('12 changes'));
+    await tester.pumpAndSettle();
+    expect(shows('Faster search'), isTrue);
+    await tester.tap(find.text('12 changes'));
+    await tester.pumpAndSettle();
+    expect(shows('Faster search'), isFalse);
+
+    expect(find.text('Line 19').hitTestable(), findsNothing);
+    await tester.ensureVisible(find.text('Show more'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Show more'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Line 19'));
+    await tester.pumpAndSettle();
+    expect(find.text('Line 19').hitTestable(), findsOneWidget);
+    expect(shows('Show more'), isFalse);
+
+    await tester.ensureVisible(find.text('Next step'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Next step'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Wait a day'));
+    await waitFor(tester, () => server.pressed.isNotEmpty && shows('Message Hiring'));
+    expect(server.pressed, ['next wait']);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Promote'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Promote'));
+    await waitFor(tester, () => server.pressed.length == 2);
+    expect(server.pressed.last, 'promote {to: eu}');
+    await waitFor(tester, () => shows('Message Hiring'));
+    await tester.pumpAndSettle();
+  });
+
+  test('what was entered stays when its form comes again', () {
+    FormField asks(FieldKind kind) => FormField(
+      name: 'it',
+      label: '',
+      hint: '',
+      required_: false,
+      help: '',
+      refreshes: false,
+      kind: kind,
+    );
+    FormField boxes(Map<String, String> choices, [List<String> start = const []]) => asks(
+      .checks(
+        list: ChoiceList(
+          source: .listed,
+          listed: [
+            for (final MapEntry(:key, :value) in choices.entries) Choice(value: key, label: value),
+          ],
+          start: start,
+        ),
+      ),
+    );
+
+    final places = Answer(boxes({'web': 'Web', 'phone': 'Phone'}));
+    expect(places.isEntered, isFalse);
+    places.chosen = startOf((boxes({'web': 'Web'}, ['web']).kind as FieldKind_Checks).list);
+    expect(places.isEntered, isTrue);
+    // One is called something else, and one is gone.
+    expect(places.fit(boxes({'web': 'Website', 'desktop': 'Desktop'})), isTrue);
+    expect(places.chosen.single.label, 'Website');
+    expect(places.fit(boxes({'desktop': 'Desktop'})), isFalse);
+
+    FormField days(Map<String, String> people) => asks(
+      .matrix(
+        rows: [
+          for (final MapEntry(:key, :value) in people.entries)
+            MatrixRow(value: key, label: value, start: const []),
+        ],
+        columns: const [
+          Choice(value: 'mon', label: 'Mon'),
+          Choice(value: 'tue', label: 'Tue'),
+        ],
+        many: true,
+      ),
+    );
+    final onCall = Answer(days({'1': 'Ada', '2': 'Ada'}))
+      ..rows = [
+        ['mon'],
+        ['tue'],
+      ];
+    expect(onCall.fit(days({'2': 'Ada B.', '3': 'Bea', '1': 'Ada'})), isTrue);
+    expect(onCall.rows, [
+      ['tue'],
+      <String>[],
+      ['mon'],
+    ]);
   });
 }

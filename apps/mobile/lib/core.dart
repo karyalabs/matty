@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'accounts.dart';
 import 'emoji.dart' show usualEmoji;
 import 'guard.dart';
+import 'notifications.dart';
 import 'pictures.dart';
 import 'src/rust/api/account.dart' as rust;
 import 'src/rust/api/actions.dart' as rust;
@@ -65,6 +66,7 @@ typedef Place = ({String channel, String root});
 class MattyCore extends ChangeNotifier {
   MattyCore({Pictures? pictures}) : _images = pictures ?? Pictures() {
     places.addListener(_lookAt);
+    guard.addListener(_lookAt);
   }
 
   Stage stage = .starting;
@@ -102,18 +104,22 @@ class MattyCore extends ChangeNotifier {
 
   /// The buttons and menus on cards that wait for the server, by message and
   /// action.
-  final acting = <(String, String)>{};
+  final acting = <(String, String), Completer<String?>>{};
 
   /// What the user picked from menus on cards, by message and action, with
   /// what the menu started with then.
   final picked = <(String, String), (List<String>, rust.Choice)>{};
 
-  /// The form an integration wants filled in.
-  rust.Form? form;
+  /// The forms integrations want filled in, each over the one before.
+  List<rust.Form> forms = const [];
+
+  /// The number of the form that is asked for again, since the one over it
+  /// closed.
+  final returning = ValueNotifier<int?>(null);
 
   /// What is wrong with the form that was sent. Empty when a change in it
   /// changed nothing else.
-  final formProblems = StreamController<List<rust.FormProblem>>.broadcast();
+  final formProblems = StreamController<(int, List<rust.FormProblem>)>.broadcast();
 
   /// Tells whether multi-factor authentication is now on.
   final mfaChanged = StreamController<bool>.broadcast();
@@ -282,6 +288,14 @@ class MattyCore extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// The parts of messages the user opened or closed, by an id of their own.
+  final folds = <String, bool>{};
+
+  void fold(String part, {required bool open}) {
+    folds[part] = open;
+    notifyListeners();
+  }
+
   /// The channels opened last, newest first, for the search to start with.
   final recent = <String>[];
 
@@ -349,6 +363,10 @@ class MattyCore extends ChangeNotifier {
   /// How many screens show each channel or thread, by its id.
   final screens = <String, int>{};
 
+  /// The channels whose details a list opened. A conversation over them must
+  /// not end what they show when it closes.
+  final watched = <String>[];
+
   /// The same in the order they were opened. The last one is on top.
   final places = ValueNotifier(const <Place>[]);
 
@@ -360,9 +378,12 @@ class MattyCore extends ChangeNotifier {
     _lookAt();
   }
 
+  /// The conversation the user can read now. None under the lock.
+  Place? get inView => _visible && guard.shut == null ? places.value.lastOrNull : null;
+
   /// Tells Rust which conversation the user looks at.
   void _lookAt() {
-    final place = _visible ? places.value.lastOrNull : null;
+    final place = inView;
     rust.lookAt(channelId: place?.channel ?? '', rootId: place?.root ?? '');
   }
 
@@ -428,11 +449,21 @@ class MattyCore extends ChangeNotifier {
     }
   }
 
-  /// Opens what was open last.
+  /// The notification that was tapped to start the app, if one was.
+  final startedBy = Completer<Map<String, Object>?>();
+
+  /// Opens the account whose notification was tapped, or what was open last.
   Future<void> start() async {
     // At the same time: each answer comes over the thread that draws.
     await (accounts.load(), _loadChoices()).wait;
     unawaited(endSessions());
+    // Or the one open last would ask for a face first, and this one after it.
+    final notification = await Notifications.tapped();
+    startedBy.complete(notification);
+    final tapped = notification?['account'];
+    if (accounts.all.any((account) => account.key == tapped && !account.expired)) {
+      accounts.open = tapped! as String;
+    }
     if (accounts.open == Accounts.demo && await openDemo(latest: false) == null) return;
     await _openNext();
   }
@@ -851,9 +882,13 @@ class MattyCore extends ChangeNotifier {
     tokens = null;
     apps = null;
     integrations = null;
+    for (final asked in acting.values) {
+      asked.complete();
+    }
     acting.clear();
     picked.clear();
-    form = null;
+    forms = const [];
+    returning.value = null;
     tab = 0;
     me = null;
     teams = const [];
@@ -886,6 +921,7 @@ class MattyCore extends ChangeNotifier {
     begun.clear();
     recent.clear();
     unfolded.clear();
+    folds.clear();
     _stopTimers();
     members.clear();
     about.clear();
@@ -1074,12 +1110,23 @@ class MattyCore extends ChangeNotifier {
       case CoreEvent_IntegrationNotChanged():
         _changes.remove(event.number)?.complete(null);
       case CoreEvent_ActionDone():
-        acting.remove((event.postId, event.actionId));
+        acting.remove((event.postId, event.actionId))?.complete(event.goesTo);
       case CoreEvent_Form():
-        form = event.form;
+        final form = event.form;
+        // Those below were closed as it came.
+        if (form.depth > forms.length) {
+          rust.closeForm(number: form.number);
+          return;
+        }
+        if (returning.value == forms.elementAtOrNull(form.depth)?.number) returning.value = null;
+        forms = [...forms.take(form.depth), form, ...forms.skip(form.depth + 1).take(form.above)];
       case CoreEvent_FormAnswered():
-        if (event.number != form?.number) return;
-        event.done ? form = null : formProblems.add(event.problems);
+        if (event.done) {
+          _dropForm(event.number);
+        } else {
+          if (returning.value == event.number) returning.value = null;
+          formProblems.add((event.number, event.problems));
+        }
       case CoreEvent_FormChoices():
         _choices.add(event);
       case CoreEvent_Commands() || CoreEvent_CommandRan():
@@ -1251,11 +1298,27 @@ class MattyCore extends ChangeNotifier {
     }
   }
 
-  /// Presses a button on a message's card, or picks [value] from a menu there.
-  void runAction(String postId, String actionId, [String? value]) {
-    acting.add((postId, actionId));
+  /// Presses a button on a message's card or, with a [query], in its text, or
+  /// picks [value] from a menu there. Answers where its integration sends the
+  /// user, if it does.
+  Future<String?> runAction(
+    String postId,
+    String actionId, {
+    String? value,
+    Map<String, String>? query,
+  }) async {
+    final id = (postId, actionId);
+    // The first press goes there.
+    if (acting.containsKey(id)) return null;
+    final asked = acting[id] = Completer();
     notifyListeners();
-    rust.runAction(postId: postId, actionId: actionId, value: value);
+    if (!await rust.runAction(postId: postId, actionId: actionId, value: value, query: query) &&
+        !asked.isCompleted) {
+      acting.remove(id);
+      asked.complete();
+      notifyListeners();
+    }
+    return asked.future;
   }
 
   final _choices = StreamController<CoreEvent_FormChoices>.broadcast();
@@ -1277,10 +1340,18 @@ class MattyCore extends ChangeNotifier {
     return found;
   }
 
+  /// Forgets a form and those over it.
+  void _dropForm(int number) {
+    final left = [...forms.takeWhile((form) => form.number != number)];
+    if (left.length == forms.length) return;
+    forms = left;
+    returning.value = left.lastOrNull?.returns ?? false ? left.last.number : null;
+  }
+
   /// The user closed the form. Its integration may want to know.
   void closeForm(int number) {
-    if (form?.number != number) return;
-    form = null;
+    if (!forms.any((form) => form.number == number)) return;
+    _dropForm(number);
     rust.closeForm(number: number);
   }
 

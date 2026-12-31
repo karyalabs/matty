@@ -125,6 +125,7 @@ mod spoken;
 pub mod style;
 pub mod surface;
 pub mod switcher;
+pub mod system_lines;
 pub mod team_members;
 pub mod team_settings;
 pub mod teams;
@@ -152,6 +153,8 @@ pub mod watch;
 mod web_clipboard;
 #[cfg(target_family = "wasm")]
 pub mod web_files;
+#[cfg(target_family = "wasm")]
+mod web_fonts;
 mod web_keys;
 #[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
 mod web_route;
@@ -354,6 +357,7 @@ pub fn run_web(
         // The browser opens no `mattermost://` links.
         let (_, links_rx) = async_channel::unbounded::<String>();
         launch(links_rx, cx);
+        web_fonts::load_when_needed(cx);
     }));
 }
 
@@ -696,6 +700,13 @@ pub mod test_support {
         crate::actions::bind(cx);
     }
 
+    /// Shows this thread's windows in `tag`, such as the pseudo-locale
+    /// `en-XA`. Call it before a window opens.
+    pub fn set_locale(tag: &str, cx: &mut App) {
+        crate::i18n::use_here(crate::i18n::negotiate(Some(tag)));
+        crate::i18n::install_builtin(cx);
+    }
+
     /// The main window's root view, for a test window to draw.
     pub fn main_window(window: &mut Window, cx: &mut App) -> AnyView {
         cx.new(|cx| crate::main_window::MainWindow::new(window, cx))
@@ -732,6 +743,13 @@ pub mod test_support {
             count.set(count.get() + 1)
         })));
         sent_to_tray
+    }
+
+    /// The names of Settings' pages, in the language it shows.
+    pub fn settings_pages() -> Vec<gpui_kit::SharedString> {
+        crate::main_window::settings_pages::Section::shown()
+            .map(|section| section.label())
+            .collect()
     }
 
     /// How many settings there are, how many are behind "More options", and
@@ -1156,9 +1174,11 @@ fn follow_close_to_tray(settings: &Entity<SettingsStore>, cx: &mut App) {
     .detach();
 }
 
-/// The app's id: the macOS bundle id, and on Linux the Wayland app id and
-/// X11 class that desktops match to `packaging/linux/dev.arya.matty.desktop`.
-pub const APP_ID: &str = "dev.arya.matty";
+/// The Linux app id: the Wayland app id and X11 class that desktops match
+/// to `packaging/linux/dev.karyalabs.Matty.desktop`, and the Flatpak id.
+/// Releases up to 1.7.0 used `dev.arya.matty`, which macOS and Windows
+/// still use (the bundle id and the notification app id).
+pub const APP_ID: &str = "dev.karyalabs.Matty";
 
 /// The display a window's saved bounds are on. The Windows backend checks
 /// them against the selected display, not the whole desktop: without a

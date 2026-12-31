@@ -115,6 +115,15 @@ fn the_reaction_picker_goes_back_to_the_message(cx: &mut TestAppContext) {
         assert!(asks_to_delete(&mut cx), "{leave}: the message has the keys");
         cx.press_and_settle("escape");
     }
+    // Ctrl+K over it, and back.
+    cx.press_and_settle("secondary-shift-l");
+    cx.press_and_settle("shift-tab");
+    cx.press_and_settle("+");
+    cx.press_and_settle("secondary-k");
+    assert!(!cx.has("Search emoji"), "the picker closed");
+    cx.press_and_settle("escape");
+    cx.press_and_settle("delete");
+    assert!(asks_to_delete(&mut cx), "the message has the keys");
 }
 
 /// Going to the composer leaves the picked message, so it does not look as

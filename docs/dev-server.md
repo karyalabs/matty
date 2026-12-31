@@ -95,6 +95,7 @@ The live suites of `matty-api` and `matty-sync` run against this server when
 
 ```sh
 scripts/dev-server up && scripts/seed.py
+python3 scripts/prepare-gpui.py   # Cargo fails without it
 MATTY_TEST_SERVER=http://localhost:8065 MATTY_TEST_PASSWORD='Password1!' \
     cargo test -p matty-api -p matty-store -p matty-sync
 ```

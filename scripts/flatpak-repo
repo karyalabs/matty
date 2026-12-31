@@ -1,0 +1,211 @@
+#!/usr/bin/env bash
+# Builds Matty's own Flatpak repository (docs/flatpak.md) from a release
+# binary, with packaging/linux/flatpak/dev.karyalabs.Matty.yml, into
+# target/dist/flatpak/repo, signs it, uploads it, and checks what is served.
+#
+#   scripts/flatpak-repo build VERSION [BINARY]   # BINARY: target/release/matty
+#   scripts/flatpak-repo sign REPO                # MATTY_FLATPAK_GPG_KEY
+#   scripts/flatpak-repo upload REPO              # Cloudflare variables below
+#   scripts/flatpak-repo check REPO               # the served copy is REPO
+#
+# build needs flatpak and flatpak-builder, and installs the runtime from
+# Flathub for the current user. sign needs gpg and the armored private key
+# in MATTY_FLATPAK_GPG_KEY; it also writes the .flatpakref, .flatpakrepo and
+# icon next to REPO. upload needs npx and CLOUDFLARE_API_TOKEN (with R2 write
+# access) and CLOUDFLARE_ACCOUNT_ID. check needs ostree. MATTY_FLATPAK_BUCKET
+# and MATTY_FLATPAK_URL name another bucket and address, for a trial. Paths
+# are relative to the root of the source tree.
+set -euo pipefail
+
+app="dev.karyalabs.Matty"
+branch="stable"
+url="${MATTY_FLATPAK_URL:-https://flatpak.karyalabs.dev}"
+bucket="${MATTY_FLATPAK_BUCKET:-matty-flatpak}"
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
+
+build() {
+	local version="${1:?usage: scripts/flatpak-repo build VERSION [BINARY]}"
+	local binary="${2:-target/release/matty}"
+	[[ -x "$binary" ]] || { echo "no binary at $binary" >&2; exit 1; }
+	local out="target/dist/flatpak"
+	rm -rf "$out"
+	mkdir -p "$out/src"
+	# The manifest's sources, with the binary and a metainfo that names
+	# this release, side by side in one folder.
+	local linux="packaging/linux"
+	cp "$binary" "$out/src/matty"
+	cp "$linux/$app.desktop" "$linux/$app.svg" LICENSE NOTICE \
+		crates/matty-notify/assets/sounds/LICENSE-Apache-2.0.txt \
+		crates/matty-app/assets/fonts/OFL.txt "$out/src/"
+	sed -E "s|<release version=\"[^\"]*\" date=\"[^\"]*\"/>|<release version=\"$version\" date=\"$(date -u +%F)\"/>|" \
+		"$linux/$app.metainfo.xml" >"$out/src/$app.metainfo.xml"
+	grep -qF "<release version=\"$version\"" "$out/src/$app.metainfo.xml"
+	sed -E 's|^( +path: ).*/([^/]+)$|\1\2|' "$linux/flatpak/$app.yml" >"$out/src/$app.yml"
+
+	flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+	local runtime
+	runtime="$(sed -nE 's/^runtime-version: "?([^"]*)"?$/\1/p' "$out/src/$app.yml")"
+	flatpak install --user -y --noninteractive flathub \
+		"org.freedesktop.Platform//$runtime" "org.freedesktop.Sdk//$runtime"
+	# A binary linked against a newer glibc than the runtime's installs
+	# fine and then fails to start.
+	local have
+	have="$(flatpak run --user --command=ldd "org.freedesktop.Platform//$runtime" --version | sed -nE '1s/.* ([0-9.]+)$/\1/p')"
+	scripts/ci/check-glibc "$binary" "$have"
+	flatpak-builder --user --install-deps-from=flathub --force-clean --disable-rofiles-fuse \
+		--state-dir=target/flatpak-builder \
+		--default-branch="$branch" --subject="Matty $version" \
+		--repo="$out/repo" "$out/build" "$out/src/$app.yml"
+	rm -rf "$out/build" target/flatpak-builder/build
+	flatpak build-update-repo --title=Matty --default-branch="$branch" \
+		--homepage=https://karyalabs.dev/matty/ "$out/repo"
+	echo "Built $app $version into $out/repo"
+}
+
+sign() {
+	local repo="${1:?usage: scripts/flatpak-repo sign REPO}"
+	: "${MATTY_FLATPAK_GPG_KEY:?the signing key is not set}"
+	local gnupg
+	gnupg="$(mktemp -d)"
+	# shellcheck disable=SC2064
+	trap "gpgconf --homedir '$gnupg' --kill all; rm -rf '$gnupg'" EXIT
+	gpg --homedir "$gnupg" --batch --import <<<"$MATTY_FLATPAK_GPG_KEY"
+	local key
+	key="$(gpg --homedir "$gnupg" --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" { print $10; exit }')"
+	flatpak build-sign --gpg-homedir="$gnupg" --gpg-sign="$key" "$repo" "$app" "$branch"
+	flatpak build-update-repo --gpg-homedir="$gnupg" --gpg-sign="$key" --title=Matty \
+		--default-branch="$branch" --homepage=https://karyalabs.dev/matty/ "$repo"
+
+	# What a person opens to install, and the remote it adds.
+	local public
+	public="$(gpg --homedir "$gnupg" --batch --export "$key" | base64 -w0)"
+	cat >"$repo/../$app.flatpakref" <<-EOF
+		[Flatpak Ref]
+		Name=$app
+		Branch=$branch
+		Title=Matty
+		Url=$url/repo/
+		SuggestRemoteName=karyalabs
+		Homepage=https://karyalabs.dev/matty/
+		Icon=$url/$app.svg
+		RuntimeRepo=https://dl.flathub.org/repo/flathub.flatpakrepo
+		IsRuntime=false
+		GPGKey=$public
+	EOF
+	cat >"$repo/../karyalabs.flatpakrepo" <<-EOF
+		[Flatpak Repo]
+		Title=Karya Labs
+		Url=$url/repo/
+		Homepage=https://karyalabs.dev/
+		DefaultBranch=$branch
+		GPGKey=$public
+	EOF
+	cp "packaging/linux/$app.svg" "$repo/../"
+	echo "Signed $repo with $key"
+}
+
+# The key in a .flatpakref or .flatpakrepo.
+public_key() {
+	sed -n 's/^GPGKey=//p' "$1"
+}
+
+# Installed copies trust the key they were installed with, so a repository
+# signed with another one would break every one of them.
+same_key() {
+	local mine="$1" status
+	tmp="$(mktemp -d)"
+	trap 'rm -rf "$tmp"' EXIT
+	status="$(curl -sS --retry 5 -o "$tmp/served" -w '%{http_code}' "$url/karyalabs.flatpakrepo")"
+	case "$status" in
+		404) echo "Nothing at $url yet: this is the first upload" ;;
+		200)
+			if [[ "$(public_key "$tmp/served")" != "$(public_key "$mine")" ]]; then
+				echo "$url has another signing key; every installed copy would refuse this one (docs/flatpak.md)" >&2
+				exit 1
+			fi
+			;;
+		*) echo "could not read the signing key at $url: HTTP $status" >&2; exit 1 ;;
+	esac
+}
+
+# Uploads each path on stdin, relative to the repository, four at a time.
+put_repo_files() {
+	xargs -P 4 -I{} "$root/scripts/flatpak-repo" put "repo/{}" "$repo/{}" application/octet-stream "$1"
+}
+
+# One object in the bucket, tried again when the network or Cloudflare fails.
+put() {
+	local attempt
+	for attempt in 1 2 3; do
+		if npx --yes wrangler@4 r2 object put "$bucket/$1" --remote --file "$2" \
+			--content-type "$3" --cache-control "$4" </dev/null >/dev/null; then
+			echo "uploaded $1"
+			return
+		fi
+		sleep "$((attempt * 2))"
+	done
+	echo "could not upload $1" >&2
+	return 1
+}
+
+upload() {
+	local repo
+	repo="$(realpath "${1:?usage: scripts/flatpak-repo upload REPO}")"
+	local file
+	for file in summary summary.sig summary.idx summary.idx.sig; do
+		[[ -f "$repo/$file" ]] || { echo "$repo is not signed: no $file" >&2; exit 1; }
+	done
+	same_key "$repo/../karyalabs.flatpakrepo"
+	# Fetched once here, so the parallel uploads don't all install it.
+	npx --yes wrangler@4 --version </dev/null >/dev/null
+
+	# Files named by their content go first, so a client that sees the new
+	# summary finds everything it names. The rest is never cached.
+	local dirs=(objects summaries)
+	[[ ! -d "$repo/deltas" ]] || dirs+=(deltas)
+	(cd "$repo" && find "${dirs[@]}" -type f | sort) |
+		put_repo_files "public, max-age=31536000, immutable"
+	(cd "$repo" && find refs -type f | sort && echo config) | put_repo_files no-cache
+	put "$app.svg" "$repo/../$app.svg" image/svg+xml "public, max-age=3600"
+	put "$app.flatpakref" "$repo/../$app.flatpakref" application/vnd.flatpak.ref no-cache
+	put karyalabs.flatpakrepo "$repo/../karyalabs.flatpakrepo" application/vnd.flatpak.repo no-cache
+	# Together, since a client that reads a new summary with the old
+	# signature refuses it until the next try.
+	printf '%s\n' summary.idx.sig summary.idx summary.sig summary | put_repo_files no-cache
+	echo "Published $app to $url/repo/"
+}
+
+check() {
+	local repo="${1:?usage: scripts/flatpak-repo check REPO}"
+	local ref="app/$app/x86_64/$branch" want have
+	want="$(ostree --repo="$repo" rev-parse "$ref")"
+	tmp="$(mktemp -d)"
+	trap 'rm -rf "$tmp"' EXIT
+	local file
+	for file in "$app.flatpakref" karyalabs.flatpakrepo "$app.svg"; do
+		curl -fsS --retry 5 --retry-all-errors -o "$tmp/$file" "$url/$file"
+	done
+	# Every file of the release is fetched, as an install does, with the
+	# signatures checked against the key that people get.
+	public_key "$tmp/$app.flatpakref" | base64 -d >"$tmp/key.gpg"
+	ostree --repo="$tmp/repo" init --mode=archive
+	ostree --repo="$tmp/repo" remote add --set=gpg-verify-summary=true \
+		--gpg-import="$tmp/key.gpg" karyalabs "$url/repo"
+	ostree --repo="$tmp/repo" pull karyalabs "$ref"
+	have="$(ostree --repo="$tmp/repo" rev-parse "karyalabs:$ref")"
+	if [[ "$have" != "$want" ]]; then
+		echo "$url/repo/ serves commit $have, not $want" >&2
+		exit 1
+	fi
+	echo "$url/repo/ serves all of $app at $have, with a good signature"
+}
+
+case "${1:-}" in
+	build) shift; build "$@" ;;
+	sign) shift; sign "$@" ;;
+	upload) shift; upload "$@" ;;
+	put) shift; put "$@" ;;
+	check) shift; check "$@" ;;
+	*) echo "usage: scripts/flatpak-repo build VERSION [BINARY] | sign REPO | upload REPO | check REPO" >&2; exit 1 ;;
+esac

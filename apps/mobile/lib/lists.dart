@@ -1143,9 +1143,8 @@ List<PersonRow> othersNamed(MattyCore core, String filter, List<ChannelRow> show
 
 /// Picks who to write to.
 ///
-/// It starts with [chosen], whom the new group is to have too.
-class const NewMessageScreen({super.key, final Set<String> chosen = const {}})
-    extends StatefulWidget {
+/// It starts with the people in [group], whom the new group is to have too.
+class const NewMessageScreen({super.key, final ChannelRow? group}) extends StatefulWidget {
   @override
   State<NewMessageScreen> createState() => _NewMessageScreenState();
 }
@@ -1154,7 +1153,10 @@ class _NewMessageScreenState extends State<NewMessageScreen> with Waits {
   String _filter = '';
 
   /// Who it goes to: one person, or a group.
-  late final _chosen = {...widget.chosen};
+  final _chosen = <String>{};
+
+  /// Whether those in the group are among them, which takes a moment to know.
+  late bool _complete = widget.group == null;
   final _search = TextEditingController();
   bool _opening = false;
 
@@ -1201,6 +1203,20 @@ class _NewMessageScreenState extends State<NewMessageScreen> with Waits {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final core = Core.of(context);
+    if (_complete) return;
+    final here = core.members[widget.group!.id];
+    if (here == null) return;
+    _chosen.addAll([
+      for (final person in here)
+        if (person.id != core.me?.id) person.id,
+    ]);
+    _complete = true;
+  }
+
+  @override
   void dispose() {
     _search.dispose();
     super.dispose();
@@ -1214,7 +1230,9 @@ class _NewMessageScreenState extends State<NewMessageScreen> with Waits {
       appBar: AppBar(
         titleSpacing: 0,
         title: const Text('New message'),
-        actions: [BarButton('Start', onPressed: _opening || _chosen.isEmpty ? null : _open)],
+        actions: [
+          BarButton('Start', onPressed: _opening || !_complete || _chosen.isEmpty ? null : _open),
+        ],
       ),
       body: Column(
         children: [
@@ -1254,7 +1272,7 @@ class _NewMessageScreenState extends State<NewMessageScreen> with Waits {
               ),
             ),
           Expanded(
-            child: all == null
+            child: all == null || !_complete
                 ? waiting()
                 : people.isEmpty && _filter.isNotEmpty
                 ? const EmptyNote('Nobody has that name.')
