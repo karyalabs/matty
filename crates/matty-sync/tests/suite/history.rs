@@ -533,3 +533,72 @@ async fn older_posts_are_asked_for_from_one_the_server_knows() {
     let history = next(&changes, |c| matches!(c, ChangeSet::History { .. })).await;
     assert!(matches!(history, ChangeSet::History { failed: false, .. }));
 }
+
+/// The first message of a new direct message tops the channel while it is
+/// still on its way, with no post the server knows below it. That is its
+/// start, not a failed page (#2373) nor one that never ends.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_empty_channels_first_message_starts_it() {
+    let server = server().await;
+    on(
+        &server,
+        "GET",
+        format!("users/{ME}/channels/c1/posts/unread"),
+    )
+    .instead(json!({"order": [], "posts": {}, "prev_post_id": ""}))
+    .await;
+    // As the server answers for a post it doesn't know.
+    request("GET", "channels/c1/posts?before=me:1")
+        .respond_with(ResponseTemplate::new(400))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    on(&server, "GET", "channels/c1/posts")
+        .instead(json!({"order": [], "posts": {}, "prev_post_id": ""}))
+        .await;
+    let mut made = post("p1", 10);
+    made["pending_post_id"] = json!("me:1");
+    request("POST", "posts")
+        .respond_with(ok(made).set_delay(std::time::Duration::from_millis(500)))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+
+    let (sync, changes) = common::connected(&server).await;
+    let older = || {
+        sync.send(Command::LoadOlder {
+            channel_id: "c1".into(),
+        })
+    };
+    let top = async || {
+        let history = next(&changes, |c| matches!(c, ChangeSet::History { .. })).await;
+        assert!(
+            matches!(
+                history,
+                ChangeSet::History {
+                    at_start: true,
+                    failed: false,
+                    ..
+                }
+            ),
+            "{history:?}"
+        );
+    };
+    sync.send(Command::SendPost {
+        pending_post_id: "me:1".into(),
+        channel_id: "c1".into(),
+        root_id: String::new(),
+        message: "hello".into(),
+        file_ids: Vec::new(),
+        local_files: Vec::new(),
+        props: Default::default(),
+        kind: String::new(),
+        priority: None,
+    });
+    wait_for!(changes, ChangeSet::Posts { posts, .. } if posts.iter().any(|p| p.id == "me:1"));
+    older();
+    top().await;
+    wait_for!(changes, ChangeSet::Posts { posts, .. } if posts.iter().any(|p| p.id == "p1"));
+    older();
+    top().await;
+}

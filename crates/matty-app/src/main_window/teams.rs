@@ -558,6 +558,44 @@ mod tests {
         assert_eq!(at(&view, window), ("t1".into(), "general".into()));
     }
 
+    /// The channel a launch opens on keeps no unread mark in the sidebar
+    /// (#2373), also when the server then has newer messages than the cache.
+    #[gpui_kit::test]
+    fn the_channel_a_launch_opens_on_is_read(cx: &mut gpui_kit::TestAppContext) {
+        use crate::live::tests::{change, channel, section, written};
+
+        let (view, window) = launch(signed_in(), cx);
+        view.update_in(window, |this, window, cx| {
+            this.open_channel("general".into(), window, cx);
+        });
+        let left = saved(&view, window);
+
+        // Its row starts out unread, as in the cache.
+        let (view, window) = launch(left, cx);
+        assert_eq!(at(&view, window), ("t1".into(), "general".into()));
+        let unread = |window: &mut gpui_kit::VisualTestContext| {
+            view.read_with(window, |this, cx| {
+                this.sidebar.read(cx).is_unread("general")
+            })
+        };
+        assert!(!unread(window));
+
+        view.update_in(window, |this, window, cx| {
+            let rows = vec![channel("town", "O", 0, 0), channel("general", "O", 2, 1)];
+            this.apply(&change::sidebar("t1", [section("c1", rows)]), window, cx);
+            let post = matty_api::models::Post {
+                create_at: 1_700_000_000_000,
+                ..written("p1", "general", "ada", "hello")
+            };
+            this.apply(&change::posts("general", [post]), window, cx);
+        });
+        window.run_until_parked();
+        assert!(unread(window), "the window is behind another one");
+        window.update(|window, _| window.activate_window());
+        window.run_until_parked();
+        assert!(!unread(window));
+    }
+
     /// Threads is a place too; a channel the user has left is not.
     #[gpui_kit::test]
     fn a_launch_opens_threads_again_but_not_a_channel_that_is_gone(

@@ -2820,10 +2820,10 @@ impl Engine {
                         Page::Older => window.first(),
                         _ => window.last(),
                     };
-                    let Some(post) = post else {
+                    if post.is_none() && !older {
                         return;
-                    };
-                    Some(post.id.clone())
+                    }
+                    post.map(|post| post.id.clone())
                 }
                 Err(error) => {
                     tracing::error!(%error, "could not read a posts snapshot");
@@ -2866,12 +2866,15 @@ impl Engine {
                         posts: around,
                     }
                 }
-                (page, Some(edge)) => {
+                (page, edge) => {
                     let older = matches!(page, Page::Older);
-                    let query = if older {
-                        PostsQuery::before(edge, HISTORY_PAGE)
-                    } else {
-                        PostsQuery::after(edge, HISTORY_PAGE)
+                    let query = match edge {
+                        Some(edge) if older => PostsQuery::before(edge, HISTORY_PAGE),
+                        Some(edge) => PostsQuery::after(edge, HISTORY_PAGE),
+                        // No post here that the server knows, as under the
+                        // first message of a channel on its way: the newest
+                        // ones say whether that is its start.
+                        None => PostsQuery::latest(HISTORY_PAGE),
                     };
                     let posts = client
                         .channel_posts(&channel_id, &page_of(query))
@@ -2886,7 +2889,6 @@ impl Engine {
                         Loaded::Newer { channel_id, posts }
                     }
                 }
-                (_, None) => return,
             };
             let _ = results.send(message);
         });
