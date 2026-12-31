@@ -2,6 +2,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'core.dart';
+import 'direction.dart';
 import 'form.dart';
 import 'links.dart';
 import 'parts.dart';
@@ -29,7 +30,7 @@ class _AppsScreenState extends State<AppsScreen> with Waits {
   Future<void> _deauthorize(AuthorizedApp app) async {
     final sure = await confirm(
       context,
-      title: 'Remove access for ${app.name}?',
+      title: 'Remove access for ${isolated(app.name)}?',
       text: 'It can no longer act for you, unless you authorize it again.',
       action: 'Remove access',
     );

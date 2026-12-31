@@ -108,7 +108,7 @@ class _MfaScreenState extends State<MfaScreen> with Waits {
                   'password. Add this key to the app, then enter the code it shows.',
                 ),
                 Container(
-                  padding: const .only(left: 12),
+                  padding: const .directional(start: 12),
                   decoration: BoxDecoration(
                     color: ColorScheme.of(context).surfaceContainer,
                     borderRadius: .circular(10),

@@ -20,6 +20,7 @@ import 'channels.dart';
 import 'commands.dart';
 import 'core.dart';
 import 'dates.dart';
+import 'direction.dart';
 import 'emoji.dart';
 import 'files.dart';
 import 'form.dart';
@@ -551,7 +552,12 @@ class _ConversationState extends State<Conversation> with ForAccount {
     if (heard == null || post == null || post.createdAt <= heard) return;
     _heard = post.createdAt;
     if (!onScreen || !MediaQuery.supportsAnnounceOf(context)) return;
-    _toSay = '${post.author}: ${post.source.isEmpty ? 'New message' : post.source}';
+    final words = wordsOf(post.blocks);
+    _toSay = switch (post.hidden) {
+      final why? => hiddenWords(why),
+      null when post.system => words,
+      null => '${post.author}: ${words.isEmpty ? 'New message' : words}',
+    };
     if (_saying?.isActive ?? false) return;
     final view = View.of(context);
     final direction = Directionality.of(context);
@@ -1006,7 +1012,7 @@ class _ConversationState extends State<Conversation> with ForAccount {
                     crossAxisAlignment: .start,
                     children: [
                       Text(
-                        _isThread ? 'Thread' : widget.channel.name,
+                        _isThread ? 'Thread' : isolated(widget.channel.name),
                         overflow: .ellipsis,
                         style: text.titleMedium,
                       ),
@@ -1034,10 +1040,10 @@ class _ConversationState extends State<Conversation> with ForAccount {
               icon: const Icon(LucideIcons.info, size: 24),
             )
           else if (posts.length > 1 && (core.me?.display.threads ?? true))
-            TextButton(
+            BarButton(
+              posts.first.following ? 'Following' : 'Follow',
               onPressed: () =>
                   rust.followThread(rootId: widget.rootId, follow: !posts.first.following),
-              child: Text(posts.first.following ? 'Following' : 'Follow'),
             ),
         ],
         bottom: const BarLine(),
@@ -1105,7 +1111,7 @@ class _ConversationState extends State<Conversation> with ForAccount {
                         ),
                       ),
                     ),
-                    if (_up && posts.isNotEmpty) Align(alignment: .bottomRight, child: _wayDown()),
+                    if (_up && posts.isNotEmpty) Align(alignment: .bottomEnd, child: _wayDown()),
                     // In the room below the newest message, so nothing moves.
                     if (typing != null)
                       Align(
@@ -1192,7 +1198,7 @@ class _ConversationState extends State<Conversation> with ForAccount {
                 draft: core.draft(channel.id, widget.rootId)?.text,
                 onLeave: _keep,
                 onTyping: () => rust.typing(channelId: channel.id, rootId: widget.rootId),
-                hint: _isThread ? 'Reply' : 'Message ${widget.channel.name}',
+                hint: _isThread ? 'Reply' : 'Message ${isolated(widget.channel.name)}',
                 tag: _isThread
                     ? null
                     : Column(
@@ -1453,18 +1459,19 @@ class const ConversationStart(final ChannelRow channel, {super.key}) extends Sta
               ),
               child: Icon(channelIcon(kind), size: 24, color: colors.onSurfaceVariant),
             ),
-          Text(name, style: text.titleLarge),
+          Text(isolated(name), style: text.titleLarge),
           Text(switch (kind) {
             .direct when channel.isMe =>
               'This is your own space. Keep notes, links and files here. Only you see them.',
             .direct =>
-              'This is the start of your messages with $name. Only the two of you see them.',
+              'This is the start of your messages with ${isolated(name)}. Only the two of you see them.',
             .group => 'This is the start of this group. Only the people in it see it.',
             .private =>
-              'This is the start of $name, a private channel. Only people who are added see it.',
-            .public => 'This is the start of $name. Anyone on the team can join and read it.',
+              'This is the start of ${isolated(name)}, a private channel. Only people who are added see it.',
+            .public =>
+              'This is the start of ${isolated(name)}. Anyone on the team can join and read it.',
           }, style: text.bodyLarge!.copyWith(color: colors.onSurfaceVariant)),
-          if (purpose.isNotEmpty) Text(purpose, style: text.bodyLarge),
+          if (purpose.isNotEmpty) Text(isolated(purpose), style: text.bodyLarge),
           if ((kind == .public || kind == .private) && (about?.canAdd ?? false))
             OutlinedButton.icon(
               onPressed: () => openAddPeople(context, channel),
@@ -1660,7 +1667,7 @@ class const LengthCounter({super.key, required final int length, required final 
     final colors = ColorScheme.of(context);
     final over = length > longest;
     return Align(
-      alignment: .centerRight,
+      alignment: .centerEnd,
       child: Padding(
         padding: const .fromLTRB(16, 0, 16, 4),
         child: Semantics(
@@ -1822,7 +1829,7 @@ class _ComposerState extends State<Composer> {
       top: false,
       child: Padding(
         // Off the scale: a button's icon is 16 from the side.
-        padding: .fromLTRB(6, 8, 4, 8),
+        padding: const .directional(start: 6, top: 8, end: 4, bottom: 8),
         child: Column(
           children: [
             // What is above the text comes and goes with the box growing, not at once.
@@ -1870,7 +1877,7 @@ class _ComposerState extends State<Composer> {
                       // The server can say a lot, and the box has to stay on screen.
                       constraints: const BoxConstraints(maxHeight: 96),
                       child: Align(
-                        alignment: .centerLeft,
+                        alignment: .centerStart,
                         heightFactor: 1,
                         child: SingleChildScrollView(child: Problem(problem)),
                       ),
@@ -1907,33 +1914,41 @@ class _ComposerState extends State<Composer> {
                         const SingleActivator(.enter, meta: true): _sendIfReady,
                         const SingleActivator(.enter, control: true): _sendIfReady,
                       },
-                      child: TextField(
-                        controller: _text,
-                        focusNode: _focus,
-                        onChanged: (text) {
-                          if (text.isNotEmpty) widget.onTyping?.call();
-                        },
-                        minLines: 1,
-                        maxLines: 6,
-                        autofocus: widget.autofocus || widget.onCancelEdit != null,
-                        // Only while a changed message is saved: this closes the keyboard.
-                        readOnly: widget.busy && widget.onCancelEdit != null,
-                        textCapitalization: .sentences,
-                        enableInlinePrediction: true,
-                        contentInsertionConfiguration: widget.onPicture == null
-                            ? null
-                            : ContentInsertionConfiguration(
-                                onContentInserted: (content) =>
-                                    unawaited(_paste(keyboardPicture(content))),
-                              ),
-                        contextMenuBuilder: (context, box) => formatMenu(
-                          context,
-                          box,
-                          onPicture: _copied && widget.onPicture != null
-                              ? () => unawaited(_paste(copiedPicture()))
-                              : null,
+                      child: Written(
+                        _text,
+                        name: widget.hint,
+                        builder: (direction) => TextField(
+                          controller: _text,
+                          textDirection: direction,
+                          focusNode: _focus,
+                          onChanged: (text) {
+                            if (text.isNotEmpty) widget.onTyping?.call();
+                          },
+                          minLines: 1,
+                          // Of the largest text, six would leave no room above the keyboard.
+                          maxLines: (176 / MediaQuery.textScalerOf(context).scale(22))
+                              .floor()
+                              .clamp(1, 6),
+                          autofocus: widget.autofocus || widget.onCancelEdit != null,
+                          // Only while a changed message is saved: this closes the keyboard.
+                          readOnly: widget.busy && widget.onCancelEdit != null,
+                          textCapitalization: .sentences,
+                          enableInlinePrediction: true,
+                          contentInsertionConfiguration: widget.onPicture == null
+                              ? null
+                              : ContentInsertionConfiguration(
+                                  onContentInserted: (content) =>
+                                      unawaited(_paste(keyboardPicture(content))),
+                                ),
+                          contextMenuBuilder: (context, box) => formatMenu(
+                            context,
+                            box,
+                            onPicture: _copied && widget.onPicture != null
+                                ? () => unawaited(_paste(copiedPicture()))
+                                : null,
+                          ),
+                          decoration: InputDecoration(hintText: widget.hint, hintMaxLines: 1),
                         ),
-                        decoration: InputDecoration(hintText: widget.hint, hintMaxLines: 1),
                       ),
                     ),
                   ),
@@ -1977,7 +1992,7 @@ class _ComposerState extends State<Composer> {
     final attach = widget.onAttach;
     final files = Core.watch(context, #files, (core) => core.me?.takesFiles ?? true);
     return Container(
-      alignment: .centerLeft,
+      alignment: .centerStart,
       height: 44,
       margin: const .only(top: 4),
       child: SingleChildScrollView(

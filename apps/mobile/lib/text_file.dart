@@ -59,10 +59,13 @@ class _TextFileScreenState extends State<TextFileScreen> {
                       ),
                     ),
                   if (_source && !prose)
-                    SingleChildScrollView(
-                      scrollDirection: .horizontal,
-                      padding: const .symmetric(horizontal: 16),
-                      child: code,
+                    Directionality(
+                      textDirection: .ltr,
+                      child: SingleChildScrollView(
+                        scrollDirection: .horizontal,
+                        padding: const .symmetric(horizontal: 16),
+                        child: code,
+                      ),
                     )
                   else
                     Padding(

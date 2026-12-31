@@ -19,7 +19,14 @@ look like the chat apps people already know, and need no learning.
 - Colors and text sizes are in `lib/theme.dart`. Screens take them from
   `ColorScheme.of(context)` and `TextTheme.of(context)`.
 - Everything that can be tapped is 44 points or more, and every screen has to
-  fit text at twice the size.
+  fit text at 3.1 times the size, the most an iPhone has.
+- Say start and end, not left and right (`.directional`, `centerStart`, the
+  icons that end in `Dir`), so that a screen can be mirrored. Text that people
+  wrote goes its own way: `Blocks` and `SpanText` see to it in messages. A name
+  in a line of other words needs `isolated`, and a box to type in `Written`, both
+  in `lib/direction.dart`.
+- What needs a real phone is in
+  [phone-accessibility.md](journeys/phone-accessibility.md).
 - Text is 28 for a tab's title, 20 for the team, 17 for a channel's title, 16
   for messages and rows, 14 for headers and counts, and 13 for times. Boxes to
   type in are 44 high, bars 52, the tab bar 54, and a pill or a row of filters

@@ -10,6 +10,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'core.dart';
+import 'direction.dart';
 import 'files.dart';
 import 'form.dart';
 import 'sign_in.dart';
@@ -120,7 +121,7 @@ class const BotTag({super.key}) extends StatelessWidget {
   static final InlineSpan span = WidgetSpan(
     alignment: .middle,
     child: Padding(
-      padding: const .only(right: 8),
+      padding: const .directional(end: 8),
       // It grows with the line it is in.
       child: MediaQuery.withNoTextScaling(child: const BotTag()),
     ),
@@ -203,9 +204,9 @@ class const PresenceAvatar({
       children: [
         Avatar(userId: userId, name: name, size: size),
         if (presence != null)
-          Positioned(
+          PositionedDirectional(
             // On the edge of the circle.
-            right: size * .146 - dot / 2,
+            end: size * .146 - dot / 2,
             bottom: size * .146 - dot / 2,
             child: Container(
               width: dot,
@@ -269,7 +270,9 @@ class const ListHeading(
 }) extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
-    padding: end == null ? const .fromLTRB(16, 16, 16, 4) : const .only(left: 16, top: 4, right: 4),
+    padding: end == null
+        ? const .fromLTRB(16, 16, 16, 4)
+        : const .directional(start: 16, top: 4, end: 4),
     child: Row(
       children: [
         Expanded(
@@ -323,6 +326,40 @@ class const LineIcon(
       child: Icon(icon, size: size, color: color ?? style.color, semanticLabel: label),
     ),
   );
+}
+
+/// A [title] with when it was at the end of its line. A date with its year
+/// takes two lines when text is large, and goes below when it is so large that
+/// little of the title would be left.
+class const Dated(final Widget title, {super.key, required final String? date})
+    extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final style = TextTheme.of(context).bodySmall!
+        .copyWith(color: ColorScheme.of(context).onSurfaceVariant);
+    if (MediaQuery.textScalerOf(context).scale(16) > 32) {
+      return Column(
+        crossAxisAlignment: .start,
+        children: [
+          title,
+          if (date case final date?) Text(date, style: style),
+        ],
+      );
+    }
+    return Row(
+      crossAxisAlignment: .baseline,
+      textBaseline: .alphabetic,
+      spacing: 8,
+      children: [
+        Expanded(child: title),
+        if (date case final date?)
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 120),
+            child: Text(date, textAlign: .end, style: style),
+          ),
+      ],
+    );
+  }
 }
 
 /// The end of a list that goes on. It asks for more when it comes on screen.
@@ -408,33 +445,38 @@ class _SearchBoxState extends State<SearchBox> {
     final quiet = ColorScheme.of(context).onSurfaceVariant;
     return Padding(
       padding: const .fromLTRB(16, 4, 16, 8),
-      child: TextField(
-        controller: _text,
-        focusNode: _focus,
-        autofocus: widget.autofocus,
-        textInputAction: .search,
-        onSubmitted: (text) => widget.onSearch?.call(text.trim()),
-        autocorrect: false,
-        decoration: InputDecoration(
-          hintText: widget.hint,
-          prefixIcon: Padding(
-            padding: const .only(left: 12, right: 8),
-            child: Icon(LucideIcons.search, size: 20, color: quiet),
+      child: Written(
+        _text,
+        name: widget.hint,
+        builder: (direction) => TextField(
+          controller: _text,
+          textDirection: direction,
+          focusNode: _focus,
+          autofocus: widget.autofocus,
+          textInputAction: .search,
+          onSubmitted: (text) => widget.onSearch?.call(text.trim()),
+          autocorrect: false,
+          decoration: InputDecoration(
+            hintText: widget.hint,
+            prefixIcon: Padding(
+              padding: const .directional(start: 12, end: 8),
+              child: Icon(LucideIcons.search, size: 20, color: quiet),
+            ),
+            prefixIconConstraints: const BoxConstraints(),
+            suffixIcon: ValueListenableBuilder(
+              valueListenable: _text,
+              builder: (context, value, _) => value.text.isEmpty
+                  ? const SizedBox.shrink()
+                  : IconButton(
+                      tooltip: 'Clear',
+                      onPressed: _clear,
+                      icon: Icon(LucideIcons.x, size: 20, color: quiet),
+                    ),
+            ),
+            suffixIconConstraints: const BoxConstraints(),
+            contentPadding: const .symmetric(vertical: fieldInset),
+            border: boxBorder,
           ),
-          prefixIconConstraints: const BoxConstraints(),
-          suffixIcon: ValueListenableBuilder(
-            valueListenable: _text,
-            builder: (context, value, _) => value.text.isEmpty
-                ? const SizedBox.shrink()
-                : IconButton(
-                    tooltip: 'Clear',
-                    onPressed: _clear,
-                    icon: Icon(LucideIcons.x, size: 20, color: quiet),
-                  ),
-          ),
-          suffixIconConstraints: const BoxConstraints(),
-          contentPadding: const .symmetric(vertical: fieldInset),
-          border: boxBorder,
         ),
       ),
     );
@@ -969,7 +1011,7 @@ class const SettingRow(
                   ],
                 ),
               ),
-              if (leads && onTap != null) Icon(LucideIcons.chevronRight, size: 16, color: quiet),
+              if (leads && onTap != null) Icon(LucideIcons.chevronRightDir, size: 16, color: quiet),
             ],
           ),
         ),
@@ -1606,7 +1648,7 @@ class const SwitchRow(
 }) extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SwitchListTile.adaptive(
-    contentPadding: inForm ? .zero : const .only(left: 16, right: 12),
+    contentPadding: inForm ? .zero : const .directional(start: 16, end: 12),
     minTileHeight: about.isEmpty ? 52 : 60,
     value: value,
     onChanged: onChanged,

@@ -1,9 +1,9 @@
 diff --git a/src/text/flow_selection.rs b/src/text/flow_selection.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..56ace3fc7075a373c72887817302ebe6faa84d02
+index 0000000000000000000000000000000000000000..2c0f9014d36ed6748134c1b9c70602d40834926d
 --- /dev/null
 +++ b/src/text/flow_selection.rs
-@@ -0,0 +1,178 @@
+@@ -0,0 +1,221 @@
 +//! Selecting text in a paragraph laid out in pieces with right-to-left text.
 +//!
 +//! What is next to each other there need not be next in the text, so the two
@@ -60,6 +60,8 @@ index 0000000000000000000000000000000000000000..56ace3fc7075a373c72887817302ebe6
 +    pub(super) top: Pixels,
 +    pub(super) bottom: Pixels,
 +    pub(super) range: Range<usize>,
++    /// Whether its paragraph reads from the right.
++    pub(super) rtl: bool,
 +    /// How far the row's alignment moves it.
 +    pub(super) shift: Pixels,
 +    pub(super) pieces: Vec<Piece>,
@@ -85,13 +87,24 @@ index 0000000000000000000000000000000000000000..56ace3fc7075a373c72887817302ebe6
 +            return last.range.end;
 +        };
 +        let x = position.x - row.shift;
-+        // The piece at `x`, or the first from the left when `x` is before it.
 +        let mut pieces = row.pieces.iter().collect::<Vec<_>>();
 +        pieces.sort_by(|a, b| a.left.partial_cmp(&b.left).unwrap());
-+        let at = pieces.partition_point(|piece| piece.left <= x).max(1) - 1;
-+        pieces
-+            .get(at)
-+            .map_or(row.range.start, |piece| piece.offset_at(x))
++        // Beside the text is where the row starts or ends, whatever is there.
++        let (left, right) = match row.rtl {
++            true => (row.range.end, row.range.start),
++            false => (row.range.start, row.range.end),
++        };
++        let (Some(first), Some(last)) = (pieces.first(), pieces.last()) else {
++            return row.range.start;
++        };
++        let last_right = last.left + last.glyphs.last().map_or(Pixels::ZERO, |(_, right)| *right);
++        if x < first.left {
++            return left;
++        }
++        if x >= last_right {
++            return right;
++        }
++        pieces[pieces.partition_point(|piece| piece.left <= x) - 1].offset_at(x)
 +    }
 +}
 +
@@ -139,6 +152,7 @@ index 0000000000000000000000000000000000000000..56ace3fc7075a373c72887817302ebe6
 +            top: px(0.),
 +            bottom: px(20.),
 +            range: 0..13,
++            rtl: true,
 +            shift: px(5.),
 +            pieces: vec![
 +                piece(0..5, 60., glyphs(&[4, 2, 0]), true),
@@ -168,6 +182,35 @@ index 0000000000000000000000000000000000000000..56ace3fc7075a373c72887817302ebe6
 +        assert_eq!(selected(41., 11.), [None, Some(1..3), Some(0..3)]);
 +        // Past both sides.
 +        assert_eq!(selected(-50., 300.), [Some(0..5), Some(0..3), Some(0..5)]);
++    }
++
++    /// A number at the right end reads from the left, so its own right side is
++    /// its end. The row still starts there.
++    #[test]
++    fn beside_a_row_is_its_start_or_end() {
++        let piece = |range, left, rtl| Piece {
++            range,
++            left: px(left),
++            glyphs: vec![(0, px(10.)), (1, px(20.))],
++            rtl,
++        };
++        let offset_at = |rtl, x: f32| {
++            let rows = FlowRows {
++                origin: point(px(0.), px(0.)),
++                rows: vec![Row {
++                    top: px(0.),
++                    bottom: px(20.),
++                    range: 0..4,
++                    rtl,
++                    shift: px(0.),
++                    pieces: vec![piece(0..2, 20., false), piece(2..4, 0., true)],
++                }],
++            };
++            rows.offset_at(point(px(x), px(10.)))
++        };
++        assert_eq!((offset_at(true, 50.), offset_at(true, -5.)), (0, 4));
++        assert_eq!((offset_at(false, 50.), offset_at(false, -5.)), (4, 0));
++        assert_eq!(offset_at(true, 39.), 2);
 +    }
 +
 +    #[test]
@@ -331,7 +374,7 @@ index 896d3169d4008a1f747bc999ecfe96a7b5e3b4d5..ff0ddaebfdfd2e680ae1c90ccaa6c1e8
                      font_id: run.font_id,
                      glyphs: glyphs.into_iter().collect(),
 diff --git a/src/text/inline_flow.rs b/src/text/inline_flow.rs
-index e9196d52a1cc7381670d9befb781965516011f47..156c6eaa5c4137722651540a3aecef94d44a1b9d 100644
+index e9196d52a1cc7381670d9befb781965516011f47..25119f6c9d7158a10600bdac8de025519e636edc 100644
 --- a/src/text/inline_flow.rs
 +++ b/src/text/inline_flow.rs
 @@ -4,6 +4,7 @@ use std::{
@@ -653,7 +696,7 @@ index e9196d52a1cc7381670d9befb781965516011f47..156c6eaa5c4137722651540a3aecef94
                          // The distance from the image top to the line's
                          // baseline, which places the image in the line.
                          let baseline = match vertical_align {
-@@ -1428,8 +1518,48 @@ fn layout_measured_flow(
+@@ -1428,8 +1518,51 @@ fn layout_measured_flow(
              ));
          }
          lines.push((line_fragments.len(), line_width));
@@ -689,6 +732,9 @@ index e9196d52a1cc7381670d9befb781965516011f47..156c6eaa5c4137722651540a3aecef94
 +                top: y,
 +                bottom: y + line_ascent + line_descent,
 +                range: line_range.clone(),
++                rtl: line_levels
++                    .as_ref()
++                    .is_some_and(|levels| levels.base.is_rtl()),
 +                shift: Pixels::ZERO,
 +                pieces: pieces
 +                    .map(|(((range, glyphs), left), level)| Piece {
@@ -704,7 +750,7 @@ index e9196d52a1cc7381670d9befb781965516011f47..156c6eaa5c4137722651540a3aecef94
              // Give a text run's glyph box equal leading on both sides, as
              // much as the line allows: its glyphs are painted centered in the
              // box, so this keeps them on the line's baseline, and a body run
-@@ -1492,7 +1622,6 @@ fn layout_measured_flow(
+@@ -1492,7 +1625,6 @@ fn layout_measured_flow(
                      size: fragment.size,
                  },
              };
@@ -712,7 +758,7 @@ index e9196d52a1cc7381670d9befb781965516011f47..156c6eaa5c4137722651540a3aecef94
              fragments.push(positioned);
          }
  
-@@ -1506,6 +1635,7 @@ fn layout_measured_flow(
+@@ -1506,6 +1638,7 @@ fn layout_measured_flow(
          empty_lines,
          size: size(max_width, y),
          wrap_width,
@@ -720,7 +766,7 @@ index e9196d52a1cc7381670d9befb781965516011f47..156c6eaa5c4137722651540a3aecef94
      }
  }
  
-@@ -1640,6 +1770,243 @@ impl<'a> FlowItems<'a> {
+@@ -1640,6 +1773,243 @@ impl<'a> FlowItems<'a> {
      }
  }
  
@@ -964,7 +1010,7 @@ index e9196d52a1cc7381670d9befb781965516011f47..156c6eaa5c4137722651540a3aecef94
  /// A text item's highlights, links and runs of one font size.
  struct TextRanges<'a> {
      highlights: Ranges<'a, InlineHighlight>,
-@@ -2124,10 +2491,10 @@ enum ShapedSpan {
+@@ -2124,10 +2494,10 @@ enum ShapedSpan {
          range: Range<usize>,
          line: Box<ShapedLine>,
          padding: Pixels,
@@ -977,7 +1023,7 @@ index e9196d52a1cc7381670d9befb781965516011f47..156c6eaa5c4137722651540a3aecef94
      },
      Fixed {
          range: Range<usize>,
-@@ -2198,19 +2565,12 @@ fn shaped_spans(
+@@ -2198,19 +2568,12 @@ fn shaped_spans(
  
  impl ShapedSpan {
      fn text(range: Range<usize>, line: ShapedLine, padding: Pixels) -> Self {
@@ -999,7 +1045,7 @@ index e9196d52a1cc7381670d9befb781965516011f47..156c6eaa5c4137722651540a3aecef94
          }
      }
  
-@@ -2235,11 +2595,10 @@ impl ShapedSpan {
+@@ -2235,11 +2598,10 @@ impl ShapedSpan {
                  if start >= end {
                      return Pixels::ZERO;
                  }
@@ -1014,7 +1060,7 @@ index e9196d52a1cc7381670d9befb781965516011f47..156c6eaa5c4137722651540a3aecef94
                  };
                  x_for_index(end - span_range.start) - x_for_index(start - span_range.start)
                      + *padding
-@@ -2267,10 +2626,8 @@ impl ShapedSpan {
+@@ -2267,10 +2629,8 @@ impl ShapedSpan {
                  ..
              } => {
                  *padding >= Pixels::ZERO
@@ -1027,7 +1073,7 @@ index e9196d52a1cc7381670d9befb781965516011f47..156c6eaa5c4137722651540a3aecef94
              }
              Self::Fixed { width, .. } => *width >= Pixels::ZERO,
          }
-@@ -3375,6 +3732,142 @@ mod tests {
+@@ -3375,6 +3735,142 @@ mod tests {
              "the trailing word wraps to a second line: {text_lines:?}"
          );
      }
@@ -1323,3 +1369,20 @@ index fdca044a39430182756ab0d105fc4e4c8146fa9a..09be9a873394f7e957d8fac1b7293e1d
          ] {
              let document = markdown::parse(source, &mut node_cx).unwrap();
              let BlockNode::Paragraph(paragraph) = &document.blocks[0] else {
+diff --git a/src/text_selection.rs b/src/text_selection.rs
+index 17db9ec4a80ed811a762a610f6c29d4ae1e788a9..0d2d26263fc46b6b557f04e9a4b4ee1a3c69ef5f 100644
+--- a/src/text_selection.rs
++++ b/src/text_selection.rs
+@@ -832,7 +832,11 @@ impl<'a> RowGeometry<'a> {
+ 
+         let monotonic_bounds = row_start_local <= row_end_local
+             && first_glyph.is_none_or(|g| g.index >= row_start_local && g.index <= row_end_local)
+-            && last_glyph.is_none_or(|g| g.index >= row_start_local && g.index <= row_end_local);
++            && last_glyph.is_none_or(|g| g.index >= row_start_local && g.index <= row_end_local)
++            // Right-to-left text goes down, and its row can end past its text.
++            && first_glyph
++                .zip(last_glyph)
++                .is_none_or(|(first, last)| first.index <= last.index);
+ 
+         if monotonic_bounds {
+             let start_byte = (self.line_start + row_start_local).min(self.clamped_line_end);
