@@ -170,6 +170,79 @@ mod tests {
         assert!(frame.iter().all(|sample| *sample == 0.));
     }
 
+    /// What other people send reaches the decoder as it came: the server
+    /// passes it on unread. Broken packets, of any length and in any order,
+    /// are dropped or played as noise, and never end the sound thread.
+    #[test]
+    fn broken_packets_never_end_the_sound() {
+        let start = Instant::now();
+        let mut voices = Voices::default();
+        let mut state = 0x2545_f491_u32;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state
+        };
+        let mut encoder =
+            ropus::Encoder::builder(RATE, ropus::Channels::Mono, ropus::Application::Audio)
+                .build()
+                .unwrap();
+        let mut frame = [0.; FRAME];
+        for packet in 0..6_000_u32 {
+            let now = start + Duration::from_millis(u64::from(packet) * 5);
+            let mut real = [0; 400];
+            let length = encoder.encode_float(&[0.1; PACKET], &mut real).unwrap();
+            let payload: Vec<u8> = match next() % 6 {
+                // Nothing, or a byte or two.
+                0 => (0..next() % 3).map(|_| next() as u8).collect(),
+                // Noise of any length up to more than a packet holds.
+                1 => (0..next() % 1_500).map(|_| next() as u8).collect(),
+                // A real packet cut short.
+                2 => real[..next() as usize % (length + 1)].to_vec(),
+                // A real packet with some bytes changed.
+                3 => {
+                    let mut bytes = real[..length].to_vec();
+                    for _ in 0..1 + next() % 4 {
+                        let at = next() as usize % bytes.len();
+                        bytes[at] = next() as u8;
+                    }
+                    bytes
+                }
+                // Every way a packet can start, then noise.
+                4 => std::iter::once(packet as u8)
+                    .chain((0..next() % 300).map(|_| next() as u8))
+                    .collect(),
+                _ => real[..length].to_vec(),
+            };
+            let header = RtpHeader {
+                marker_bit: next() % 50 == 0,
+                payload_type: if next() % 40 == 0 {
+                    next() as u8 & 127
+                } else {
+                    111
+                },
+                // Mostly in order, with jumps both ways and around the end.
+                sequence_number: if next() % 20 == 0 {
+                    next() as u16
+                } else {
+                    packet as u16
+                },
+                timestamp: if next() % 20 == 0 {
+                    next()
+                } else {
+                    packet.wrapping_mul(PACKET as u32)
+                },
+                ssrc: 1 + next() % 3,
+            };
+            voices.insert(header, &payload, now);
+            if packet % 2 == 0 {
+                voices.mix(&mut frame, now);
+                assert!(frame.iter().all(|sample| sample.abs() <= 1.0));
+            }
+        }
+    }
+
     /// Three people shouting at once are quieter, not cut off at the peaks.
     #[test]
     fn loud_voices_together_are_not_clipped() {
