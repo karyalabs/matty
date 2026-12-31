@@ -229,8 +229,15 @@ on the computer each time, which takes an old hard disk many seconds right
 after it starts. It now keeps what it read in `~/.cache/fontdb/faces` and opens
 a file again only when it changed. Which files there are is still read from the
 font folders each time, so the list and its order stay the same. The file can
-be deleted at any time. 0.23.0 is the version cosmic-text uses;
-`usvg` brings a newer one, which stays as it is.
+be deleted at any time. cosmic-text 0.19.0 asks for fontdb 0.23, which reads
+fonts with `ttf-parser`, and nobody maintains that any more (RUSTSEC-2026-0192).
+`patches/cosmic-text/03-newer-fontdb.patch` moves it to 0.24, which has the small
+part it needs inside and is the version `usvg` uses too.
+`patches/gpui/40-no-ttf-parser.patch` does the rest: GPUI looks up characters
+with skrifa and color tables with swash, which it has anyway. `deny.toml` keeps
+`ttf-parser` out; `Cargo.lock` still names it, for `gpui-fast`, a GPUI Kit
+backend Matty does not build. Drop both patches with the releases of cosmic-text
+and GPUI that no longer use it.
 
 The script prepares `syntect`, which colors code blocks, the same way from
 `patches/syntect`. `01-no-endless-loop.patch` ends a loop: on some code, such
@@ -264,13 +271,18 @@ that has it.
 
 Matty has two versions of `zbus`, which talks to D-Bus on Linux, and both come
 from crates.io unchanged. accesskit_unix and atspi (screen readers) still need
-zbus 5. Everything else is on zbus 6: `patches/gpui/36-zbus-6.patch` moves GPUI
-to ashpd 0.14, and on Linux Matty uses `zbus-secret-service-keyring-store` 2 by
-itself, since keyring 4 brings zbus 5. Go back to keyring with a release on
-zbus 6. Until zbus 5.19.2 Matty carried a patch for RUSTSEC-2026-0724 in
-`patches/zbus`; that release has the fix, and the one for RUSTSEC-2026-0740. A
-patch that fixes a published flaw says so in a `Fixes: <advisory>` line, and
-`scripts/ci/security-notices.py` then leaves that flaw out of its list.
+zbus 5, whose `zvariant` and `zbus_names` moved into zbus 6 and count as
+unmaintained; zbus 5 itself still gets security fixes. Moving the four crates
+ourselves would mean a patched copy of each (atspi-common alone needs changes in
+over a hundred places), so that waits for their releases, and `deny.toml` keeps
+any other crate from using zbus 5. Everything else is on zbus 6:
+`patches/gpui/36-zbus-6.patch` moves GPUI to ashpd 0.14, and on Linux Matty uses
+`zbus-secret-service-keyring-store` 2 by itself, since keyring 4 brings zbus 5.
+Go back to keyring with a release on zbus 6. Until zbus 5.19.2 Matty carried a
+patch for RUSTSEC-2026-0724 in `patches/zbus`; that release has the fix, and the
+one for RUSTSEC-2026-0740. A patch that fixes a published flaw says so in a
+`Fixes: <advisory>` line, and `scripts/ci/security-notices.py` then leaves that
+flaw out of its list.
 
 ## Changing a pin
 

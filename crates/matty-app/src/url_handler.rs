@@ -91,8 +91,9 @@ pub use platform::follow_move;
 /// package installed one for. The apps menu doesn't show it.
 #[cfg(target_os = "linux")]
 fn links_entry(exec: &str) -> String {
+    let id = crate::APP_ID;
     format!(
-        "[Desktop Entry]\nType=Application\nName=Matty\nComment=Opens links for a Matty that runs without a package\nExec={exec} %u\nIcon=dev.arya.matty\nTerminal=false\nNoDisplay=true\nMimeType=x-scheme-handler/matty;x-scheme-handler/{SCHEME};\nStartupWMClass=dev.arya.matty\n{OURS}\n"
+        "[Desktop Entry]\nType=Application\nName=Matty\nComment=Opens links for a Matty that runs without a package\nExec={exec} %u\nIcon={id}\nTerminal=false\nNoDisplay=true\nMimeType=x-scheme-handler/matty;x-scheme-handler/{SCHEME};\nStartupWMClass={id}\n{OURS}\n"
     )
 }
 
@@ -103,6 +104,23 @@ const OURS: &str = "X-Matty-Links=true";
 #[cfg(target_os = "linux")]
 fn is_ours(entry: &str) -> bool {
     entry.lines().any(|line| line == OURS)
+}
+
+/// Whether `list`, a `mimeapps.list`, makes the desktop file `id` the
+/// default for `scheme` links. Read here because `xdg-mime query` leaves out
+/// a default whose desktop file is gone.
+#[cfg(target_os = "linux")]
+fn defaults_to(list: &str, scheme: &str, id: &str) -> bool {
+    let key = format!("x-scheme-handler/{scheme}");
+    list.lines()
+        .map(str::trim)
+        .skip_while(|line| *line != "[Default Applications]")
+        .skip(1)
+        .take_while(|line| !line.starts_with('['))
+        .filter_map(|line| line.split_once('='))
+        .find(|(name, _)| name.trim() == key)
+        .and_then(|(_, ids)| ids.split(';').next())
+        .is_some_and(|first| first.trim() == id)
 }
 
 /// Whether `own` is to be written, next to the entry in the user's folder
@@ -164,10 +182,14 @@ mod platform {
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
-    use super::{SCHEME, decide, is_ours, links_entry, needs_entry};
+    use super::{SCHEME, decide, defaults_to, is_ours, links_entry, needs_entry};
 
     /// The desktop file `packaging/linux` installs.
-    const DESKTOP_ID: &str = "dev.arya.matty.desktop";
+    const DESKTOP_ID: &str = "dev.karyalabs.Matty.desktop";
+
+    /// The desktop file up to 1.7.0, before the Linux app id changed.
+    /// Packages no longer install it, so a default naming it opens nothing.
+    const OLD_DESKTOP_ID: &str = "dev.arya.matty.desktop";
 
     fn mime(scheme: &str) -> String {
         format!("x-scheme-handler/{scheme}")
@@ -192,18 +214,13 @@ mod platform {
         Some(dirs::data_dir()?.join("applications").join(DESKTOP_ID))
     }
 
-    fn packaged() -> bool {
+    fn packaged(id: &str) -> bool {
         std::env::var("XDG_DATA_DIRS")
             .ok()
             .filter(|dirs| !dirs.is_empty())
             .unwrap_or_else(|| "/usr/local/share:/usr/share".to_owned())
             .split(':')
-            .any(|dir| {
-                Path::new(dir)
-                    .join("applications")
-                    .join(DESKTOP_ID)
-                    .exists()
-            })
+            .any(|dir| Path::new(dir).join("applications").join(id).exists())
     }
 
     /// Writes this copy's entry where Matty has none, as for an AppImage.
@@ -216,7 +233,7 @@ mod platform {
             return Ok(());
         };
         let own = links_entry(&crate::login_item::this_exec()?);
-        let packaged = packaged();
+        let packaged = packaged(DESKTOP_ID);
         let users = match std::fs::read_to_string(&path) {
             Ok(entry) => Some(entry),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
@@ -242,8 +259,45 @@ mod platform {
     }
 
     pub fn follow_move() {
+        // A debug build must not take links from the Matty in use.
+        if !cfg!(debug_assertions) {
+            follow_rename();
+        }
         if users_entry().is_some_and(|path| path.exists()) {
             installed();
+        }
+    }
+
+    /// Moves what an earlier Matty set under its old app id to the new one:
+    /// the desktop entry it wrote, and being the default for links.
+    fn follow_rename() {
+        let (Some(old), Some(new)) = (
+            dirs::data_dir().map(|dir| dir.join("applications").join(OLD_DESKTOP_ID)),
+            users_entry(),
+        ) else {
+            return;
+        };
+        let ours = std::fs::read_to_string(&old).is_ok_and(|entry| is_ours(&entry));
+        if ours {
+            installed();
+        }
+        if !new.exists() && !packaged(DESKTOP_ID) {
+            return;
+        }
+        if ours && let Err(error) = std::fs::remove_file(&old) {
+            tracing::warn!(%error, "could not remove the old desktop entry for links");
+        }
+        // An entry the person wrote, or an older Matty's package, still works.
+        if old.exists() || packaged(OLD_DESKTOP_ID) {
+            return;
+        }
+        let list = dirs::config_dir()
+            .and_then(|dir| std::fs::read_to_string(dir.join("mimeapps.list")).ok())
+            .unwrap_or_default();
+        for scheme in [SCHEME, "matty"] {
+            if defaults_to(&list, scheme, OLD_DESKTOP_ID) {
+                set(scheme);
+            }
         }
     }
 
@@ -342,16 +396,16 @@ mod tests {
 
     #[test]
     fn no_handler_is_nobody() {
-        assert_eq!(decide(None, &["dev.arya.matty.desktop"]), None);
-        assert_eq!(decide(Some("  \n"), &["dev.arya.matty.desktop"]), None);
+        assert_eq!(decide(None, &["dev.karyalabs.Matty.desktop"]), None);
+        assert_eq!(decide(Some("  \n"), &["dev.karyalabs.Matty.desktop"]), None);
     }
 
     #[test]
     fn matty_holding_the_scheme_needs_no_notice() {
         assert_eq!(
             decide(
-                Some("dev.arya.matty.desktop\n"),
-                &["dev.arya.matty.desktop"]
+                Some("dev.karyalabs.Matty.desktop\n"),
+                &["dev.karyalabs.Matty.desktop"]
             ),
             None
         );
@@ -381,13 +435,16 @@ mod tests {
             Some("Mattermost".into())
         );
         assert_eq!(
-            decide(Some("Mattermost.desktop\n"), &["dev.arya.matty.desktop"]),
+            decide(
+                Some("Mattermost.desktop\n"),
+                &["dev.karyalabs.Matty.desktop"]
+            ),
             Some("Mattermost".into())
         );
         assert_eq!(
             decide(
                 Some("com.mattermost.Desktop.desktop"),
-                &["dev.arya.matty.desktop"]
+                &["dev.karyalabs.Matty.desktop"]
             ),
             Some("Desktop".into())
         );
@@ -450,5 +507,30 @@ mod tests {
             false,
             &own
         ));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_a_default_under_the_old_app_id_is_moved() {
+        let old = "dev.arya.matty.desktop";
+        let list = |value: &str| {
+            format!(
+                "[Added Associations]\nx-scheme-handler/mattermost={old};\n\n[Default Applications]\ntext/html=firefox.desktop\nx-scheme-handler/mattermost={value}\n"
+            )
+        };
+        assert!(defaults_to(&list(old), SCHEME, old));
+        assert!(defaults_to(
+            &list(&format!("{old};other.desktop;")),
+            SCHEME,
+            old
+        ));
+        assert!(!defaults_to(&list("Mattermost.desktop"), SCHEME, old));
+        assert!(!defaults_to(
+            &list(&format!("Mattermost.desktop;{old}")),
+            SCHEME,
+            old
+        ));
+        assert!(!defaults_to(&list(old), "matty", old));
+        assert!(!defaults_to("", SCHEME, old));
     }
 }

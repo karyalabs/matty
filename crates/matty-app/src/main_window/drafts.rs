@@ -68,6 +68,7 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) {
         let current = DraftBook::get(cx, &key);
+        let mut unknown = Vec::new();
         let kept = match draft {
             None if current.is_none() => return,
             None => Kept::default(),
@@ -95,7 +96,10 @@ impl MainWindow {
                                     .is_some_and(|id| id == file_id)
                             })
                             .cloned()
-                            .unwrap_or_else(|| live.draft_upload(file_id))
+                            .unwrap_or_else(|| {
+                                unknown.push(file_id.clone());
+                                live.draft_upload(file_id)
+                            })
                     })
                     .collect();
                 Kept {
@@ -106,8 +110,32 @@ impl MainWindow {
             }
         };
         DraftBook::put(key.clone(), kept, cx);
+        if let Some(live) = self.live.as_mut() {
+            live.know_draft_files(unknown);
+        }
         self.refresh_composers(&key, window, cx);
         self.refresh_drafts(cx);
+    }
+
+    /// The names, sizes or pictures of these files of stored drafts came:
+    /// the book and every tray showing them take them.
+    pub(super) fn fill_draft_files(&mut self, file_ids: &[String], cx: &mut Context<Self>) {
+        for file_id in file_ids {
+            let Some(live) = self.live.as_ref() else {
+                return;
+            };
+            let file = live.draft_upload(file_id);
+            DraftBook::fill(&file, cx);
+            for pane in self.thread_panes(cx).map(Entity::clone) {
+                pane.update(cx, |pane, cx| pane.fill_draft_file(&file, cx));
+            }
+            let second = self.split.pane.as_ref();
+            let second = second.and_then(|pane| pane.read(cx).channel_view().cloned());
+            for view in std::iter::once(self.channel.clone()).chain(second) {
+                view.update(cx, |view, cx| view.fill_draft_file(&file, cx));
+            }
+            popout::fill_draft_file(&file, cx);
+        }
     }
 
     /// Shows what the book has for `key` in the composers it can be in.
@@ -229,7 +257,7 @@ impl MainWindow {
     }
 
     /// Undo on "Draft deleted" restores each draft that hasn't been replaced.
-    fn undo_drafts(
+    pub(super) fn undo_drafts(
         &mut self,
         deleted: Vec<(DraftKey, Kept)>,
         window: &mut Window,
@@ -237,7 +265,15 @@ impl MainWindow {
     ) {
         self._deleted_drafts_task = None;
         self.deleted_drafts.clear();
-        for (key, kept) in deleted {
+        for (key, mut kept) in deleted {
+            // Their names may have come since.
+            if let Some(live) = self.live.as_ref() {
+                for upload in &mut kept.uploads {
+                    if live.knows_draft_file(&upload.id) {
+                        *upload = live.draft_upload(&upload.id);
+                    }
+                }
+            }
             let Some(save) = restore_deleted_draft(key, kept, cx) else {
                 continue;
             };

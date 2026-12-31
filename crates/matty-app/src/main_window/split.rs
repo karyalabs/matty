@@ -114,6 +114,48 @@ impl MainWindow {
         self.shown_split().is_some() && self.split.focused == Pane::Second
     }
 
+    /// Files dropped on the page go to the reply box when it has the caret,
+    /// else to the channel's.
+    #[cfg(any(target_family = "wasm", test))]
+    pub(super) fn take_dropped_files(
+        &mut self,
+        files: Vec<crate::attachments::UploadSource>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.right_pane.read(cx).reply_focused(window, cx) {
+            self.right_pane
+                .update(cx, |pane, cx| pane.add_sources(files, cx));
+        } else {
+            self.channel
+                .update(cx, |channel, cx| channel.add_sources(files, cx));
+        }
+    }
+
+    /// Files pasted in the browser go where the caret is: a thread's reply
+    /// or edit box, else the focused pane's channel.
+    #[cfg(any(target_family = "wasm", test))]
+    pub(super) fn take_pasted_files(
+        &mut self,
+        files: Vec<crate::attachments::UploadSource>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let threads = self.threads.read(cx).detail().clone();
+        for pane in [self.right_pane.clone(), threads] {
+            let shown = pane.read(cx);
+            if shown.reply_focused(window, cx) || shown.editor_focused(window, cx) {
+                return pane.update(cx, |pane, cx| pane.take_pasted_files(files, window, cx));
+            }
+        }
+        let second = self.shown_split().filter(|_| self.second_focused());
+        let channel = second.and_then(|pane| pane.read(cx).channel_view());
+        let channel = channel.unwrap_or(&self.channel).clone();
+        channel.update(cx, |channel, cx| {
+            channel.take_pasted_files(files, window, cx)
+        });
+    }
+
     /// The server a split is saved under; empty in the preview.
     fn split_server(&self) -> String {
         self.live
@@ -256,7 +298,12 @@ impl MainWindow {
         }
     }
 
-    fn focus_pane_composer(&mut self, pane: Pane, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn focus_pane_composer(
+        &mut self,
+        pane: Pane,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match (pane, self.split.pane.clone()) {
             (Pane::Second, Some(second)) => {
                 second.update(cx, |second, cx| second.focus_composer(window, cx))

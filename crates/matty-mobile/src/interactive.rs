@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use jiff::Timestamp;
-use jiff::civil::Date;
+use jiff::civil::{Date, Time};
 use matty_api::models::{
     Dialog, DialogElement, OpenDialogRequest, Post, PostAction, PostActionOption,
     SubmitDialogResponse,
@@ -17,7 +17,7 @@ use serde_json::Value;
 
 use crate::api::integrations::{
     ActionLook, CardAction, Choice, ChoiceList, ChoiceSource, Day, FieldKind, Filled, FilledValue,
-    Form, FormField, FormProblem, TextInput,
+    Form, FormField, FormProblem, TextInput, WallTime,
 };
 use crate::api::rows::RichBlock;
 
@@ -230,7 +230,7 @@ impl Interactive {
                     name: element.name.clone(),
                     label: or(&element.display_name, &element.name),
                     hint: element.placeholder.clone(),
-                    help: element.help_text.clone(),
+                    help: dialogs::help(element),
                     required: !element.optional,
                     refreshes: element.refresh && !dialog.source_url.is_empty(),
                     kind: kind(element),
@@ -452,8 +452,12 @@ fn kind(element: &DialogElement) -> FieldKind {
         "date" | "datetime" => FieldKind::Day {
             with_time: element.kind == "datetime",
             start,
-            first: element.min_date.clone(),
-            last: element.max_date.clone(),
+            first: dialogs::limits(element).0.to_owned(),
+            last: dialogs::limits(element).1.to_owned(),
+            step: dialogs::minutes_apart(element) as i32,
+            zone: dialogs::time_zone(element)
+                .map_or("", |(name, _)| name)
+                .to_owned(),
         },
         // `text`, and any kind this Matty does not know yet.
         kind => FieldKind::Text {
@@ -532,6 +536,28 @@ pub fn day_from(text: &str, today: Day) -> Option<Day> {
         month: day.month().into(),
         day: day.day().into(),
     })
+}
+
+/// What the clocks in `zone` show at `at`.
+pub fn clock_in(zone: &str, at: i64) -> Option<WallTime> {
+    let at = Timestamp::from_millisecond(at).ok()?.in_tz(zone).ok()?;
+    Some(WallTime {
+        day: Day {
+            year: at.year().into(),
+            month: at.month().into(),
+            day: at.day().into(),
+        },
+        hour: at.hour().into(),
+        minute: at.minute().into(),
+    })
+}
+
+/// When the clocks in `zone` show `clock`.
+pub fn moment_in(zone: &str, clock: WallTime) -> Option<i64> {
+    let part = |number: i32| i8::try_from(number).ok();
+    let time = Time::new(part(clock.hour)?, part(clock.minute)?, 0, 0).ok()?;
+    let at = date(clock.day)?.to_datetime(time).in_tz(zone).ok()?;
+    Some(at.timestamp().as_millisecond())
 }
 
 pub fn moment_from(text: &str) -> Option<i64> {
