@@ -2290,11 +2290,20 @@ impl State {
                             }
                         }
                         self.know_names(user);
-                        let before = self.users.insert(user.id.clone(), user.clone());
-                        news |= before.as_ref() != Some(user);
+                        let mut user = user.clone();
+                        // Others' copy of the user leaves out what notifies
+                        // them, which has to be there when a change is refused.
+                        if user.notify_props.is_empty()
+                            && let Some(known) = self.users.get(&user.id)
+                        {
+                            user.notify_props.clone_from(&known.notify_props);
+                        }
+                        let id = user.id.clone();
+                        news |= self.users.get(&id) != Some(&user);
+                        self.users.insert(id.clone(), user);
                         // They may have a new picture.
-                        if self.avatars_asked.contains_key(&user.id) {
-                            self.ask_avatar(&user.id);
+                        if self.avatars_asked.contains_key(&id) {
+                            self.ask_avatar(&id);
                         }
                     }
                     // The same people as they were known, as when a channel is
