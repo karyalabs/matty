@@ -542,14 +542,14 @@ return day(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String start,  TextInput input,  bool long)?  text,TResult Function( bool start)?  check,TResult Function( ChoiceList list)?  radio,TResult Function( ChoiceList list,  bool many)?  menu,TResult Function( bool withTime,  String start,  String first,  String last)?  day,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String start,  TextInput input,  bool long)?  text,TResult Function( bool start)?  check,TResult Function( ChoiceList list)?  radio,TResult Function( ChoiceList list,  bool many)?  menu,TResult Function( bool withTime,  String start,  String first,  String last,  int step,  String zone)?  day,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case FieldKind_Text() when text != null:
 return text(_that.start,_that.input,_that.long);case FieldKind_Check() when check != null:
 return check(_that.start);case FieldKind_Radio() when radio != null:
 return radio(_that.list);case FieldKind_Menu() when menu != null:
 return menu(_that.list,_that.many);case FieldKind_Day() when day != null:
-return day(_that.withTime,_that.start,_that.first,_that.last);case _:
+return day(_that.withTime,_that.start,_that.first,_that.last,_that.step,_that.zone);case _:
   return orElse();
 
 }
@@ -567,14 +567,14 @@ return day(_that.withTime,_that.start,_that.first,_that.last);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String start,  TextInput input,  bool long)  text,required TResult Function( bool start)  check,required TResult Function( ChoiceList list)  radio,required TResult Function( ChoiceList list,  bool many)  menu,required TResult Function( bool withTime,  String start,  String first,  String last)  day,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String start,  TextInput input,  bool long)  text,required TResult Function( bool start)  check,required TResult Function( ChoiceList list)  radio,required TResult Function( ChoiceList list,  bool many)  menu,required TResult Function( bool withTime,  String start,  String first,  String last,  int step,  String zone)  day,}) {final _that = this;
 switch (_that) {
 case FieldKind_Text():
 return text(_that.start,_that.input,_that.long);case FieldKind_Check():
 return check(_that.start);case FieldKind_Radio():
 return radio(_that.list);case FieldKind_Menu():
 return menu(_that.list,_that.many);case FieldKind_Day():
-return day(_that.withTime,_that.start,_that.first,_that.last);}
+return day(_that.withTime,_that.start,_that.first,_that.last,_that.step,_that.zone);}
 }
 /// A variant of `when` that fallback to returning `null`
 ///
@@ -588,14 +588,14 @@ return day(_that.withTime,_that.start,_that.first,_that.last);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String start,  TextInput input,  bool long)?  text,TResult? Function( bool start)?  check,TResult? Function( ChoiceList list)?  radio,TResult? Function( ChoiceList list,  bool many)?  menu,TResult? Function( bool withTime,  String start,  String first,  String last)?  day,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String start,  TextInput input,  bool long)?  text,TResult? Function( bool start)?  check,TResult? Function( ChoiceList list)?  radio,TResult? Function( ChoiceList list,  bool many)?  menu,TResult? Function( bool withTime,  String start,  String first,  String last,  int step,  String zone)?  day,}) {final _that = this;
 switch (_that) {
 case FieldKind_Text() when text != null:
 return text(_that.start,_that.input,_that.long);case FieldKind_Check() when check != null:
 return check(_that.start);case FieldKind_Radio() when radio != null:
 return radio(_that.list);case FieldKind_Menu() when menu != null:
 return menu(_that.list,_that.many);case FieldKind_Day() when day != null:
-return day(_that.withTime,_that.start,_that.first,_that.last);case _:
+return day(_that.withTime,_that.start,_that.first,_that.last,_that.step,_that.zone);case _:
   return null;
 
 }
@@ -892,7 +892,7 @@ as bool,
 
 
 class FieldKind_Day extends FieldKind {
-  const FieldKind_Day({required this.withTime, required this.start, required this.first, required this.last}): super._();
+  const FieldKind_Day({required this.withTime, required this.start, required this.first, required this.last, required this.step, required this.zone}): super._();
   
 
 /// The time of the day too.
@@ -903,6 +903,10 @@ class FieldKind_Day extends FieldKind {
  final  String first;
 /// The last day it takes, or empty.
  final  String last;
+/// The minutes between the times it takes, counted from midnight.
+ final  int step;
+/// The time zone its time is in, or empty for the user's own.
+ final  String zone;
 
 /// Create a copy of FieldKind
 /// with the given fields replaced by the non-null parameter values.
@@ -914,18 +918,18 @@ $FieldKind_DayCopyWith<FieldKind_Day> get copyWith => _$FieldKind_DayCopyWithImp
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is FieldKind_Day&&(identical(other.withTime, withTime) || other.withTime == withTime)&&(identical(other.start, start) || other.start == start)&&(identical(other.first, first) || other.first == first)&&(identical(other.last, last) || other.last == last));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FieldKind_Day&&(identical(other.withTime, withTime) || other.withTime == withTime)&&(identical(other.start, start) || other.start == start)&&(identical(other.first, first) || other.first == first)&&(identical(other.last, last) || other.last == last)&&(identical(other.step, step) || other.step == step)&&(identical(other.zone, zone) || other.zone == zone));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,withTime,start,first,last);
+    return Object.hash(runtimeType,withTime,start,first,last,step,zone);
 }
 
 @override
 String toString() {
-    return 'FieldKind.day(withTime: $withTime, start: $start, first: $first, last: $last)';
+    return 'FieldKind.day(withTime: $withTime, start: $start, first: $first, last: $last, step: $step, zone: $zone)';
 }
 
 
@@ -936,7 +940,7 @@ abstract mixin class $FieldKind_DayCopyWith<$Res> implements $FieldKindCopyWith<
   factory $FieldKind_DayCopyWith(FieldKind_Day value, $Res Function(FieldKind_Day) _then) = _$FieldKind_DayCopyWithImpl;
 @useResult
 $Res call({
- bool withTime, String start, String first, String last
+ bool withTime, String start, String first, String last, int step, String zone
 });
 
 
@@ -953,12 +957,14 @@ class _$FieldKind_DayCopyWithImpl<$Res>
 
 /// Create a copy of FieldKind
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? withTime = null,Object? start = null,Object? first = null,Object? last = null,}) {
+@pragma('vm:prefer-inline') $Res call({Object? withTime = null,Object? start = null,Object? first = null,Object? last = null,Object? step = null,Object? zone = null,}) {
   return _then(FieldKind_Day(
 withTime: null == withTime ? _self.withTime : withTime // ignore: cast_nullable_to_non_nullable
 as bool,start: null == start ? _self.start : start // ignore: cast_nullable_to_non_nullable
 as String,first: null == first ? _self.first : first // ignore: cast_nullable_to_non_nullable
 as String,last: null == last ? _self.last : last // ignore: cast_nullable_to_non_nullable
+as String,step: null == step ? _self.step : step // ignore: cast_nullable_to_non_nullable
+as int,zone: null == zone ? _self.zone : zone // ignore: cast_nullable_to_non_nullable
 as String,
   ));
 }

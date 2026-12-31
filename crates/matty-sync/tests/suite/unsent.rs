@@ -396,3 +396,45 @@ async fn a_thread_read_further_elsewhere_is_left_alone() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(sent(&server, "PUT", "read/2000").await.len(), 0);
 }
+
+/// The read is still on its way, and will fail, when the user marks the
+/// thread unread: that is the last word.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_marked_unread_before_the_read_failed_stays_unread() {
+    let team_id = || "t1".to_owned();
+    let root_id = || "root".to_owned();
+    for read in [
+        Command::ReadAllThreads { team_id: team_id() },
+        Command::ReadThread {
+            team_id: team_id(),
+            root_id: root_id(),
+        },
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = cache(dir.path());
+        let server = server(2000, 5, 2000).await;
+        let threads = format!("users/{ME}/teams/t1/threads");
+        on(&server, "PUT", format!("{threads}/root/read/1999"))
+            .answer(thread(1999, 1))
+            .await;
+        wiremock::Mock::given(wiremock::matchers::method("PUT"))
+            .and(wiremock::matchers::path_regex("/threads/.*read"))
+            .respond_with(ResponseTemplate::new(503).set_delay(Duration::from_millis(300)))
+            .mount(&server)
+            .await;
+        let (sync, changes) = spawned_over(Store::open(&path).unwrap(), &server);
+        next(&changes, |change| {
+            matches!(change, ChangeSet::Connection(Connection::Loaded))
+        })
+        .await;
+        sync.send(read);
+        sync.send(Command::UnreadThread {
+            team_id: team_id(),
+            root_id: root_id(),
+        });
+        let unread = async || !sent(&server, "PUT", "root/read/1999").await.is_empty();
+        assert!(until(unread).await);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(kept(&path, Read::Thread), []);
+    }
+}

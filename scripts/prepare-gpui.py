@@ -29,7 +29,7 @@ CRATES = {
         "0.19.0": "be17b688510d934ce13f48a2beba700e11583e281e0fda99c22bb256a14eda73",
     },
     "fontdb": {
-        "0.23.0": "457e789b3d1202543297a350643cf459f836cade38934e7a4cf6a39e7cde2905",
+        "0.24.0": "2660c5e9157bf76d2db1294e4a9feba604ef610819a3b591088d0d8392a3290f",
     },
     "gpui-base": {
         "1.1.0": "3de2f30a2c48143ede7656e7aab45684e39734f2f9eb087f4df2c71ac520c594",

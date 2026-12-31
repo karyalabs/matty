@@ -1,8 +1,11 @@
 //! Whose tray an upload's progress lands in, with several on screen.
 
+use std::sync::Arc;
+
 use gpui_kit::TestAppContext;
+use matty_api::models::FileInfo;
 use matty_api::ws::ConnectionState as Ws;
-use matty_sync::{ChangeSet, Command, Connection};
+use matty_sync::{ChangeSet, Command, Connection, ImageSize};
 
 use super::thread_unread_tests::in_thread;
 use crate::attachments::{AttachmentStatus, UploadSource};
@@ -40,6 +43,29 @@ fn a_file_added_in_threads_finishes_there(cx: &mut TestAppContext) {
             AttachmentStatus::Ready,
             "waits for the connection"
         );
+    });
+}
+
+/// In the browser a pasted file comes to the page: with the caret in the
+/// Threads view's reply box it goes there, not to the channel behind.
+#[gpui_kit::test]
+fn a_file_pasted_in_the_browser_joins_the_reply_in_threads(cx: &mut TestAppContext) {
+    let (view, _engine, cx) = in_thread(cx);
+    view.update_in(cx, |this, window, cx| {
+        let posts = vec![written("root", "general", "ada", "Plan?")];
+        this.apply(&change::thread("root", posts), window, cx);
+    });
+    cx.run_until_parked();
+    let detail = view.read_with(cx, |this, cx| this.threads.read(cx).detail().clone());
+    detail.update_in(cx, |pane, window, cx| {
+        let reply = pane.composer.clone();
+        reply.update(cx, |reply, cx| reply.focus(window, cx));
+    });
+    cx.run_until_parked();
+    view.update_in(cx, |this, window, cx| {
+        this.take_pasted_files(file("/tmp/notes.txt"), window, cx);
+        assert_eq!(detail.read(cx).tray.uploads().len(), 1);
+        assert!(this.channel.read(cx).tray.uploads().is_empty());
     });
 }
 
@@ -162,4 +188,67 @@ fn a_file_in_a_reply_open_twice_finishes_in_both(cx: &mut TestAppContext) {
         });
         assert_eq!(sent, [1, 0], "from the pane in front only");
     });
+}
+
+/// A draft written elsewhere comes with its files' ids only: the tray that
+/// shows it, and the book for the places not on screen, get each file's name,
+/// size and picture as the server says them.
+#[gpui_kit::test]
+fn a_file_of_a_stored_draft_is_named(cx: &mut TestAppContext) {
+    let picture = include_bytes!("../../assets/preview/mockup.png");
+    let (view, _engine, cx) = in_thread(cx);
+    let draft = |channel: &str, file: &str| ChangeSet::Draft {
+        channel_id: channel.into(),
+        root_id: String::new(),
+        draft: Some(Arc::new(matty_api::models::Draft {
+            channel_id: channel.into(),
+            message: "The view".into(),
+            file_ids: vec![file.into()],
+            ..Default::default()
+        })),
+        saved_here: false,
+    };
+    view.update_in(cx, |this, window, cx| {
+        this.open_channel("general".into(), window, cx);
+        this.apply(&draft("general", "f1"), window, cx);
+        this.apply(&draft("elsewhere", "f2"), window, cx);
+        // Deleted before its file was named, and put back after.
+        let key = DraftKey::channel("elsewhere");
+        let deleted = DraftBook::get(cx, &key).unwrap();
+        let files = ["f1", "f2"].map(|id| FileInfo {
+            id: id.into(),
+            name: format!("{id}.png"),
+            size: 2048,
+            ..FileInfo::default()
+        });
+        this.apply(&ChangeSet::FileInfos(Arc::from(files)), window, cx);
+        for id in ["f1", "f2"] {
+            this.apply(&change::image(id, ImageSize::Preview, picture), window, cx);
+        }
+        let shown = this.channel.read(cx).tray.uploads()[0].clone();
+        let kept = |cx: &gpui_kit::App| DraftBook::get(cx, &key).unwrap().uploads[0].clone();
+        let filled = kept(cx);
+        DraftBook::put(key.clone(), Kept::default(), cx);
+        this.undo_drafts(vec![(key.clone(), deleted)], window, cx);
+        for (upload, name) in [(shown, "f1.png"), (filled, "f2.png"), (kept(cx), "f2.png")] {
+            assert_eq!((upload.name.as_ref(), upload.size), (name, 2048));
+            assert!(matches!(upload.source, UploadSource::Image(_)), "{name}");
+        }
+    });
+    // It opens at its own size.
+    view.update_in(cx, |this, window, cx| {
+        this.channel
+            .update(cx, |view, cx| view.preview_upload(&"f1".into(), window, cx));
+    });
+    cx.run_until_parked();
+    let size = view.read_with(cx, |this, cx| {
+        let lightbox = this.channel.read(cx).lightbox.clone();
+        lightbox.read(cx).current().unwrap().size
+    });
+    let drawn = image::load_from_memory(picture).unwrap();
+    let drawn = gpui_kit::size(
+        gpui_kit::px(drawn.width() as f32),
+        gpui_kit::px(drawn.height() as f32),
+    );
+    assert_eq!(size, Some(drawn));
 }

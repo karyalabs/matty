@@ -2,10 +2,11 @@
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:material_ui/material_ui.dart' hide FormField;
 import 'package:matty/files.dart';
 import 'package:matty/integrations.dart';
 import 'package:matty/message.dart';
+import 'package:matty/src/rust/api/integrations.dart';
 import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
 
 import 'support.dart';
@@ -82,6 +83,28 @@ void main() {
     expect(find.text('This field is required.'), findsOneWidget);
     expect(server.sent, isEmpty);
 
+    // Days and times are those the integration takes, where it means them.
+    await tap(find.text('Mon, Jan 11, 2027'));
+    await tester.pumpAndSettle();
+    final days = tester.widget<CalendarDatePicker>(find.byType(CalendarDatePicker));
+    expect((days.firstDate, days.lastDate.day), (DateTime(2027, 1, 4), 15));
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    expect(find.text('Mon, Jan 11, 2027 at 3:00 PM'), findsOneWidget);
+    expect(find.text('Times are in Asia/Kolkata time.'), findsOneWidget);
+    await tap(find.text('Mon, Jan 11, 2027 at 3:00 PM'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Switch to text input mode'));
+    await tester.pumpAndSettle();
+    final time = find.descendant(of: find.byType(Dialog), matching: find.byType(TextField));
+    await tester.enterText(time.at(0), '4');
+    await tester.enterText(time.at(1), '17');
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    expect(find.text('Mon, Jan 11, 2027 at 4:30 PM'), findsOneWidget);
+
     // The integration finds what the user looks for.
     await tap(find.text('Pick a cluster'));
     await waitFor(tester, () => shows('Oslo') && shows('Mumbai'));
@@ -113,7 +136,7 @@ void main() {
       'cluster': 'mumbai',
       'reviewers': hasLength(2),
       'day': '2027-01-11',
-      'start': '2027-01-11T09:30:00Z',
+      'start': '2027-01-11T11:00:00Z',
     });
     expect(server.sent.last['channel_id'], 'design');
     expect(server.sent.last['team_id'], 'team');
@@ -300,5 +323,33 @@ void main() {
     server.prefer('display_settings', 'link_previews', 'false');
     await waitFor(tester, () => !shows('The plan'));
     await stop(tester);
+  });
+
+  test('a time nobody touched is sent as it came', () {
+    // The clocks in Denver show 1:30 twice that night: this is the second.
+    const twice = '2027-11-07T08:30:00Z';
+    final answer = Answer(
+      const FormField(
+        name: 'start',
+        label: 'Start',
+        hint: '',
+        help: '',
+        required_: true,
+        refreshes: false,
+        kind: .day(
+          withTime: true,
+          start: twice,
+          first: '',
+          last: '',
+          step: 30,
+          zone: 'America/Denver',
+        ),
+      ),
+    );
+    int? sent() => (answer.filled.value as FilledValue_Time).at;
+    expect(answer.at, DateTime.utc(2027, 11, 7, 1, 30));
+    expect(sent(), DateTime.parse(twice).millisecondsSinceEpoch);
+    answer.at = DateTime.utc(2027, 11, 7, 12);
+    expect(sent(), DateTime.utc(2027, 11, 7, 19).millisecondsSinceEpoch);
   });
 }
