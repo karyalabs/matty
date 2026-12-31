@@ -1,0 +1,32 @@
+diff --git a/crates/gpui_platform_web/src/events.rs b/crates/gpui_platform_web/src/events.rs
+index 9eb3c6a..782cd40 100644
+--- a/crates/gpui_platform_web/src/events.rs
++++ b/crates/gpui_platform_web/src/events.rs
+@@ -737,6 +737,10 @@ impl WebWindowInner {
+                 }));
+             }
+ 
++            if belongs_to_input_method(event.is_composing(), event.key_code()) {
++                return;
++            }
++
+             let key = dom_key_to_gpui_key(&event);
+ 
+             if is_modifier_only_key(&key) {
+@@ -1270,6 +1274,16 @@ impl WebWindowInner {
+     }
+ }
+ 
++/// Whether an input method took the key a `keydown` reports, so its text
++/// comes with the composition events and the app must not act on the key:
++/// Enter commits, arrows pick a candidate. On macOS Chrome and Safari still
++/// give such a key its own name. The key code is 229 for all of them, and
++/// `isComposing` alone misses two: the key that starts a composition, and in
++/// Safari the Enter that ends one, reported after `compositionend`.
++fn belongs_to_input_method(is_composing: bool, key_code: u32) -> bool {
++    is_composing || key_code == 229
++}
++
+ fn dom_key_to_gpui_key(event: &web_sys::KeyboardEvent) -> String {
+     let key = event.key();
+     match key.as_str() {

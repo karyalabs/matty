@@ -151,6 +151,8 @@ pub mod watch;
 mod web_clipboard;
 #[cfg(target_family = "wasm")]
 pub mod web_files;
+#[cfg(target_family = "wasm")]
+mod web_fonts;
 mod web_keys;
 #[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
 mod web_route;
@@ -353,6 +355,7 @@ pub fn run_web(
         // The browser opens no `mattermost://` links.
         let (_, links_rx) = async_channel::unbounded::<String>();
         launch(links_rx, cx);
+        web_fonts::load_when_needed(cx);
     }));
 }
 

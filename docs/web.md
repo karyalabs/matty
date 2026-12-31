@@ -275,7 +275,15 @@ wheel scrolling, hovering, typing, with the main-thread time of every frame.
   IBM Plex Sans; Matty's own text is Plex too. The wasm doesn't carry the
   Plex files: `index.html` downloads them beside it (hashed names, kept by
   `sw.js`) and hands them over as `window.mattyFonts`, which keeps the app
-  about 1.1 MB further under Cloudflare's 25 MiB file limit.
+  about 1.1 MB further under Cloudflare's 25 MiB file limit. What Plex lacks
+  is drawn with the browser's own fonts, letter by letter, which suits
+  Chinese, Japanese, Korean, Hebrew, Hindi and Thai but not Arabic and
+  Persian, whose letters join. For those, `web_fonts.rs` downloads IBM Plex
+  Sans Arabic (about 480 KB) the first time a message needs it.
+- **Input methods.** `node scripts/web-ime.mjs <dist dir or URL>` types
+  Japanese through Chrome's composition events and checks that Enter chooses
+  a word before it sends one. The checks by hand are in
+  [journeys/input-methods.md](journeys/input-methods.md).
 - **Notifications.** The browser's Notification API, asked for on the first
   click or key press (`matty-notify` `web.rs`). When the browser blocks them,
   Settings → Notifications says so and where to allow them again.

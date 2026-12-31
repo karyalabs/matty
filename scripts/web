@@ -163,6 +163,20 @@ build() {
         sed -i.bak -e "s|\./matty-web-$name\.ttf|./matty-web-$name-$font_hash.ttf|" "$app/index.html"
         rm "$app/index.html.bak"
     done
+    # Fonts the app asks for when text needs them (web_fonts.rs). index.html
+    # names them without their extension, so sw.js doesn't keep them for
+    # everyone.
+    for font in "$crate"/assets/fonts/*.ttf; do
+        name="$(basename "$font" .ttf)"
+        font_hash="$(shasum -a 256 < "$font" | cut -c1-16)"
+        cp "$font" "$app/matty-web-$name-$font_hash.ttf"
+        if ! grep -q "\"$name\"" "$app/index.html"; then
+            echo "error: index.html doesn't name $name" >&2
+            exit 1
+        fi
+        sed -i.bak -e "s|\"$name\"|\"$name-$font_hash\"|" "$app/index.html"
+        rm "$app/index.html.bak"
+    done
     if grep -q 'matty-web\.js\|matty-web_bg\.wasm\|matty-web-IBMPlex[A-Za-z]*-[A-Za-z]*\.ttf' "$app/index.html"; then
         echo "error: index.html still names an unhashed app file" >&2
         exit 1

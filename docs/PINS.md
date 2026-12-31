@@ -11,10 +11,11 @@ silently**: a pin change is its own pull request that updates this table.
 | gpuicn | `=0.18.3` (tag `v0.18.3`), crate mode, `syntect` on native | crates.io `gpuicn` | 2026-12-30, release automation |
 | GPUI Kit | `gpui-kit =1.1.0` (`69b14e8`), features `gpui-pre` (Kit's name for "use GPUI"; it pulls the official crates), `x11` and `component` | gpuicn `release-pins.toml` `[gpui_kit]` | 2026-12-21, Claude for Arya |
 | GPUI runtime | `gpui_platform =0.3.0` (official GPUI, zed-industries/gpui tag `v0.3.0`, `531fd5d`) | gpuicn `release-pins.toml` `[gpui]` | 2026-12-16, Claude for Arya |
-| GPUI patches | Upstream v0.3.0 with Matty’s thirty-nine local patches | [Pinned commit, order and expected tree](../patches/gpui/series.json) | 2026-12-29, Claude for Arya |
+| GPUI patches | Upstream v0.3.0 with Matty’s forty-two local patches | [Pinned commit, order and expected tree](../patches/gpui/series.json) | 2026-12-29, Claude for Arya |
 | GPUI Kit patches | `gpui-base` 1.1.0 from crates.io with Matty's local patches (no break right after a link's `https://`, #2151; dragging text into and out of a selection; a box saying that its text may be moved; text drawn for the first time redraws the whole window to learn the selection order only while a selection runs across texts; a wrapped line's row widths read from the glyphs at its wraps; opening or closing a dialog redraws only the view it is in; a scrollbar fades without the view around it being drawn again) | [patches/gpui-base](../patches/gpui-base) and the checksum in `scripts/prepare-gpui.py` | 2026-12-25, Claude for Arya |
 | gpui-icons | `=0.11.0` (Lucide 1.89.0) | gpuicn `release-pins.toml` `[gpui_icons]` | 2026-12-16, Claude for Arya |
 | IBM Plex Sans and Mono fonts | Google Fonts static instances (Plex Sans v23, Plex Mono v20; Mono Medium given the typographic family name "IBM Plex Mono" so it joins its family), `crates/matty-app/assets/fonts` | Google Fonts API, OFL | 2026-11-07, Claude for Arya |
+| IBM Plex Sans Arabic font, web only | google/fonts `ofl/ibmplexsansarabic`, Regular and SemiBold, `crates/matty-web/assets/fonts` | [google/fonts](https://github.com/google/fonts/tree/main/ofl/ibmplexsansarabic), OFL | 2026-12-31, Claude for Arya |
 | Web toolchain | `nightly-2026-11-28` with `rust-src` (atomics, `-Z build-std`), wasm-bindgen CLI = Cargo.lock's `wasm-bindgen`, binaryen 132 | gpuicn `release-pins.toml` `[wasm]`; `scripts/web` | 2026-12-09, Claude for Arya |
 
 ## How gpuicn is consumed
@@ -180,6 +181,16 @@ hangs is waited for once, for a few seconds, and not for as long as it hangs.
 The thirty-ninth adds `Window::hide_window`, which takes a window off the
 screen and the taskbar on X11 and Wayland and keeps its view; activating it
 brings it back where it was.
+The fortieth leaves the web app's keys to the browser's input method while it
+composes (#170). The browser still reports each of them, as key code 229 or with
+`isComposing`, and GPUI typed the first letter a second time, and took the
+Enter that chooses a word for its own.
+The forty-first draws text on the web that no loaded font has. Letters of
+scripts that stand alone, such as Chinese, Japanese, Hebrew, Hindi and Thai,
+come from the browser's own fonts, as emoji did; they were empty boxes.
+Joined scripts such as Arabic need a font of their own (docs/web.md).
+The forty-second lets a test compose text: `simulate_composition` and
+`simulate_commit` on `VisualTestContext`.
 Cargo points all 19 GPUI
 packages at the same workspace because sibling crates use path dependencies.
 Mixing sources would give the same GPUI types separate identities. gpuicn
