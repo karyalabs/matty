@@ -26,7 +26,8 @@ Fixed, Removed.
 - A bot's message card shows even when the bot left a text field empty or sent a number there. The whole card was missing before.
 - Forms that integrations open keep to the days and times they ask for on Mattermost 12, which sends these in a new way that Matty did not read. A form that names a time zone shows and sends its time in that zone.
 - Opening a channel with more than 60 unread messages shows all of them. Matty showed the first 60 only and marked the channel read.
-- What you do without a connection now reaches the server once it is back: messages and threads you read, "Mark all as read" in Threads, sidebar categories you fold, and drafts you write or clear.
+- What you do without a connection now reaches the server once it is back: messages and threads you read, "Mark all as read" in Threads, sidebar categories you fold, drafts you write or clear, and private notes, saved replies and settings you change. Notes, replies and settings are lost if you quit Matty before it connects again.
+- **Send now** on a scheduled message no longer sends it a second time at its planned time when the connection drops just then.
 - Your first message to someone no longer sits under "Loading older messages" for good.
 - A draft sent from another tab or device no longer stays in the message box.
 - A draft's pictures and files show their picture, name and size after a restart or on another device.
