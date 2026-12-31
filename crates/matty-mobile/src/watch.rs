@@ -95,6 +95,7 @@ pub fn start(
             }
         })
         .map_err(|error| error.to_string())?;
+    sync.send(Command::ShowPreferences);
     sync.send(Command::ShowCache);
     sync.send(Command::Connect { client });
     watches(|watches| watches.insert(key.clone(), Watch { sync, thread }));

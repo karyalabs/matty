@@ -746,6 +746,9 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   /// `POST users/logout`.
   final holds = <String, Completer<void>>{};
 
+  /// It can't be reached.
+  bool away = false;
+
   /// Whether messages can carry files.
   bool takesFiles = true;
 
@@ -1196,6 +1199,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   final _seqs = <int>[];
 
   Future<void> _answer(HttpRequest request) async {
+    if (away) return (await request.response.detachSocket(writeHeaders: false)).destroy();
     final path = request.uri.path.replaceFirst('/api/v4/', '');
     if (secret != null && request.headers.value('X-Mattermost-Preauth-Secret') != secret) {
       request.response

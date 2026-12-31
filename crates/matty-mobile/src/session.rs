@@ -544,6 +544,8 @@ fn open(
         })
         .map_err(|error| error.to_string())?;
     session.send(Command::ShowPreviews);
+    // Before the messages: whom the user hides counts for those.
+    session.send(Command::ShowPreferences);
     session.send(Command::ShowCache);
     let old = if is_passed(opening) {
         Some(session.clone())

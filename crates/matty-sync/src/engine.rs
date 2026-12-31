@@ -92,6 +92,9 @@ pub enum Command {
     /// sidebar from now on, for an app that shows the last message under
     /// each direct message.
     ShowPreviews,
+    /// Sends [`ChangeSet::AccountPreferences`](crate::ChangeSet::AccountPreferences)
+    /// with those the cache has, for an app that starts with no connection.
+    ShowPreferences,
     /// The channel the app will likely open once the sidebar is in: its
     /// posts are fetched as soon as the account has loaded, side by side
     /// with the teams, instead of a round trip after them. Send it after
@@ -1411,6 +1414,12 @@ impl Engine {
                     publish_drafts(&tx, dirty)?;
                 }
                 Command::ShowPreviews => self.previews = true,
+                Command::ShowPreferences => {
+                    let kept = account_preferences(&all_preferences(&tx)?);
+                    if !kept.is_empty() {
+                        dirty.direct.push(ChangeSet::AccountPreferences(kept));
+                    }
+                }
                 Command::SignOut => {
                     // Nothing queued in this session may go out under the
                     // next, even if the cache outlives the sign out (#194).
