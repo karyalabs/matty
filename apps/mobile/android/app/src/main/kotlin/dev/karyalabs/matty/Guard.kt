@@ -106,7 +106,11 @@ class Guard(private val activity: Activity, messenger: BinaryMessenger) {
         if (coversAway) activity.window.setFlags(if (isAway) FLAG_SECURE else 0, FLAG_SECURE)
     }
 
-    /** `open`, `canceled`, or `unsecured` when the phone has no screen lock. */
+    /**
+     * `open`, `canceled`, or `unsecured` when the phone has no screen lock.
+     * `dismissed` is `canceled` on a screen of its own, which the app hears
+     * before it is told that it is back.
+     */
     private fun unlock(reason: String, answer: MethodChannel.Result) {
         val keyguard = activity.getSystemService(KeyguardManager::class.java)
         if (!keyguard.isDeviceSecure) return answer.success("unsecured")
@@ -155,7 +159,7 @@ class Guard(private val activity: Activity, messenger: BinaryMessenger) {
             return true
         }
         if (request != REQUEST) return false
-        asked?.success(if (result == Activity.RESULT_OK) "open" else "canceled")
+        asked?.success(if (result == Activity.RESULT_OK) "open" else "dismissed")
         asked = null
         return true
     }

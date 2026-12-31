@@ -275,7 +275,9 @@ class Phone {
   static const _channel = MethodChannel('matty/notifications');
   final calls = <MethodCall>[];
   final TestDefaultBinaryMessenger _messenger;
-  Map<String, String>? _tapped;
+
+  /// The notification that was tapped, until the app asks.
+  Map<String, String>? tapped;
 
   /// When the user allows notifications, if not at once.
   Completer<void>? allowed;
@@ -290,11 +292,14 @@ class Phone {
     _messenger.setMockMethodCallHandler(_channel, (call) async {
       calls.add(call);
       if (call.method == 'register') await allowed?.future;
+      final tapped = this.tapped;
+      // It names each only once.
+      if (call.method == 'tapped') this.tapped = null;
       return switch (call.method) {
         'app' => app,
         'register' => {'token': token, 'sandbox': true},
         'key' => 'a2V5',
-        'tapped' => _tapped,
+        'tapped' => tapped,
         _ => null,
       };
     });
@@ -311,7 +316,7 @@ class Phone {
   }
 
   Future<void> tap(Map<String, String> notification) async {
-    _tapped = notification;
+    tapped = notification;
     final call = _channel.codec.encodeMethodCall(const MethodCall('tapped'));
     await _messenger.handlePlatformMessage(_channel.name, call, (_) {});
   }
