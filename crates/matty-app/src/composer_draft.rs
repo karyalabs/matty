@@ -148,6 +148,13 @@ impl DraftBook {
             .unwrap_or_default()
     }
 
+    /// Gives a stored draft's file its name, size and picture.
+    pub fn fill(file: &Upload, cx: &mut App) {
+        for kept in cx.default_global::<Self>().kept.values_mut() {
+            crate::attachments::fill(&mut kept.uploads, file);
+        }
+    }
+
     /// Records an upload's progress for a draft that is not on screen.
     /// Returns the draft to save again when its files changed on the server.
     pub fn set_upload_status(

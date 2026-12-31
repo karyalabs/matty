@@ -289,6 +289,9 @@ pub(crate) enum Loaded {
     Deleted { post_id: String },
     /// The read state after marking a post unread.
     Unread(Box<matty_api::models::ChannelUnreadAt>),
+    /// What the user read, up to where: the server could not be reached, so
+    /// it is told with the next load.
+    ReadUnsent(Vec<(matty_store::unsent::Read, String, i64)>),
     /// A reaction the store already shows did not reach the server.
     /// `error` is `None` when the server could not be reached.
     ReactFailed {
@@ -850,7 +853,13 @@ fn dm_partners<'a>(channels: &'a [Channel], me: &'a str) -> impl Iterator<Item =
     direct.filter_map(move |channel| sidebar::dm_partner(&channel.name, me))
 }
 
-/// Fetches an opened channel's posts around the first unread.
+/// Pages fetched past the first unread's to reach a channel's newest post, and
+/// posts on each: with [`OPEN_LIMIT`]'s they stay within what an open channel
+/// keeps loaded.
+const REST_PAGES: usize = 2;
+const REST_PAGE: u32 = 200;
+
+/// Fetches an opened channel's posts around the first unread, up to the newest.
 pub(crate) async fn open_channel(
     client: Client,
     user_id: String,
@@ -877,6 +886,9 @@ pub(crate) async fn open_channel(
         let query = PostsQuery::latest(OPEN_LIMIT * 2).collapsed_threads(collapsed_threads);
         posts = client.channel_posts(&channel_id, &query).await;
     }
+    if let Ok(list) = posts {
+        posts = up_to_newest(&client, &channel_id, list, collapsed_threads).await;
+    }
     let _ = results.send(match posts {
         Ok(posts) => Loaded::Posts {
             channel_id,
@@ -888,6 +900,43 @@ pub(crate) async fn open_channel(
             error: error.to_string(),
         },
     });
+}
+
+/// `list` with every post after it. The latest posts of an open channel run on
+/// to the newest: with the rest left out they would end early, with nothing to
+/// say so, and count as read. Where too many follow, or they don't come, the
+/// newest page alone comes instead, and older ones load from there.
+async fn up_to_newest(
+    client: &Client,
+    channel_id: &str,
+    mut list: PostList,
+    collapsed_threads: bool,
+) -> Result<PostList, ApiError> {
+    for _ in 0..REST_PAGES {
+        let Some(last) = list.order.first().filter(|_| !list.next_post_id.is_empty()) else {
+            return Ok(list);
+        };
+        let query = PostsQuery::after(last, REST_PAGE).collapsed_threads(collapsed_threads);
+        let mut rest = match client.channel_posts(channel_id, &query).await {
+            Ok(rest) => rest,
+            Err(error) => {
+                tracing::warn!(%error, channel_id, "could not load the posts up to the newest");
+                break;
+            }
+        };
+        if rest.order.is_empty() {
+            return Ok(list);
+        }
+        rest.order.append(&mut list.order);
+        list.order = rest.order;
+        list.posts.extend(rest.posts);
+        list.next_post_id = rest.next_post_id;
+    }
+    if list.next_post_id.is_empty() {
+        return Ok(list);
+    }
+    let query = PostsQuery::latest(OPEN_LIMIT * 2).collapsed_threads(collapsed_threads);
+    client.channel_posts(channel_id, &query).await
 }
 
 /// A post and a page of its channel on either side, to jump to it. All three

@@ -275,6 +275,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int dco_decode_box_autoadd_u_32(dynamic raw);
 
   @protected
+  WallTime dco_decode_box_autoadd_wall_time(dynamic raw);
+
+  @protected
   Webhook dco_decode_box_autoadd_webhook(dynamic raw);
 
   @protected
@@ -850,6 +853,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
 
   @protected
+  WallTime? dco_decode_opt_box_autoadd_wall_time(dynamic raw);
+
+  @protected
   Webhook? dco_decode_opt_box_autoadd_webhook(dynamic raw);
 
   @protected
@@ -1022,6 +1028,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Version dco_decode_version(dynamic raw);
+
+  @protected
+  WallTime dco_decode_wall_time(dynamic raw);
 
   @protected
   Webhook dco_decode_webhook(dynamic raw);
@@ -1293,6 +1302,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
+  WallTime sse_decode_box_autoadd_wall_time(SseDeserializer deserializer);
 
   @protected
   Webhook sse_decode_box_autoadd_webhook(SseDeserializer deserializer);
@@ -1936,6 +1948,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
+  WallTime? sse_decode_opt_box_autoadd_wall_time(SseDeserializer deserializer);
+
+  @protected
   Webhook? sse_decode_opt_box_autoadd_webhook(SseDeserializer deserializer);
 
   @protected
@@ -2114,6 +2129,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Version sse_decode_version(SseDeserializer deserializer);
+
+  @protected
+  WallTime sse_decode_wall_time(SseDeserializer deserializer);
 
   @protected
   Webhook sse_decode_webhook(SseDeserializer deserializer);
@@ -2489,6 +2507,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_wall_time(
+    WallTime self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_webhook(Webhook self, SseSerializer serializer);
@@ -3307,6 +3331,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_wall_time(
+    WallTime? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_webhook(
     Webhook? self,
     SseSerializer serializer,
@@ -3506,6 +3536,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_version(Version self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_wall_time(WallTime self, SseSerializer serializer);
 
   @protected
   void sse_encode_webhook(Webhook self, SseSerializer serializer);
