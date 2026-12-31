@@ -62,6 +62,9 @@ pub enum CoreEvent {
         channel_id: String,
         /// What there is to know.
         about: ChannelAbout,
+        /// The channel itself where Home does not list it, as it is in another
+        /// team.
+        elsewhere: Option<ChannelRow>,
     },
     /// A channel's pinned messages, newest first.
     Pinned {
