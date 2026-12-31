@@ -1,0 +1,137 @@
+//! The full-text index over cached posts.
+
+use matty_api::models::Post;
+use matty_store::search_index::{self, Piece};
+use matty_store::{Store, posts};
+
+fn post(id: &str, message: &str) -> Post {
+    Post {
+        id: id.into(),
+        channel_id: "c".into(),
+        user_id: "u".into(),
+        create_at: 1,
+        update_at: 1,
+        message: message.into(),
+        ..Post::default()
+    }
+}
+
+fn piece(text: &str) -> Piece {
+    let prefix = text.ends_with('*');
+    Piece {
+        text: text.trim_end_matches('*').into(),
+        prefix,
+    }
+}
+
+/// The ids of the posts the index has for these pieces, in order.
+fn held(store: &Store, pieces: &[&str], most: usize) -> Option<Vec<String>> {
+    let pieces: Vec<Piece> = pieces.iter().map(|text| piece(text)).collect();
+    let rows = search_index::rows(store.conn(), &pieces, most).unwrap()?;
+    let mut ids: Vec<String> = rows
+        .iter()
+        .map(|row| {
+            store
+                .conn()
+                .query_row("SELECT id FROM posts WHERE rowid = ?1", [row], |r| r.get(0))
+                .unwrap()
+        })
+        .collect();
+    ids.sort();
+    Some(ids)
+}
+
+#[test]
+fn a_cache_without_the_index_says_so() {
+    let store = Store::open_in_memory().unwrap();
+    posts::insert_posts(store.conn(), &[post("a", "deploy now")]).unwrap();
+    assert!(!search_index::exists(store.conn()).unwrap());
+    assert_eq!(held(&store, &["deploy*"], 10), None);
+}
+
+#[test]
+fn the_index_follows_posts_as_they_come_change_and_go() {
+    let store = Store::open_in_memory().unwrap();
+    let conn = store.conn();
+    posts::insert_posts(conn, &[post("a", "Deploy now"), post("b", "a deployment")]).unwrap();
+    search_index::build(conn).unwrap();
+    // Building again changes nothing.
+    search_index::build(conn).unwrap();
+    assert_eq!(held(&store, &["deploy*"], 10).unwrap(), ["a", "b"]);
+    assert_eq!(held(&store, &["deploy"], 10).unwrap(), ["a"]);
+    assert_eq!(held(&store, &["deploy*", "now"], 10).unwrap(), ["a"]);
+    assert_eq!(held(&store, &["zebra*"], 10).unwrap(), [""; 0]);
+
+    posts::insert_posts(conn, &[post("c", "foo_bar deploys")]).unwrap();
+    assert_eq!(held(&store, &["deploy*"], 10).unwrap(), ["a", "b", "c"]);
+    // `_` is inside a word.
+    assert_eq!(held(&store, &["bar*"], 10).unwrap(), [""; 0]);
+    assert_eq!(held(&store, &["foo*"], 10).unwrap(), ["c"]);
+
+    let mut edited = post("a", "rolled back");
+    edited.update_at = 2;
+    posts::insert_posts(conn, &[edited]).unwrap();
+    assert_eq!(held(&store, &["deploy*"], 10).unwrap(), ["b", "c"]);
+    assert_eq!(held(&store, &["rolled*"], 10).unwrap(), ["a"]);
+
+    posts::mark_deleted(conn, "b", 5).unwrap();
+    posts::remove_post(conn, "c").unwrap();
+    assert_eq!(held(&store, &["deploy*"], 10).unwrap(), [""; 0]);
+    conn.execute_batch("INSERT INTO posts_search (posts_search) VALUES ('integrity-check')")
+        .unwrap();
+}
+
+/// A word in many posts is not looked up: the caller reads the newest
+/// posts instead. A rarer word beside it still narrows the search.
+#[test]
+fn a_common_word_is_left_to_the_caller() {
+    let store = Store::open_in_memory().unwrap();
+    let many: Vec<Post> = (0..20)
+        .map(|i| {
+            post(
+                &format!("p{i:02}"),
+                if i == 3 { "deploy zebra" } else { "deploy" },
+            )
+        })
+        .collect();
+    posts::insert_posts(store.conn(), &many).unwrap();
+    posts::insert_posts(store.conn(), &[post("q", "deployment")]).unwrap();
+    search_index::build(store.conn()).unwrap();
+    assert_eq!(held(&store, &["deploy*"], 20), None);
+    assert_eq!(held(&store, &["deploy"], 19), None);
+    assert_eq!(held(&store, &["deploy"], 20).map(|ids| ids.len()), Some(20));
+    assert_eq!(
+        held(&store, &["deploy*"], 21).map(|ids| ids.len()),
+        Some(21)
+    );
+    assert_eq!(held(&store, &["deploy*", "zebra*"], 5).unwrap(), ["p03"]);
+}
+
+/// The index is no part of the numbered schema, so a Matty from before it
+/// opens the cache, and what that Matty writes is indexed by the cache's
+/// own triggers.
+#[test]
+fn an_older_matty_opens_an_indexed_cache_and_keeps_the_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.sqlite");
+    let version = {
+        let store = Store::open(&path).unwrap();
+        let before = matty_store::schema_version(store.conn()).unwrap();
+        search_index::build(store.conn()).unwrap();
+        assert_eq!(matty_store::schema_version(store.conn()).unwrap(), before);
+        before
+    };
+    // As any Matty writes a post: plain SQL, knowing nothing of the index.
+    let older = rusqlite::Connection::open(&path).unwrap();
+    older
+        .execute(
+            "INSERT INTO posts (id, channel_id, user_id, create_at, message)
+             VALUES ('old', 'c', 'u', 1, 'written by an older build')",
+            [],
+        )
+        .unwrap();
+    drop(older);
+    let store = Store::open(&path).unwrap();
+    assert_eq!(matty_store::schema_version(store.conn()).unwrap(), version);
+    assert_eq!(held(&store, &["older*"], 10).unwrap(), ["old"]);
+}

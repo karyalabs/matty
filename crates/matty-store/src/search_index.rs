@@ -1,0 +1,154 @@
+//! A full-text index over the text of cached posts, for searches that name
+//! no channel: without it such a search reads every post in the cache.
+//!
+//! It is not part of the numbered schema. [`build`] adds it to a cache
+//! that has none, and triggers on `posts` keep it right from then on, in
+//! this Matty and in an older one that opens the same file: the schema
+//! version does not move, so an older Matty still opens the cache.
+//!
+//! The index only narrows a search. It answers "which posts hold a word
+//! that starts with these letters", and the caller still reads each of
+//! those posts to decide, so a search finds what it found without it.
+
+use rusqlite::{Connection, OptionalExtension as _};
+
+use crate::Result;
+
+/// `detail=none` keeps only which posts hold a word, a quarter of the size
+/// of the usual index: the caller checks phrases itself. `_` is part of a
+/// word, and private-use characters are not, as the search has them.
+const CREATE: &str = "
+CREATE VIRTUAL TABLE posts_search USING fts5(
+    message, content = 'posts', content_rowid = 'rowid', detail = none,
+    tokenize = \"unicode61 remove_diacritics 0 tokenchars '_' categories 'L* N*'\"
+);
+INSERT INTO posts_search (posts_search) VALUES ('rebuild');
+-- Tidy the index less eagerly than it does by itself (at 4): storing a
+-- page of posts takes half as long, and a search no longer.
+INSERT INTO posts_search (posts_search, rank) VALUES ('automerge', 16);
+-- How many posts hold each word. It stores nothing of its own.
+CREATE VIRTUAL TABLE posts_search_words USING fts5vocab(posts_search, row);
+CREATE TRIGGER posts_search_insert AFTER INSERT ON posts BEGIN
+    INSERT INTO posts_search (rowid, message) VALUES (new.rowid, new.message);
+END;
+CREATE TRIGGER posts_search_delete AFTER DELETE ON posts BEGIN
+    INSERT INTO posts_search (posts_search, rowid, message)
+    VALUES ('delete', old.rowid, old.message);
+END;
+CREATE TRIGGER posts_search_update AFTER UPDATE OF message ON posts
+WHEN old.message IS NOT new.message BEGIN
+    INSERT INTO posts_search (posts_search, rowid, message)
+    VALUES ('delete', old.rowid, old.message);
+    INSERT INTO posts_search (rowid, message) VALUES (new.rowid, new.message);
+END;
+";
+
+/// Whether the cache has the index.
+pub fn exists(conn: &Connection) -> Result<bool> {
+    let found = conn
+        .prepare_cached(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'posts_search'",
+        )?
+        .query_row([], |_| Ok(()))
+        .optional()?;
+    Ok(found.is_some())
+}
+
+/// Adds the index over every cached post, and the triggers that keep it.
+/// Nothing when it is there. One transaction: about two seconds for
+/// half a million posts.
+pub fn build(conn: &Connection) -> Result<()> {
+    if exists(conn)? {
+        return Ok(());
+    }
+    conn.execute_batch(&format!(
+        "SAVEPOINT search_index; {CREATE} RELEASE search_index;"
+    ))
+    .inspect_err(|_| {
+        let _ = conn.execute_batch("ROLLBACK TO search_index; RELEASE search_index;");
+    })?;
+    Ok(())
+}
+
+/// Part of a word a post must hold for a search to find it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Piece {
+    /// Lowercase ASCII letters, digits and `_`.
+    pub text: String,
+    /// Whether a longer word that starts with it counts.
+    pub prefix: bool,
+}
+
+/// The posts that hold every piece, as row ids in no order; `None` when
+/// the cache has no index, or when every piece is in more than `most`
+/// posts: then reading the newest posts first finds a page soon, and
+/// sooner than the index lists them. Pieces that common are not looked
+/// up, so the posts found may lack them.
+pub fn rows(conn: &Connection, pieces: &[Piece], most: usize) -> Result<Option<Vec<i64>>> {
+    if pieces.is_empty() || !exists(conn)? {
+        return Ok(None);
+    }
+    let mut query = String::new();
+    for (at, piece) in pieces.iter().enumerate() {
+        debug_assert!(!piece.text.is_empty());
+        debug_assert!(
+            piece
+                .text
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        );
+        if pieces[..at].contains(piece) || !held_by_at_most(conn, piece, most)? {
+            continue;
+        }
+        if !query.is_empty() {
+            query.push_str(" AND ");
+        }
+        query.push('"');
+        query.push_str(&piece.text);
+        query.push_str(if piece.prefix { "\"*" } else { "\"" });
+    }
+    if query.is_empty() {
+        return Ok(None);
+    }
+    let mut statement =
+        conn.prepare_cached("SELECT rowid FROM posts_search WHERE posts_search MATCH ?1")?;
+    let rows = statement
+        .query_map([query], |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<i64>>>()?;
+    Ok(Some(rows))
+}
+
+/// Whether no more than `most` posts hold the piece, counting a post once
+/// for each of its words that start with a prefix. It stops counting at
+/// the first word that is too common.
+fn held_by_at_most(conn: &Connection, piece: &Piece, most: usize) -> Result<bool> {
+    // The word itself first: listing its posts stops as soon as there are
+    // too many, and counting them does not.
+    let mut posts = conn.prepare_cached(
+        "SELECT rowid FROM posts_search WHERE posts_search MATCH ?1 LIMIT 1 OFFSET ?2",
+    )?;
+    if posts.exists((format!("\"{}\"", piece.text), most as i64))? {
+        return Ok(false);
+    }
+    if !piece.prefix {
+        return Ok(true);
+    }
+    // Every word that starts with the piece sorts before the piece with
+    // its last character one higher; `z` is below `{`, so that is ASCII.
+    let mut end = piece.text.clone().into_bytes();
+    if let Some(last) = end.last_mut() {
+        *last += 1;
+    }
+    let end = String::from_utf8_lossy(&end);
+    let mut statement =
+        conn.prepare_cached("SELECT doc FROM posts_search_words WHERE term >= ?1 AND term < ?2")?;
+    let mut rows = statement.query((&piece.text, end.as_ref()))?;
+    let mut held = 0;
+    while let Some(row) = rows.next()? {
+        held += row.get::<_, i64>(0)?;
+        if held > most as i64 {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}

@@ -11,6 +11,7 @@ mod migrations;
 mod open;
 pub mod outbox;
 pub mod posts;
+pub mod search_index;
 pub mod sidebar;
 mod sidebar_cache;
 pub mod unsent;

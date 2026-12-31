@@ -20,6 +20,7 @@ use matty_model::search_terms;
 use matty_model::sidebar::UnreadMode;
 use matty_store::evict::{KEEP_POSTS_PER_CHANNEL, evict_to};
 use matty_store::posts::{self, Window};
+use matty_store::search_index;
 use matty_store::sidebar;
 use matty_store::unsent::{self, KeptDraft, Read};
 use matty_store::{Store, StoreError};
@@ -65,6 +66,9 @@ const STILL_FOR: Duration = Duration::from_secs(10);
 /// still sending what the system took, and the server may be making previews,
 /// so a reconnect in that time must not fail a file that is getting there.
 const STILL_FOR_SENT: Duration = Duration::from_secs(60);
+/// How long after it starts an engine builds a missing search index over
+/// a cache that has posts.
+const SEARCH_INDEX_AFTER: Duration = Duration::from_secs(60);
 /// How long commands wait when the database could not take them.
 const STORE_AGAIN: Duration = Duration::from_secs(1);
 /// How long after lost events caused a full sync more of them cause another.
@@ -913,6 +917,8 @@ pub(crate) struct Engine {
     /// The cache cap Settings asked for, and when eviction last ran.
     cache_cap: Option<i64>,
     evicted_at: Option<Instant>,
+    /// When this engine started, until it has seen to the search index.
+    search_index_due: Option<Instant>,
     open_threads: BTreeSet<String>,
     open_thread_lists: BTreeSet<String>,
     subscribers: Vec<async_channel::Sender<ChangeSet>>,
@@ -1059,6 +1065,7 @@ impl Engine {
             failed_channels: BTreeSet::new(),
             cache_cap: None,
             evicted_at: None,
+            search_index_due: Some(Instant::now()),
             open_threads: BTreeSet::new(),
             open_thread_lists: BTreeSet::new(),
             subscribers: Vec::new(),
@@ -1166,6 +1173,38 @@ impl Engine {
         }
         if let Some(session) = self.session.take() {
             session.load.abort();
+        }
+    }
+
+    /// Gives a cache from an older Matty its search index. A new cache
+    /// gets it at once. One with posts waits a minute, so the seconds it
+    /// takes are not spent while the app starts.
+    fn index_search(&mut self) {
+        let Some(started) = self.search_index_due else {
+            return;
+        };
+        let conn = self.store.conn();
+        let wait = match search_index::exists(conn) {
+            Ok(true) => None,
+            Ok(false) => match posts::any(conn) {
+                Ok(true) => Some(SEARCH_INDEX_AFTER),
+                Ok(false) => Some(Duration::ZERO),
+                Err(_) => None,
+            },
+            Err(_) => None,
+        };
+        let Some(wait) = wait else {
+            self.search_index_due = None;
+            return;
+        };
+        if started.elapsed() < wait {
+            return;
+        }
+        self.search_index_due = None;
+        let began = Instant::now();
+        match search_index::build(conn) {
+            Ok(()) => tracing::info!(took = ?began.elapsed(), "built the search index"),
+            Err(error) => tracing::warn!(%error, "could not build the search index"),
         }
     }
 
@@ -2561,6 +2600,7 @@ impl Engine {
                 Err(error) => tracing::warn!(%error, "could not clear cached media"),
             }
         }
+        self.index_search();
         self.evict(evict_now);
         // The user waits for the server now: a message stays queued until the
         // socket is back, and an open channel gets no news.
@@ -6224,9 +6264,24 @@ impl CachedSearch {
         if (channels.is_empty() && !within.is_empty()) || (authors.is_empty() && !from.is_empty()) {
             return Ok(Vec::new());
         }
+        // With no channel named every post would be read. The index knows
+        // the few that hold a rare word; a common one is soon found anyway.
+        let held = if channels.is_empty() {
+            let mut pieces = Vec::new();
+            for word in &words {
+                indexed_pieces(word, &mut pieces);
+            }
+            search_index::rows(conn, &pieces, INDEXED_ROWS)?
+        } else {
+            None
+        };
+        if held.as_ref().is_some_and(Vec::is_empty) {
+            return Ok(Vec::new());
+        }
         let narrow = posts::Narrow {
             channels: &channels,
             authors: &authors,
+            rows: held.as_deref(),
         };
         let mut lowered = String::new();
         let matches = |post: &posts::Scanned<'_>| {
@@ -6254,6 +6309,58 @@ impl CachedSearch {
         let mut found = posts::find(conn, team, narrow, skip, per_page, matches)?;
         posts::with_followed_threads(conn, &mut found)?;
         Ok(found)
+    }
+}
+
+/// The most posts a search takes from the index. More hold a common word,
+/// and reading the newest posts first finds a page of those sooner than
+/// sorting them all.
+const INDEXED_ROWS: usize = 2_000;
+
+/// Adds what the search index can look up of `word`, as [`Lowered::holds`]
+/// reads it: the runs of ASCII letters, digits and `_` in it that are sure
+/// to start a word in any post that holds it. The index splits words at
+/// every other ASCII character, as `holds` does. What it does with the
+/// rest of Unicode is its own business, so a run after such a character is
+/// left out, and one before it may be the start of a longer word.
+fn indexed_pieces(word: &str, pieces: &mut Vec<search_index::Piece>) {
+    let phrase = word.contains(' ');
+    let needle = if phrase {
+        word
+    } else {
+        word.trim_end_matches('*')
+    };
+    // A phrase may start in the middle of a word; a word may not.
+    let mut starts_word = !phrase;
+    let mut run = String::new();
+    let mut chars = needle.chars().peekable();
+    while let Some(c) = chars.next() {
+        let in_word = c.is_ascii_alphanumeric() || c == '_';
+        if in_word {
+            run.push(c.to_ascii_lowercase());
+        }
+        let next = chars.peek();
+        let ends = !in_word || next.is_none_or(|c| !(c.is_ascii_alphanumeric() || *c == '_'));
+        if ends && !run.is_empty() {
+            let prefix = next.is_none_or(|c| !c.is_ascii());
+            // A capital dotted I is lowercased to "i" and a dot above, and
+            // the index folds it its own way: an "i" that more may follow
+            // is not looked up. Nor is a single letter, which is in most
+            // posts.
+            if prefix && run.ends_with('i') {
+                run.pop();
+            }
+            if starts_word && !(prefix && run.len() < 2) {
+                pieces.push(search_index::Piece {
+                    text: std::mem::take(&mut run),
+                    prefix,
+                });
+            }
+            run.clear();
+        }
+        if !in_word {
+            starts_word = c.is_ascii();
+        }
     }
 }
 
@@ -6318,10 +6425,13 @@ impl<'a> Lowered<'a> {
                 false
             }
             Self::Text(text) if phrase => text.contains(needle),
+            // An accent written as its own character belongs to the
+            // letter before it: "e" + U+0301 is inside a word as "é" is.
             Self::Text(text) => text.match_indices(needle).any(|(at, _)| {
                 !text[..at]
                     .chars()
-                    .next_back()
+                    .rev()
+                    .find(|c| !('\u{300}'..='\u{36f}').contains(c))
                     .is_some_and(|c| c.is_alphanumeric() || c == '_')
             }),
         }
@@ -8978,6 +9088,232 @@ mod tests {
                     .next_back()
                     .is_some_and(|c| c.is_alphanumeric() || c == '_')
             })
+    }
+
+    /// Words and characters the search and its index could read apart:
+    /// case, `_`, punctuation inside words, accents whole and as their own
+    /// character, letters whose lowercase is longer, scripts without
+    /// spaces, private use, emoji.
+    const ATOMS: &[&str] = &[
+        "deploy",
+        "Deploy",
+        "deployment",
+        "i",
+        "I",
+        "is",
+        "k",
+        "wiki",
+        "Wİ",
+        "wi",
+        "abc",
+        "bc",
+        "foo_bar",
+        "foo",
+        "bar",
+        "c++",
+        "node.js",
+        "e.g",
+        "x-ray",
+        "http://a.io/b",
+        "1.2",
+        "é",
+        "É",
+        "e\u{301}",
+        "\u{301}",
+        "\u{340}",
+        "\u{307}",
+        "İ",
+        "\u{212a}",
+        "ß",
+        "ẞ",
+        "Σ",
+        "ς",
+        "σ",
+        "ǅ",
+        "日本語",
+        "本",
+        "ไทย",
+        "हिंदी",
+        "\u{e000}",
+        "😀",
+        "\u{1c90}",
+        "ａｂ",
+        "\u{a0}",
+        "\u{200d}",
+        "ж",
+        "Ж",
+    ];
+    const JOINS: &[&str] = &["", "", " ", " ", ".", "-", "_", "\n", "'", "/", "  "];
+
+    /// A small repeatable random number generator.
+    struct Dice(u64);
+
+    impl Dice {
+        fn roll(&mut self, sides: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 % sides as u64) as usize
+        }
+
+        fn text(&mut self, atoms: usize) -> String {
+            let mut text = String::new();
+            for _ in 0..atoms {
+                text.push_str(ATOMS[self.roll(ATOMS.len())]);
+                text.push_str(JOINS[self.roll(JOINS.len())]);
+            }
+            text
+        }
+    }
+
+    fn found_in(store: &Store, terms: &str) -> Vec<String> {
+        let search = CachedSearch {
+            id: 1,
+            by: Answered::Cache,
+            pages: true,
+            team_id: None,
+            asked: terms.to_owned(),
+            terms: terms.to_owned(),
+            time_zone_offset: 0,
+            page: 0,
+        };
+        let posts = search.posts(store.conn()).unwrap();
+        posts.into_iter().map(|post| post.id).collect()
+    }
+
+    /// The search index only narrows a search: with it a search finds the
+    /// posts it finds by reading every one, in the same order, also after
+    /// posts were added, edited and deleted under it.
+    #[test]
+    fn a_search_finds_the_same_with_the_index_as_without() {
+        let mut dice = Dice(0x9e37_79b9_7f4a_7c15);
+        for round in 0..12 {
+            let plain = Store::open_in_memory().unwrap();
+            let indexed = Store::open_in_memory().unwrap();
+            let channel = Channel {
+                id: "c".into(),
+                ..Channel::default()
+            };
+            let mut posts: Vec<Post> = (0..250)
+                .map(|i| Post {
+                    id: format!("p{i:03}"),
+                    channel_id: "c".into(),
+                    user_id: "u".into(),
+                    create_at: 1_000 + (i / 3) as i64,
+                    update_at: 1,
+                    message: dice.text(1 + i % 6),
+                    ..Post::default()
+                })
+                .collect();
+            // The index is built over some posts, and kept for the rest.
+            let (before, after) = posts.split_at(100 + round);
+            for store in [&plain, &indexed] {
+                sidebar::upsert_channels(store.conn(), std::slice::from_ref(&channel)).unwrap();
+                posts::insert_posts(store.conn(), before).unwrap();
+            }
+            search_index::build(indexed.conn()).unwrap();
+            for store in [&plain, &indexed] {
+                posts::insert_posts(store.conn(), after).unwrap();
+            }
+            // An edit, a delete by the server, and a post that goes.
+            for (i, post) in posts.iter_mut().enumerate() {
+                match dice.roll(10) {
+                    0 => {
+                        post.message = dice.text(3);
+                        post.update_at = 2;
+                    }
+                    1 => {
+                        post.delete_at = 5;
+                        post.update_at = 5;
+                    }
+                    2 if i % 2 == 0 => {
+                        for store in [&plain, &indexed] {
+                            posts::remove_post(store.conn(), &post.id).unwrap();
+                        }
+                        continue;
+                    }
+                    _ => continue,
+                }
+                for store in [&plain, &indexed] {
+                    posts::insert_posts(store.conn(), std::slice::from_ref(post)).unwrap();
+                }
+            }
+            for _ in 0..400 {
+                let mut terms = String::new();
+                for _ in 0..1 + dice.roll(2) {
+                    let atoms = 1 + dice.roll(2);
+                    let word = dice.text(atoms);
+                    let word = word.trim();
+                    match dice.roll(8) {
+                        0 => terms.push_str(&format!("\"{word}\" ")),
+                        1 => terms.push_str(&format!("{word}* ")),
+                        2 => terms.push_str(&format!("-{word} ")),
+                        _ => terms.push_str(&format!("{word} ")),
+                    }
+                }
+                assert_eq!(
+                    found_in(&indexed, &terms),
+                    found_in(&plain, &terms),
+                    "searching {terms:?} in round {round}"
+                );
+            }
+            indexed
+                .conn()
+                .execute_batch("INSERT INTO posts_search (posts_search) VALUES ('integrity-check')")
+                .unwrap();
+        }
+    }
+
+    /// A new cache has the index before its first post. One from an older
+    /// Matty gets it once the engine has run for a while.
+    #[test]
+    fn the_search_index_is_built_at_once_for_a_new_cache_and_later_for_an_old_one() {
+        let mut engine = Engine::new(Store::open_in_memory().unwrap());
+        engine.index_search();
+        assert!(search_index::exists(engine.store.conn()).unwrap());
+
+        let store = Store::open_in_memory().unwrap();
+        let post = Post {
+            id: "p".into(),
+            channel_id: "c".into(),
+            ..Post::default()
+        };
+        posts::insert_posts(store.conn(), &[post]).unwrap();
+        let mut engine = Engine::new(store);
+        engine.index_search();
+        assert!(!search_index::exists(engine.store.conn()).unwrap());
+        engine.search_index_due = Instant::now().checked_sub(SEARCH_INDEX_AFTER);
+        assert!(engine.search_index_due.is_some());
+        engine.index_search();
+        assert!(search_index::exists(engine.store.conn()).unwrap());
+    }
+
+    #[test]
+    fn the_index_is_asked_for_whole_words_it_is_sure_of() {
+        let pieces = |word: &str| {
+            let mut pieces = Vec::new();
+            indexed_pieces(word, &mut pieces);
+            let text = |piece: &search_index::Piece| {
+                format!("{}{}", piece.text, if piece.prefix { "*" } else { "" })
+            };
+            pieces.iter().map(text).collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(pieces("deploy"), "deploy*");
+        assert_eq!(pieces("deploy**"), "deploy*");
+        assert_eq!(pieces("node.js"), "node js*");
+        assert_eq!(pieces("foo_bar-x1"), "foo_bar x1*");
+        // A phrase may start inside a word, and so may what follows a
+        // character the index reads its own way.
+        assert_eq!(pieces("ship it now"), "it now*");
+        assert_eq!(pieces("caféine-ok"), "caf* ok*");
+        assert_eq!(pieces("日本語"), "");
+        // One letter narrows nothing.
+        assert_eq!(pieces("i"), "");
+        assert_eq!(pieces("i.e"), "i");
+        // "BİLGİ" is found by "bi" and by "bilg", and the index has
+        // neither under those letters.
+        assert_eq!(pieces("bi"), "");
+        assert_eq!(pieces("wiki"), "wik*");
     }
 
     proptest::proptest! {
