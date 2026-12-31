@@ -1,22 +1,22 @@
 diff --git a/src/lib.rs b/src/lib.rs
-index 6a788de..60b96d0 100644
+index ea55989..c715a15 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -72,6 +72,13 @@ use alloc::{
+@@ -74,6 +74,13 @@ use alloc::{
  pub use ttf_parser::Language;
  pub use ttf_parser::Width as Stretch;
  
 +#[cfg(all(
 +    unix,
 +    feature = "fs",
-+    not(any(target_os = "macos", target_os = "android"))
++    not(any(target_os = "macos", target_os = "ios", target_os = "android"))
 +))]
 +mod remembered;
 +
  use slotmap::SlotMap;
  use tinyvec::TinyVec;
  
-@@ -357,6 +364,16 @@ impl Database {
+@@ -359,6 +366,16 @@ impl Database {
          &mut self,
          dir: &std::path::Path,
          seen: &mut std::collections::HashSet<std::path::PathBuf>,
@@ -33,7 +33,7 @@ index 6a788de..60b96d0 100644
      ) {
          let fonts_dir = match std::fs::read_dir(dir) {
              Ok(dir) => dir,
-@@ -374,14 +391,14 @@ impl Database {
+@@ -376,14 +393,14 @@ impl Database {
                      #[rustfmt::skip] // keep extensions match as is
                      Some("ttf") | Some("ttc") | Some("TTF") | Some("TTC") |
                      Some("otf") | Some("otc") | Some("OTF") | Some("OTC") => {
@@ -50,7 +50,7 @@ index 6a788de..60b96d0 100644
              }
          }
      }
-@@ -475,6 +492,48 @@ impl Database {
+@@ -477,6 +494,48 @@ impl Database {
          }
      }
  
@@ -58,7 +58,7 @@ index 6a788de..60b96d0 100644
 +    #[cfg(all(
 +        unix,
 +        feature = "fs",
-+        not(any(target_os = "macos", target_os = "android"))
++        not(any(target_os = "macos", target_os = "ios", target_os = "android"))
 +    ))]
 +    fn load_fonts_dirs_remembered(&mut self, dirs: impl IntoIterator<Item = std::path::PathBuf>) {
 +        self.load_fonts_dirs_from(dirs, remembered::Remembered::load())
@@ -67,7 +67,7 @@ index 6a788de..60b96d0 100644
 +    #[cfg(all(
 +        unix,
 +        feature = "fs",
-+        not(any(target_os = "macos", target_os = "android"))
++        not(any(target_os = "macos", target_os = "ios", target_os = "android"))
 +    ))]
 +    fn load_fonts_dirs_from(
 +        &mut self,
@@ -99,8 +99,8 @@ index 6a788de..60b96d0 100644
  
      // Linux.
      #[cfg(all(
-@@ -483,15 +542,15 @@ impl Database {
-         not(any(target_os = "macos", target_os = "android"))
+@@ -485,15 +544,15 @@ impl Database {
+         not(any(target_os = "macos", target_os = "ios", target_os = "android"))
      ))]
      fn load_no_fontconfig(&mut self) {
 -        let mut seen = Default::default();
@@ -120,7 +120,7 @@ index 6a788de..60b96d0 100644
      }
  
      // Linux.
-@@ -561,7 +620,7 @@ impl Database {
+@@ -563,7 +622,7 @@ impl Database {
              return false;
          }
  
@@ -129,7 +129,7 @@ index 6a788de..60b96d0 100644
          for dir in fontconfig.dirs {
              let path = if dir.path.starts_with("~") {
                  if let Ok(ref home) = home {
-@@ -572,9 +631,10 @@ impl Database {
+@@ -574,9 +633,10 @@ impl Database {
              } else {
                  dir.path
              };
@@ -141,7 +141,7 @@ index 6a788de..60b96d0 100644
          true
      }
  
-@@ -853,6 +913,10 @@ pub struct FaceInfo {
+@@ -855,6 +915,10 @@ pub struct FaceInfo {
  
      /// Indicates that the font face is monospaced.
      pub monospaced: bool,
@@ -152,7 +152,7 @@ index 6a788de..60b96d0 100644
  }
  
  /// A font source.
-@@ -1051,9 +1115,27 @@ fn parse_face_info(source: Source, data: &[u8], index: u32) -> Result<FaceInfo,
+@@ -1053,9 +1117,27 @@ fn parse_face_info(source: Source, data: &[u8], index: u32) -> Result<FaceInfo,
          weight,
          stretch,
          monospaced,
@@ -182,10 +182,10 @@ index 6a788de..60b96d0 100644
      let name_data = raw_face.table(NAME_TAG)?;
 diff --git a/src/remembered.rs b/src/remembered.rs
 new file mode 100644
-index 0000000..50cb2a9
+index 0000000..0b9ecf6
 --- /dev/null
 +++ b/src/remembered.rs
-@@ -0,0 +1,362 @@
+@@ -0,0 +1,393 @@
 +//! What was in the system's font files at the last start, kept in the user's
 +//! cache folder.
 +//!
@@ -196,6 +196,7 @@ index 0000000..50cb2a9
 +//! when a file changes. Which files there are is still read from the folders
 +//! each time.
 +
++use crate::ttf_parser::{name::Name, PlatformId};
 +use crate::{FaceInfo, Language, Source, Stretch, Style, Weight, ID};
 +use std::collections::HashMap;
 +use std::convert::TryInto;
@@ -204,7 +205,7 @@ index 0000000..50cb2a9
 +use std::os::unix::ffi::OsStrExt;
 +use std::os::unix::fs::MetadataExt;
 +use std::path::{Path, PathBuf};
-+use ttf_parser::{name::Name, PlatformId};
++use std::sync::atomic::{AtomicU32, Ordering};
 +
 +/// Goes first in the file. Change the number with the format, or with what is
 +/// read from a font.
@@ -296,7 +297,10 @@ index 0000000..50cb2a9
 +fn write(at: &Path, files: &HashMap<PathBuf, File>) -> std::io::Result<()> {
 +    let folder = at.parent().unwrap_or(Path::new("/"));
 +    std::fs::create_dir_all(folder)?;
-+    let new = at.with_extension(std::process::id().to_string());
++    // An app can have several databases, and fill them at the same time.
++    static WRITTEN: AtomicU32 = AtomicU32::new(0);
++    let count = WRITTEN.fetch_add(1, Ordering::Relaxed);
++    let new = at.with_extension(format!("{}-{}", std::process::id(), count));
 +    let mut bytes = FORMAT.to_vec();
 +    let mut languages = HashMap::new();
 +    for (path, file) in files {
@@ -439,7 +443,7 @@ index 0000000..50cb2a9
 +    })
 +}
 +
-+/// The language with this id in a font's table of names, where ttf-parser
++/// The language with this id in a font's table of names, where the parser
 +/// knows it.
 +fn language(id: u16) -> Language {
 +    Name {
@@ -539,6 +543,33 @@ index 0000000..50cb2a9
 +        std::fs::write(&cache, &whole[..whole.len() / 2]).unwrap();
 +        assert_eq!(folder.scan(), first);
 +        assert_eq!(std::fs::read(&cache).unwrap(), whole);
++    }
++
++    #[test]
++    fn several_can_write_at_once() {
++        let folder = Folder::new("at-once");
++        std::fs::copy(FONT, folder.0.join("fonts/a.ttf")).unwrap();
++        let font = folder.0.join("fonts/a.ttf");
++        let file = std::fs::metadata(&font).unwrap();
++        let faces = {
++            let mut db = Database::new();
++            db.load_font_file(&font).unwrap();
++            db.faces().cloned().collect::<Vec<_>>()
++        };
++        let cache = folder.0.join("cache/faces");
++        std::thread::scope(|scope| {
++            for _ in 0..8 {
++                scope.spawn(|| {
++                    for _ in 0..50 {
++                        let mut remembered = Remembered::load_from(cache.clone());
++                        remembered.keep(&font, &file, faces.clone());
++                        write(&cache, &remembered.files).unwrap();
++                        assert!(read(&std::fs::read(&cache).unwrap()).is_some());
++                    }
++                });
++            }
++        });
++        assert_eq!(std::fs::read_dir(folder.0.join("cache")).unwrap().count(), 1);
 +    }
 +
 +    #[test]

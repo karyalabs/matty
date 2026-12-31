@@ -10,6 +10,7 @@ import 'package:matty/bookmarks.dart';
 import 'package:matty/channels.dart';
 import 'package:matty/conversation.dart';
 import 'package:matty/home.dart';
+import 'package:matty/lists.dart';
 import 'package:matty/message.dart';
 import 'package:matty/src/rust/api/actions.dart' as rust;
 import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
@@ -201,6 +202,52 @@ void main() {
     unawaited(rust.findAddable(channelId: 'design'));
     await waitFor(tester, () => core.addable.containsKey('design'));
     expect(core.addable['design']!.map((person) => person.id), contains('cyd'));
+    await stop(tester);
+  });
+
+  testWidgets('details opened from a list keep up after a conversation closed', (tester) async {
+    await begin(tester);
+    server.settings = {'push': 'all'};
+    await enter(tester);
+    await tester.longPress(find.text('Design'));
+    await tester.pumpAndSettle();
+    await press(tester, find.text('Details'));
+    await waitFor(tester, () => find.byType(ChannelDetails).evaluate().isNotEmpty);
+    await press(tester, find.text('Jump to date'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('The first message'));
+    await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byType(ChannelDetails), findsOneWidget);
+    await press(tester, find.text('Notifications'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Mentions and direct messages'));
+    await waitFor(tester, () => core.about['design']!.notify.level == .mentions);
+    // Nobody looks once they are closed.
+    await home(tester);
+    expect(core.channels, isNot(contains('design')));
+    await stop(tester);
+  });
+
+  testWidgets('a group starts with everyone who is in the one before it', (tester) async {
+    await begin(tester);
+    server.talkInGroup();
+    await enter(tester);
+    // It takes longer than the screen waits for.
+    final held = server.holds['GET channels/dm-group/members'] = Completer();
+    await tester.tap(find.text('Messages'));
+    await tester.pumpAndSettle();
+    await tester.longPress(find.text('Bea, Cyd'));
+    await tester.pumpAndSettle();
+    await press(tester, find.text('Details'));
+    await waitFor(tester, () => find.byType(ChannelDetails).evaluate().isNotEmpty);
+    await tester.tap(find.text('Add people'));
+    await waitFor(tester, () => find.byType(NewMessageScreen).evaluate().isNotEmpty, settle: false);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(PersonTile), findsNothing);
+    held.complete();
+    await waitFor(tester, () => find.byType(InputChip).evaluate().length == 2);
     await stop(tester);
   });
 

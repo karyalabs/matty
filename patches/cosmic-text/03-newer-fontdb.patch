@@ -1,0 +1,13 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index db6b147..4fa0b2b 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -126,7 +126,7 @@ version = "0.2.0"
+ optional = true
+ 
+ [dependencies.fontdb]
+-version = "0.23"
++version = "0.24"
+ default-features = false
+ 
+ [dependencies.harfrust]

@@ -23,10 +23,10 @@ use std::time::{Duration, Instant};
 use matty_api::capabilities::{Announcement, Gates, SyncedProfile, service_name};
 use matty_api::giphy::Gif;
 use matty_api::models::{
-    BookmarkKind, Channel, ChannelBanner, ChannelBookmark, ChannelMember, CommandResponse,
-    CustomStatus, Draft, EmbedKind, Emoji, FileInfo, FlagConfig, MessageAttachment, NameFormat,
-    OpenDialogRequest, Post, PostEmbed, PostImage, PostPriority, ScheduledPost, Session as SignIn,
-    User, display_name_as,
+    ActionPress, BookmarkKind, Channel, ChannelBanner, ChannelBookmark, ChannelMember,
+    CommandResponse, CustomStatus, Draft, EmbedKind, Emoji, FileInfo, FlagConfig,
+    MessageAttachment, NameFormat, OpenDialogRequest, Post, PostEmbed, PostImage, PostPriority,
+    ScheduledPost, Session as SignIn, User, display_name_as,
 };
 use matty_api::ws::ConnectionState;
 use matty_api::{Client, ProfilePatch};
@@ -35,6 +35,7 @@ use matty_model::acknowledgements::{UNDO_WINDOW_MS, acknowledged, not_acknowledg
 use matty_model::authors::{
     AUTO_REPLY, AiGenerated, ai_generated, from_webhook, webhook_icon, webhook_name,
 };
+use matty_model::blocks;
 use matty_model::colors;
 use matty_model::custom_status;
 use matty_model::ephemeral::{is_ephemeral, take_ephemeral, with_ephemeral, with_thread_ephemeral};
@@ -66,6 +67,7 @@ use crate::api::choices::{Aside, Noted};
 use crate::api::commands::{CommandRow, SendStep};
 use crate::api::details;
 use crate::api::integrations::{Choice, ChoiceSource, Filled, FormProblem};
+use crate::api::layout::Part;
 use crate::api::rows::{
     AccessToken, Acknowledgements, ActivityKind, ActivityRow, AdminNote, AuthorizedApp, AutoReply,
     BannerSettings, Bookmark, Bookmarks, Burn, Card, CardField, ChannelAbout, ChannelKind,
@@ -80,6 +82,7 @@ use crate::api::rows::{
 };
 use crate::display::{self, Settings};
 use crate::interactive::{self, Answer, Interactive};
+use crate::layout::Maker;
 use crate::notices::Notices;
 use crate::text;
 use crate::told::Told;
@@ -427,6 +430,7 @@ fn open(
             open: HashMap::new(),
             roles: Roles::default(),
             notify_props: HashMap::new(),
+            changes_me: false,
             notices: Notices::default(),
             pinned: HashMap::new(),
             bookmarks: HashMap::new(),
@@ -942,6 +946,7 @@ impl Session {
             password: email.map(|_| password),
             ..ProfilePatch::default()
         };
+        lock(&self.state).changes_me = true;
         self.change_me(Request::UpdateProfile { patch }, |state| {
             state.me.name = own_name(&User {
                 username: profile.username.clone(),
@@ -1463,21 +1468,33 @@ impl Session {
         LinkStep::Wait
     }
 
-    pub fn run_action(&self, post_id: String, action_id: String, value: Option<String>) {
+    pub fn run_action(
+        &self,
+        post_id: String,
+        action_id: String,
+        value: Option<String>,
+        query: Option<HashMap<String, String>>,
+    ) -> bool {
         let mut state = lock(&self.state);
         let lists = state.posts.values().chain(state.threads.values());
         let shown = lists.flat_map(|posts| posts.iter());
         let mut posts = shown.chain(&state.interactive.private);
         let Some(post) = posts.find(|post| post.id == post_id) else {
-            return;
+            return false;
         };
         let channel_id = post.channel_id.clone();
-        let cookie = post
-            .attachments()
-            .iter()
-            .flat_map(|card| &card.actions)
-            .find(|action| action.id == action_id)
-            .map_or_else(String::new, |action| action.cookie.clone());
+        let cookie = if query.is_some() {
+            // One for all of them, in a message only the user sees.
+            let cookie = post.props.get("mm_blocks_actions");
+            cookie
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        } else {
+            let cards = post.attachments();
+            let mut actions = cards.iter().flat_map(|card| &card.actions);
+            let action = actions.find(|action| action.id == action_id);
+            action.map(|action| action.cookie.clone())
+        };
         let team = state.team_of(&channel_id);
         state
             .interactive
@@ -1485,9 +1502,13 @@ impl Session {
         self.send(Request::RunPostAction {
             post_id,
             action_id,
-            selected_option: value,
-            cookie,
+            press: ActionPress {
+                selected_option: value,
+                cookie: cookie.unwrap_or_default(),
+                query,
+            },
         });
+        true
     }
 
     pub fn choices_of(&self, source: ChoiceSource) -> Vec<Choice> {
@@ -1554,8 +1575,23 @@ impl Session {
         self.send_some(state.interactive.look_up(number, name, typed, filled));
     }
 
+    pub fn press_button(&self, number: u32, name: &str, filled: &[Filled]) -> bool {
+        let mut state = lock(&self.state);
+        let command = state.interactive.press_button(number, name, filled);
+        drop(state);
+        let waits = command.is_some();
+        self.send_some(command);
+        waits
+    }
+
+    pub fn form_covered(&self, number: u32, filled: &[Filled]) {
+        lock(&self.state).interactive.covered(number, filled);
+    }
+
     pub fn close_form(&self, number: u32) {
-        self.send_some(lock(&self.state).interactive.close(number));
+        for command in lock(&self.state).interactive.close(number) {
+            self.send(command);
+        }
     }
 
     fn send_some(&self, command: Option<Command>) {
@@ -1776,6 +1812,9 @@ struct State {
     roles: Roles,
     /// The user's own notification settings, by Mattermost's names.
     notify_props: HashMap<String, String>,
+    /// The user changed their profile, and a screen waits for the answer. That
+    /// can be who they were, as with an address that waits for its link.
+    changes_me: bool,
     /// What the phone notifies about by itself.
     notices: Notices,
     /// How many messages are pinned in each channel that was opened.
@@ -2102,7 +2141,7 @@ impl State {
         if let Ok(answer) = &outcome {
             let team = self.team_of(&place.0);
             self.interactive.at(&place.0, &team);
-            if let Some(form) = self.interactive.passed_on(&answer.trigger_id) {
+            if let Some(form) = self.interactive.passed_on(&answer.trigger_id, None) {
                 events.extend(self.open_form(&form));
             }
             // The user may have left since, and what they wrote was kept.
@@ -2278,13 +2317,27 @@ impl State {
                     for user in users.iter() {
                         if user.id == self.me.id {
                             self.know_me(user);
+                            if std::mem::take(&mut self.changes_me) {
+                                self.sent
+                                    .retain(|_, sent| !matches!(sent, CoreEvent::Me { .. }));
+                                home = true;
+                            }
                         }
                         self.know_names(user);
-                        let before = self.users.insert(user.id.clone(), user.clone());
-                        news |= before.as_ref() != Some(user);
+                        let mut user = user.clone();
+                        // Others' copy of the user leaves out what notifies
+                        // them, which has to be there when a change is refused.
+                        if user.notify_props.is_empty()
+                            && let Some(known) = self.users.get(&user.id)
+                        {
+                            user.notify_props.clone_from(&known.notify_props);
+                        }
+                        let id = user.id.clone();
+                        news |= self.users.get(&id) != Some(&user);
+                        self.users.insert(id.clone(), user);
                         // They may have a new picture.
-                        if self.avatars_asked.contains_key(&user.id) {
-                            self.ask_avatar(&user.id);
+                        if self.avatars_asked.contains_key(&id) {
+                            self.ask_avatar(&id);
                         }
                     }
                     // The same people as they were known, as when a channel is
@@ -3089,12 +3142,31 @@ impl State {
                 ChangeSet::PostActionDone {
                     post_id,
                     action_id,
-                    trigger_id,
+                    answer,
                 } => {
                     let done = self.interactive.settle(Some(&post_id), Some(&action_id));
-                    events.extend(done.into_iter().map(action_done));
-                    if let Some(form) = self.interactive.passed_on(&trigger_id) {
+                    let mut goes_to = links::sent_to(&answer.goto_location, &self.server);
+                    events.extend(done.into_iter().map(|(post_id, action_id)| {
+                        CoreEvent::ActionDone {
+                            post_id,
+                            action_id,
+                            goes_to: goes_to.take(),
+                        }
+                    }));
+                    if let Some(form) = self.interactive.passed_on(&answer.trigger_id, None) {
                         events.extend(self.open_form(&form));
+                    }
+                }
+                ChangeSet::DialogButtonPressed { number, trigger_id } => {
+                    if let Some(number) = self.interactive.button_pressed(number) {
+                        events.push(CoreEvent::FormAnswered {
+                            number,
+                            done: false,
+                            problems: Vec::new(),
+                        });
+                        if let Some(form) = self.interactive.passed_on(&trigger_id, Some(number)) {
+                            events.extend(self.open_form(&form));
+                        }
                     }
                 }
                 ChangeSet::OpenDialog(form) => {
@@ -3133,7 +3205,12 @@ impl State {
                         });
                     }
                 }
-                ChangeSet::Failed(error) if error.action() == Some("submit dialog") => {
+                ChangeSet::Failed(error)
+                    if matches!(
+                        error.action(),
+                        Some("submit dialog" | "press dialog button")
+                    ) =>
+                {
                     let asked = match &error {
                         CommandError::Server { target, .. } => target.parse().ok(),
                         _ => None,
@@ -3726,9 +3803,10 @@ impl State {
         }
     }
 
-    /// Shows a form in place of the one on screen.
+    /// Shows a form: over the one whose button asked for it, or in place of
+    /// those on screen.
     fn open_form(&mut self, form: &OpenDialogRequest) -> Option<CoreEvent> {
-        if let Some(command) = self.interactive.open(form.clone()) {
+        for command in self.interactive.open(form.clone())? {
             self.sync.send(command);
         }
         self.form()
@@ -3741,7 +3819,12 @@ impl State {
 
     fn form_answered(&self, answer: Answer) -> Option<CoreEvent> {
         let (number, done, problems) = match answer {
-            Answer::Done { number } => (number, true, Vec::new()),
+            Answer::Done { number, then } => {
+                for command in then {
+                    self.sync.send(command);
+                }
+                (number, true, Vec::new())
+            }
             Answer::Problems { number, problems } => (number, false, problems),
             Answer::Next => return self.form(),
         };
@@ -5110,7 +5193,8 @@ impl State {
                         && within_group(above.created_at, post.create_at)
                 });
             let files = self.files(post);
-            let preview = self.preview_under(post);
+            let parts = self.parts(post);
+            let preview = (parts.is_empty().then(|| self.preview_under(post))).flatten();
             let reactions = self.reactions(post);
             // What a copy of it would lose.
             let movable = post.root_id.is_empty()
@@ -5214,11 +5298,13 @@ impl State {
                         size: file.size,
                     })
                     .collect(),
-                cards: post
-                    .attachments()
-                    .iter()
-                    .map(|card| self.card(card, post))
-                    .collect(),
+                cards: if parts.is_empty() {
+                    let cards = post.attachments();
+                    cards.iter().map(|card| self.card(card, post)).collect()
+                } else {
+                    Vec::new()
+                },
+                parts,
                 meeting: (!system && !unsent)
                     .then(|| meetings::in_message(&post.message))
                     .flatten()
@@ -5418,6 +5504,17 @@ impl State {
         })
     }
 
+    /// What an integration laid out in `post`.
+    fn parts(&self, post: &Post) -> Vec<Part> {
+        let images = &post.metadata.images;
+        let maker = Maker {
+            read: &|text| self.blocks_in(post, text),
+            picture: &|url| LinkedPicture::new(url, images, (0, 0)).and_then(web_tile),
+            server: &self.server,
+        };
+        maker.all(blocks::blocks(post))
+    }
+
     fn card(&self, card: &MessageAttachment, post: &Post) -> Card {
         let blocks = |text: &str| self.blocks_in(post, text);
         Card {
@@ -5545,7 +5642,11 @@ fn bookmark(bookmark: &ChannelBookmark) -> Bookmark {
 
 /// What to tell the user when something they asked for did not happen.
 fn action_done((post_id, action_id): (String, String)) -> CoreEvent {
-    CoreEvent::ActionDone { post_id, action_id }
+    CoreEvent::ActionDone {
+        post_id,
+        action_id,
+        goes_to: None,
+    }
 }
 
 /// Why the server could not send a scheduled message, from its name for it,

@@ -9,8 +9,9 @@ use serde_json::{Value, json};
 use crate::{
     Client, Result,
     models::{
-        ChannelUnreadAt, Draft, Post, PostAcknowledgement, PostActionOption, PostList, Reaction,
-        ScheduledPost, SubmitDialogRequest, SubmitDialogResponse, UserThread, UserThreads,
+        ActionPress, ActionPressed, ChannelUnreadAt, DialogPress, Draft, Post, PostAcknowledgement,
+        PostActionOption, PostList, Reaction, ScheduledPost, SubmitDialogRequest,
+        SubmitDialogResponse, UserThread, UserThreads,
     },
 };
 
@@ -443,37 +444,34 @@ impl Client {
     }
 
     /// `POST posts/{post_id}/actions/{action_id}`: presses an interactive
-    /// message's button, or picks `selected_option` from its menu. The
-    /// server passes the choice on to the integration. `cookie` is the
-    /// action's [`cookie`](crate::models::PostAction::cookie), which an
-    /// ephemeral post needs; empty leaves it out. Answers the `trigger_id`
-    /// of a dialog the integration may open.
+    /// message's button, or picks from its menu. The server passes the
+    /// choice on to the integration.
     pub async fn do_post_action(
         &self,
         post_id: &str,
         action_id: &str,
-        selected_option: Option<&str>,
-        cookie: &str,
-    ) -> Result<String> {
-        #[derive(serde::Deserialize)]
-        struct Answer {
-            #[serde(default)]
-            trigger_id: String,
-        }
+        press: &ActionPress,
+    ) -> Result<ActionPressed> {
         let mut body = serde_json::Map::new();
-        if let Some(option) = selected_option {
+        if let Some(option) = &press.selected_option {
             body.insert("selected_option".into(), json!(option));
         }
-        if !cookie.is_empty() {
-            body.insert("cookie".into(), json!(cookie));
+        if !press.cookie.is_empty() {
+            body.insert("cookie".into(), json!(press.cookie));
         }
-        let answer: Option<Answer> = self
+        if let Some(query) = &press.query {
+            body.insert("integration_format".into(), json!("mm_block"));
+            if !query.is_empty() {
+                body.insert("query".into(), json!(query));
+            }
+        }
+        let answer: Option<ActionPressed> = self
             .post_maybe(
                 &format!("posts/{post_id}/actions/{action_id}"),
                 &Value::Object(body),
             )
             .await?;
-        Ok(answer.map(|answer| answer.trigger_id).unwrap_or_default())
+        Ok(answer.unwrap_or_default())
     }
 
     /// `POST actions/dialogs/submit`: sends an interactive dialog's values,
@@ -488,6 +486,19 @@ impl Client {
             .post_maybe::<_, Option<_>>("actions/dialogs/submit", submission)
             .await?;
         Ok(answer.flatten().unwrap_or_default())
+    }
+
+    /// `POST actions/dialogs/execute` (Mattermost 11.10): presses a button in a
+    /// dialog. Answers the `trigger_id` of the dialog the integration opens
+    /// over it.
+    pub async fn press_dialog_button(&self, press: &DialogPress) -> Result<String> {
+        #[derive(serde::Deserialize)]
+        struct Answer {
+            #[serde(default)]
+            trigger_id: String,
+        }
+        let answer: Option<Answer> = self.post_maybe("actions/dialogs/execute", press).await?;
+        Ok(answer.map(|answer| answer.trigger_id).unwrap_or_default())
     }
 
     /// `POST actions/dialogs/lookup` (Mattermost 11): a dynamic select's

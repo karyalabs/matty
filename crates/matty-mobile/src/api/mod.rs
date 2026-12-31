@@ -18,6 +18,7 @@ pub mod finding;
 pub mod groups;
 pub mod hooks;
 pub mod integrations;
+pub mod layout;
 pub mod own_emoji;
 pub mod rows;
 pub mod search;

@@ -9,6 +9,7 @@
 //!   reports into rows.
 //! - `display` works out how the user wants things shown.
 //! - `interactive` keeps what integrations ask and answer.
+//! - `layout` makes the parts integrations lay messages out in.
 //! - `code` finds what each piece of code is, for its color.
 //! - `android` sets up HTTPS on Android.
 //! - `watch` keeps the other servers connected, for their unread counts.
@@ -23,6 +24,7 @@ mod code;
 mod demo;
 mod display;
 mod interactive;
+mod layout;
 mod notices;
 mod session;
 mod text;
