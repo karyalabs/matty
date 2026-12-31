@@ -562,6 +562,59 @@ void main() {
     await stop(tester);
   });
 
+  testWidgets('nobody mentioned the user only once the server says so', (tester) async {
+    await begin(tester);
+    server.hasLab = true;
+    const search = 'POST teams/lab/posts/search';
+    server.breaks.add(search);
+    await enter(tester);
+    const none = 'Nobody has mentioned you yet.';
+    await tester.tap(find.text('Activity'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Mentions'));
+    await waitFor(tester, () => shows(none));
+
+    // Nothing is known of another team yet.
+    core.showTeam('lab');
+    await waitFor(tester, () => shows('Your mentions could not be loaded.'));
+    server.breaks.clear();
+    final held = server.holds[search] = Completer();
+    await tester.drag(find.byType(EmptyPull), const Offset(0, 400));
+    await waitFor(
+      tester,
+      () => find.byType(CircularProgressIndicator).evaluate().isNotEmpty,
+      settle: false,
+    );
+    for (var tries = 0; tries < 20; tries++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(shows(none), isFalse);
+    }
+    held.complete();
+    await waitFor(tester, () => shows(none));
+    await stop(tester);
+  });
+
+  testWidgets('nothing loads for ever where nobody can mention the user', (tester) async {
+    for (final without in [
+      () => server.answers['GET users/me/teams'] = <Object>[],
+      () => server
+        ..mfa = true
+        ..mfaRequired = true,
+    ]) {
+      await begin(tester);
+      without();
+      await findServer(tester);
+      await signIn(tester, 'ada', 'right');
+      await waitFor(tester, () => shows('Activity') && core.online && !core.loading);
+      expect(core.teams.isEmpty || core.needsMfa, isTrue);
+      await tester.tap(find.text('Activity'));
+      await waitFor(tester, () => find.byType(EmptyPull).evaluate().isNotEmpty);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      await stop(tester);
+    }
+  });
+
   testWidgets('what cannot be loaded says so', (tester) async {
     await begin(tester);
     server

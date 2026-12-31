@@ -193,6 +193,19 @@ class MattyCore extends ChangeNotifier {
   int? mentionsFrom;
   bool olderMentionsFailed = false;
 
+  /// The server has not said yet whether anyone mentioned the user in the open
+  /// team, and whether it could not.
+  bool get mentionsLoading =>
+      loading ||
+      !_mentionsKnown &&
+          !olderMentionsFailed &&
+          online &&
+          // Nobody asks before that.
+          !needsMfa &&
+          teams.isNotEmpty;
+  bool get mentionsMissing => !_mentionsKnown && olderMentionsFailed;
+  bool _mentionsKnown = false;
+
   /// Until this moment [activity] has every mention and thread.
   int? allFrom;
 
@@ -331,6 +344,9 @@ class MattyCore extends ChangeNotifier {
   final details = StreamController<CoreEvent_Details>.broadcast();
   final ownDetails = StreamController<CoreEvent_OwnDetails>.broadcast();
   final messagesMoved = StreamController<CoreEvent>.broadcast();
+
+  /// A message the user reported went to the reviewers.
+  final reported = StreamController<CoreEvent>.broadcast();
 
   /// The next of [events] once [ask] ran, or null when it failed, which the
   /// app says, or took too long.
@@ -908,6 +924,7 @@ class MattyCore extends ChangeNotifier {
     olderThreadsFailed = false;
     mentionsFrom = null;
     olderMentionsFailed = false;
+    _mentionsKnown = false;
     allFrom = null;
     drafts = const [];
     scheduled = const [];
@@ -1164,6 +1181,7 @@ class MattyCore extends ChangeNotifier {
         olderThreadsFailed = event.olderFailed;
         mentionsFrom = event.mentionsFrom;
         olderMentionsFailed = event.mentionsFailed;
+        _mentionsKnown = event.mentionsKnown;
         allFrom = event.allFrom;
       case CoreEvent_Drafts():
         _takeDrafts(event.rows);
@@ -1226,6 +1244,8 @@ class MattyCore extends ChangeNotifier {
         ownDetails.add(event);
       case CoreEvent_Moved():
         messagesMoved.add(event);
+      case CoreEvent_Reported():
+        reported.add(event);
       case CoreEvent_Terms():
         terms = event.id.isEmpty ? null : event;
       case CoreEvent_Chosen():
@@ -1812,6 +1832,7 @@ class MattyCore extends ChangeNotifier {
     details.close();
     ownDetails.close();
     messagesMoved.close();
+    reported.close();
     gifs.close();
     commands.close();
     suggestions.close();

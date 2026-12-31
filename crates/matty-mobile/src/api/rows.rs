@@ -324,8 +324,11 @@ pub enum CoreEvent {
         /// There are mentions older than this moment, in milliseconds since
         /// 1970. `load_older_mentions` adds some.
         mentions_from: Option<i64>,
-        /// They could not be loaded.
+        /// They could not be loaded, or without `mentions_known` none could.
         mentions_failed: bool,
+        /// The server has said which mentions there are in this team, even if
+        /// none.
+        mentions_known: bool,
         /// Between mentions and threads together, nothing is missing until
         /// this moment.
         all_from: Option<i64>,
@@ -499,6 +502,8 @@ pub enum CoreEvent {
     },
     /// A message `move_message` took to another channel is there.
     Moved,
+    /// The message `flag_message` reported went to the reviewers.
+    Reported,
     /// The link `make_public_link` asked for.
     PublicLink {
         /// The file's id.
