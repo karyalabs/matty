@@ -107,18 +107,19 @@ async fn opening_a_channel_starts_at_the_first_unread() {
     );
 
     let engine = Engine::start(&world.me).await;
+    let posts_newest = posts[139].id.clone();
     let window = engine
         .open(&world.channel.id, |posts| {
-            posts.iter().any(|p| p.id == first_unread.id)
+            let has = |id: &str| posts.iter().any(|p| p.id == id);
+            has(&first_unread.id) && has(&posts_newest)
         })
         .await;
     let has = |id: &str| window.iter().any(|p| p.id == id);
     assert!(has(&posts[69].id), "the post before the first unread");
     assert!(!has(&posts[0].id), "the oldest read post is past the page");
-    assert!(
-        !has(&posts[139].id),
-        "the newest post is past the page after"
-    );
+    // Every unread post comes, up to the newest (#2749): a window that ended
+    // a page after the first unread counted the rest as read.
+    assert!(has(&posts[139].id), "the window runs on to the newest post");
     engine.send(Command::CloseChannel {
         channel_id: world.channel.id.clone(),
     });
