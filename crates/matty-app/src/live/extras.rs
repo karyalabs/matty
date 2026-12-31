@@ -155,7 +155,9 @@ impl Live {
                     return true;
                 }
                 match answer {
-                    AppAnswer::Failed(text) => update.refused = Some(text.clone().into()),
+                    AppAnswer::Failed(text) => {
+                        update.refused = Some(crate::offline::reason(text));
+                    }
                     AppAnswer::Navigate { url, external } => {
                         update.navigate = Some((url.clone().into(), *external));
                     }

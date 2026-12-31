@@ -352,6 +352,16 @@ pub fn text(id: &str, args: &[(&str, FluentValue<'_>)]) -> SharedString {
     with_strings(|strings| strings.text(id, args))
 }
 
+/// The text of the one of `ids` whose English is `english`, in the current
+/// locale: for sentences the crates below the app write.
+pub(crate) fn same_as(english: &str, ids: &[&'static str]) -> Option<SharedString> {
+    with_strings(|strings| {
+        let same = |id: &&&str| format(&strings.english, id, &[]).as_deref() == Some(english);
+        let id = ids.iter().find(same)?;
+        Some(strings.text(id, &[]))
+    })
+}
+
 /// `text` in the pseudo-locale: accented letters, a third longer, in
 /// brackets, so clipping and untranslated text both show.
 pub fn pseudo(text: &str) -> String {

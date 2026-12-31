@@ -250,7 +250,7 @@ impl Interactive {
         };
         let problems: Vec<FormProblem> = fields(&open.request.dialog)
             .filter_map(|element| {
-                let text = dialogs::problem(element, &value(element, filled))?;
+                let text = dialogs::problem(element, &value(element, filled))?.to_string();
                 let name = element.name.clone();
                 Some(FormProblem { name, text })
             })

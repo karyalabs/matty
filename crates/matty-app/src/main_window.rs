@@ -2380,7 +2380,11 @@ impl MainWindow {
                         |(_, name, _)| name.to_string(),
                     );
                 self.push_error_with(
-                    t!("attachments-download-refused", name = name, reason = error),
+                    t!(
+                        "attachments-download-refused",
+                        name = name,
+                        reason = crate::offline::reason(&error).to_string()
+                    ),
                     Some(Box::new(move |_, cx| {
                         view.update(cx, |this, cx| this.download_file(&file_id, cx))
                             .ok();

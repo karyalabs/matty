@@ -124,6 +124,7 @@ mod spelling;
 pub mod style;
 pub mod surface;
 pub mod switcher;
+pub mod system_lines;
 pub mod team_members;
 pub mod team_settings;
 pub mod teams;

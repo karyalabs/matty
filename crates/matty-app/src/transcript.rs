@@ -12,7 +12,7 @@ use matty_api::models::{Post as ApiPost, User};
 use matty_model::acknowledgements::not_acknowledged;
 use matty_model::authors::{self, AUTO_REPLY, AiGenerated, webhook_name};
 pub(crate) use matty_model::messages::within_group;
-use matty_model::system::{Activity, People, activity_text, system_text};
+use matty_model::system::{Activity, People, activity_lines, system_line};
 use matty_notify::MentionKeys;
 
 use crate::attachments::PostFile;
@@ -127,13 +127,13 @@ pub fn channel_model(
             match last {
                 Some(last) => {
                     activity.push(entry);
-                    last.body = activity_text(&activity).into();
+                    last.set_said(crate::system_lines::say(&activity_lines(&activity)));
                 }
                 None => {
                     activity = vec![entry];
                     rows.push(system_post(
                         post,
-                        activity_text(&activity),
+                        &activity_lines(&activity),
                         true,
                         false,
                         stamp,
@@ -154,12 +154,12 @@ pub fn channel_model(
             // A system row breaks the run of one author's posts.
             run = MessageRun::default();
             thread = None;
-            if let Some(text) = system_text(post, &people) {
+            if let Some(line) = system_line(post, &people) {
                 let change = matches!(
                     post.kind.as_str(),
                     "system_header_change" | "system_purpose_change" | "system_displayname_change"
                 ) && post.user_id != viewer.user_id;
-                rows.push(system_post(post, text, false, change, stamp));
+                rows.push(system_post(post, &[line], false, change, stamp));
             }
             continue;
         }
@@ -357,24 +357,25 @@ fn display_post(
     } else {
         PostKind::Unsupported(post.kind.clone().into())
     };
-    let body = match kind {
-        PostKind::System { .. } => system_text(
+    let said = matches!(kind, PostKind::System { .. }).then(|| {
+        let line = system_line(
             post,
             &People {
                 me: viewer.user_id,
                 users,
                 name: &|user| viewer.name(user),
             },
-        )
-        .unwrap_or_else(|| post.message.clone())
-        .into(),
+        );
+        crate::system_lines::say(line.as_slice())
+    });
+    let body = match kind {
         _ if ephemeral => match add_to_channel_offer(post) {
             Some(offer) => format!("{}\n\n{offer}", post.message).into(),
             None => post.message.clone().into(),
         },
         _ => post.message.clone().into(),
     };
-    Post {
+    let mut shown = Post {
         ai_generated: ai_generated(post),
         burn,
         remote: !post.remote_id.is_empty(),
@@ -458,7 +459,11 @@ fn display_post(
             shown
         }),
         ..Default::default()
+    };
+    if let Some(said) = said {
+        shown.set_said(said);
     }
+    shown
 }
 
 /// Post types drawn as ordinary messages: a normal post, a webhook's
@@ -485,20 +490,21 @@ fn is_system(kind: &str) -> bool {
 /// viewer's own (so Up never edits it).
 fn system_post(
     post: &ApiPost,
-    text: String,
+    lines: &[matty_model::system::Line],
     activity: bool,
     change: bool,
     (time, day, date): (u16, SharedString, SharedString),
 ) -> Post {
-    Post {
+    let mut row = Post {
         id: post.id.clone().into(),
         kind: PostKind::System { activity, change },
         time,
         day,
         date,
-        body: text.into(),
         ..Default::default()
-    }
+    };
+    row.set_said(crate::system_lines::say(lines));
+    row
 }
 
 /// A post shown on its own, as in search results: never a continuation.

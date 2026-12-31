@@ -22,6 +22,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
 };
 use matty_api::models::{DialogElement, OpenDialogRequest, SubmitDialogResponse};
+use matty_model::dialogs::Problem;
 pub use matty_model::dialogs::{FieldValue, default_choices, problem, submitted};
 use serde_json::Value;
 
@@ -129,6 +130,18 @@ pub enum DialogChange {
         query: String,
         options: Vec<(SharedString, SharedString)>,
     },
+}
+
+fn problem_text(problem: Problem) -> SharedString {
+    match problem {
+        Problem::Required => crate::t!("integration-field-required"),
+        Problem::TooShort(least) => crate::t!("integration-field-short", count = least),
+        Problem::TooLong(most) => crate::t!("integration-field-long", count = most),
+        Problem::NotEmail => crate::t!("integration-field-email"),
+        Problem::NotNumber => crate::t!("integration-field-number"),
+        Problem::NotLink => crate::t!("integration-field-link"),
+        Problem::NotOption => crate::t!("integration-field-choice"),
+    }
 }
 
 impl DialogChange {
@@ -525,7 +538,8 @@ impl InteractiveDialogView {
                     .into_iter()
                     .map(|(name, error)| (name, error.into()))
                     .collect();
-                shown.error = (!answer.error.is_empty()).then(|| answer.error.into());
+                shown.error =
+                    (!answer.error.is_empty()).then(|| crate::offline::reason(&answer.error));
             }
         } else if let Some(form) = answer.next_form() {
             // A multi-step dialog (Mattermost 11): the next step goes to the
@@ -547,7 +561,7 @@ impl InteractiveDialogView {
                 .into_iter()
                 .map(|(name, error)| (name, error.into()))
                 .collect();
-            shown.error = (!answer.error.is_empty()).then(|| answer.error.into());
+            shown.error = (!answer.error.is_empty()).then(|| crate::offline::reason(&answer.error));
             self.focus_invalid = true;
         }
         cx.notify();
@@ -566,7 +580,7 @@ impl InteractiveDialogView {
             .iter()
             .filter_map(|field| {
                 problem(&field.element, &field.value(cx))
-                    .map(|error| (field.element.name.clone(), error.into()))
+                    .map(|problem| (field.element.name.clone(), problem_text(problem)))
             })
             .collect();
         let step: HashMap<String, Value> = shown
