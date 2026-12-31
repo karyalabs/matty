@@ -178,6 +178,28 @@ fn tab_goes_around_every_dialog(cx: &mut TestAppContext) {
     );
 }
 
+/// The form of an integration: its checkboxes, each box of a grid, what
+/// opens a section, and all its buttons.
+#[gpui_kit::test]
+fn tab_goes_around_a_form(cx: &mut TestAppContext) {
+    let (_, mut cx) = common::active_view(cx, "dialog-sections");
+    cx.settle();
+    let stops = stops(&mut cx, "Form");
+    let missed = unreached(&reader::tree(&mut cx), &stops);
+    assert!(missed.is_empty(), "no key gets to {missed:#?}");
+    for name in [
+        "Support",
+        "Priya Nair, Wed",
+        "If it goes wrong",
+        "Save draft",
+    ] {
+        assert!(
+            stops.iter().any(|(_, stop)| stop == name),
+            "{name}: {stops:#?}"
+        );
+    }
+}
+
 /// The right pane's own controls come one after another, from its first
 /// button to the handle that sizes it.
 #[gpui_kit::test]
