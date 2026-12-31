@@ -532,6 +532,17 @@ impl Surface {
             // Hiding someone, or showing one of their posts, changes rows'
             // heights (#1490).
             cx.observe_global::<crate::hidden_users::HiddenUsers>(H::remeasure),
+            {
+                let (this, own) = (cx.entity().downgrade(), window.window_handle());
+                cx.intercept_keystrokes(move |event, window, cx| {
+                    if window.window_handle() == own {
+                        this.update(cx, |this, cx| {
+                            this.leave_picker_for(&event.keystroke, window, cx)
+                        })
+                        .ok();
+                    }
+                })
+            },
             // Undo after a just-edited message's Edited marker comes and goes.
             cx.observe_global::<crate::edit_undo::EditUndo>(H::remeasure),
             cx.subscribe(
@@ -1864,6 +1875,34 @@ pub(crate) trait PostHost:
                 composer.update(cx, |composer, cx| composer.focus(window, cx));
             }
             cx.notify();
+        }
+    }
+
+    /// One of Matty's own shortcuts, such as Ctrl+K, over the open picker:
+    /// the picker closes first, as Escape would close it, so what the
+    /// shortcut opens has the keys, and gives them back to the message box.
+    /// The picker would otherwise take the focus again with the next frame.
+    fn leave_picker_for(
+        &mut self,
+        keystroke: &gpui_kit::Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.picker_open || !keystroke.modifiers.modified() || keystroke.key == "tab" {
+            return;
+        }
+        let keymap = cx.key_bindings();
+        let keymap = keymap.borrow();
+        let (bindings, _) =
+            keymap.bindings_for_input(std::slice::from_ref(keystroke), &window.context_stack());
+        let own = bindings.first().is_some_and(|binding| {
+            let action = binding.action();
+            // Its own key closes it.
+            action.name().starts_with("matty::") && !action.partial_eq(&actions::ToggleEmojiPicker)
+        });
+        drop(keymap);
+        if own {
+            self.close_picker(window, cx);
         }
     }
 
