@@ -858,6 +858,7 @@ class MattyCore extends ChangeNotifier {
     acting.clear();
     picked.clear();
     forms = const [];
+    returning.value = null;
     tab = 0;
     me = null;
     teams = const [];

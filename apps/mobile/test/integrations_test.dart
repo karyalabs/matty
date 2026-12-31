@@ -395,4 +395,61 @@ void main() {
     answer.at = DateTime.utc(2027, 11, 7, 12);
     expect(sent(), DateTime.utc(2027, 11, 7, 19).millisecondsSinceEpoch);
   });
+
+  test('what was entered stays when its form comes again', () {
+    FormField asks(FieldKind kind) => FormField(
+      name: 'it',
+      label: '',
+      hint: '',
+      required_: false,
+      help: '',
+      refreshes: false,
+      kind: kind,
+    );
+    FormField boxes(Map<String, String> choices, [List<String> start = const []]) => asks(
+      .checks(
+        list: ChoiceList(
+          source: .listed,
+          listed: [
+            for (final MapEntry(:key, :value) in choices.entries) Choice(value: key, label: value),
+          ],
+          start: start,
+        ),
+      ),
+    );
+
+    final places = Answer(boxes({'web': 'Web', 'phone': 'Phone'}));
+    expect(places.isEntered, isFalse);
+    places.chosen = startOf((boxes({'web': 'Web'}, ['web']).kind as FieldKind_Checks).list);
+    expect(places.isEntered, isTrue);
+    // One is called something else, and one is gone.
+    expect(places.fit(boxes({'web': 'Website', 'desktop': 'Desktop'})), isTrue);
+    expect(places.chosen.single.label, 'Website');
+    expect(places.fit(boxes({'desktop': 'Desktop'})), isFalse);
+
+    FormField days(Map<String, String> people) => asks(
+      .matrix(
+        rows: [
+          for (final MapEntry(:key, :value) in people.entries)
+            MatrixRow(value: key, label: value, start: const []),
+        ],
+        columns: const [
+          Choice(value: 'mon', label: 'Mon'),
+          Choice(value: 'tue', label: 'Tue'),
+        ],
+        many: true,
+      ),
+    );
+    final onCall = Answer(days({'1': 'Ada', '2': 'Ada'}))
+      ..rows = [
+        ['mon'],
+        ['tue'],
+      ];
+    expect(onCall.fit(days({'2': 'Ada B.', '3': 'Bea', '1': 'Ada'})), isTrue);
+    expect(onCall.rows, [
+      ['tue'],
+      <String>[],
+      ['mon'],
+    ]);
+  });
 }

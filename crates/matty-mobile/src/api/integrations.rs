@@ -209,6 +209,8 @@ pub enum FormCame {
 /// A row of `FieldKind::Matrix`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MatrixRow {
+    /// What it is called for its integration.
+    pub value: String,
     /// What the user reads.
     pub label: String,
     /// The values chosen at the start.

@@ -366,10 +366,15 @@ class Answer(var FormField field) {
       rows.every((row) => row.isEmpty) &&
       at == null;
 
-  /// Whether the user changed what the integration had.
+  bool _entered = false;
+
+  /// Whether the user changed what the integration had. It is still theirs when
+  /// the form comes again with the same in it.
   bool get isEntered {
+    if (_entered) return true;
     final start = Answer(field);
-    return text.text != start.text.text ||
+    return _entered =
+        text.text != start.text.text ||
         checked != start.checked ||
         at != start.at ||
         !listEquals(
@@ -391,23 +396,25 @@ class Answer(var FormField field) {
               (FieldKind_Menu(), FieldKind_Menu(:final list)) ||
               (FieldKind_Checks(), FieldKind_Checks(:final list))
           when list.source == .listed:
-        final offered = {for (final choice in list.listed) choice.value};
-        final left = [...chosen.where((choice) => offered.contains(choice.value))];
+        // It may call them something else now.
+        final had = {for (final choice in chosen) choice.value};
+        final left = [...list.listed.where((choice) => had.contains(choice.value))];
         if (left.isEmpty && chosen.isNotEmpty) return false;
+        // Which of them to leave would be a guess.
+        if (next.kind case FieldKind_Menu(many: false) when left.length > 1) return false;
         chosen = left;
         return true;
-      case (FieldKind_Menu(:final list), FieldKind_Menu(list: final next)):
-        return list.source == next.source;
+      case (FieldKind_Menu(:final list), FieldKind_Menu(list: final next, :final many)):
+        return list.source == next.source && (many || chosen.length < 2);
       case (
         FieldKind_Matrix(rows: final had),
         FieldKind_Matrix(:final columns, :final many, rows: final next),
       ):
         final offered = {for (final column in columns) column.value};
-        final before = {for (final (index, row) in had.indexed) row.label: rows[index]};
+        final before = {for (final (index, row) in had.indexed) row.value: rows[index]};
         rows = [
           for (final row in next)
-            switch ([...?before[row.label]?.where(offered.contains)]) {
-              // Which of them to leave would be a guess.
+            switch ([...?before[row.value]?.where(offered.contains)]) {
               final left when !many && left.length > 1 => const [],
               final left => left,
             },
@@ -835,7 +842,7 @@ mixin FillsIn<T extends StatefulWidget> on State<T> {
   /// another form closed. After a change in this one the integration goes
   /// first, as it may have put something else there.
   static bool _stays(Answer answer, FormField field, FormCame came) =>
-      (came == .returned ? answer.isEntered : Answer(field).isEmpty) && answer.fit(field);
+      answer.isEntered && (came == .returned || Answer(field).isEmpty) && answer.fit(field);
 
   static String _path(String around, FormField section, int index) =>
       '$around/${section.name.isEmpty ? index : section.name}';

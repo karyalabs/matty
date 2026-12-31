@@ -12731,11 +12731,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   MatrixRow dco_decode_matrix_row(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 2)
-      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
     return MatrixRow(
-      label: dco_decode_String(arr[0]),
-      start: dco_decode_list_String(arr[1]),
+      value: dco_decode_String(arr[0]),
+      label: dco_decode_String(arr[1]),
+      start: dco_decode_list_String(arr[2]),
     );
   }
 
@@ -16984,9 +16985,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   MatrixRow sse_decode_matrix_row(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_value = sse_decode_String(deserializer);
     var var_label = sse_decode_String(deserializer);
     var var_start = sse_decode_list_String(deserializer);
-    return MatrixRow(label: var_label, start: var_start);
+    return MatrixRow(value: var_value, label: var_label, start: var_start);
   }
 
   @protected
@@ -21377,6 +21379,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_encode_matrix_row(MatrixRow self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.value, serializer);
     sse_encode_String(self.label, serializer);
     sse_encode_list_String(self.start, serializer);
   }

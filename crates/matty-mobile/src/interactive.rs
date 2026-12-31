@@ -634,6 +634,7 @@ fn kind(element: &DialogElement) -> FieldKind {
             rows: (element.matrix_config.rows.iter())
                 .zip(dialogs::matrix_start(element))
                 .map(|(row, start)| MatrixRow {
+                    value: row.value.clone(),
                     label: row.text.clone(),
                     start,
                 })

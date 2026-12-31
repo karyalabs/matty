@@ -621,22 +621,30 @@ class FormProblem {
 
 /// A row of `FieldKind::Matrix`.
 class MatrixRow {
+  /// What it is called for its integration.
+  final String value;
+
   /// What the user reads.
   final String label;
 
   /// The values chosen at the start.
   final List<String> start;
 
-  const MatrixRow({required this.label, required this.start});
+  const MatrixRow({
+    required this.value,
+    required this.label,
+    required this.start,
+  });
 
   @override
-  int get hashCode => label.hashCode ^ start.hashCode;
+  int get hashCode => value.hashCode ^ label.hashCode ^ start.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is MatrixRow &&
           runtimeType == other.runtimeType &&
+          value == other.value &&
           label == other.label &&
           start == other.start;
 }
