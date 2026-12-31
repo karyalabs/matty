@@ -10601,7 +10601,20 @@ impl Render for MainWindow {
                 // These screens have no sidebar or header for the call.
                 (self.login.is_some() || self.mfa_setup || self.terms.is_some())
                     .then(|| crate::calls::pill_alone(window, cx))
-                    .flatten(),
+                    .flatten()
+                    .map(|pill| {
+                        // A click on the call takes the focus from the
+                        // sign-in card, and Escape still cancels adding.
+                        let adding = (self.login.as_ref())
+                            .is_some_and(|login| login.read(cx).model().adding);
+                        pill.when(adding, |call| {
+                            call.key_context(actions::ADD_SERVER).on_action(cx.listener(
+                                |this, _: &actions::CancelAddServer, window, cx| {
+                                    this.cancel_add_server(window, cx)
+                                },
+                            ))
+                        })
+                    }),
             )
             .child(self.right_drawer(layout.panel))
             .child(self.sidebar_drawer(layout.sidebar, cx))

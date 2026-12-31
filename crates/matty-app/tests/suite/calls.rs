@@ -146,6 +146,21 @@ fn the_key_starts_no_call_from_under_settings(cx: &mut TestAppContext) {
     assert!(drawn(cx, BAR), "and one where the channel shows");
 }
 
+/// A click on the call takes the focus from the sign-in card. Escape still
+/// cancels adding the server, and the call goes on.
+#[gpui_kit::test]
+fn escape_still_cancels_adding_a_server_after_a_click_on_the_call(cx: &mut TestAppContext) {
+    let cx = &mut open(cx, "call");
+    cx.dispatch_action(matty_app::actions::AddServer);
+    cx.settle();
+    click(cx, "Unmute");
+    assert!(cx.has("Mute") && cx.has("Server address"));
+    cx.simulate_keystrokes("escape");
+    cx.settle();
+    assert!(!cx.has("Server address"), "Escape cancels");
+    assert!(cx.has("Leave"), "and the call goes on");
+}
+
 /// Adding a server shows its sign-in over everything. The call goes on, so
 /// it stays in sight, with its Leave.
 #[gpui_kit::test]
