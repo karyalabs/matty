@@ -54,6 +54,45 @@ fn picking_a_message_reads_it(cx: &mut TestAppContext) {
     assert_eq!(focus(&reader::tree(&mut cx)), composer);
 }
 
+/// What an integration lays out with Mattermost Blocks is read with the
+/// message, and a button in the words of one goes by its name.
+#[gpui_kit::test]
+fn blocks_and_buttons_in_text_are_read(cx: &mut TestAppContext) {
+    let (_, mut cx) = common::active_view(cx, "blocks");
+    reader::tree(&mut cx);
+    cx.settle();
+    cx.press_and_settle("secondary-shift-l");
+    cx.press_and_settle("shift-tab");
+    let (_, incident) = focus(&reader::tree(&mut cx));
+    for words in [
+        "New incident",
+        "Checkout is slow in eu-central-1",
+        "Status, Degraded",
+    ] {
+        assert!(incident.contains(words), "{words}: {incident}");
+    }
+    cx.press_and_settle("up");
+    let tree = reader::tree(&mut cx);
+    let (_, deploy) = focus(&tree);
+    assert!(
+        deploy.contains("eu-central-1: Approve or Ask for changes"),
+        "{deploy}"
+    );
+    let buttons = tree
+        .reached()
+        .into_iter()
+        .filter(|node| node.role() == "Button");
+    let names: Vec<_> = buttons.map(|node| node.label()).collect();
+    for name in [
+        "Approve",
+        "Ask for changes",
+        "Acknowledge",
+        "Timeline (3 events)",
+    ] {
+        assert!(names.contains(&name), "{name}: {names:?}");
+    }
+}
+
 /// Replying to the picked message moves the focus into the thread's box, in
 /// the middle of a frame that drew the picked message with it.
 #[gpui_kit::test]

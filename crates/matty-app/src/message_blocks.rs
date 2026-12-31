@@ -75,6 +75,20 @@ fn walk(parts: &[Block], at: &str, visit: &mut dyn FnMut(&Block, &str)) {
 }
 
 impl BlocksCard {
+    /// What it says, in Markdown, for a screen reader.
+    pub(crate) fn texts(&self) -> Vec<SharedString> {
+        let mut texts = Vec::new();
+        walk(&self.parts, "", &mut |part, _| match part {
+            Block::Text { text, .. } => texts.push(text.clone().into()),
+            Block::Facts(facts) => {
+                let facts = facts.iter().flat_map(|fact| [&fact.label, &fact.value]);
+                texts.extend(facts.map(|text| text.clone().into()));
+            }
+            _ => {}
+        });
+        texts
+    }
+
     /// Those of `post`, if it has any.
     pub fn of(post: &Post) -> Option<Self> {
         let parts = blocks(post);
