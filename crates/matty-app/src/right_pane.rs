@@ -115,6 +115,21 @@ pub struct ThreadModel {
     pub people: Vec<UserProfile>,
 }
 
+/// Where in `now` the replies start that came since `was`, the same thread.
+/// Those that only loaded don't count, and any may have been deleted.
+fn fresh_replies(was: &ThreadModel, now: &ThreadModel) -> usize {
+    if was.replies.is_empty() {
+        // The root alone shows until the replies there are load.
+        let loading = was.reply_count > 0;
+        return if loading { now.replies.len() } else { 0 };
+    }
+    let known = |reply: &Post| was.replies.iter().rev().any(|was| was.id == reply.id);
+    now.replies
+        .iter()
+        .rposition(known)
+        .map_or(now.replies.len(), |last| last + 1)
+}
+
 /// What the user may do with messages in the thread's channel, for their
 /// menus; known while that channel is the open one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -2876,6 +2891,7 @@ impl RightPaneView {
         if **shown == thread && !self.loading_older {
             return;
         }
+        let fresh = fresh_replies(shown, &thread);
         // Replies before the one that was first came from an older page.
         let older = match shown.replies.first() {
             Some(first) => thread.replies.iter().position(|reply| reply.id == first.id),
@@ -2883,7 +2899,9 @@ impl RightPaneView {
         };
         let Some(older) = older.filter(|older| shown.replies.len() + older <= thread.replies.len())
         else {
-            self.set_content(Some(RightPaneContent::Thread(Rc::new(thread))), cx);
+            let thread = Rc::new(thread);
+            self.set_content(Some(RightPaneContent::Thread(thread.clone())), cx);
+            self.tell_new(fresh, &thread, cx);
             return;
         };
         let newer = thread.replies.len() - shown.replies.len() - older;
@@ -2907,15 +2925,7 @@ impl RightPaneView {
                     .map(|(index, _)| THREAD_HEAD + older + index)
                     .collect()
             });
-        // Not `newer`: one may have gone as another came.
-        let known = |reply: &Post| shown.replies.iter().rev().any(|was| was.id == reply.id);
-        let known = thread.replies.iter().rposition(known);
-        let person = self.thread_person().map(|(id, _)| id.clone());
-        let drawn = |reply: &&Post| person.as_ref().is_none_or(|id| *id == reply.author_id);
-        if !opening && cx.active_window() == Some(self.window) {
-            let fresh = thread.replies[known.map_or(0, |at| at + 1)..].iter();
-            self.news.tell(fresh.filter(drawn), cx);
-        }
+        self.tell_new(fresh, &thread, cx);
         self.content = Some(RightPaneContent::Thread(Rc::new(thread)));
         if paged {
             self.loading_older = false;
@@ -2952,6 +2962,18 @@ impl RightPaneView {
         }
         self.apply_pending_jump(cx);
         self.notify_posts(cx);
+    }
+
+    /// Reads out the replies of `thread` from `fresh` on that are drawn, in
+    /// the window in front.
+    fn tell_new(&mut self, fresh: usize, thread: &ThreadModel, cx: &mut Context<Self>) {
+        if cx.active_window() != Some(self.window) {
+            return;
+        }
+        let person = self.thread_person().map(|(id, _)| id.clone());
+        let drawn = |reply: &&Post| person.as_ref().is_none_or(|id| *id == reply.author_id);
+        self.news
+            .tell(thread.replies[fresh..].iter().filter(drawn), cx);
     }
 
     /// Recounts find's matches; the tint moves to the shown one, and a
@@ -8755,8 +8777,20 @@ mod tests {
         swapped.replies.remove(1);
         show(&view, swapped, cx);
         assert!(news(cx).ends_with("Reply r9"), "{}", news(cx));
+        let mut first_gone = thread(6..11, false, false);
+        first_gone.replies.remove(0);
+        show(&view, first_gone, cx);
+        assert!(news(cx).ends_with("Reply r10"), "{}", news(cx));
         view.update(cx, |pane, cx| pane.set_content(None, cx));
         assert_eq!(news(cx), "", "the thread closed");
+
+        let empty = ThreadModel {
+            reply_count: 0,
+            ..thread(0..0, false, false)
+        };
+        show(&view, empty, cx);
+        show(&view, thread(20..21, false, false), cx);
+        assert!(news(cx).ends_with("Reply r20"), "{:?}", news(cx));
     }
 
     fn focus_composer(view: &Entity<RightPaneView>, cx: &mut VisualTestContext) {

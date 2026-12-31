@@ -29,19 +29,25 @@ fn folded(post: &Post, cx: &App) -> bool {
         && crate::hidden_users::folds(&post.author_id, &post.id, &post.body, cx).is_some()
 }
 
-/// The words of `post`, unless they are [`concealed`].
-fn words(post: &Post, cx: &App) -> Option<String> {
-    if concealed(post, cx) {
-        return None;
-    }
-    // What a bot or a forward says is often only in a card under the message.
+/// What `post` says, in Markdown. What a bot or a forward says is often only
+/// in a card under the message.
+fn texts(post: &Post) -> Vec<&SharedString> {
     let cards = post.embeds.iter().flat_map(|embed| match embed {
         Embed::Attachment(card) => vec![&card.pretext, &card.author, &card.title, &card.text],
         Embed::Permalink(quoted) => vec![&quoted.author, &quoted.message],
         Embed::Link(_) | Embed::Image(_) => Vec::new(),
     });
-    let words = std::iter::once(post.body.as_ref())
-        .chain(cards.map(|text| text.as_ref()))
+    let texts = std::iter::once(&post.body).chain(cards);
+    texts.filter(|text| !text.is_empty()).collect()
+}
+
+/// The words of `post`, unless they are [`concealed`].
+fn words(post: &Post, cx: &App) -> Option<String> {
+    if concealed(post, cx) {
+        return None;
+    }
+    let words = texts(post)
+        .into_iter()
         .map(|text| crate::channel::plain_text(text).trim().to_owned())
         .filter(|text| !text.is_empty());
     let words = words.collect::<Vec<_>>().join(", ");
@@ -164,8 +170,8 @@ impl Told {
 #[derive(Default)]
 pub(crate) struct News {
     text: SharedString,
-    /// Each with its words, if they were read out.
-    posts: Vec<(SharedString, Option<String>)>,
+    /// Each with what of it was read out.
+    posts: Vec<(SharedString, Vec<SharedString>)>,
 }
 
 impl News {
@@ -184,19 +190,19 @@ impl News {
             return;
         }
         let counted = posts.len() > READ_OUT;
-        let said: Vec<_> = posts
-            .iter()
-            .map(|post| (post.id.clone(), words(post, cx).filter(|_| !counted)))
-            .collect();
+        let said = |post: &&Post| {
+            let read = !counted && !concealed(post, cx);
+            let texts = read.then(|| texts(post).into_iter().cloned().collect());
+            (post.id.clone(), texts.unwrap_or_default())
+        };
+        let said: Vec<_> = posts.iter().map(said).collect();
         let text = if counted {
             t!("spoken-new-messages", count = posts.len()).to_string()
         } else {
-            let said = posts.iter().zip(&said).map(|(post, (_, words))| {
+            let said = posts.iter().map(|post| {
                 let author = post.author.to_string();
-                match words {
-                    Some(words) => {
-                        t!("spoken-new-message", author = author, words = words.clone())
-                    }
+                match words(post, cx) {
+                    Some(words) => t!("spoken-new-message", author = author, words = words),
                     None => t!("spoken-new-wordless", author = author),
                 }
                 .to_string()
@@ -212,18 +218,23 @@ impl News {
         self.posts = said;
     }
 
-    /// Drops the news once a message in it no longer reads as it was read
-    /// out: it was edited, or the user hid it. `shown` finds a message that
-    /// is drawn.
+    /// Drops the news once something it read out is no longer there: a
+    /// message was edited, or the user hid it. More of it may come, such as
+    /// a card or the name of who is quoted. `shown` finds a message that is
+    /// drawn.
     pub(crate) fn keep_if_shown<'a>(
         &mut self,
         shown: impl Fn(&SharedString) -> Option<&'a Post>,
         cx: &App,
     ) {
-        let changed = self.posts.iter().any(|(id, said)| {
-            said.is_some() && shown(id).and_then(|post| words(post, cx)) != *said
-        });
-        if changed {
+        let stands = |(id, said): &(SharedString, Vec<SharedString>)| {
+            said.is_empty()
+                || shown(id).is_some_and(|post| {
+                    let now = texts(post);
+                    said.iter().all(|text| now.contains(&text)) && !concealed(post, cx)
+                })
+        };
+        if !self.posts.iter().all(stands) {
             self.clear();
         }
     }

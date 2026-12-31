@@ -13635,6 +13635,44 @@ mod tests {
         );
     }
 
+    /// What loads after a message landed doesn't cut its news short.
+    #[gpui_kit::test]
+    fn news_stays_as_more_of_the_message_loads(cx: &mut TestAppContext) {
+        use crate::embeds::Embed;
+        let (view, cx) = writing_in_general(cx);
+        cx.update(|window, _| window.activate_window());
+        cx.simulate_accessibility_activation();
+        cx.run_until_parked();
+        let quoted = |author: &str| {
+            Embed::Permalink(crate::embeds::QuotedPost {
+                author: author.to_string().into(),
+                message: "the quoted words".into(),
+                ..Default::default()
+            })
+        };
+        let quoting = Post {
+            embeds: vec![quoted("")],
+            ..from("plain", "ada")
+        };
+        let (_, news) = land(&view, vec![quoting.clone()], cx);
+        assert_eq!(news, "ada: Words of plain, the quoted words");
+        let card = Embed::Attachment(crate::embeds::AttachmentCard {
+            title: "Build passed".into(),
+            ..Default::default()
+        });
+        let mut now = |embeds: Vec<Embed>| {
+            let post = Post {
+                embeds,
+                ..quoting.clone()
+            };
+            view.update(cx, |view, cx| view.update_post(post, cx));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            view.read_with(cx, |view, _| view.news.text().to_owned())
+        };
+        assert_eq!(now(vec![quoted("Grace"), card.clone()]), news);
+        assert_eq!(now(vec![card]), "", "the quoted words went");
+    }
+
     /// Nor those of someone the user hides after they were read out.
     #[gpui_kit::test]
     fn a_person_hidden_since_is_not_kept(cx: &mut TestAppContext) {
