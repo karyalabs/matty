@@ -1005,8 +1005,11 @@ def walk_turn():
         api.post("/posts", {"channel_id": place, "message": "Said while it turned"})
         turn(1)
         shot("turned-new-message", wait=2)
+        # With much unread above, it opened there and says what came below.
+        if below := find(re.compile(r"^\d+ new$"), wait=1):
+            tap(below)
         need("Said while it turned")
-        need(row("Engineering"))
+        row("Engineering")
         tap("Channel details")
         shot("turned-details")
         turn(0)
