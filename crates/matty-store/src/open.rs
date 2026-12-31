@@ -242,13 +242,19 @@ const SIDEBAR_TABLES: [&str; 7] = [
 /// every table and index, and all of [`SIDEBAR_TABLES`], which are small. A bad
 /// page deep in a large table, such as `posts`, is not found.
 ///
+/// The search index (`posts_search` and what SQLite keeps for it) is left out:
+/// it holds nothing of its own, and a damaged one is taken off and built again
+/// by itself, which must not cost the whole cache.
+///
 /// Only damage is an error. Whatever else keeps a table from being read is for
 /// the one who reads it.
 fn probe(conn: &Connection) -> Result<()> {
     let kept: Vec<(bool, String, String)> = conn
         .prepare(
             "SELECT type = 'table', name, tbl_name FROM sqlite_schema
-             WHERE type IN ('table', 'index') AND rootpage > 0",
+             WHERE type IN ('table', 'index') AND rootpage > 0
+                 AND name NOT LIKE 'posts~_search%' ESCAPE '~'
+                 AND tbl_name NOT LIKE 'posts~_search%' ESCAPE '~'",
         )?
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
         .collect::<rusqlite::Result<_>>()?;
