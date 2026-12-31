@@ -608,10 +608,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<JoinableTeam> dco_decode_list_joinable_team(dynamic raw);
 
   @protected
+  List<List<String>> dco_decode_list_list_String(dynamic raw);
+
+  @protected
   List<List<List<Span>>> dco_decode_list_list_list_span(dynamic raw);
 
   @protected
   List<List<Span>> dco_decode_list_list_span(dynamic raw);
+
+  @protected
+  List<MatrixRow> dco_decode_list_matrix_row(dynamic raw);
 
   @protected
   List<NewFile> dco_decode_list_new_file(dynamic raw);
@@ -692,6 +698,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<WrittenPicture> dco_decode_list_written_picture(dynamic raw);
+
+  @protected
+  MatrixRow dco_decode_matrix_row(dynamic raw);
 
   @protected
   Me dco_decode_me(dynamic raw);
@@ -1655,12 +1664,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<List<String>> sse_decode_list_list_String(SseDeserializer deserializer);
+
+  @protected
   List<List<List<Span>>> sse_decode_list_list_list_span(
     SseDeserializer deserializer,
   );
 
   @protected
   List<List<Span>> sse_decode_list_list_span(SseDeserializer deserializer);
+
+  @protected
+  List<MatrixRow> sse_decode_list_matrix_row(SseDeserializer deserializer);
 
   @protected
   List<NewFile> sse_decode_list_new_file(SseDeserializer deserializer);
@@ -1751,6 +1766,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<WrittenPicture> sse_decode_list_written_picture(
     SseDeserializer deserializer,
   );
+
+  @protected
+  MatrixRow sse_decode_matrix_row(SseDeserializer deserializer);
 
   @protected
   Me sse_decode_me(SseDeserializer deserializer);
@@ -2938,6 +2956,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_list_String(
+    List<List<String>> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_list_list_span(
     List<List<List<Span>>> self,
     SseSerializer serializer,
@@ -2946,6 +2970,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_list_span(
     List<List<Span>> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_matrix_row(
+    List<MatrixRow> self,
     SseSerializer serializer,
   );
 
@@ -3071,6 +3101,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     List<WrittenPicture> self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_matrix_row(MatrixRow self, SseSerializer serializer);
 
   @protected
   void sse_encode_me(Me self, SseSerializer serializer);

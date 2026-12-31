@@ -11799,6 +11799,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           step: dco_decode_i_32(raw[5]),
           zone: dco_decode_String(raw[6]),
         );
+      case 5:
+        return FieldKind_Checks(
+          list: dco_decode_box_autoadd_choice_list(raw[1]),
+        );
+      case 6:
+        return FieldKind_Matrix(
+          rows: dco_decode_list_matrix_row(raw[1]),
+          columns: dco_decode_list_choice(raw[2]),
+          many: dco_decode_bool(raw[3]),
+        );
+      case 7:
+        return FieldKind_Section(
+          fields: dco_decode_list_form_field(raw[1]),
+          open: dco_decode_bool(raw[2]),
+        );
+      case 8:
+        return FieldKind_Unknown();
       default:
         throw Exception("unreachable");
     }
@@ -11861,6 +11878,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         return FilledValue_Day(day: dco_decode_opt_box_autoadd_day(raw[1]));
       case 4:
         return FilledValue_Time(at: dco_decode_opt_box_autoadd_i_64(raw[1]));
+      case 5:
+        return FilledValue_Rows(rows: dco_decode_list_list_String(raw[1]));
       default:
         throw Exception("unreachable");
     }
@@ -11882,14 +11901,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Form dco_decode_form(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
     return Form(
       number: dco_decode_u_32(arr[0]),
       title: dco_decode_String(arr[1]),
       introduction: dco_decode_list_rich_block(arr[2]),
       submit: dco_decode_String(arr[3]),
       fields: dco_decode_list_form_field(arr[4]),
+      submitChoices: dco_decode_list_choice(arr[5]),
+      submitField: dco_decode_String(arr[6]),
     );
   }
 
@@ -12422,6 +12443,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<List<String>> dco_decode_list_list_String(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_list_String).toList();
+  }
+
+  @protected
   List<List<List<Span>>> dco_decode_list_list_list_span(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_list_list_span).toList();
@@ -12431,6 +12458,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   List<List<Span>> dco_decode_list_list_span(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_list_span).toList();
+  }
+
+  @protected
+  List<MatrixRow> dco_decode_list_matrix_row(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_matrix_row).toList();
   }
 
   @protected
@@ -12593,6 +12626,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   List<WrittenPicture> dco_decode_list_written_picture(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_written_picture).toList();
+  }
+
+  @protected
+  MatrixRow dco_decode_matrix_row(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return MatrixRow(
+      label: dco_decode_String(arr[0]),
+      start: dco_decode_list_String(arr[1]),
+    );
   }
 
   @protected
@@ -15586,6 +15631,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           step: var_step,
           zone: var_zone,
         );
+      case 5:
+        var var_list = sse_decode_box_autoadd_choice_list(deserializer);
+        return FieldKind_Checks(list: var_list);
+      case 6:
+        var var_rows = sse_decode_list_matrix_row(deserializer);
+        var var_columns = sse_decode_list_choice(deserializer);
+        var var_many = sse_decode_bool(deserializer);
+        return FieldKind_Matrix(
+          rows: var_rows,
+          columns: var_columns,
+          many: var_many,
+        );
+      case 7:
+        var var_fields = sse_decode_list_form_field(deserializer);
+        var var_open = sse_decode_bool(deserializer);
+        return FieldKind_Section(fields: var_fields, open: var_open);
+      case 8:
+        return FieldKind_Unknown();
       default:
         throw UnimplementedError('');
     }
@@ -15644,6 +15707,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 4:
         var var_at = sse_decode_opt_box_autoadd_i_64(deserializer);
         return FilledValue_Time(at: var_at);
+      case 5:
+        var var_rows = sse_decode_list_list_String(deserializer);
+        return FilledValue_Rows(rows: var_rows);
       default:
         throw UnimplementedError('');
     }
@@ -15665,12 +15731,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_introduction = sse_decode_list_rich_block(deserializer);
     var var_submit = sse_decode_String(deserializer);
     var var_fields = sse_decode_list_form_field(deserializer);
+    var var_submitChoices = sse_decode_list_choice(deserializer);
+    var var_submitField = sse_decode_String(deserializer);
     return Form(
       number: var_number,
       title: var_title,
       introduction: var_introduction,
       submit: var_submit,
       fields: var_fields,
+      submitChoices: var_submitChoices,
+      submitField: var_submitField,
     );
   }
 
@@ -16437,6 +16507,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<List<String>> sse_decode_list_list_String(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <List<String>>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_list_String(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<List<List<Span>>> sse_decode_list_list_list_span(
     SseDeserializer deserializer,
   ) {
@@ -16458,6 +16540,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <List<Span>>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_list_span(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<MatrixRow> sse_decode_list_matrix_row(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <MatrixRow>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_matrix_row(deserializer));
     }
     return ans_;
   }
@@ -16769,6 +16863,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       ans_.add(sse_decode_written_picture(deserializer));
     }
     return ans_;
+  }
+
+  @protected
+  MatrixRow sse_decode_matrix_row(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_label = sse_decode_String(deserializer);
+    var var_start = sse_decode_list_String(deserializer);
+    return MatrixRow(label: var_label, start: var_start);
   }
 
   @protected
@@ -20061,6 +20163,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_String(last, serializer);
         sse_encode_i_32(step, serializer);
         sse_encode_String(zone, serializer);
+      case FieldKind_Checks(list: final list):
+        sse_encode_i_32(5, serializer);
+        sse_encode_box_autoadd_choice_list(list, serializer);
+      case FieldKind_Matrix(
+        rows: final rows,
+        columns: final columns,
+        many: final many,
+      ):
+        sse_encode_i_32(6, serializer);
+        sse_encode_list_matrix_row(rows, serializer);
+        sse_encode_list_choice(columns, serializer);
+        sse_encode_bool(many, serializer);
+      case FieldKind_Section(fields: final fields, open: final open):
+        sse_encode_i_32(7, serializer);
+        sse_encode_list_form_field(fields, serializer);
+        sse_encode_bool(open, serializer);
+      case FieldKind_Unknown():
+        sse_encode_i_32(8, serializer);
     }
   }
 
@@ -20111,6 +20231,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case FilledValue_Time(at: final at):
         sse_encode_i_32(4, serializer);
         sse_encode_opt_box_autoadd_i_64(at, serializer);
+      case FilledValue_Rows(rows: final rows):
+        sse_encode_i_32(5, serializer);
+        sse_encode_list_list_String(rows, serializer);
     }
   }
 
@@ -20129,6 +20252,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_rich_block(self.introduction, serializer);
     sse_encode_String(self.submit, serializer);
     sse_encode_list_form_field(self.fields, serializer);
+    sse_encode_list_choice(self.submitChoices, serializer);
+    sse_encode_String(self.submitField, serializer);
   }
 
   @protected
@@ -20793,6 +20918,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_list_String(
+    List<List<String>> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_list_String(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_list_list_span(
     List<List<List<Span>>> self,
     SseSerializer serializer,
@@ -20813,6 +20950,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_list_span(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_matrix_row(
+    List<MatrixRow> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_matrix_row(item, serializer);
     }
   }
 
@@ -21095,6 +21244,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     for (final item in self) {
       sse_encode_written_picture(item, serializer);
     }
+  }
+
+  @protected
+  void sse_encode_matrix_row(MatrixRow self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.label, serializer);
+    sse_encode_list_String(self.start, serializer);
   }
 
   @protected

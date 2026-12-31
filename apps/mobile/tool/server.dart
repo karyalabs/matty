@@ -909,6 +909,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     'title': step == 1 ? 'Plan the release' : 'Plan the rollout',
     'introduction_text': step == 1 ? 'Build **1842** goes out.' : '',
     'submit_label': step == 1 ? 'Next' : 'Plan it',
+    'submit_buttons': step == 1 ? '' : 'when',
     'source_url': 'https://ci.example.com/form',
     'notify_on_cancel': true,
     'elements': step == 1
@@ -967,6 +968,43 @@ class FakeServer._(final HttpServer _http, final bool _log) {
                 {'text': 'Everyone at once', 'value': 'all'},
               ],
             },
+            {
+              'display_name': 'Details',
+              'name': 'details',
+              'type': 'collapsible',
+              'collapsible_config': {
+                'collapsed': true,
+                'elements': [
+                  {
+                    'display_name': 'Goes to',
+                    'name': 'places',
+                    'type': 'checkbox_group',
+                    'options': [
+                      {'text': 'Web', 'value': 'web'},
+                      {'text': 'Desktop', 'value': 'desktop'},
+                      {'text': 'Phone', 'value': 'phone'},
+                    ],
+                  },
+                  {
+                    'display_name': 'On call',
+                    'name': 'on_call',
+                    'type': 'checkbox_matrix',
+                    'default': 'ada:mon',
+                    'matrix_config': {
+                      'rows': [
+                        {'text': 'Ada', 'value': 'ada'},
+                        {'text': 'Bea', 'value': 'bea'},
+                      ],
+                      'columns': [
+                        {'text': 'Mon', 'value': 'mon'},
+                        {'text': 'Tue', 'value': 'tue'},
+                      ],
+                    },
+                  },
+                  {'display_name': 'Build plan', 'name': 'plan', 'type': 'preview'},
+                ],
+              },
+            },
             if (everyone)
               {
                 'display_name': 'I am sure',
@@ -974,6 +1012,15 @@ class FakeServer._(final HttpServer _http, final bool _log) {
                 'type': 'bool',
                 'placeholder': 'There is no way back.',
               },
+            {
+              'display_name': 'When',
+              'name': 'when',
+              'type': 'select',
+              'options': [
+                {'text': 'Plan it', 'value': 'planned'},
+                {'text': 'Plan it for later', 'value': 'later'},
+              ],
+            },
           ],
   };
 

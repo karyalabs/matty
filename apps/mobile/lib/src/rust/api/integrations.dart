@@ -11,7 +11,7 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 import 'rows.dart';
 part 'integrations.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Presses a button on a message's card, or picks `value` from a menu there.
 Future<void> runAction({
@@ -319,6 +319,36 @@ sealed class FieldKind with _$FieldKind {
     /// The time zone its time is in, or empty for the user's own.
     required String zone,
   }) = FieldKind_Day;
+
+  /// Any number of a few choices that all show.
+  const factory FieldKind.checks({
+    /// The choices.
+    required ChoiceList list,
+  }) = FieldKind_Checks;
+
+  /// The same choices for each of a few things.
+  const factory FieldKind.matrix({
+    /// The things, each with the values chosen at the start.
+    required List<MatrixRow> rows,
+
+    /// The choices.
+    required List<Choice> columns,
+
+    /// A row takes more than one.
+    required bool many,
+  }) = FieldKind_Matrix;
+
+  /// A part of the form that can be closed. Nothing goes in it by itself.
+  const factory FieldKind.section({
+    /// Its fields.
+    required List<FormField> fields,
+
+    /// It starts open.
+    required bool open,
+  }) = FieldKind_Section;
+
+  /// Something only other apps can show.
+  const factory FieldKind.unknown() = FieldKind_Unknown;
 }
 
 /// What the user filled in.
@@ -376,6 +406,12 @@ sealed class FilledValue with _$FilledValue {
     /// In milliseconds since 1970, or null for none.
     PlatformInt64? at,
   }) = FilledValue_Time;
+
+  /// What was chosen in each row.
+  const factory FilledValue.rows({
+    /// The values, in the order of the rows.
+    required List<List<String>> rows,
+  }) = FilledValue_Rows;
 }
 
 /// A form an integration asks the user to fill in.
@@ -395,12 +431,21 @@ class Form {
   /// What to fill in.
   final List<FormField> fields;
 
+  /// The buttons that send it in place of the one, when there are any. What
+  /// the pressed one stands for goes along as `submit_field`.
+  final List<Choice> submitChoices;
+
+  /// See `submit_choices`.
+  final String submitField;
+
   const Form({
     required this.number,
     required this.title,
     required this.introduction,
     required this.submit,
     required this.fields,
+    required this.submitChoices,
+    required this.submitField,
   });
 
   @override
@@ -409,7 +454,9 @@ class Form {
       title.hashCode ^
       introduction.hashCode ^
       submit.hashCode ^
-      fields.hashCode;
+      fields.hashCode ^
+      submitChoices.hashCode ^
+      submitField.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -420,7 +467,9 @@ class Form {
           title == other.title &&
           introduction == other.introduction &&
           submit == other.submit &&
-          fields == other.fields;
+          fields == other.fields &&
+          submitChoices == other.submitChoices &&
+          submitField == other.submitField;
 }
 
 /// Something to fill in on a form.
@@ -500,6 +549,28 @@ class FormProblem {
           runtimeType == other.runtimeType &&
           name == other.name &&
           text == other.text;
+}
+
+/// A row of `FieldKind::Matrix`.
+class MatrixRow {
+  /// What the user reads.
+  final String label;
+
+  /// The values chosen at the start.
+  final List<String> start;
+
+  const MatrixRow({required this.label, required this.start});
+
+  @override
+  int get hashCode => label.hashCode ^ start.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MatrixRow &&
+          runtimeType == other.runtimeType &&
+          label == other.label &&
+          start == other.start;
 }
 
 /// What is typed in a field.

@@ -146,15 +146,33 @@ void main() {
     await waitFor(tester, () => shows('I am sure'));
     final changed = server.sent.last['submission']! as Map<String, Object?>;
     expect(changed['selected_field'], 'rollout');
-    await tester.tap(find.text('Plan it'));
+    // A closed part of it opens when something is missing there.
+    expect(find.text('Goes to').hitTestable(), findsNothing);
+    expect(shows('When'), isFalse);
+    await tap(find.text('Plan it'));
     await tester.pumpAndSettle();
-    expect(find.text('This field is required.'), findsOneWidget);
-    await tester.tap(find.text('I am sure'));
+    expect(find.text('This field is required.'), findsNWidgets(2));
+    expect(find.text('Matty can’t show this part of the form.'), findsOneWidget);
+    await tap(find.text('Phone'));
+    await tap(find.text('Web'));
+    await tap(find.text('Desktop'));
+    await tap(find.text('Desktop'));
+    await tap(find.text('None'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Plan it'));
+    await tester.tap(find.widgetWithText(ListTile, 'Tue'));
+    await tester.tap(find.widgetWithText(ListTile, 'Mon'));
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    expect(find.text('Mon, Tue'), findsOneWidget);
+    await tap(find.text('I am sure'));
+    await tap(find.text('Plan it for later'));
     await waitFor(tester, () => find.byType(FormScreen).evaluate().isEmpty);
     final last = server.sent.last['submission']! as Map<String, Object?>;
     expect((last['name'], last['rollout'], last['sure']), ('Winter', 'all', true));
+    expect(last['places'], ['web', 'phone']);
+    expect(last['on_call'], ['ada:mon', 'bea:mon,tue']);
+    expect(last['when'], 'later');
+    expect(last.keys, isNot(contains('plan')));
 
     // Closing it is told to the integration that asked for that.
     await tap(find.text('Plan'));

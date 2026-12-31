@@ -222,7 +222,7 @@ class const MainButton(
   final String label, {
   super.key,
   required final bool busy,
-  required final VoidCallback onPressed,
+  required final VoidCallback? onPressed,
 }) extends StatelessWidget {
   @override
   Widget build(BuildContext context) => FilledButton(

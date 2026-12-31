@@ -17,7 +17,7 @@ use serde_json::Value;
 
 use crate::api::integrations::{
     ActionLook, CardAction, Choice, ChoiceList, ChoiceSource, Day, FieldKind, Filled, FilledValue,
-    Form, FormField, FormProblem, TextInput, WallTime,
+    Form, FormField, FormProblem, MatrixRow, TextInput, WallTime,
 };
 use crate::api::rows::RichBlock;
 
@@ -219,23 +219,16 @@ impl Interactive {
     pub fn form(&self, blocks: impl Fn(&str) -> Vec<RichBlock>) -> Option<Form> {
         let open = self.open.as_ref()?;
         let dialog = &open.request.dialog;
-        let or = |text: &str, other: &str| if text.is_empty() { other } else { text }.to_owned();
         Some(Form {
             number: open.number,
             title: or(&dialog.title, "Form"),
             introduction: blocks(&dialog.introduction_text),
             submit: or(&dialog.submit_label, "Submit"),
-            fields: fields(dialog)
-                .map(|element| FormField {
-                    name: element.name.clone(),
-                    label: or(&element.display_name, &element.name),
-                    hint: element.placeholder.clone(),
-                    help: dialogs::help(element),
-                    required: !element.optional,
-                    refreshes: element.refresh && !dialog.source_url.is_empty(),
-                    kind: kind(element),
-                })
-                .collect(),
+            fields: shown(dialog, &dialog.elements),
+            submit_choices: submit_buttons(dialog)
+                .map_or_else(Vec::new, |element| listed(&element.options)),
+            submit_field: submit_buttons(dialog)
+                .map_or_else(String::new, |element| element.name.clone()),
         })
     }
 
@@ -249,6 +242,7 @@ impl Interactive {
             return Err(Vec::new());
         };
         let problems: Vec<FormProblem> = fields(&open.request.dialog)
+            .into_iter()
             .filter_map(|element| {
                 let text = dialogs::problem(element, &value(element, filled))?;
                 let name = element.name.clone();
@@ -269,7 +263,9 @@ impl Interactive {
     pub fn changed(&mut self, number: u32, name: String, filled: &[Filled]) -> Option<Command> {
         let open = self.open_as(number).filter(|open| open.waits.is_none())?;
         let dialog = &open.request.dialog;
-        let refreshes = fields(dialog).any(|element| element.name == name && element.refresh);
+        let refreshes = fields(dialog)
+            .iter()
+            .any(|element| element.name == name && element.refresh);
         if !refreshes || dialog.source_url.is_empty() {
             return None;
         }
@@ -291,7 +287,9 @@ impl Interactive {
         let open = self.open_as(number)?;
         let (channel_id, team_id) = open.place.clone();
         let dialog = &open.request.dialog;
-        let element = fields(dialog).find(|element| element.name == field)?;
+        let element = fields(dialog)
+            .into_iter()
+            .find(|element| element.name == field)?;
         let (callback_id, state) = (dialog.callback_id.clone(), dialog.state.clone());
         let mut values = submission(dialog, filled);
         values.remove(&field);
@@ -355,7 +353,10 @@ impl Interactive {
             self.open = None;
             return Some(Answer::Done { number });
         }
-        let known = |name: &str| fields(&open.request.dialog).any(|field| field.name == name);
+        let dialog = &open.request.dialog;
+        let known = |name: &str| {
+            name != dialog.submit_buttons && fields(dialog).iter().any(|field| field.name == name)
+        };
         let whole = (!answer.error.is_empty()).then(|| FormProblem {
             name: String::new(),
             text: answer.error.clone(),
@@ -418,10 +419,48 @@ impl Open {
     }
 }
 
-/// A form's fields. One without a name could not be sent.
-fn fields(dialog: &Dialog) -> impl Iterator<Item = &DialogElement> {
-    let named = |element: &&DialogElement| !element.name.is_empty();
-    dialog.elements.iter().filter(named)
+fn or(text: &str, other: &str) -> String {
+    if text.is_empty() { other } else { text }.to_owned()
+}
+
+/// What a form sends.
+fn fields(dialog: &Dialog) -> Vec<&DialogElement> {
+    dialogs::inputs(&dialog.elements)
+}
+
+/// The menu whose choices are the buttons that send the form.
+fn submit_buttons(dialog: &Dialog) -> Option<&DialogElement> {
+    let name = &dialog.submit_buttons;
+    fields(dialog).into_iter().find(|element| {
+        element.name == *name && element.kind == "select" && !element.options.is_empty()
+    })
+}
+
+/// What a form or a section of it shows.
+fn shown(dialog: &Dialog, elements: &[DialogElement]) -> Vec<FormField> {
+    let hidden = submit_buttons(dialog).map(|element| &element.name);
+    elements
+        .iter()
+        .filter(|element| Some(&element.name) != hidden)
+        // One without a name could not be sent.
+        .filter(|element| !element.name.is_empty() || element.kind == "collapsible")
+        .map(|element| FormField {
+            name: element.name.clone(),
+            label: or(&element.display_name, &element.name),
+            hint: element.placeholder.clone(),
+            help: dialogs::help(element),
+            required: dialogs::is_input(element) && !element.optional,
+            refreshes: element.refresh && !dialog.source_url.is_empty(),
+            kind: match element.kind.as_str() {
+                "collapsible" => FieldKind::Section {
+                    fields: shown(dialog, &element.collapsible_config.elements),
+                    open: !element.collapsible_config.collapsed,
+                },
+                _ if !dialogs::is_input(element) => FieldKind::Unknown,
+                _ => kind(element),
+            },
+        })
+        .collect()
 }
 
 fn kind(element: &DialogElement) -> FieldKind {
@@ -449,6 +488,20 @@ fn kind(element: &DialogElement) -> FieldKind {
             list: list(chosen(&start)),
             many: false,
         },
+        "checkbox_group" => FieldKind::Checks {
+            list: list(dialogs::default_choices(&start)),
+        },
+        "checkbox_matrix" => FieldKind::Matrix {
+            rows: (element.matrix_config.rows.iter())
+                .zip(dialogs::matrix_start(element))
+                .map(|(row, start)| MatrixRow {
+                    label: row.text.clone(),
+                    start,
+                })
+                .collect(),
+            columns: listed(&element.matrix_config.columns),
+            many: element.matrix_config.row_selection != "single",
+        },
         "date" | "datetime" => FieldKind::Day {
             with_time: element.kind == "datetime",
             start,
@@ -459,7 +512,6 @@ fn kind(element: &DialogElement) -> FieldKind {
                 .map_or("", |(name, _)| name)
                 .to_owned(),
         },
-        // `text`, and any kind this Matty does not know yet.
         kind => FieldKind::Text {
             start,
             input: match element.subtype.as_str() {
@@ -485,12 +537,13 @@ fn value(element: &DialogElement, filled: &[Filled]) -> FieldValue {
         Some(FilledValue::Check { checked }) => FieldValue::Bool(*checked),
         Some(FilledValue::Chosen { choices }) => {
             let mut values = choices.iter().map(|choice| choice.value.clone());
-            if element.multiselect {
+            if element.multiselect || element.kind == "checkbox_group" {
                 FieldValue::Choices(values.collect())
             } else {
                 FieldValue::Choice(values.next())
             }
         }
+        Some(FilledValue::Rows { rows }) => dialogs::matrix_value(element, rows),
         Some(FilledValue::Day { day }) => text(day.and_then(date).map(|day| day.to_string())),
         Some(FilledValue::Time { at }) => text(
             at.and_then(|at| Timestamp::from_second(at.div_euclid(1000)).ok())
@@ -502,6 +555,7 @@ fn value(element: &DialogElement, filled: &[Filled]) -> FieldValue {
 /// The values of a form as its integration reads them.
 fn submission(dialog: &Dialog, filled: &[Filled]) -> HashMap<String, Value> {
     fields(dialog)
+        .into_iter()
         .map(|element| {
             let mut value = dialogs::submitted(element, &value(element, filled));
             // An App wants the label too.

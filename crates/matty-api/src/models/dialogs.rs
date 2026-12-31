@@ -45,6 +45,10 @@ pub struct Dialog {
     /// (Mattermost 11) Where a field with [`DialogElement::refresh`] asks
     /// for the form again when it changes.
     pub source_url: String,
+    /// (Mattermost 12.2) The `select` whose options are the buttons that send
+    /// the form, in place of the one. It is not shown itself.
+    #[serde(deserialize_with = "text_or_default")]
+    pub submit_buttons: String,
 }
 
 /// One field of a [`Dialog`].
@@ -56,7 +60,8 @@ pub struct DialogElement {
     /// The key its value is submitted under.
     pub name: String,
     /// `text`, `textarea`, `select`, `bool`, `radio`, or (Mattermost 11)
-    /// `date` or `datetime`.
+    /// `date` or `datetime`, or (Mattermost 12) `checkbox_group`,
+    /// `checkbox_matrix` or `collapsible`.
     #[serde(rename = "type")]
     pub kind: String,
     /// For `text` and `textarea`: `email`, `number`, `password`, `tel`,
@@ -107,6 +112,39 @@ pub struct DialogElement {
     /// Mattermost 12 the server drops the three above, and only sends this.
     #[serde(deserialize_with = "null_as_default")]
     pub datetime_config: DatetimeConfig,
+    /// For `checkbox_matrix`.
+    #[serde(deserialize_with = "null_as_default")]
+    pub matrix_config: MatrixConfig,
+    /// For `collapsible`, which has no value of its own.
+    #[serde(deserialize_with = "null_as_default")]
+    pub collapsible_config: CollapsibleConfig,
+}
+
+/// The checkboxes of a `checkbox_matrix`.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct MatrixConfig {
+    /// What each row is about.
+    #[serde(deserialize_with = "null_as_default")]
+    pub rows: Vec<PostActionOption>,
+    /// What can be checked in each row.
+    #[serde(deserialize_with = "null_as_default")]
+    pub columns: Vec<PostActionOption>,
+    /// `single` when a row takes no more than one.
+    #[serde(deserialize_with = "text_or_default")]
+    pub row_selection: String,
+}
+
+/// The part of a form in a `collapsible`.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct CollapsibleConfig {
+    /// Its fields, of which some may be such parts themselves.
+    #[serde(deserialize_with = "null_as_default")]
+    pub elements: Vec<DialogElement>,
+    /// Whether it starts closed.
+    #[serde(deserialize_with = "only_true")]
+    pub collapsed: bool,
 }
 
 /// How the days and times of a [`DialogElement`] are picked.

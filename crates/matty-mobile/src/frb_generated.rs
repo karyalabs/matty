@@ -11938,6 +11938,34 @@ impl SseDecode for crate::api::integrations::FieldKind {
                     zone: var_zone,
                 };
             }
+            5 => {
+                let mut var_list = <crate::api::integrations::ChoiceList>::sse_decode(deserializer);
+                return crate::api::integrations::FieldKind::Checks { list: var_list };
+            }
+            6 => {
+                let mut var_rows =
+                    <Vec<crate::api::integrations::MatrixRow>>::sse_decode(deserializer);
+                let mut var_columns =
+                    <Vec<crate::api::integrations::Choice>>::sse_decode(deserializer);
+                let mut var_many = <bool>::sse_decode(deserializer);
+                return crate::api::integrations::FieldKind::Matrix {
+                    rows: var_rows,
+                    columns: var_columns,
+                    many: var_many,
+                };
+            }
+            7 => {
+                let mut var_fields =
+                    <Vec<crate::api::integrations::FormField>>::sse_decode(deserializer);
+                let mut var_open = <bool>::sse_decode(deserializer);
+                return crate::api::integrations::FieldKind::Section {
+                    fields: var_fields,
+                    open: var_open,
+                };
+            }
+            8 => {
+                return crate::api::integrations::FieldKind::Unknown;
+            }
             _ => {
                 unimplemented!("");
             }
@@ -12031,6 +12059,10 @@ impl SseDecode for crate::api::integrations::FilledValue {
                 let mut var_at = <Option<i64>>::sse_decode(deserializer);
                 return crate::api::integrations::FilledValue::Time { at: var_at };
             }
+            5 => {
+                let mut var_rows = <Vec<Vec<String>>>::sse_decode(deserializer);
+                return crate::api::integrations::FilledValue::Rows { rows: var_rows };
+            }
             _ => {
                 unimplemented!("");
             }
@@ -12058,12 +12090,17 @@ impl SseDecode for crate::api::integrations::Form {
         let mut var_introduction = <Vec<crate::api::rows::RichBlock>>::sse_decode(deserializer);
         let mut var_submit = <String>::sse_decode(deserializer);
         let mut var_fields = <Vec<crate::api::integrations::FormField>>::sse_decode(deserializer);
+        let mut var_submitChoices =
+            <Vec<crate::api::integrations::Choice>>::sse_decode(deserializer);
+        let mut var_submitField = <String>::sse_decode(deserializer);
         return crate::api::integrations::Form {
             number: var_number,
             title: var_title,
             introduction: var_introduction,
             submit: var_submit,
             fields: var_fields,
+            submit_choices: var_submitChoices,
+            submit_field: var_submitField,
         };
     }
 }
@@ -12923,6 +12960,18 @@ impl SseDecode for Vec<crate::api::teams::JoinableTeam> {
     }
 }
 
+impl SseDecode for Vec<Vec<String>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<Vec<String>>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<Vec<Vec<crate::api::rows::Span>>> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -12942,6 +12991,20 @@ impl SseDecode for Vec<Vec<crate::api::rows::Span>> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<Vec<crate::api::rows::Span>>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::integrations::MatrixRow> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::integrations::MatrixRow>::sse_decode(
+                deserializer,
+            ));
         }
         return ans_;
     }
@@ -13250,6 +13313,18 @@ impl SseDecode for Vec<crate::api::rows::WrittenPicture> {
             ans_.push(<crate::api::rows::WrittenPicture>::sse_decode(deserializer));
         }
         return ans_;
+    }
+}
+
+impl SseDecode for crate::api::integrations::MatrixRow {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_label = <String>::sse_decode(deserializer);
+        let mut var_start = <Vec<String>>::sse_decode(deserializer);
+        return crate::api::integrations::MatrixRow {
+            label: var_label,
+            start: var_start,
+        };
     }
 }
 
@@ -17326,6 +17401,27 @@ impl flutter_rust_bridge::IntoDart for crate::api::integrations::FieldKind {
                 zone.into_into_dart().into_dart(),
             ]
             .into_dart(),
+            crate::api::integrations::FieldKind::Checks { list } => {
+                [5.into_dart(), list.into_into_dart().into_dart()].into_dart()
+            }
+            crate::api::integrations::FieldKind::Matrix {
+                rows,
+                columns,
+                many,
+            } => [
+                6.into_dart(),
+                rows.into_into_dart().into_dart(),
+                columns.into_into_dart().into_dart(),
+                many.into_into_dart().into_dart(),
+            ]
+            .into_dart(),
+            crate::api::integrations::FieldKind::Section { fields, open } => [
+                7.into_dart(),
+                fields.into_into_dart().into_dart(),
+                open.into_into_dart().into_dart(),
+            ]
+            .into_dart(),
+            crate::api::integrations::FieldKind::Unknown => [8.into_dart()].into_dart(),
             _ => {
                 unimplemented!("");
             }
@@ -17443,6 +17539,9 @@ impl flutter_rust_bridge::IntoDart for crate::api::integrations::FilledValue {
             crate::api::integrations::FilledValue::Time { at } => {
                 [4.into_dart(), at.into_into_dart().into_dart()].into_dart()
             }
+            crate::api::integrations::FilledValue::Rows { rows } => {
+                [5.into_dart(), rows.into_into_dart().into_dart()].into_dart()
+            }
             _ => {
                 unimplemented!("");
             }
@@ -17485,6 +17584,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::integrations::Form {
             self.introduction.into_into_dart().into_dart(),
             self.submit.into_into_dart().into_dart(),
             self.fields.into_into_dart().into_dart(),
+            self.submit_choices.into_into_dart().into_dart(),
+            self.submit_field.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -17979,6 +18080,27 @@ impl flutter_rust_bridge::IntoDart for crate::api::rows::LinkStep {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::rows::LinkStep {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::rows::LinkStep> for crate::api::rows::LinkStep {
     fn into_into_dart(self) -> crate::api::rows::LinkStep {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::integrations::MatrixRow {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.label.into_into_dart().into_dart(),
+            self.start.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::integrations::MatrixRow
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::integrations::MatrixRow>
+    for crate::api::integrations::MatrixRow
+{
+    fn into_into_dart(self) -> crate::api::integrations::MatrixRow {
         self
     }
 }
@@ -20903,6 +21025,28 @@ impl SseEncode for crate::api::integrations::FieldKind {
                 <i32>::sse_encode(step, serializer);
                 <String>::sse_encode(zone, serializer);
             }
+            crate::api::integrations::FieldKind::Checks { list } => {
+                <i32>::sse_encode(5, serializer);
+                <crate::api::integrations::ChoiceList>::sse_encode(list, serializer);
+            }
+            crate::api::integrations::FieldKind::Matrix {
+                rows,
+                columns,
+                many,
+            } => {
+                <i32>::sse_encode(6, serializer);
+                <Vec<crate::api::integrations::MatrixRow>>::sse_encode(rows, serializer);
+                <Vec<crate::api::integrations::Choice>>::sse_encode(columns, serializer);
+                <bool>::sse_encode(many, serializer);
+            }
+            crate::api::integrations::FieldKind::Section { fields, open } => {
+                <i32>::sse_encode(7, serializer);
+                <Vec<crate::api::integrations::FormField>>::sse_encode(fields, serializer);
+                <bool>::sse_encode(open, serializer);
+            }
+            crate::api::integrations::FieldKind::Unknown => {
+                <i32>::sse_encode(8, serializer);
+            }
             _ => {
                 unimplemented!("");
             }
@@ -20981,6 +21125,10 @@ impl SseEncode for crate::api::integrations::FilledValue {
                 <i32>::sse_encode(4, serializer);
                 <Option<i64>>::sse_encode(at, serializer);
             }
+            crate::api::integrations::FilledValue::Rows { rows } => {
+                <i32>::sse_encode(5, serializer);
+                <Vec<Vec<String>>>::sse_encode(rows, serializer);
+            }
             _ => {
                 unimplemented!("");
             }
@@ -21004,6 +21152,8 @@ impl SseEncode for crate::api::integrations::Form {
         <Vec<crate::api::rows::RichBlock>>::sse_encode(self.introduction, serializer);
         <String>::sse_encode(self.submit, serializer);
         <Vec<crate::api::integrations::FormField>>::sse_encode(self.fields, serializer);
+        <Vec<crate::api::integrations::Choice>>::sse_encode(self.submit_choices, serializer);
+        <String>::sse_encode(self.submit_field, serializer);
     }
 }
 
@@ -21684,6 +21834,16 @@ impl SseEncode for Vec<crate::api::teams::JoinableTeam> {
     }
 }
 
+impl SseEncode for Vec<Vec<String>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <Vec<String>>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<Vec<Vec<crate::api::rows::Span>>> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -21700,6 +21860,16 @@ impl SseEncode for Vec<Vec<crate::api::rows::Span>> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <Vec<crate::api::rows::Span>>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::integrations::MatrixRow> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::integrations::MatrixRow>::sse_encode(item, serializer);
         }
     }
 }
@@ -21951,6 +22121,14 @@ impl SseEncode for Vec<crate::api::rows::WrittenPicture> {
         for item in self {
             <crate::api::rows::WrittenPicture>::sse_encode(item, serializer);
         }
+    }
+}
+
+impl SseEncode for crate::api::integrations::MatrixRow {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.label, serializer);
+        <Vec<String>>::sse_encode(self.start, serializer);
     }
 }
 

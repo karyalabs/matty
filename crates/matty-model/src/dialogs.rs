@@ -47,6 +47,77 @@ pub fn default_choices(default: &str) -> Vec<String> {
         .collect()
 }
 
+/// Every element of a form that holds a value, also those in its sections.
+pub fn inputs(elements: &[DialogElement]) -> Vec<&DialogElement> {
+    let mut found = Vec::new();
+    for element in elements {
+        if element.kind == "collapsible" {
+            found.extend(inputs(&element.collapsible_config.elements));
+        } else if is_input(element) {
+            found.push(element);
+        }
+    }
+    found
+}
+
+/// Whether `element` holds a value. Others only show something, or are newer
+/// than this Matty.
+pub fn is_input(element: &DialogElement) -> bool {
+    matches!(
+        element.kind.as_str(),
+        "" | "text"
+            | "textarea"
+            | "select"
+            | "bool"
+            | "radio"
+            | "date"
+            | "datetime"
+            | "checkbox_group"
+            | "checkbox_matrix"
+    ) && !element.name.is_empty()
+}
+
+/// What each row of a `checkbox_matrix` starts with, in the order of its rows:
+/// `alice:mon,tue;bob:wed`.
+pub fn matrix_start(element: &DialogElement) -> Vec<Vec<String>> {
+    let rows: Vec<(&str, &str)> = element
+        .default
+        .split(';')
+        .filter_map(|row| row.split_once(':'))
+        .map(|(row, columns)| (row.trim(), columns))
+        .collect();
+    let start = |row: &str| rows.iter().find(|(name, _)| *name == row);
+    let single = element.matrix_config.row_selection == "single";
+    let most = if single { 1 } else { usize::MAX };
+    element
+        .matrix_config
+        .rows
+        .iter()
+        .map(|row| {
+            let columns = start(&row.value).map_or_else(Vec::new, |row| default_choices(row.1));
+            columns.into_iter().take(most).collect()
+        })
+        .collect()
+}
+
+/// What is checked in a `checkbox_matrix`, as it is sent: `alice:mon,tue` for
+/// each row that has something. `checked` has the columns of each row.
+pub fn matrix_value(element: &DialogElement, checked: &[Vec<String>]) -> FieldValue {
+    let config = &element.matrix_config;
+    let columns = |checked: &Vec<String>| -> Vec<&str> {
+        let all = config.columns.iter().map(|column| column.value.as_str());
+        all.filter(|column| checked.iter().any(|checked| checked == column))
+            .collect()
+    };
+    let rows = config.rows.iter().zip(checked);
+    FieldValue::Choices(
+        rows.map(|(row, checked)| (&row.value, columns(checked)))
+            .filter(|(_, columns)| !columns.is_empty())
+            .map(|(row, columns)| format!("{row}:{}", columns.join(",")))
+            .collect(),
+    )
+}
+
 /// What is wrong with `value` for `element`, in the web app's words, or
 /// `None` when it can go.
 pub fn problem(element: &DialogElement, value: &FieldValue) -> Option<String> {
@@ -340,6 +411,38 @@ mod tests {
         assert_eq!(read("3d"), None);
         assert_eq!(read("+99999d"), None);
         assert_eq!(read("soon"), None);
+    }
+
+    #[test]
+    fn a_form_has_sections_and_checkboxes_in_rows() {
+        let elements: Vec<DialogElement> = serde_json::from_str(
+            r#"[{"type": "text", "name": "name"},
+            {"type": "collapsible", "name": "more", "collapsible_config": {"elements": [
+                {"type": "collapsible", "name": "row", "collapsible_config": {"elements": [
+                    {"type": "checkbox_group", "name": "places"}]}},
+                {"type": "text"},
+                {"type": "preview", "name": "plan"},
+                {"type": "checkbox_matrix", "name": "free",
+                 "default": "ada:tue,mon;bea:;cyd:mon",
+                 "matrix_config": {"rows": [{"text": "Ada", "value": "ada"},
+                    {"text": "Bea", "value": "bea"}, {"text": "Dan", "value": "dan"}],
+                  "columns": [{"text": "Mon", "value": "mon"},
+                    {"text": "Tue", "value": "tue"}]}}]}},
+            {"type": "collapsible", "name": "empty", "collapsible_config": null}]"#,
+        )
+        .unwrap();
+        let inputs = inputs(&elements);
+        let names: Vec<&str> = inputs.iter().map(|element| &*element.name).collect();
+        assert_eq!(names, ["name", "places", "free"]);
+
+        let mut free = inputs[2].clone();
+        let start = matrix_start(&free);
+        assert_eq!(start, [vec!["tue", "mon"], vec![], vec![]]);
+        let sent = matrix_value(&free, &start);
+        assert_eq!(sent, FieldValue::Choices(vec!["ada:mon,tue".into()]));
+        assert!(problem(&free, &matrix_value(&free, &[])).is_some());
+        free.matrix_config.row_selection = "single".into();
+        assert_eq!(matrix_start(&free)[0], ["tue"]);
     }
 
     /// As Mattermost 12.2 sends them. It drops `min_date` and its like when

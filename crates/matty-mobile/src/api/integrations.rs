@@ -88,6 +88,11 @@ pub struct Form {
     pub submit: String,
     /// What to fill in.
     pub fields: Vec<FormField>,
+    /// The buttons that send it in place of the one, when there are any. What
+    /// the pressed one stands for goes along as `submit_field`.
+    pub submit_choices: Vec<Choice>,
+    /// See `submit_choices`.
+    pub submit_field: String,
 }
 
 /// Something to fill in on a form.
@@ -153,6 +158,38 @@ pub enum FieldKind {
         /// The time zone its time is in, or empty for the user's own.
         zone: String,
     },
+    /// Any number of a few choices that all show.
+    Checks {
+        /// The choices.
+        list: ChoiceList,
+    },
+    /// The same choices for each of a few things.
+    Matrix {
+        /// The things, each with the values chosen at the start.
+        rows: Vec<MatrixRow>,
+        /// The choices.
+        columns: Vec<Choice>,
+        /// A row takes more than one.
+        many: bool,
+    },
+    /// A part of the form that can be closed. Nothing goes in it by itself.
+    Section {
+        /// Its fields.
+        fields: Vec<FormField>,
+        /// It starts open.
+        open: bool,
+    },
+    /// Something only other apps can show.
+    Unknown,
+}
+
+/// A row of `FieldKind::Matrix`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MatrixRow {
+    /// What the user reads.
+    pub label: String,
+    /// The values chosen at the start.
+    pub start: Vec<String>,
 }
 
 /// What is typed in a field.
@@ -232,6 +269,11 @@ pub enum FilledValue {
     Time {
         /// In milliseconds since 1970, or null for none.
         at: Option<i64>,
+    },
+    /// What was chosen in each row.
+    Rows {
+        /// The values, in the order of the rows.
+        rows: Vec<Vec<String>>,
     },
 }
 

@@ -321,7 +321,15 @@ class Answer(var FormField field) {
     _ => false,
   };
   late List<Choice> chosen = switch (field.kind) {
-    FieldKind_Radio(:final list) || FieldKind_Menu(:final list) => startOf(list),
+    FieldKind_Radio(:final list) ||
+    FieldKind_Menu(:final list) ||
+    FieldKind_Checks(:final list) => startOf(list),
+    _ => const [],
+  };
+
+  /// The values chosen in each row.
+  late List<List<String>> rows = switch (field.kind) {
+    FieldKind_Matrix(:final rows) => [for (final row in rows) row.start],
     _ => const [],
   };
 
@@ -356,7 +364,10 @@ class Answer(var FormField field) {
     value: switch (field.kind) {
       FieldKind_Text() => .text(text: text.text),
       FieldKind_Check() => .check(checked: checked),
-      FieldKind_Radio() || FieldKind_Menu() => .chosen(choices: chosen),
+      FieldKind_Radio() || FieldKind_Menu() || FieldKind_Checks() => .chosen(choices: chosen),
+      FieldKind_Matrix() => .rows(rows: rows),
+      // Neither is asked for.
+      FieldKind_Section() || FieldKind_Unknown() => const .text(text: ''),
       FieldKind_Day(withTime: true, :final zone) => .time(
         at:
             _set ??
@@ -420,6 +431,9 @@ class _FormScreenState extends State<FormScreen> with ForAccount, FillsIn {
   /// answered yet.
   bool _sent = false;
   bool _changing = false;
+
+  /// The button it was sent with, of more than one.
+  Choice? _pressed;
   late final StreamSubscription<List<FormProblem>> _refused;
 
   @override
@@ -463,12 +477,29 @@ class _FormScreenState extends State<FormScreen> with ForAccount, FillsIn {
     });
   }
 
-  void _send() {
+  /// Sends it with [choice], when it has more buttons than one.
+  void _send([Choice? choice]) {
     FocusScope.of(context).unfocus();
     if (!mayGo('Open the form again.')) return;
-    final wrong = sendForm(account: account, number: _form.number, filled: filled);
+    final wrong = sendForm(
+      account: account,
+      number: _form.number,
+      filled: [
+        ...filled,
+        if (choice != null)
+          Filled(
+            name: _form.submitField,
+            value: .chosen(choices: [choice]),
+          ),
+      ],
+    );
     show(wrong);
-    if (wrong.isEmpty) setState(() => _sent = true);
+    if (wrong.isEmpty) {
+      setState(() {
+        _sent = true;
+        _pressed = choice;
+      });
+    }
   }
 
   @override
@@ -506,7 +537,34 @@ class _FormScreenState extends State<FormScreen> with ForAccount, FillsIn {
               if (_form.introduction.isNotEmpty) Blocks(_form.introduction),
               fields(busy: busy),
               if (problems[''] case final problem?) Problem(problem),
-              MainButton(_form.submit, busy: busy, onPressed: _send),
+              if (_form.submitChoices.isEmpty)
+                MainButton(_form.submit, busy: busy, onPressed: _send)
+              else
+                Column(
+                  crossAxisAlignment: .stretch,
+                  spacing: 8,
+                  children: [
+                    for (final (index, choice) in _form.submitChoices.indexed)
+                      if (index == 0)
+                        MainButton(
+                          choice.label,
+                          busy: busy && (_pressed ?? choice) == choice,
+                          onPressed: busy ? null : () => _send(choice),
+                        )
+                      else
+                        OutlinedButton(
+                          onPressed: busy ? null : () => _send(choice),
+                          child: busy && _pressed == choice
+                              ? SizedBox.square(
+                                  dimension: 20,
+                                  child: CircularProgressIndicator.adaptive(
+                                    semanticsLabel: choice.label,
+                                  ),
+                                )
+                              : Text(choice.label),
+                        ),
+                  ],
+                ),
             ],
           ),
         ),
@@ -515,9 +573,88 @@ class _FormScreenState extends State<FormScreen> with ForAccount, FillsIn {
   }
 }
 
+/// A part of a form, under a heading that opens and closes it. One in another
+/// has a line above it, and no box of its own.
+class const _Section(
+  final String title, {
+  required final String note,
+  required final bool boxed,
+  required final bool open,
+  required final ValueChanged<bool> onTap,
+  required final Widget child,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final colors = ColorScheme.of(context);
+    final side = boxed ? 16.0 : 0.0;
+    final parts = Column(
+      crossAxisAlignment: .stretch,
+      children: [
+        if (!boxed) const Divider(),
+        if (title.isNotEmpty)
+          Semantics(
+            header: true,
+            expanded: open,
+            child: InkWell(
+              onTap: () => onTap(!open),
+              child: Container(
+                constraints: const BoxConstraints(minHeight: 52),
+                padding: .symmetric(horizontal: side, vertical: 8),
+                child: Row(
+                  spacing: 8,
+                  children: [
+                    Expanded(child: Text(title, style: TextTheme.of(context).titleMedium)),
+                    AnimatedRotation(
+                      turns: open ? 0 : -.25,
+                      duration: MediaQuery.reduceMotionOf(context)
+                          ? .zero
+                          : const Duration(milliseconds: 150),
+                      child: Icon(
+                        LucideIcons.chevronDown,
+                        size: 16,
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        // What was typed stays when it closes.
+        Visibility(
+          visible: open,
+          maintainState: true,
+          child: Padding(
+            padding: .fromLTRB(side, title.isEmpty ? 16 : 4, side, side),
+            child: Column(
+              crossAxisAlignment: .stretch,
+              spacing: 16,
+              children: [if (note.isNotEmpty) Note(note), child],
+            ),
+          ),
+        ),
+      ],
+    );
+    if (!boxed) return parts;
+    return Material(
+      type: .transparency,
+      clipBehavior: .antiAlias,
+      shape: RoundedSuperellipseBorder(
+        side: BorderSide(color: colors.outlineVariant),
+        borderRadius: const .all(.circular(10)),
+      ),
+      child: parts,
+    );
+  }
+}
+
 /// A screen with [FormField]s to fill in.
 mixin FillsIn<T extends StatefulWidget> on State<T> {
   List<Answer> answers = const [];
+  List<FormField> _asked = const [];
+
+  /// Sections the user opened or closed, by name.
+  final _sections = <String, bool>{};
   Map<String, String> problems = const {};
 
   List<Filled> get filled => [for (final answer in answers) answer.filled];
@@ -535,8 +672,10 @@ mixin FillsIn<T extends StatefulWidget> on State<T> {
   /// for those that stay.
   void ask(List<FormField> fields, {bool keep = false}) {
     final before = {for (final answer in answers) answer.field.name: answer};
+    if (!keep) _sections.clear();
+    _asked = fields;
     answers = [
-      for (final field in fields)
+      for (final field in _inputs(fields))
         if (keep ? before.remove(field.name) : null case final answer?)
           _asAsked(answer, field)
         else
@@ -557,6 +696,33 @@ mixin FillsIn<T extends StatefulWidget> on State<T> {
     super.dispose();
   }
 
+  /// Those that something goes in, also in sections.
+  static Iterable<FormField> _inputs(List<FormField> fields) sync* {
+    for (final field in fields) {
+      switch (field.kind) {
+        case FieldKind_Section(:final fields):
+          yield* _inputs(fields);
+        case FieldKind_Unknown():
+          break;
+        default:
+          yield field;
+      }
+    }
+  }
+
+  /// Opens the sections that have something wrong in them.
+  bool _openTo(Set<String> wrong, List<FormField> fields) {
+    var found = false;
+    for (final field in fields) {
+      if (field.kind case FieldKind_Section(:final fields)) {
+        if (_openTo(wrong, fields)) _sections[field.name] = found = true;
+      } else if (wrong.contains(field.name)) {
+        found = true;
+      }
+    }
+    return found;
+  }
+
   Answer _asAsked(Answer answer, FormField field) {
     // That it was missing is no longer wrong.
     if (!field.required_ && answer.field.required_) {
@@ -567,7 +733,10 @@ mixin FillsIn<T extends StatefulWidget> on State<T> {
 
   /// Shows what is wrong, and goes to the first of it.
   void show(List<FormProblem> wrong) {
-    setState(() => problems = {for (final problem in wrong) problem.name: problem.text});
+    setState(() {
+      problems = {for (final problem in wrong) problem.name: problem.text};
+      _openTo(problems.keys.toSet(), _asked);
+    });
     if (wrong.isEmpty) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final first = answers.where((answer) => problems.containsKey(answer.field.name));
@@ -590,18 +759,39 @@ mixin FillsIn<T extends StatefulWidget> on State<T> {
   /// The fields. While [busy] they cannot be changed.
   Widget fields({required bool busy, bool autofocus = false}) => AbsorbPointer(
     absorbing: busy,
-    child: Column(
+    child: _fields(_asked, autofocus: autofocus),
+  );
+
+  Widget _fields(List<FormField> fields, {bool autofocus = false, bool inSection = false}) {
+    final answers = Map<FormField, Answer>.identity()
+      ..addEntries([for (final answer in this.answers) MapEntry(answer.field, answer)]);
+    return Column(
       crossAxisAlignment: .stretch,
       spacing: 16,
       children: [
-        for (final (index, answer) in answers.indexed)
-          KeyedSubtree(
-            key: answer.key,
-            child: _field(answer, autofocus: autofocus && index == 0),
-          ),
+        for (final (index, field) in fields.indexed)
+          switch (field.kind) {
+            FieldKind_Section(fields: final parts, open: final start) => _Section(
+              field.label,
+              note: field.help,
+              boxed: !inSection,
+              open: field.label.isEmpty || (_sections[field.name] ?? start),
+              onTap: (open) => setState(() => _sections[field.name] = open),
+              child: _fields(parts, inSection: true),
+            ),
+            FieldKind_Unknown() => Labeled(
+              label: field.label,
+              note: field.help.isEmpty ? null : field.help,
+              child: const Note('Matty can’t show this part of the form.'),
+            ),
+            _ => KeyedSubtree(
+              key: answers[field]!.key,
+              child: _field(answers[field]!, autofocus: autofocus && index == 0),
+            ),
+          },
       ],
-    ),
-  );
+    );
+  }
 
   Widget _field(Answer answer, {required bool autofocus}) {
     final field = answer.field;
@@ -674,6 +864,97 @@ mixin FillsIn<T extends StatefulWidget> on State<T> {
           ),
         ),
       ),
+      FieldKind_Checks(:final list) => Labeled(
+        label: label,
+        problem: problem,
+        note: note,
+        child: Material(
+          color: ColorScheme.of(context).surfaceContainer,
+          borderRadius: .circular(10),
+          clipBehavior: .antiAlias,
+          child: Column(
+            children: [
+              for (final choice in list.listed)
+                if (answer.chosen.contains(choice) case final checked)
+                  Semantics(
+                    checked: checked,
+                    child: PickRow(
+                      choice.label,
+                      height: 44,
+                      chosen: false,
+                      leading: Icon(
+                        checked ? LucideIcons.squareCheck : LucideIcons.square,
+                        size: 20,
+                        color: checked
+                            ? ColorScheme.of(context).primary
+                            : ColorScheme.of(context).onSurfaceVariant,
+                      ),
+                      onTap: () => _changed(
+                        answer,
+                        () => answer.chosen = [
+                          // In the order they are listed.
+                          for (final other in list.listed)
+                            if (other == choice ? !checked : answer.chosen.contains(other)) other,
+                        ],
+                      ),
+                    ),
+                  ),
+            ],
+          ),
+        ),
+      ),
+      FieldKind_Matrix(:final rows, :final columns, :final many) => Labeled(
+        label: label,
+        problem: problem,
+        note: note,
+        child: Column(
+          spacing: 8,
+          children: [
+            for (final (index, row) in rows.indexed)
+              Row(
+                spacing: 12,
+                children: [
+                  Expanded(
+                    child: ExcludeSemantics(
+                      child: Text(row.label, style: TextTheme.of(context).bodyLarge),
+                    ),
+                  ),
+                  Expanded(
+                    child: Semantics(
+                      container: true,
+                      label: row.label,
+                      child: ChoiceBox(
+                        _checked(answer, index, columns).map((choice) => choice.label).join(', '),
+                        hint: 'None',
+                        icon: LucideIcons.chevronDown,
+                        onTap: () async {
+                          FocusManager.instance.primaryFocus?.unfocus();
+                          final chosen = await choose(
+                            context,
+                            title: row.label,
+                            list: ChoiceList(source: .listed, listed: columns, start: const []),
+                            chosen: _checked(answer, index, columns),
+                            many: many,
+                            none: true,
+                          );
+                          if (chosen == null || !mounted) return;
+                          _changed(
+                            answer,
+                            () =>
+                                answer.rows = [...answer.rows]
+                                  ..[index] = [for (final choice in chosen) choice.value],
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+          ],
+        ),
+      ),
+      // `_fields` shows these.
+      FieldKind_Section() || FieldKind_Unknown() => const SizedBox.shrink(),
       FieldKind_Menu(:final list, :final many) => Labeled(
         label: label,
         problem: problem,
@@ -729,6 +1010,12 @@ mixin FillsIn<T extends StatefulWidget> on State<T> {
         ),
     };
   }
+
+  /// What is chosen in a row, in the order of the choices.
+  static List<Choice> _checked(Answer answer, int row, List<Choice> columns) => [
+    for (final column in columns)
+      if (answer.rows[row].contains(column.value)) column,
+  ];
 
   String _written(DateTime at, {required bool withTime}) {
     final words = MaterialLocalizations.of(context);
