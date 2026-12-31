@@ -115,7 +115,7 @@ use crate::user_groups::{GroupEditorView, UserGroups, UserGroupsEvent, UserGroup
 use crate::user_notes::{NoteEditor, UserNotes};
 use crate::welcome::WelcomeView;
 use crate::why_notified::Reason;
-use crate::window_host::{WindowHost as _, show_files, show_search, update_posts};
+use crate::window_host::{self, WindowHost as _, show_files, show_search, update_posts};
 use crate::{
     about, account, avatars, channel, chrome, clock, custom_status, dnd, edit_undo, embeds, gifs,
     held_deletes, hidden_users, idle, links, live, memos, nudges, paused_summary, popout, preview,
@@ -6473,19 +6473,9 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let modifiers = event.keystroke.modifiers;
-        let Some(text) = event
-            .keystroke
-            .key_char
-            .clone()
-            .filter(|text| text.chars().all(|c| !c.is_control() && !c.is_whitespace()))
-            .filter(|text| !text.is_empty())
-        else {
+        let Some(text) = window_host::typed_text(event) else {
             return;
         };
-        if modifiers.control || modifiers.platform || modifiers.function {
-            return;
-        }
         if self.type_text(text, window, cx) {
             cx.stop_propagation();
         }
@@ -6495,26 +6485,12 @@ impl MainWindow {
     /// after it, or returns false where focus rests on something else or
     /// there is nowhere to type.
     fn type_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        // Only where focus rests on the window, a pane or a button of
-        // theirs: a text field, a menu, a dialog, a selected message and
-        // the sidebar's list have keys of their own.
-        const RESTING: [&str; 6] = [
-            actions::MAIN_WINDOW,
-            actions::SPLIT_PANE,
-            "SelectionRoot", // i18n-ignore: a key context
-            actions::CHANNEL_VIEW,
-            actions::RIGHT_PANE,
-            "Composer", // i18n-ignore: a key context
-        ];
-        let stack = window.context_stack();
-        let resting = stack.iter().all(|context| {
-            RESTING.iter().any(|name| context.contains(name)) && !context.contains("Input")
-        });
-        if !resting {
+        if !window_host::focus_rests(window) {
             return false;
         }
         // In a thread's pane the reply box is the one in reach.
-        let in_thread = stack
+        let in_thread = window
+            .context_stack()
             .iter()
             .any(|context| context.contains(actions::RIGHT_PANE))
             && matches!(
@@ -6522,6 +6498,9 @@ impl MainWindow {
                 Some(RightPaneContent::Thread(_))
             );
         if in_thread {
+            if !self.right_pane.read(cx).can_reply() {
+                return false;
+            }
             self.right_pane
                 .update(cx, |pane, cx| pane.type_reply(text, window, cx));
             return true;

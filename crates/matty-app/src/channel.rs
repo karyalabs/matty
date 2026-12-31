@@ -4431,6 +4431,11 @@ impl ChannelView {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn composer_text(&self, cx: &App) -> String {
+        self.composer.read(cx).value(cx).to_string()
+    }
+
     /// Puts the caret in the composer (Ctrl+Shift+L), leaving a picked
     /// message.
     pub fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -5900,9 +5905,10 @@ impl ChannelView {
         }
     }
 
-    /// Whether a channel is open, so its composer is there to type in.
+    /// Whether a channel is open that the user may post in, so its composer
+    /// is there to type in.
     pub fn can_type(&self) -> bool {
-        self.model.is_some()
+        self.model.as_ref().is_some_and(|model| model.writable())
     }
 
     /// Opens the emoji picker to react to the channel's last message
