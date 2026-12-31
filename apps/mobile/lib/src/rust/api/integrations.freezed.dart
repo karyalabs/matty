@@ -469,7 +469,7 @@ extension FieldKindPatterns on FieldKind {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( FieldKind_Text value)?  text,TResult Function( FieldKind_Check value)?  check,TResult Function( FieldKind_Radio value)?  radio,TResult Function( FieldKind_Menu value)?  menu,TResult Function( FieldKind_Day value)?  day,TResult Function( FieldKind_Checks value)?  checks,TResult Function( FieldKind_Matrix value)?  matrix,TResult Function( FieldKind_Section value)?  section,TResult Function( FieldKind_Unknown value)?  unknown,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( FieldKind_Text value)?  text,TResult Function( FieldKind_Check value)?  check,TResult Function( FieldKind_Radio value)?  radio,TResult Function( FieldKind_Menu value)?  menu,TResult Function( FieldKind_Day value)?  day,TResult Function( FieldKind_Checks value)?  checks,TResult Function( FieldKind_Matrix value)?  matrix,TResult Function( FieldKind_Section value)?  section,TResult Function( FieldKind_Button value)?  button,TResult Function( FieldKind_Unknown value)?  unknown,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case FieldKind_Text() when text != null:
@@ -480,7 +480,8 @@ return menu(_that);case FieldKind_Day() when day != null:
 return day(_that);case FieldKind_Checks() when checks != null:
 return checks(_that);case FieldKind_Matrix() when matrix != null:
 return matrix(_that);case FieldKind_Section() when section != null:
-return section(_that);case FieldKind_Unknown() when unknown != null:
+return section(_that);case FieldKind_Button() when button != null:
+return button(_that);case FieldKind_Unknown() when unknown != null:
 return unknown(_that);case _:
   return orElse();
 
@@ -499,7 +500,7 @@ return unknown(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( FieldKind_Text value)  text,required TResult Function( FieldKind_Check value)  check,required TResult Function( FieldKind_Radio value)  radio,required TResult Function( FieldKind_Menu value)  menu,required TResult Function( FieldKind_Day value)  day,required TResult Function( FieldKind_Checks value)  checks,required TResult Function( FieldKind_Matrix value)  matrix,required TResult Function( FieldKind_Section value)  section,required TResult Function( FieldKind_Unknown value)  unknown,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( FieldKind_Text value)  text,required TResult Function( FieldKind_Check value)  check,required TResult Function( FieldKind_Radio value)  radio,required TResult Function( FieldKind_Menu value)  menu,required TResult Function( FieldKind_Day value)  day,required TResult Function( FieldKind_Checks value)  checks,required TResult Function( FieldKind_Matrix value)  matrix,required TResult Function( FieldKind_Section value)  section,required TResult Function( FieldKind_Button value)  button,required TResult Function( FieldKind_Unknown value)  unknown,}){
 final _that = this;
 switch (_that) {
 case FieldKind_Text():
@@ -510,7 +511,8 @@ return menu(_that);case FieldKind_Day():
 return day(_that);case FieldKind_Checks():
 return checks(_that);case FieldKind_Matrix():
 return matrix(_that);case FieldKind_Section():
-return section(_that);case FieldKind_Unknown():
+return section(_that);case FieldKind_Button():
+return button(_that);case FieldKind_Unknown():
 return unknown(_that);}
 }
 /// A variant of `map` that fallback to returning `null`.
@@ -525,7 +527,7 @@ return unknown(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( FieldKind_Text value)?  text,TResult? Function( FieldKind_Check value)?  check,TResult? Function( FieldKind_Radio value)?  radio,TResult? Function( FieldKind_Menu value)?  menu,TResult? Function( FieldKind_Day value)?  day,TResult? Function( FieldKind_Checks value)?  checks,TResult? Function( FieldKind_Matrix value)?  matrix,TResult? Function( FieldKind_Section value)?  section,TResult? Function( FieldKind_Unknown value)?  unknown,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( FieldKind_Text value)?  text,TResult? Function( FieldKind_Check value)?  check,TResult? Function( FieldKind_Radio value)?  radio,TResult? Function( FieldKind_Menu value)?  menu,TResult? Function( FieldKind_Day value)?  day,TResult? Function( FieldKind_Checks value)?  checks,TResult? Function( FieldKind_Matrix value)?  matrix,TResult? Function( FieldKind_Section value)?  section,TResult? Function( FieldKind_Button value)?  button,TResult? Function( FieldKind_Unknown value)?  unknown,}){
 final _that = this;
 switch (_that) {
 case FieldKind_Text() when text != null:
@@ -536,7 +538,8 @@ return menu(_that);case FieldKind_Day() when day != null:
 return day(_that);case FieldKind_Checks() when checks != null:
 return checks(_that);case FieldKind_Matrix() when matrix != null:
 return matrix(_that);case FieldKind_Section() when section != null:
-return section(_that);case FieldKind_Unknown() when unknown != null:
+return section(_that);case FieldKind_Button() when button != null:
+return button(_that);case FieldKind_Unknown() when unknown != null:
 return unknown(_that);case _:
   return null;
 
@@ -554,7 +557,7 @@ return unknown(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String start,  TextInput input,  bool long)?  text,TResult Function( bool start)?  check,TResult Function( ChoiceList list)?  radio,TResult Function( ChoiceList list,  bool many)?  menu,TResult Function( bool withTime,  String start,  String first,  String last,  int step,  String zone)?  day,TResult Function( ChoiceList list)?  checks,TResult Function( List<MatrixRow> rows,  List<Choice> columns,  bool many)?  matrix,TResult Function( List<FormField> fields,  bool open)?  section,TResult Function()?  unknown,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String start,  TextInput input,  bool long)?  text,TResult Function( bool start)?  check,TResult Function( ChoiceList list)?  radio,TResult Function( ChoiceList list,  bool many)?  menu,TResult Function( bool withTime,  String start,  String first,  String last,  int step,  String zone)?  day,TResult Function( ChoiceList list)?  checks,TResult Function( List<MatrixRow> rows,  List<Choice> columns,  bool many)?  matrix,TResult Function( List<FormField> fields,  bool open)?  section,TResult Function()?  button,TResult Function()?  unknown,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case FieldKind_Text() when text != null:
 return text(_that.start,_that.input,_that.long);case FieldKind_Check() when check != null:
@@ -564,7 +567,8 @@ return menu(_that.list,_that.many);case FieldKind_Day() when day != null:
 return day(_that.withTime,_that.start,_that.first,_that.last,_that.step,_that.zone);case FieldKind_Checks() when checks != null:
 return checks(_that.list);case FieldKind_Matrix() when matrix != null:
 return matrix(_that.rows,_that.columns,_that.many);case FieldKind_Section() when section != null:
-return section(_that.fields,_that.open);case FieldKind_Unknown() when unknown != null:
+return section(_that.fields,_that.open);case FieldKind_Button() when button != null:
+return button();case FieldKind_Unknown() when unknown != null:
 return unknown();case _:
   return orElse();
 
@@ -583,7 +587,7 @@ return unknown();case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String start,  TextInput input,  bool long)  text,required TResult Function( bool start)  check,required TResult Function( ChoiceList list)  radio,required TResult Function( ChoiceList list,  bool many)  menu,required TResult Function( bool withTime,  String start,  String first,  String last,  int step,  String zone)  day,required TResult Function( ChoiceList list)  checks,required TResult Function( List<MatrixRow> rows,  List<Choice> columns,  bool many)  matrix,required TResult Function( List<FormField> fields,  bool open)  section,required TResult Function()  unknown,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String start,  TextInput input,  bool long)  text,required TResult Function( bool start)  check,required TResult Function( ChoiceList list)  radio,required TResult Function( ChoiceList list,  bool many)  menu,required TResult Function( bool withTime,  String start,  String first,  String last,  int step,  String zone)  day,required TResult Function( ChoiceList list)  checks,required TResult Function( List<MatrixRow> rows,  List<Choice> columns,  bool many)  matrix,required TResult Function( List<FormField> fields,  bool open)  section,required TResult Function()  button,required TResult Function()  unknown,}) {final _that = this;
 switch (_that) {
 case FieldKind_Text():
 return text(_that.start,_that.input,_that.long);case FieldKind_Check():
@@ -593,7 +597,8 @@ return menu(_that.list,_that.many);case FieldKind_Day():
 return day(_that.withTime,_that.start,_that.first,_that.last,_that.step,_that.zone);case FieldKind_Checks():
 return checks(_that.list);case FieldKind_Matrix():
 return matrix(_that.rows,_that.columns,_that.many);case FieldKind_Section():
-return section(_that.fields,_that.open);case FieldKind_Unknown():
+return section(_that.fields,_that.open);case FieldKind_Button():
+return button();case FieldKind_Unknown():
 return unknown();}
 }
 /// A variant of `when` that fallback to returning `null`
@@ -608,7 +613,7 @@ return unknown();}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String start,  TextInput input,  bool long)?  text,TResult? Function( bool start)?  check,TResult? Function( ChoiceList list)?  radio,TResult? Function( ChoiceList list,  bool many)?  menu,TResult? Function( bool withTime,  String start,  String first,  String last,  int step,  String zone)?  day,TResult? Function( ChoiceList list)?  checks,TResult? Function( List<MatrixRow> rows,  List<Choice> columns,  bool many)?  matrix,TResult? Function( List<FormField> fields,  bool open)?  section,TResult? Function()?  unknown,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String start,  TextInput input,  bool long)?  text,TResult? Function( bool start)?  check,TResult? Function( ChoiceList list)?  radio,TResult? Function( ChoiceList list,  bool many)?  menu,TResult? Function( bool withTime,  String start,  String first,  String last,  int step,  String zone)?  day,TResult? Function( ChoiceList list)?  checks,TResult? Function( List<MatrixRow> rows,  List<Choice> columns,  bool many)?  matrix,TResult? Function( List<FormField> fields,  bool open)?  section,TResult? Function()?  button,TResult? Function()?  unknown,}) {final _that = this;
 switch (_that) {
 case FieldKind_Text() when text != null:
 return text(_that.start,_that.input,_that.long);case FieldKind_Check() when check != null:
@@ -618,7 +623,8 @@ return menu(_that.list,_that.many);case FieldKind_Day() when day != null:
 return day(_that.withTime,_that.start,_that.first,_that.last,_that.step,_that.zone);case FieldKind_Checks() when checks != null:
 return checks(_that.list);case FieldKind_Matrix() when matrix != null:
 return matrix(_that.rows,_that.columns,_that.many);case FieldKind_Section() when section != null:
-return section(_that.fields,_that.open);case FieldKind_Unknown() when unknown != null:
+return section(_that.fields,_that.open);case FieldKind_Button() when button != null:
+return button();case FieldKind_Unknown() when unknown != null:
 return unknown();case _:
   return null;
 
@@ -1232,6 +1238,38 @@ as bool,
 
 
 }
+
+/// @nodoc
+
+
+class FieldKind_Button extends FieldKind {
+  const FieldKind_Button(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FieldKind_Button);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'FieldKind.button()';
+}
+
+
+}
+
+
+
 
 /// @nodoc
 

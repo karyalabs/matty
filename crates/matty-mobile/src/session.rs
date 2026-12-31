@@ -1554,8 +1554,19 @@ impl Session {
         self.send_some(state.interactive.look_up(number, name, typed, filled));
     }
 
+    pub fn press_button(&self, number: u32, name: &str, filled: &[Filled]) -> bool {
+        let mut state = lock(&self.state);
+        let command = state.interactive.press_button(number, name, filled);
+        drop(state);
+        let waits = command.is_some();
+        self.send_some(command);
+        waits
+    }
+
     pub fn close_form(&self, number: u32) {
-        self.send_some(lock(&self.state).interactive.close(number));
+        for command in lock(&self.state).interactive.close(number) {
+            self.send(command);
+        }
     }
 
     fn send_some(&self, command: Option<Command>) {
@@ -2102,7 +2113,7 @@ impl State {
         if let Ok(answer) = &outcome {
             let team = self.team_of(&place.0);
             self.interactive.at(&place.0, &team);
-            if let Some(form) = self.interactive.passed_on(&answer.trigger_id) {
+            if let Some(form) = self.interactive.passed_on(&answer.trigger_id, None) {
                 events.extend(self.open_form(&form));
             }
             // The user may have left since, and what they wrote was kept.
@@ -3093,8 +3104,20 @@ impl State {
                 } => {
                     let done = self.interactive.settle(Some(&post_id), Some(&action_id));
                     events.extend(done.into_iter().map(action_done));
-                    if let Some(form) = self.interactive.passed_on(&trigger_id) {
+                    if let Some(form) = self.interactive.passed_on(&trigger_id, None) {
                         events.extend(self.open_form(&form));
+                    }
+                }
+                ChangeSet::DialogButtonPressed { number, trigger_id } => {
+                    if let Some(number) = self.interactive.button_pressed(number) {
+                        events.push(CoreEvent::FormAnswered {
+                            number,
+                            done: false,
+                            problems: Vec::new(),
+                        });
+                        if let Some(form) = self.interactive.passed_on(&trigger_id, Some(number)) {
+                            events.extend(self.open_form(&form));
+                        }
                     }
                 }
                 ChangeSet::OpenDialog(form) => {
@@ -3133,7 +3156,12 @@ impl State {
                         });
                     }
                 }
-                ChangeSet::Failed(error) if error.action() == Some("submit dialog") => {
+                ChangeSet::Failed(error)
+                    if matches!(
+                        error.action(),
+                        Some("submit dialog" | "press dialog button")
+                    ) =>
+                {
                     let asked = match &error {
                         CommandError::Server { target, .. } => target.parse().ok(),
                         _ => None,
@@ -3713,9 +3741,10 @@ impl State {
         }
     }
 
-    /// Shows a form in place of the one on screen.
+    /// Shows a form: over the one whose button asked for it, or in place of
+    /// those on screen.
     fn open_form(&mut self, form: &OpenDialogRequest) -> Option<CoreEvent> {
-        if let Some(command) = self.interactive.open(form.clone()) {
+        for command in self.interactive.open(form.clone())? {
             self.sync.send(command);
         }
         self.form()
@@ -3728,7 +3757,12 @@ impl State {
 
     fn form_answered(&self, answer: Answer) -> Option<CoreEvent> {
         let (number, done, problems) = match answer {
-            Answer::Done { number } => (number, true, Vec::new()),
+            Answer::Done { number, then } => {
+                if let Some(command) = then {
+                    self.sync.send(*command);
+                }
+                (number, true, Vec::new())
+            }
             Answer::Problems { number, problems } => (number, false, problems),
             Answer::Next => return self.form(),
         };

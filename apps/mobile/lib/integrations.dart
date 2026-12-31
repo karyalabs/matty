@@ -367,7 +367,7 @@ class Answer(var FormField field) {
       FieldKind_Radio() || FieldKind_Menu() || FieldKind_Checks() => .chosen(choices: chosen),
       FieldKind_Matrix() => .rows(rows: rows),
       // Neither is asked for.
-      FieldKind_Section() || FieldKind_Unknown() => const .text(text: ''),
+      FieldKind_Section() || FieldKind_Button() || FieldKind_Unknown() => const .text(text: ''),
       FieldKind_Day(withTime: true, :final zone) => .time(
         at:
             _set ??
@@ -434,19 +434,23 @@ class _FormScreenState extends State<FormScreen> with ForAccount, FillsIn {
 
   /// The button it was sent with, of more than one.
   Choice? _pressed;
-  late final StreamSubscription<List<FormProblem>> _refused;
+  late final StreamSubscription<(int, List<FormProblem>)> _refused;
 
   @override
   void initState() {
     super.initState();
     ask(_form.fields);
     _core.addListener(_follow);
-    _refused = _core.formProblems.stream.listen((wrong) {
+    _refused = _core.formProblems.stream.listen((told) {
+      final (number, wrong) = told;
+      if (number != _form.number) return;
+      final opened = opening != null && wrong.isEmpty;
       setState(() {
         _sent = _changing = false;
-        _pressed = null;
+        _pressed = opening = null;
       });
-      show(wrong);
+      // Another form opens then, and what is wrong with this one still is.
+      if (!opened) show(wrong);
     });
   }
 
@@ -460,7 +464,7 @@ class _FormScreenState extends State<FormScreen> with ForAccount, FillsIn {
 
   /// Shows the next step, or closes when there is none.
   void _follow() {
-    final form = _core.form;
+    final form = _core.forms.elementAtOrNull(_form.depth);
     if (form == null) {
       final route = ModalRoute.of(context);
       if (route == null || !route.isActive) return;
@@ -469,9 +473,10 @@ class _FormScreenState extends State<FormScreen> with ForAccount, FillsIn {
         ..pop();
       return;
     }
+    unawaited(_openOver());
     if (form.number == _form.number) return;
     // A step that follows starts at its top. One that only changed stays.
-    if (!_changing) {
+    if (_sent) {
       if (_scroll.hasClients) _scroll.jumpTo(0);
       _sections.clear();
     }
@@ -480,8 +485,37 @@ class _FormScreenState extends State<FormScreen> with ForAccount, FillsIn {
       ask(form.fields);
       problems = const {};
       _sent = _changing = false;
-      _pressed = null;
+      _pressed = opening = null;
     });
+  }
+
+  bool _covered = false;
+
+  /// A button here can open another form over this one.
+  Future<void> _openOver() async {
+    final over = _core.forms.elementAtOrNull(_form.depth + 1);
+    if (over == null || _covered) return;
+    _covered = true;
+    await Navigator.push(
+      context,
+      MaterialPageRoute<void>(fullscreenDialog: true, builder: (_) => FormScreen(over)),
+    );
+    _covered = false;
+    // One that came while that one closed.
+    if (mounted) unawaited(_openOver());
+  }
+
+  @override
+  void press(FormField field) {
+    FocusScope.of(context).unfocus();
+    if (!mayGo('Open the form again.')) return;
+    final waits = pressButton(
+      account: account,
+      number: _form.number,
+      name: field.name,
+      filled: filled,
+    );
+    if (waits) setState(() => opening = field.name);
   }
 
   /// Sends it with [choice], when it has more buttons than one.
@@ -526,7 +560,7 @@ class _FormScreenState extends State<FormScreen> with ForAccount, FillsIn {
 
   @override
   Widget build(BuildContext context) {
-    final busy = _sent || _changing;
+    final busy = _sent || _changing || opening != null;
     return PopScope(
       onPopInvokedWithResult: (popped, _) {
         if (popped) _core.closeForm(_form.number);
@@ -545,7 +579,7 @@ class _FormScreenState extends State<FormScreen> with ForAccount, FillsIn {
               fields(busy: busy),
               if (problems[''] case final problem?) Problem(problem),
               if (_form.submitChoices.isEmpty)
-                MainButton(_form.submit, busy: busy, onPressed: _send)
+                MainButton(_form.submit, busy: _sent || _changing, onPressed: busy ? null : _send)
               else
                 Column(
                   crossAxisAlignment: .stretch,
@@ -559,16 +593,10 @@ class _FormScreenState extends State<FormScreen> with ForAccount, FillsIn {
                           onPressed: busy ? null : () => _send(choice),
                         )
                       else
-                        OutlinedButton(
+                        QuietButton(
+                          choice.label,
+                          busy: _sent && _pressed == choice,
                           onPressed: busy ? null : () => _send(choice),
-                          child: _sent && _pressed == choice
-                              ? SizedBox.square(
-                                  dimension: 20,
-                                  child: CircularProgressIndicator.adaptive(
-                                    semanticsLabel: choice.label,
-                                  ),
-                                )
-                              : Text(choice.label),
                         ),
                   ],
                 ),
@@ -669,6 +697,12 @@ mixin FillsIn<T extends StatefulWidget> on State<T> {
   /// A field that others depend on changed.
   void refresh(FormField field);
 
+  /// The name of the button that was pressed last, until it is answered.
+  String? opening;
+
+  /// A button in the form was pressed.
+  void press(FormField field) {}
+
   /// Something else is filled in now.
   void edited() {}
 
@@ -708,7 +742,7 @@ mixin FillsIn<T extends StatefulWidget> on State<T> {
       switch (field.kind) {
         case FieldKind_Section(:final fields):
           yield* _inputs(fields);
-        case FieldKind_Unknown():
+        case FieldKind_Button() || FieldKind_Unknown():
           break;
         default:
           yield field;
@@ -806,6 +840,18 @@ mixin FillsIn<T extends StatefulWidget> on State<T> {
               path: _path(around, field, index),
               boxed: around.isEmpty,
               start: start,
+            ),
+            FieldKind_Button() => Column(
+              crossAxisAlignment: .stretch,
+              spacing: 8,
+              children: [
+                QuietButton(
+                  field.label,
+                  busy: opening == field.name,
+                  onPressed: opening == null ? () => press(field) : null,
+                ),
+                if (field.help.isNotEmpty) Note(field.help),
+              ],
             ),
             FieldKind_Unknown() => Labeled(
               label: field.label,
@@ -982,7 +1028,7 @@ mixin FillsIn<T extends StatefulWidget> on State<T> {
         ),
       ),
       // `_fields` shows these.
-      FieldKind_Section() || FieldKind_Unknown() => const SizedBox.shrink(),
+      FieldKind_Section() || FieldKind_Button() || FieldKind_Unknown() => const SizedBox.shrink(),
       FieldKind_Menu(:final list, :final many) => Labeled(
         label: label,
         problem: problem,

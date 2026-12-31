@@ -9,8 +9,9 @@ use serde_json::{Value, json};
 use crate::{
     Client, Result,
     models::{
-        ChannelUnreadAt, Draft, Post, PostAcknowledgement, PostActionOption, PostList, Reaction,
-        ScheduledPost, SubmitDialogRequest, SubmitDialogResponse, UserThread, UserThreads,
+        ChannelUnreadAt, DialogPress, Draft, Post, PostAcknowledgement, PostActionOption, PostList,
+        Reaction, ScheduledPost, SubmitDialogRequest, SubmitDialogResponse, UserThread,
+        UserThreads,
     },
 };
 
@@ -488,6 +489,19 @@ impl Client {
             .post_maybe::<_, Option<_>>("actions/dialogs/submit", submission)
             .await?;
         Ok(answer.flatten().unwrap_or_default())
+    }
+
+    /// `POST actions/dialogs/execute` (Mattermost 11.10): presses a button in a
+    /// dialog. Answers the `trigger_id` of the dialog the integration opens
+    /// over it.
+    pub async fn press_dialog_button(&self, press: &DialogPress) -> Result<String> {
+        #[derive(serde::Deserialize)]
+        struct Answer {
+            #[serde(default)]
+            trigger_id: String,
+        }
+        let answer: Option<Answer> = self.post_maybe("actions/dialogs/execute", press).await?;
+        Ok(answer.map(|answer| answer.trigger_id).unwrap_or_default())
     }
 
     /// `POST actions/dialogs/lookup` (Mattermost 11): a dynamic select's

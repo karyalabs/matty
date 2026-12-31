@@ -169,13 +169,33 @@ void main() {
     await tester.tap(find.text('Done'));
     await tester.pumpAndSettle();
     expect(find.text('Mon, Tue'), findsOneWidget);
+
+    // A button opens another form over this one, which hears when it is gone.
+    await tap(find.text('Add a note'));
+    await waitFor(tester, () => shows('Note'));
+    await tester.pumpAndSettle();
+    expect(server.sent.last['context'], {'what': 'note'});
+    expect(server.sent.last['channel_id'], 'design');
+    final note = find.byType(FormScreen).last;
+    await tester.enterText(find.descendant(of: note, matching: find.byType(TextField)), 'Ship it');
+    await tester.tap(find.text('Add'));
+    await waitFor(tester, () => shows('Notes: Ship it.'));
+    await tester.pumpAndSettle();
+    expect(find.byType(FormScreen), findsOneWidget);
+    final returned = server.sent.last['submission']! as Map<String, Object?>;
+    expect(returned['places'], ['web', 'phone']);
+    expect(returned['on_call'], ['ada:mon', 'bea:mon,tue']);
+    expect(returned.containsKey('selected_field'), isFalse);
+    expect(find.text('Goes to').hitTestable(), findsOneWidget);
+    await tap(find.text('Phone'));
+    await tap(find.text('Web'));
     await tap(find.text('I am sure'));
     await tap(find.text('Plan it for later'));
     await waitFor(tester, () => find.byType(FormScreen).evaluate().isEmpty);
     final last = server.sent.last['submission']! as Map<String, Object?>;
     expect((last['name'], last['rollout'], last['sure']), ('Winter', 'all', true));
     expect(last['places'], ['web', 'phone']);
-    expect(last['on_call'], ['ada:mon', 'bea:mon,tue']);
+    expect(last['on_call'], ['ada:mon']);
     expect(last['when'], 'later');
     expect(last.keys, isNot(contains('plan')));
 

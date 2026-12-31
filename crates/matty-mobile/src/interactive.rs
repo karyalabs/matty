@@ -8,7 +8,7 @@ use std::sync::Arc;
 use jiff::Timestamp;
 use jiff::civil::{Date, Time};
 use matty_api::models::{
-    Dialog, DialogElement, OpenDialogRequest, Post, PostAction, PostActionOption,
+    Dialog, DialogElement, DialogPress, OpenDialogRequest, Post, PostAction, PostActionOption,
     SubmitDialogResponse,
 };
 use matty_model::dialogs::{self, FieldValue};
@@ -86,18 +86,25 @@ pub struct Interactive {
     /// Buttons pressed and menus picked from that wait for the server, by
     /// message and action.
     waiting: Vec<(String, String)>,
-    /// The presses that were this phone's, by the ids forms answer them with.
-    /// The server sends a form to every device of the user.
-    pressed: Vec<String>,
+    /// The presses that were this phone's, by the ids forms answer them with,
+    /// and the number of the form the button was in. The server sends a form
+    /// to every device of the user.
+    pressed: Vec<(String, Option<u32>)>,
+    /// The form the next one opens over: the one whose button was pressed.
+    over: Option<u32>,
     /// Forms that came before the server had said whose they are.
     early: Vec<Arc<OpenDialogRequest>>,
     /// Where the user was then, and the team of that channel.
     place: (String, String),
-    open: Option<Open>,
+    /// The forms on screen, each over the one before.
+    open: Vec<Open>,
     last_number: u32,
 }
 
-/// The form on screen.
+/// How many forms can be open at once, as in the web app.
+const MOST_FORMS: usize = 3;
+
+/// A form on screen.
 struct Open {
     number: u32,
     /// The channel it was opened from, and its team.
@@ -115,14 +122,19 @@ struct Open {
 enum Waits {
     /// The user sent it.
     Sent,
-    /// A field changed.
+    /// A field changed, or a form over it closed.
     Changed,
+    /// A button in it was pressed.
+    Pressed,
 }
 
 /// What an integration made of a form.
 pub enum Answer {
-    /// It took it.
-    Done { number: u32 },
+    /// It took it. `then` tells the form below, if that wants to know.
+    Done {
+        number: u32,
+        then: Option<Box<Command>>,
+    },
     /// It did not, or there is nothing new.
     Problems {
         number: u32,
@@ -146,16 +158,23 @@ impl Interactive {
     }
 
     /// The server passed a press on. A form that waited for it can open.
-    pub fn passed_on(&mut self, trigger_id: &str) -> Option<Arc<OpenDialogRequest>> {
+    /// `form` is the one whose button it was.
+    pub fn passed_on(
+        &mut self,
+        trigger_id: &str,
+        form: Option<u32>,
+    ) -> Option<Arc<OpenDialogRequest>> {
         if trigger_id.is_empty() {
             return None;
         }
         let early = std::mem::take(&mut self.early);
-        let form = early.into_iter().find(|form| form.trigger_id == trigger_id);
-        if form.is_none() {
-            self.pressed.push(trigger_id.to_owned());
+        let came = early.into_iter().find(|form| form.trigger_id == trigger_id);
+        if came.is_none() {
+            self.pressed.push((trigger_id.to_owned(), form));
+        } else {
+            self.over = form;
         }
-        form
+        came
     }
 
     /// The presses on a message that no longer wait, or all of them.
@@ -178,10 +197,12 @@ impl Interactive {
     /// until the server has said so.
     pub fn is_for_here(&mut self, form: &Arc<OpenDialogRequest>) -> bool {
         let id = &form.trigger_id;
-        let before = self.pressed.len();
-        self.pressed.retain(|pressed| pressed != id);
+        if let Some(at) = self.pressed.iter().position(|(pressed, _)| pressed == id) {
+            self.over = self.pressed.remove(at).1;
+            return true;
+        }
         // An App's form answers a call this phone made itself.
-        if form.url.starts_with(APP_DIALOG_URL) || self.pressed.len() != before {
+        if form.url.starts_with(APP_DIALOG_URL) {
             return true;
         }
         if !id.is_empty() {
@@ -190,37 +211,56 @@ impl Interactive {
         false
     }
 
-    /// Shows a form in place of the one that is open. The integration of that
-    /// one hears that it was closed, if it wants to.
-    pub fn open(&mut self, request: OpenDialogRequest) -> Option<Command> {
-        let closed = self.close(self.last_number);
-        self.show(request, HashMap::new(), self.place.clone());
-        closed
+    /// Shows a form: over the one whose button asked for it, or in place of
+    /// those that are open. The integrations of those hear that they were
+    /// closed, if they want to. None when there is no room for it.
+    pub fn open(&mut self, request: OpenDialogRequest) -> Option<Vec<Command>> {
+        let mut closed = Vec::new();
+        let mut place = self.place.clone();
+        match self.over.take() {
+            Some(over) => {
+                let top = self.open.last().filter(|open| open.number == over)?;
+                if self.open.len() == MOST_FORMS {
+                    return None;
+                }
+                place = top.place.clone();
+            }
+            None => {
+                if let Some(first) = self.open.first() {
+                    closed = self.close(first.number);
+                }
+            }
+        }
+        let form = self.next(request, HashMap::new(), place);
+        self.open.push(form);
+        Some(closed)
     }
 
-    fn show(
+    fn next(
         &mut self,
         request: OpenDialogRequest,
         carried: HashMap<String, Value>,
         place: (String, String),
-    ) {
+    ) -> Open {
         self.last_number += 1;
-        self.open = Some(Open {
+        Open {
             number: self.last_number,
             place,
             request,
             carried,
             sent: HashMap::new(),
             waits: None,
-        });
+        }
     }
 
-    /// The form on screen, for the app to draw.
+    /// The form with the last number, for the app to draw.
     pub fn form(&self, blocks: impl Fn(&str) -> Vec<RichBlock>) -> Option<Form> {
-        let open = self.open.as_ref()?;
+        let depth = (self.open.iter()).position(|open| open.number == self.last_number)?;
+        let open = &self.open[depth];
         let dialog = &open.request.dialog;
         Some(Form {
             number: open.number,
+            depth: depth as u32,
             title: or(&dialog.title, "Form"),
             introduction: blocks(&dialog.introduction_text),
             submit: or(&dialog.submit_label, "Submit"),
@@ -233,7 +273,54 @@ impl Interactive {
     }
 
     fn open_as(&mut self, number: u32) -> Option<&mut Open> {
-        self.open.as_mut().filter(|open| open.number == number)
+        self.open.iter_mut().find(|open| open.number == number)
+    }
+
+    /// Presses a button in the form.
+    pub fn press_button(&mut self, number: u32, name: &str, filled: &[Filled]) -> Option<Command> {
+        let open = self.open_as(number).filter(|open| open.waits.is_none())?;
+        let dialog = &open.request.dialog;
+        let button = button(&dialog.elements, name)?;
+        let (channel_id, team_id) = open.place.clone();
+        let press = DialogPress {
+            url: button.action_button.url.clone(),
+            context: button.action_button.context.clone(),
+            channel_id,
+            team_id,
+        };
+        // Nothing in it can change while another form is over it.
+        open.sent = submission(dialog, filled);
+        open.waits = Some(Waits::Pressed);
+        let number = number.into();
+        Some(Request::PressDialogButton { number, press }.into())
+    }
+
+    /// The integration heard of the press. Answers the number of the form.
+    pub fn button_pressed(&mut self, asked: u64) -> Option<u32> {
+        let number = self.number_of(asked)?;
+        let open = self.open_as(number)?;
+        if open.waits == Some(Waits::Pressed) {
+            open.waits = None;
+        }
+        Some(number)
+    }
+
+    /// Takes a form away, and those over it. `then` is for the form below.
+    fn take(&mut self, number: u32) -> (Vec<Open>, Option<Command>) {
+        let at = self.open.iter().position(|open| open.number == number);
+        let taken = at.map_or_else(Vec::new, |at| self.open.split_off(at));
+        let below = self.open.last_mut().filter(|_| !taken.is_empty());
+        let then = below.and_then(|open| {
+            let dialog = &open.request.dialog;
+            if !dialog.refresh_on_return || dialog.source_url.is_empty() || open.waits.is_some() {
+                return None;
+            }
+            let mut all = open.carried.clone();
+            all.extend(open.sent.clone());
+            open.waits = Some(Waits::Changed);
+            Some(open.submit(all, false, true))
+        });
+        (taken, then)
     }
 
     /// Sends the form, or says what is wrong with it.
@@ -317,24 +404,29 @@ impl Interactive {
         }))
     }
 
-    /// Closes the form, and tells its integration if it wants to know.
-    pub fn close(&mut self, number: u32) -> Option<Command> {
-        self.open_as(number)?;
-        let open = self.open.take()?;
-        let wants = open.request.dialog.notify_on_cancel;
-        wants.then(|| open.submit(HashMap::new(), true, false))
+    /// Closes the form and those over it, and tells the integrations that want
+    /// to know.
+    pub fn close(&mut self, number: u32) -> Vec<Command> {
+        let (closed, then) = self.take(number);
+        let told = closed
+            .iter()
+            .rev()
+            .filter(|open| open.request.dialog.notify_on_cancel)
+            .map(|open| open.submit(HashMap::new(), true, false));
+        told.chain(then).collect()
     }
 
-    /// The number of the open form, when it is the one that `asked`.
+    /// The number of the open form that `asked`.
     pub fn number_of(&self, asked: u64) -> Option<u32> {
-        let open = self.open.as_ref()?;
-        (u64::from(open.number) == asked).then_some(open.number)
+        let mut numbers = self.open.iter().map(|open| open.number);
+        numbers.find(|number| u64::from(*number) == asked)
     }
 
     /// The integration answered what was sent.
     pub fn answered(&mut self, asked: u64, answer: SubmitDialogResponse) -> Option<Answer> {
         let number = self.number_of(asked)?;
-        let open = self.open.as_mut()?;
+        let at = (self.open.iter()).position(|open| open.number == number)?;
+        let open = &mut self.open[at];
         let waited = open.waits.take()?;
         if let Some(form) = answer.next_form() {
             let mut carried = std::mem::take(&mut open.carried);
@@ -346,12 +438,13 @@ impl Interactive {
                 ..open.request.clone()
             };
             let place = open.place.clone();
-            self.show(request, carried, place);
+            self.open[at] = self.next(request, carried, place);
             return Some(Answer::Next);
         }
         if waited == Waits::Sent && answer.accepted() {
-            self.open = None;
-            return Some(Answer::Done { number });
+            let (_, then) = self.take(number);
+            let then = then.map(Box::new);
+            return Some(Answer::Done { number, then });
         }
         let dialog = &open.request.dialog;
         let hidden = submit_buttons(dialog);
@@ -377,11 +470,10 @@ impl Interactive {
     /// What was sent did not reach the integration. Without a connection
     /// nobody says which form `asked`.
     pub fn not_sent(&mut self, asked: Option<u64>, reason: String) -> Option<Answer> {
-        let open = self.open.as_mut()?;
-        if asked.is_some_and(|asked| asked != u64::from(open.number)) {
-            return None;
-        }
-        open.waits.take()?;
+        let mut waiting = self.open.iter_mut().filter(|open| open.waits.is_some());
+        let open =
+            waiting.find(|open| asked.is_none_or(|asked| asked == u64::from(open.number)))?;
+        open.waits = None;
         Some(Answer::Problems {
             number: open.number,
             problems: vec![FormProblem {
@@ -430,6 +522,15 @@ fn fields(dialog: &Dialog) -> Vec<&DialogElement> {
     dialogs::inputs(&dialog.elements)
 }
 
+/// The button with a name.
+fn button<'a>(elements: &'a [DialogElement], name: &str) -> Option<&'a DialogElement> {
+    elements.iter().find_map(|element| match &*element.kind {
+        "collapsible" => button(&element.collapsible_config.elements, name),
+        "action_button" => (element.name == name).then_some(element),
+        _ => None,
+    })
+}
+
 /// The menu whose choices are the buttons that send the form.
 fn submit_buttons(dialog: &Dialog) -> Option<&DialogElement> {
     let name = &dialog.submit_buttons;
@@ -458,6 +559,7 @@ fn shown(dialog: &Dialog, elements: &[DialogElement]) -> Vec<FormField> {
                     fields: shown(dialog, &element.collapsible_config.elements),
                     open: !element.collapsible_config.collapsed,
                 },
+                "action_button" => FieldKind::Button,
                 _ if !dialogs::is_input(element) => FieldKind::Unknown,
                 _ => kind(element),
             },
@@ -641,7 +743,7 @@ mod tests {
 
     /// The field a problem with `name` is shown at, once the form was sent.
     fn told(mut forms: Interactive, name: &str) -> String {
-        forms.open.as_mut().unwrap().waits = Some(Waits::Sent);
+        forms.open[0].waits = Some(Waits::Sent);
         let errors = [(name.to_owned(), "No.".to_owned())].into();
         let answer = SubmitDialogResponse {
             errors,

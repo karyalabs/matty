@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use matty_api::models::{ExecuteCommand, SubmitDialogRequest};
+use matty_api::models::{DialogPress, ExecuteCommand, SubmitDialogRequest};
 use matty_api::{ApiError, Client, NewChannel, PostPatch, PostsQuery, SearchQuery};
 use matty_model::integrations::Integrations;
 use tokio::sync::mpsc::UnboundedSender;
@@ -815,6 +815,14 @@ pub enum Request {
         /// the integration for the form again rather than submitting it.
         refresh: bool,
     },
+    /// Presses a button in an interactive dialog, which may open another one
+    /// over it; [`ChangeSet::DialogButtonPressed`] or a failure answers.
+    PressDialogButton {
+        /// The app's own number for the form, echoed in the answer.
+        number: u64,
+        /// The button, and where the user was.
+        press: DialogPress,
+    },
     /// Asks the server what may come next in a slash command the user is
     /// typing (#210): command names, subcommands or a plugin's argument
     /// values; [`ChangeSet::CommandSuggestions`](ChangeSet::CommandSuggestions)
@@ -961,6 +969,7 @@ impl Request {
             Self::SendTestNotification => "send a test notification",
             Self::RunPostAction { .. } => "run action",
             Self::SubmitDialog { .. } => "submit dialog",
+            Self::PressDialogButton { .. } => "press dialog button",
             Self::SuggestCommands { .. } => "suggest commands",
             Self::ExecuteCommand { .. } => "run command",
             Self::CreateChannel { .. } => "create channel",
@@ -1085,7 +1094,9 @@ impl Request {
             | Self::RevokeSession { session_id: id }
             | Self::DeauthorizeApp { client_id: id }
             | Self::DeleteEmoji { emoji_id: id } => id.clone(),
-            Self::SubmitDialog { number, .. } => number.to_string(),
+            Self::SubmitDialog { number, .. } | Self::PressDialogButton { number, .. } => {
+                number.to_string()
+            }
             Self::AddEmoji { name, .. }
             | Self::CreateTeam { name, .. }
             | Self::CreateChannel { name, .. } => name.clone(),
@@ -1563,6 +1574,13 @@ impl Request {
                     root_id: command.root_id,
                     command: command.command,
                     outcome,
+                }))
+            }
+            Self::PressDialogButton { number, press } => {
+                let trigger_id = client.press_dialog_button(&press).await?;
+                Some(Loaded::change(ChangeSet::DialogButtonPressed {
+                    number,
+                    trigger_id,
                 }))
             }
             Self::SubmitDialog {

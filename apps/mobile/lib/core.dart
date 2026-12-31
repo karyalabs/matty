@@ -108,12 +108,12 @@ class MattyCore extends ChangeNotifier {
   /// what the menu started with then.
   final picked = <(String, String), (List<String>, rust.Choice)>{};
 
-  /// The form an integration wants filled in.
-  rust.Form? form;
+  /// The forms integrations want filled in, each over the one before.
+  List<rust.Form> forms = const [];
 
   /// What is wrong with the form that was sent. Empty when a change in it
   /// changed nothing else.
-  final formProblems = StreamController<List<rust.FormProblem>>.broadcast();
+  final formProblems = StreamController<(int, List<rust.FormProblem>)>.broadcast();
 
   /// Tells whether multi-factor authentication is now on.
   final mfaChanged = StreamController<bool>.broadcast();
@@ -853,7 +853,7 @@ class MattyCore extends ChangeNotifier {
     integrations = null;
     acting.clear();
     picked.clear();
-    form = null;
+    forms = const [];
     tab = 0;
     me = null;
     teams = const [];
@@ -1076,10 +1076,13 @@ class MattyCore extends ChangeNotifier {
       case CoreEvent_ActionDone():
         acting.remove((event.postId, event.actionId));
       case CoreEvent_Form():
-        form = event.form;
+        forms = [...forms.take(event.form.depth), event.form];
       case CoreEvent_FormAnswered():
-        if (event.number != form?.number) return;
-        event.done ? form = null : formProblems.add(event.problems);
+        if (event.done) {
+          _dropForm(event.number);
+        } else {
+          formProblems.add((event.number, event.problems));
+        }
       case CoreEvent_FormChoices():
         _choices.add(event);
       case CoreEvent_Commands() || CoreEvent_CommandRan():
@@ -1277,10 +1280,13 @@ class MattyCore extends ChangeNotifier {
     return found;
   }
 
+  /// Forgets a form and those over it.
+  void _dropForm(int number) => forms = [...forms.takeWhile((form) => form.number != number)];
+
   /// The user closed the form. Its integration may want to know.
   void closeForm(int number) {
-    if (form?.number != number) return;
-    form = null;
+    if (!forms.any((form) => form.number == number)) return;
+    _dropForm(number);
     rust.closeForm(number: number);
   }
 

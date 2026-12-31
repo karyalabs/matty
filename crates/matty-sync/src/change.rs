@@ -170,6 +170,17 @@ pub enum ChangeSet {
         /// with, before or after this.
         trigger_id: String,
     },
+    /// The integration heard of a press on a form's button: the answer to
+    /// [`Request::PressDialogButton`](crate::Request::PressDialogButton). A
+    /// refusal comes as [`ChangeSet::Failed`] with the action
+    /// `press dialog button`.
+    DialogButtonPressed {
+        /// The number the form was pressed with.
+        number: u64,
+        /// That of the [`ChangeSet::OpenDialog`] the integration may answer
+        /// with, before or after this.
+        trigger_id: String,
+    },
     /// What the server suggests for a slash command being typed: the answer
     /// to [`Request::SuggestCommands`](crate::Request::SuggestCommands),
     /// for that `user_input` where it was typed.

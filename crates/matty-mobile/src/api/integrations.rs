@@ -80,6 +80,8 @@ pub enum ChoiceSource {
 pub struct Form {
     /// Tells it from the others, also from the next step of the same one.
     pub number: u32,
+    /// How many forms are open below it.
+    pub depth: u32,
     /// Its title.
     pub title: String,
     /// What it says above the fields.
@@ -179,6 +181,9 @@ pub enum FieldKind {
         /// It starts open.
         open: bool,
     },
+    /// A button that opens another form over this one. `press_button` presses
+    /// it.
+    Button,
     /// Something only other apps can show.
     Unknown,
 }
@@ -317,6 +322,15 @@ pub fn send_form(account: String, number: u32, filled: Vec<Filled>) -> Vec<FormP
 #[frb(sync)]
 pub fn form_changed(account: String, number: u32, name: String, filled: Vec<Filled>) -> bool {
     session_of(&account).is_some_and(|session| session.form_changed(number, name, &filled))
+}
+
+/// Presses a button in a form. Its integration may answer with another form,
+/// and `CoreEvent::FormAnswered` says that it heard. False when there is
+/// nothing to wait for, or the open account is not the one with the key
+/// `account`.
+#[frb(sync)]
+pub fn press_button(account: String, number: u32, name: String, filled: Vec<Filled>) -> bool {
+    session_of(&account).is_some_and(|session| session.press_button(number, &name, &filled))
 }
 
 /// Asks the integration for the choices that go with what was typed, which

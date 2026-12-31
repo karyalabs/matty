@@ -61,6 +61,22 @@ bool formChanged({
   filled: filled,
 );
 
+/// Presses a button in a form. Its integration may answer with another form,
+/// and `CoreEvent::FormAnswered` says that it heard. False when there is
+/// nothing to wait for, or the open account is not the one with the key
+/// `account`.
+bool pressButton({
+  required String account,
+  required int number,
+  required String name,
+  required List<Filled> filled,
+}) => RustLib.instance.api.crateApiIntegrationsPressButton(
+  account: account,
+  number: number,
+  name: name,
+  filled: filled,
+);
+
 /// Asks the integration for the choices that go with what was typed, which
 /// come as `CoreEvent::FormChoices`.
 Future<void> lookUp({
@@ -347,6 +363,10 @@ sealed class FieldKind with _$FieldKind {
     required bool open,
   }) = FieldKind_Section;
 
+  /// A button that opens another form over this one. `press_button` presses
+  /// it.
+  const factory FieldKind.button() = FieldKind_Button;
+
   /// Something only other apps can show.
   const factory FieldKind.unknown() = FieldKind_Unknown;
 }
@@ -419,6 +439,9 @@ class Form {
   /// Tells it from the others, also from the next step of the same one.
   final int number;
 
+  /// How many forms are open below it.
+  final int depth;
+
   /// Its title.
   final String title;
 
@@ -440,6 +463,7 @@ class Form {
 
   const Form({
     required this.number,
+    required this.depth,
     required this.title,
     required this.introduction,
     required this.submit,
@@ -451,6 +475,7 @@ class Form {
   @override
   int get hashCode =>
       number.hashCode ^
+      depth.hashCode ^
       title.hashCode ^
       introduction.hashCode ^
       submit.hashCode ^
@@ -464,6 +489,7 @@ class Form {
       other is Form &&
           runtimeType == other.runtimeType &&
           number == other.number &&
+          depth == other.depth &&
           title == other.title &&
           introduction == other.introduction &&
           submit == other.submit &&

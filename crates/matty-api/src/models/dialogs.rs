@@ -49,6 +49,10 @@ pub struct Dialog {
     /// the form, in place of the one. It is not shown itself.
     #[serde(deserialize_with = "text_or_default")]
     pub submit_buttons: String,
+    /// (Mattermost 12.2) When a form opened over this one closes, the one at
+    /// [`source_url`](Self::source_url) is asked for this one again.
+    #[serde(deserialize_with = "only_true")]
+    pub refresh_on_return: bool,
 }
 
 /// One field of a [`Dialog`].
@@ -61,7 +65,7 @@ pub struct DialogElement {
     pub name: String,
     /// `text`, `textarea`, `select`, `bool`, `radio`, or (Mattermost 11)
     /// `date` or `datetime`, or (Mattermost 12) `checkbox_group`,
-    /// `checkbox_matrix` or `collapsible`.
+    /// `checkbox_matrix` or `collapsible`, or an `action_button`.
     #[serde(rename = "type")]
     pub kind: String,
     /// For `text` and `textarea`: `email`, `number`, `password`, `tel`,
@@ -118,6 +122,35 @@ pub struct DialogElement {
     /// For `collapsible`, which has no value of its own.
     #[serde(deserialize_with = "null_as_default")]
     pub collapsible_config: CollapsibleConfig,
+    /// For `action_button`, which has no value.
+    #[serde(deserialize_with = "null_as_default")]
+    pub action_button: DialogButton,
+}
+
+/// What an `action_button` does: its integration opens another form over the
+/// one it is in.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct DialogButton {
+    /// The integration's URL; the server tells it about the press.
+    #[serde(deserialize_with = "text_or_default")]
+    pub url: String,
+    /// What the integration wants to hear with it.
+    #[serde(deserialize_with = "null_as_default")]
+    pub context: HashMap<String, String>,
+}
+
+/// `POST actions/dialogs/execute`'s body: a press on an `action_button`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct DialogPress {
+    /// The button's [`DialogButton::url`].
+    pub url: String,
+    /// The button's [`DialogButton::context`].
+    pub context: HashMap<String, String>,
+    /// Where the user was.
+    pub channel_id: String,
+    /// The team of that channel.
+    pub team_id: String,
 }
 
 /// The checkboxes of a `checkbox_matrix`.

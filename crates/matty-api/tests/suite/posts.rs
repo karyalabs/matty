@@ -561,6 +561,28 @@ async fn a_dialog_lookup_reads_its_items() {
     assert!(client.lookup_dialog(&none).await.unwrap().is_empty());
 }
 
+/// Mattermost 11.10: a button in a dialog opens another one over it.
+#[tokio::test]
+async fn pressing_a_dialogs_button_answers_the_next_ones_trigger() {
+    use matty_api::models::DialogPress;
+    let server = MockServer::start().await;
+    on(&server, "POST", "actions/dialogs/execute")
+        .and(body_json(json!({
+            "url": "https://hook.example.com/add", "context": {"what": "file"},
+            "channel_id": "c", "team_id": "t"
+        })))
+        .once(json!({"trigger_id": "next"}))
+        .await;
+    let client = Client::new(server.uri()).unwrap().with_token("t");
+    let press = DialogPress {
+        url: "https://hook.example.com/add".into(),
+        context: [("what".to_owned(), "file".to_owned())].into(),
+        channel_id: "c".into(),
+        team_id: "t".into(),
+    };
+    assert_eq!(client.press_dialog_button(&press).await.unwrap(), "next");
+}
+
 /// Mattermost 11: an integration may answer with the next step's form.
 #[test]
 fn a_dialog_answer_can_carry_the_next_step() {
