@@ -1,6 +1,5 @@
 // How often a server that has the phone unlocked asks for it.
 
-import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
