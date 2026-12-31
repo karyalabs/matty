@@ -517,11 +517,20 @@ pub fn newest_in_channels(
 /// Cached posts that meet `condition`, SQL that `?1` belongs to, with
 /// reactions and files.
 fn posts_where(conn: &Connection, condition: &str, arg: &str) -> Result<Vec<Post>> {
+    posts_matching(conn, condition, [arg])
+}
+
+/// [`posts_where`] for a condition with more than `?1` in it.
+fn posts_matching(
+    conn: &Connection,
+    condition: &str,
+    args: impl rusqlite::Params,
+) -> Result<Vec<Post>> {
     let mut posts: Vec<Post> = conn
         .prepare_cached(&format!(
             "SELECT {POST_COLUMNS} FROM posts WHERE {condition}"
         ))?
-        .query_map([arg], post_from_row)?
+        .query_map(args, post_from_row)?
         .collect::<rusqlite::Result<_>>()?;
     attach(conn, &mut posts)?;
     Ok(posts)
@@ -594,6 +603,20 @@ pub fn thread(conn: &Connection, root_id: &str) -> Result<Vec<Post>> {
          ORDER BY root_id != '', create_at, id";
     let mut posts = posts_where(conn, live, root_id)?;
     // The root's Follow state, as the Threads list knows it.
+    if posts.first().is_some_and(|first| first.id == root_id) {
+        with_followed_threads(conn, &mut posts[..1])?;
+    }
+    Ok(posts)
+}
+
+/// [`thread`] without the replies before the one created at `at` with the
+/// id `id`: what an open thread shows while older replies are still to
+/// load. A long thread that is all cached is not read whole each time a
+/// reply or a reaction arrives.
+pub fn thread_since(conn: &Connection, root_id: &str, at: i64, id: &str) -> Result<Vec<Post>> {
+    let live = "(id = ?1 OR (root_id = ?1 AND (create_at, id) >= (?2, ?3))) AND delete_at = 0
+         ORDER BY root_id != '', create_at, id";
+    let mut posts = posts_matching(conn, live, params![root_id, at, id])?;
     if posts.first().is_some_and(|first| first.id == root_id) {
         with_followed_threads(conn, &mut posts[..1])?;
     }

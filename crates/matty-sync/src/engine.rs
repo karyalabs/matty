@@ -5224,7 +5224,20 @@ impl Engine {
             } else {
                 continue;
             };
-            match posts::thread(conn, &root_id) {
+            let older = pages.and_then(|pages| pages.floor.as_ref().filter(|_| !pages.at_start));
+            // Cached replies older than the pages loaded would show above
+            // a gap; they wait until a page reaches them, and are not read.
+            // Without its root the thread is put together from all of it.
+            let read = match older {
+                Some((at, id)) => posts::thread_since(conn, &root_id, *at, id),
+                None => posts::thread(conn, &root_id),
+            }
+            .and_then(|thread| match thread.first() {
+                Some(first) if first.id == root_id => Ok(thread),
+                _ if older.is_none() => Ok(thread),
+                _ => posts::thread(conn, &root_id),
+            });
+            match read {
                 Ok(mut thread) => {
                     if thread.first().is_none_or(|first| first.id != root_id) {
                         let deleted = posts::post(conn, &root_id)
@@ -5248,10 +5261,6 @@ impl Engine {
                             thread.clear();
                         }
                     }
-                    let older =
-                        pages.and_then(|pages| pages.floor.as_ref().filter(|_| !pages.at_start));
-                    // Cached replies older than the pages loaded would show
-                    // above a gap; they wait until a page reaches them.
                     if let Some((at, id)) = older {
                         thread.retain(|post| {
                             post.id == root_id || (post.create_at, &post.id) >= (*at, id)

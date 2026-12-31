@@ -716,7 +716,8 @@ fn run(path: &Path, sizes: &Sizes, report: &mut Report) -> Result<(), Error> {
 
     // Online, an open thread shows its newest page while older replies
     // wait to be loaded; the engine reads it again for every reply and
-    // reaction. Read here as the engine reads it.
+    // reaction. Read here as the engine reads it: whole, as it did, and
+    // from the page's first reply on.
     {
         let cache = Store::open(path)?;
         let conn = cache.conn();
@@ -730,6 +731,11 @@ fn run(path: &Path, sizes: &Sizes, report: &mut Report) -> Result<(), Error> {
             let begun = Instant::now();
             let mut thread = posts::thread(conn, LONG_THREAD).ok()?;
             thread.retain(|post| post.id == LONG_THREAD || (post.create_at, &post.id) >= (at, &id));
+            (thread.len() >= 51).then(|| begun.elapsed())
+        });
+        report.measure("long thread, newest page: read from it on", 50, |_| {
+            let begun = Instant::now();
+            let thread = posts::thread_since(conn, LONG_THREAD, at, &id).ok()?;
             (thread.len() >= 51).then(|| begun.elapsed())
         });
     }

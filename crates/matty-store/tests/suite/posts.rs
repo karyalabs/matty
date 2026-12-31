@@ -970,3 +970,52 @@ fn find_keeps_to_the_channels_and_authors_it_is_given() {
         in_a[5..8].iter().map(String::as_str).collect::<Vec<_>>()
     );
 }
+
+/// A thread read from one reply on is the whole thread without the replies
+/// before that one: the root stays, deleted replies stay out, and replies
+/// made in the same millisecond are told apart by id.
+#[test]
+fn a_thread_read_from_a_reply_on_is_the_end_of_the_whole_thread() {
+    let mut store = Store::open_in_memory().unwrap();
+    let tx = store.write().unwrap();
+    let mut batch = vec![Post {
+        reply_count: 40,
+        ..post("root", "c", 10)
+    }];
+    for i in 0..40i64 {
+        batch.push(Post {
+            metadata: PostMetadata {
+                reactions: vec![reaction(&format!("r{i:02}"), "u2", "+1", 1)],
+                ..PostMetadata::default()
+            },
+            ..reply(&format!("r{i:02}"), "root", 100 + i / 3)
+        });
+    }
+    batch.push(reply("other", "elsewhere", 105));
+    posts::insert_posts(&tx, &batch).unwrap();
+    posts::mark_deleted(&tx, "r30", 900).unwrap();
+    tx.commit().unwrap();
+    let conn = store.conn();
+
+    let whole = posts::thread(conn, "root").unwrap();
+    assert_eq!(whole.len(), 40);
+    for (at, id) in [
+        (0, ""),
+        (104, "r13"),
+        (104, "r14"),
+        (110, "r30"),
+        (113, "r39"),
+        (999, ""),
+    ] {
+        let want: Vec<&Post> = whole
+            .iter()
+            .filter(|post| post.id == "root" || (post.create_at, post.id.as_str()) >= (at, id))
+            .collect();
+        let since = posts::thread_since(conn, "root", at, id).unwrap();
+        assert_eq!(since.iter().collect::<Vec<_>>(), want, "from {at} {id}");
+    }
+    // Without its root cached, the replies that are.
+    posts::remove_post(conn, "root").unwrap();
+    let since = posts::thread_since(conn, "root", 112, "r36").unwrap();
+    assert_eq!(ids(&since), ["r36", "r37", "r38", "r39"]);
+}
