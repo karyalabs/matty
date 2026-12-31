@@ -44,10 +44,13 @@ class ActionTests(unittest.TestCase):
         self.assertEqual(notices.release_of("v4", listed), "4.10.0")
         self.assertEqual(notices.release_of("ccc", listed), "4.9.0")
         self.assertIsNone(notices.release_of("main", listed))
+        self.assertEqual(notices.release_of("v20", "eee\trefs/tags/v20\n"), "20")
 
     def test_only_releases_with_the_flaw(self):
         events = [{"introduced": "4.0.0"}, {"fixed": "4.1.3"}]
-        flaw = {"affected": [{"package": {"name": "a/b"}, "ranges": [{"type": "ECOSYSTEM", "events": events}]}]}
+        commits = {"type": "GIT", "events": [{"introduced": "0"}, {"fixed": "7245906f"}]}
+        ranges = [commits, {"type": "ECOSYSTEM", "events": events}]
+        flaw = {"affected": [{"package": {"name": "A/b"}, "ranges": ranges}]}
         affected = [v for v in ("3.9.0", "4.0.0", "4.1.2", "4.1.3", "4.10.0", None) if notices.affects(flaw, "a/b", v)]
         self.assertEqual(affected, ["4.0.0", "4.1.2", None])
 
@@ -56,10 +59,15 @@ class ActionTests(unittest.TestCase):
       - uses: actions/cache/restore@v4
       - name: Key
         uses: "a/b@0123abc" # v1
+      -   uses: c/d@v2
+      - { uses: e/f@v3 }
+      - "uses": g/h@v4
       - uses: ./.github/actions/own
       # uses: not/this@v1
         """
-        self.assertEqual(notices.USES.findall(text), [("actions/cache", "v4"), ("a/b", "0123abc")])
+        self.assertEqual(notices.USES.findall(text), [
+            ("actions/cache", "v4"), ("a/b", "0123abc"), ("c/d", "v2"), ("e/f", "v3"), ("g/h", "v4"),
+        ])
 
 
 if __name__ == "__main__":

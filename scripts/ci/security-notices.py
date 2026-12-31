@@ -14,6 +14,7 @@ is gone only leaves the list. --dry-run prints and writes nothing. Otherwise
 it needs GH_TOKEN and GH_REPO.
 """
 import argparse
+import io
 import json
 import re
 import subprocess
@@ -21,14 +22,16 @@ import sys
 import tempfile
 import tomllib
 import urllib.request
+import zipfile
 from pathlib import Path
 
 TITLE = "Known security flaws in dependencies"
 AUTHOR = "github-actions[bot]"
 STATE = re.compile(r"<!-- state (\[.*\]) -->")
 LOCKFILES = ["Cargo.lock", "pubspec.lock", "go.mod", "bun.lock", "gradle.lockfile"]
-USES = re.compile(r"""^\s*(?:- )?uses:\s*["']?([\w.-]+/[\w.-]+)[\w./-]*@([\w./-]+)""", re.M)
+USES = re.compile(r"""^\s*(?:-\s+)?(?:\{\s*)?["']?uses["']?:\s*["']?([\w.-]+/[\w.-]+)[\w./-]*@([\w./-]+)""", re.M)
 OWNER = "karyalabs"
+ACTION_FLAWS = "https://osv-vulnerabilities.storage.googleapis.com/GitHub%20Actions/all.zip"
 FIX, WAITING, UNMAINTAINED = "fix available", "waiting", "unmaintained"
 SECTIONS = {
     FIX: "Fix available: update the lockfile",
@@ -97,6 +100,8 @@ def with_sources(lockfile, own, folder):
 
 
 def scan(files):
+    if not files:
+        return []
     command = ["osv-scanner", "scan", "source", "--format", "json"]
     for file in files:
         command += ["-L", str(file)]
@@ -116,13 +121,16 @@ def release_of(ref, listed):
         # An annotated tag comes twice, the second time with its commit.
         commits[name.removesuffix("^{}")] = commit
     commit = commits.get(f"refs/tags/{ref}") or commits.get(f"refs/heads/{ref}") or ref
-    tags = [re.fullmatch(r"refs/tags/v?(\d+\.\d+\.\d+)", name) for name, at in commits.items() if at == commit]
+    tags = [re.fullmatch(r"refs/tags/v?(\d+(?:\.\d+){0,2})", name) for name, at in commits.items() if at == commit]
     return max((tag[1] for tag in tags if tag), key=numbers, default=None)
 
 
 def affects(flaw, name, version):
     """Whether `flaw` is in this release of the action; yes if that is unknown."""
-    ranges = [r for a in flaw["affected"] if a["package"]["name"].lower() == name.lower() for r in a.get("ranges", [])]
+    ranges = [
+        r for a in flaw["affected"] if a["package"]["name"].lower() == name.lower()
+        for r in a.get("ranges", []) if r["type"] != "GIT"
+    ]
     if version is None or not ranges:
         return True
     now = numbers(version)
@@ -142,17 +150,21 @@ def affects(flaw, name, version):
 
 def scan_actions(files):
     """What osv-scanner would say about the actions these workflows use. OSV
-    lists their flaws, but does not compare their versions."""
+    lists their flaws, but does not compare their versions, and tells names in
+    another case apart, which GitHub does not."""
     used, results = {}, []
     for file in files:
         used[file] = sorted({found for found in USES.findall(file.read_text()) if found[0].split("/")[0] != OWNER})
     known, releases = {}, {}
+    with urllib.request.urlopen(ACTION_FLAWS, timeout=60) as answer:
+        archive = zipfile.ZipFile(io.BytesIO(answer.read()))
+    for file in archive.namelist():
+        flaw = json.loads(archive.read(file))
+        if "withdrawn" not in flaw:
+            for name in {a["package"]["name"].lower() for a in flaw["affected"]}:
+                known.setdefault(name, []).append(flaw)
     for name, ref in sorted({action for actions in used.values() for action in actions}):
-        if name not in known:
-            query = json.dumps({"package": {"ecosystem": "GitHub Actions", "name": name}}).encode()
-            with urllib.request.urlopen("https://api.osv.dev/v1/query", query, timeout=60) as answer:
-                known[name] = json.load(answer).get("vulns", [])
-        if known[name]:
+        if name.lower() in known:
             listed = subprocess.run(
                 ["git", "ls-remote", f"https://github.com/{name}"], check=True, capture_output=True, text=True
             ).stdout
@@ -161,7 +173,7 @@ def scan_actions(files):
         packages = []
         for name, ref in actions:
             version = releases.get((name, ref))
-            found = [flaw for flaw in known[name] if affects(flaw, name, version)]
+            found = [flaw for flaw in known.get(name.lower(), []) if affects(flaw, name, version)]
             packages.append({
                 "package": {"name": name, "version": version or ref, "ecosystem": "GitHub Actions"},
                 "vulnerabilities": found,
@@ -201,7 +213,7 @@ def flaws(results, names, patched):
                     continue
                 affected = [
                     a for id in group for a in known[id].get("affected", [])
-                    if a["package"]["name"] == package["name"]
+                    if a["package"]["name"].lower() == package["name"].lower()
                 ]
                 fixed = {
                     event["fixed"]
@@ -232,7 +244,7 @@ def table(rows):
         # In a code span nothing in someone else's text is a link or a mention.
         summary = re.sub(r"[`|\s]+", " ", summary).strip() or "no summary"
         lines.append(
-            f"| `{package}` | [{id}](https://osv.dev/{id}) `{summary}` | {fixed or 'none'} | {', '.join(files)} |"
+            f"| `{package}` | [{id}](https://osv.dev/{id}) `{summary}` | {fixed or 'none'} | {', '.join(sorted(files))} |"
         )
     return "\n".join(lines)
 

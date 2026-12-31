@@ -87,6 +87,8 @@ libraries() {
 	cd "$app"
 	flutter build apk --release --config-only
 	cd android
+	# Gradle keeps the lines of other configurations.
+	rm -f app/gradle.lockfile
 	./gradlew --quiet :app:dependencies --configuration releaseRuntimeClasspath --write-locks >/dev/null
 }
 
