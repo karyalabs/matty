@@ -37,7 +37,7 @@ scripts/web build          # release; what is deployed
 ## The size limit
 
 Cloudflare refuses a file over 25 MiB, and the app is one `.wasm` near it. The
-build prints what is left; CI's fails under 100 KiB
+build prints its size; CI's fails under 100 KiB
 (`MATTY_WEB_MARGIN=102400 scripts/web build` does the same). To make room, move
 data out of the wasm as the fonts are, or build a crate no frame runs through
 with `opt-level = "z"` in `[profile.web.package]`. Don't lower `opt-level` for
