@@ -186,16 +186,16 @@ void main() {
     expect(returned['places'], ['web', 'phone']);
     expect(returned['on_call'], ['ada:mon', 'bea:mon,tue']);
     expect(returned.containsKey('selected_field'), isFalse);
+    // What was filled in is still there.
     expect(find.text('Goes to').hitTestable(), findsOneWidget);
-    await tap(find.text('Phone'));
-    await tap(find.text('Web'));
+    expect(find.text('Mon, Tue'), findsOneWidget);
     await tap(find.text('I am sure'));
     await tap(find.text('Plan it for later'));
     await waitFor(tester, () => find.byType(FormScreen).evaluate().isEmpty);
     final last = server.sent.last['submission']! as Map<String, Object?>;
     expect((last['name'], last['rollout'], last['sure']), ('Winter', 'all', true));
     expect(last['places'], ['web', 'phone']);
-    expect(last['on_call'], ['ada:mon']);
+    expect(last['on_call'], ['ada:mon', 'bea:mon,tue']);
     expect(last['when'], 'later');
     expect(last.keys, isNot(contains('plan')));
 

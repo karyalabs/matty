@@ -11,7 +11,7 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 import 'rows.dart';
 part 'integrations.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Presses a button on a message's card, or picks `value` from a menu there.
 Future<void> runAction({
@@ -74,6 +74,17 @@ bool pressButton({
   account: account,
   number: number,
   name: name,
+  filled: filled,
+);
+
+/// Notes what is in a form as another one opens over it.
+void formCovered({
+  required String account,
+  required int number,
+  required List<Filled> filled,
+}) => RustLib.instance.api.crateApiIntegrationsFormCovered(
+  account: account,
+  number: number,
   filled: filled,
 );
 
@@ -442,6 +453,16 @@ class Form {
   /// How many forms are open below it.
   final int depth;
 
+  /// How many of those over it stay open. The others are closed.
+  final int above;
+
+  /// Why it is there.
+  final FormCame came;
+
+  /// Its integration is asked for it again when one over it closes, so
+  /// until `CoreEvent::FormAnswered` or the new one it waits.
+  final bool returns;
+
   /// Its title.
   final String title;
 
@@ -464,6 +485,9 @@ class Form {
   const Form({
     required this.number,
     required this.depth,
+    required this.above,
+    required this.came,
+    required this.returns,
     required this.title,
     required this.introduction,
     required this.submit,
@@ -476,6 +500,9 @@ class Form {
   int get hashCode =>
       number.hashCode ^
       depth.hashCode ^
+      above.hashCode ^
+      came.hashCode ^
+      returns.hashCode ^
       title.hashCode ^
       introduction.hashCode ^
       submit.hashCode ^
@@ -490,12 +517,27 @@ class Form {
           runtimeType == other.runtimeType &&
           number == other.number &&
           depth == other.depth &&
+          above == other.above &&
+          came == other.came &&
+          returns == other.returns &&
           title == other.title &&
           introduction == other.introduction &&
           submit == other.submit &&
           fields == other.fields &&
           submitChoices == other.submitChoices &&
           submitField == other.submitField;
+}
+
+/// Why a form is there.
+enum FormCame {
+  /// It was opened, or it is the next step.
+  opened,
+
+  /// It is the one that was there, after the user changed a field.
+  changed,
+
+  /// It is the one that was there, after the one over it closed.
+  returned,
 }
 
 /// Something to fill in on a form.

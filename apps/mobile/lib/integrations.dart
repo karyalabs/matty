@@ -359,6 +359,65 @@ class Answer(var FormField field) {
     _set = null;
   }
 
+  bool get isEmpty =>
+      text.text.isEmpty &&
+      !checked &&
+      chosen.isEmpty &&
+      rows.every((row) => row.isEmpty) &&
+      at == null;
+
+  /// Whether the user changed what the integration had.
+  bool get isEntered {
+    final start = Answer(field);
+    return text.text != start.text.text ||
+        checked != start.checked ||
+        at != start.at ||
+        !listEquals(
+          [for (final choice in chosen) choice.value],
+          [for (final choice in start.chosen) choice.value],
+        ) ||
+        rows.indexed.any((row) => !listEquals(row.$2, start.rows[row.$1]));
+  }
+
+  /// Takes out what [next] no longer offers. False when nothing is left of it
+  /// or it asks for something else.
+  bool fit(FormField next) {
+    switch ((field.kind, next.kind)) {
+      case (FieldKind_Text(), FieldKind_Text()) || (FieldKind_Check(), FieldKind_Check()):
+        return true;
+      case (FieldKind_Day(:final zone, :final withTime), final FieldKind_Day next):
+        return zone == next.zone && withTime == next.withTime;
+      case (FieldKind_Radio(), FieldKind_Radio(:final list)) ||
+              (FieldKind_Menu(), FieldKind_Menu(:final list)) ||
+              (FieldKind_Checks(), FieldKind_Checks(:final list))
+          when list.source == .listed:
+        final offered = {for (final choice in list.listed) choice.value};
+        final left = [...chosen.where((choice) => offered.contains(choice.value))];
+        if (left.isEmpty && chosen.isNotEmpty) return false;
+        chosen = left;
+        return true;
+      case (FieldKind_Menu(:final list), FieldKind_Menu(list: final next)):
+        return list.source == next.source;
+      case (
+        FieldKind_Matrix(rows: final had),
+        FieldKind_Matrix(:final columns, :final many, rows: final next),
+      ):
+        final offered = {for (final column in columns) column.value};
+        final before = {for (final (index, row) in had.indexed) row.label: rows[index]};
+        rows = [
+          for (final row in next)
+            switch ([...?before[row.label]?.where(offered.contains)]) {
+              // Which of them to leave would be a guess.
+              final left when !many && left.length > 1 => const [],
+              final left => left,
+            },
+        ];
+        return true;
+      default:
+        return false;
+    }
+  }
+
   Filled get filled => Filled(
     name: field.name,
     value: switch (field.kind) {
@@ -444,13 +503,12 @@ class _FormScreenState extends State<FormScreen> with ForAccount, FillsIn {
     _refused = _core.formProblems.stream.listen((told) {
       final (number, wrong) = told;
       if (number != _form.number) return;
-      final opened = opening != null && wrong.isEmpty;
       setState(() {
         _sent = _changing = false;
         _pressed = opening = null;
       });
-      // Another form opens then, and what is wrong with this one still is.
-      if (!opened) show(wrong);
+      // What was wrong still is when there is nothing new.
+      if (wrong.isNotEmpty) show(wrong);
     });
   }
 
@@ -476,13 +534,13 @@ class _FormScreenState extends State<FormScreen> with ForAccount, FillsIn {
     unawaited(_openOver());
     if (form.number == _form.number) return;
     // A step that follows starts at its top. One that only changed stays.
-    if (_sent) {
+    if (form.came == .opened) {
       if (_scroll.hasClients) _scroll.jumpTo(0);
       _sections.clear();
     }
     setState(() {
       _form = form;
-      ask(form.fields);
+      ask(form.fields, came: form.came);
       problems = const {};
       _sent = _changing = false;
       _pressed = opening = null;
@@ -496,6 +554,7 @@ class _FormScreenState extends State<FormScreen> with ForAccount, FillsIn {
     final over = _core.forms.elementAtOrNull(_form.depth + 1);
     if (over == null || _covered) return;
     _covered = true;
+    formCovered(account: account, number: _form.number, filled: filled);
     await Navigator.push(
       context,
       MaterialPageRoute<void>(fullscreenDialog: true, builder: (_) => FormScreen(over)),
@@ -559,8 +618,14 @@ class _FormScreenState extends State<FormScreen> with ForAccount, FillsIn {
       _core.lookUp(_form.number, field.name, typed, filled);
 
   @override
-  Widget build(BuildContext context) {
-    final busy = _sent || _changing || opening != null;
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: _core.returning,
+    builder: (context, returning, _) => _build(waits: _changing || returning == _form.number),
+  );
+
+  /// The form. It [waits] when it may be another one soon.
+  Widget _build({required bool waits}) {
+    final busy = _sent || waits || opening != null;
     return PopScope(
       onPopInvokedWithResult: (popped, _) {
         if (popped) _core.closeForm(_form.number);
@@ -579,7 +644,7 @@ class _FormScreenState extends State<FormScreen> with ForAccount, FillsIn {
               fields(busy: busy),
               if (problems[''] case final problem?) Problem(problem),
               if (_form.submitChoices.isEmpty)
-                MainButton(_form.submit, busy: _sent || _changing, onPressed: busy ? null : _send)
+                MainButton(_form.submit, busy: _sent || waits, onPressed: busy ? null : _send)
               else
                 Column(
                   crossAxisAlignment: .stretch,
@@ -710,14 +775,15 @@ mixin FillsIn<T extends StatefulWidget> on State<T> {
   Future<List<Choice>> lookUp(FormField field, String typed) async => const [];
 
   /// Asks for [fields] from now on. To [keep] is to leave what was filled in
-  /// for those that stay.
-  void ask(List<FormField> fields, {bool keep = false}) {
+  /// for those that stay. A form that [came] again leaves some of it.
+  void ask(List<FormField> fields, {bool keep = false, FormCame came = .opened}) {
     final before = {for (final answer in answers) answer.field.name: answer};
     _asked = fields;
     answers = [
       for (final field in _inputs(fields))
-        if (keep ? before.remove(field.name) : null case final answer?)
-          _asAsked(answer, field)
+        if (before[field.name] case final answer?
+            when keep || came != .opened && _stays(answer, field, came))
+          _asAsked(before.remove(field.name)!, field)
         else
           Answer(field),
     ];
@@ -763,6 +829,13 @@ mixin FillsIn<T extends StatefulWidget> on State<T> {
     }
     return found;
   }
+
+  /// Whether [answer] stays as [field] takes its place in a form that [came]
+  /// again. What the user entered goes over what the integration has when
+  /// another form closed. After a change in this one the integration goes
+  /// first, as it may have put something else there.
+  static bool _stays(Answer answer, FormField field, FormCame came) =>
+      (came == .returned ? answer.isEntered : Answer(field).isEmpty) && answer.fit(field);
 
   static String _path(String around, FormField section, int index) =>
       '$around/${section.name.isEmpty ? index : section.name}';

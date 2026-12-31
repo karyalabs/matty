@@ -1563,6 +1563,10 @@ impl Session {
         waits
     }
 
+    pub fn form_covered(&self, number: u32, filled: &[Filled]) {
+        lock(&self.state).interactive.covered(number, filled);
+    }
+
     pub fn close_form(&self, number: u32) {
         for command in lock(&self.state).interactive.close(number) {
             self.send(command);
@@ -3758,8 +3762,8 @@ impl State {
     fn form_answered(&self, answer: Answer) -> Option<CoreEvent> {
         let (number, done, problems) = match answer {
             Answer::Done { number, then } => {
-                if let Some(command) = then {
-                    self.sync.send(*command);
+                for command in then {
+                    self.sync.send(command);
                 }
                 (number, true, Vec::new())
             }

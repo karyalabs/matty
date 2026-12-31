@@ -111,6 +111,10 @@ class MattyCore extends ChangeNotifier {
   /// The forms integrations want filled in, each over the one before.
   List<rust.Form> forms = const [];
 
+  /// The number of the form that is asked for again, since the one over it
+  /// closed.
+  final returning = ValueNotifier<int?>(null);
+
   /// What is wrong with the form that was sent. Empty when a change in it
   /// changed nothing else.
   final formProblems = StreamController<(int, List<rust.FormProblem>)>.broadcast();
@@ -1076,11 +1080,19 @@ class MattyCore extends ChangeNotifier {
       case CoreEvent_ActionDone():
         acting.remove((event.postId, event.actionId));
       case CoreEvent_Form():
-        forms = [...forms.take(event.form.depth), event.form];
+        final form = event.form;
+        // Those below were closed as it came.
+        if (form.depth > forms.length) {
+          rust.closeForm(number: form.number);
+          return;
+        }
+        if (returning.value == forms.elementAtOrNull(form.depth)?.number) returning.value = null;
+        forms = [...forms.take(form.depth), form, ...forms.skip(form.depth + 1).take(form.above)];
       case CoreEvent_FormAnswered():
         if (event.done) {
           _dropForm(event.number);
         } else {
+          if (returning.value == event.number) returning.value = null;
           formProblems.add((event.number, event.problems));
         }
       case CoreEvent_FormChoices():
@@ -1281,7 +1293,12 @@ class MattyCore extends ChangeNotifier {
   }
 
   /// Forgets a form and those over it.
-  void _dropForm(int number) => forms = [...forms.takeWhile((form) => form.number != number)];
+  void _dropForm(int number) {
+    final left = [...forms.takeWhile((form) => form.number != number)];
+    if (left.length == forms.length) return;
+    forms = left;
+    returning.value = left.lastOrNull?.returns ?? false ? left.last.number : null;
+  }
 
   /// The user closed the form. Its integration may want to know.
   void closeForm(int number) {

@@ -425,6 +425,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Form dco_decode_form(dynamic raw);
 
   @protected
+  FormCame dco_decode_form_came(dynamic raw);
+
+  @protected
   FormField dco_decode_form_field(dynamic raw);
 
   @protected
@@ -1461,6 +1464,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Form sse_decode_form(SseDeserializer deserializer);
+
+  @protected
+  FormCame sse_decode_form_came(SseDeserializer deserializer);
 
   @protected
   FormField sse_decode_form_field(SseDeserializer deserializer);
@@ -2681,6 +2687,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_form(Form self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_form_came(FormCame self, SseSerializer serializer);
 
   @protected
   void sse_encode_form_field(FormField self, SseSerializer serializer);

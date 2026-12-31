@@ -82,6 +82,13 @@ pub struct Form {
     pub number: u32,
     /// How many forms are open below it.
     pub depth: u32,
+    /// How many of those over it stay open. The others are closed.
+    pub above: u32,
+    /// Why it is there.
+    pub came: FormCame,
+    /// Its integration is asked for it again when one over it closes, so
+    /// until `CoreEvent::FormAnswered` or the new one it waits.
+    pub returns: bool,
     /// Its title.
     pub title: String,
     /// What it says above the fields.
@@ -186,6 +193,17 @@ pub enum FieldKind {
     Button,
     /// Something only other apps can show.
     Unknown,
+}
+
+/// Why a form is there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FormCame {
+    /// It was opened, or it is the next step.
+    Opened,
+    /// It is the one that was there, after the user changed a field.
+    Changed,
+    /// It is the one that was there, after the one over it closed.
+    Returned,
 }
 
 /// A row of `FieldKind::Matrix`.
@@ -331,6 +349,14 @@ pub fn form_changed(account: String, number: u32, name: String, filled: Vec<Fill
 #[frb(sync)]
 pub fn press_button(account: String, number: u32, name: String, filled: Vec<Filled>) -> bool {
     session_of(&account).is_some_and(|session| session.press_button(number, &name, &filled))
+}
+
+/// Notes what is in a form as another one opens over it.
+#[frb(sync)]
+pub fn form_covered(account: String, number: u32, filled: Vec<Filled>) {
+    if let Some(session) = session_of(&account) {
+        session.form_covered(number, &filled);
+    }
 }
 
 /// Asks the integration for the choices that go with what was typed, which
