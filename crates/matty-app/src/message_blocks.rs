@@ -18,7 +18,7 @@ use matty_model::blocks::{Action, Block, Column, Fact, Group, Side, blocks};
 use crate::embeds::{EmbedImage, ImageHandler};
 use crate::interactive::{ActionCard, ActionHandler, ActionMenu, MenuSource, Menus};
 use crate::links::{ChannelMentions, OwnMentions};
-use crate::style::{col, id, muted_icon, row};
+use crate::style::{TypeStyleExt as _, col, id, muted_icon, row};
 use crate::t;
 use crate::text_buttons::TextButtons;
 use crate::ui::attachment::Attachment;
@@ -175,6 +175,7 @@ impl Drawing<'_> {
             .w_full()
             .max_w(theme.scaled(WIDEST))
             .min_w_0()
+            .when(theme.direction.is_rtl(), |card| card.ml_auto())
             .children(self.all(&self.card.parts, "", around, cx))
             .into_any_element()
     }
@@ -306,7 +307,7 @@ impl Drawing<'_> {
         div()
             .flex()
             .flex_col()
-            .map(|column| at_start(column, UiTheme::read(cx)))
+            .items_reading_start(UiTheme::read(cx))
             .gap(self::gap(column.gap, cx))
             .children(self.all(&column.parts, at, around, cx))
     }
@@ -365,7 +366,7 @@ impl Drawing<'_> {
                 .padding_end(theme.direction, theme.space(3.))
                 .flex()
                 .flex_col()
-                .map(|cell| at_start(cell, theme))
+                .items_reading_start(theme)
                 .gap(theme.space(0.5))
                 .when(!fact.label.is_empty(), |cell| {
                     cell.child(
@@ -529,14 +530,6 @@ impl Drawing<'_> {
             })
             .child(drawn)
             .into_any_element()
-    }
-}
-
-/// Puts what is below each other at the edge reading starts from.
-fn at_start(column: Div, theme: &UiTheme) -> Div {
-    match theme.direction {
-        Direction::Ltr => column.items_start(),
-        Direction::Rtl => column.items_end(),
     }
 }
 
