@@ -9,6 +9,11 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+### Added
+
+- Screen readers: messages are read out as you pick them with the arrow keys, with who wrote them, when and what, and a new message is announced while its channel or thread is open. Menus, the quick switcher, @mentions and the emoji picker say what is highlighted, dialogs say their title, and buttons name the channel or message they act on. This has been tried with Orca on Linux, and not yet with VoiceOver, NVDA or Narrator, so please report what sounds wrong.
+- "2 guests" in a channel's header has a tooltip with the number of members and guests.
+
 ### Changed
 
 - Linux: the app ID is now `dev.karyalabs.Matty` (was `dev.arya.matty`), so the desktop file, icon and metainfo have new names. Open at login and the `mattermost://` link handler move to the new name on their own. If you pinned Matty to a dock or panel, pin it again. Packagers who copy these files by name need to update their scripts.
