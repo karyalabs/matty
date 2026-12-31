@@ -159,6 +159,15 @@ fn escape_still_cancels_adding_a_server_after_a_click_on_the_call(cx: &mut TestA
     cx.settle();
     assert!(!cx.has("Server address"), "Escape cancels");
     assert!(cx.has("Leave"), "and the call goes on");
+    // Leave takes the focus and then goes away with the call.
+    cx.dispatch_action(matty_app::actions::AddServer);
+    cx.settle();
+    click(cx, "Server address");
+    click(cx, "Leave");
+    assert!(!drawn(cx, PILL) && cx.has("Server address"));
+    cx.simulate_keystrokes("escape");
+    cx.settle();
+    assert!(!cx.has("Server address"), "Escape cancels after Leave");
 }
 
 /// Adding a server shows its sign-in over everything. The call goes on, so

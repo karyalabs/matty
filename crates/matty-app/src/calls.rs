@@ -1802,7 +1802,7 @@ pub fn pill(compact: bool, cx: &mut App) -> Option<AnyElement> {
 /// It is the short pill in a window too narrow for the long one beside the
 /// page, and it has the page's ground, so that what scrolls under it does
 /// not show through.
-pub fn pill_alone(window: &Window, cx: &mut App) -> Option<gpui_kit::Div> {
+pub fn pill_alone(window: &Window, cx: &mut App) -> Option<AnyElement> {
     let pill = cx.try_global::<GlobalCalls>()?.pill.clone();
     if !in_call(cx) {
         return None;
@@ -1819,7 +1819,8 @@ pub fn pill_alone(window: &Window, cx: &mut App) -> Option<gpui_kit::Div> {
             .rounded(theme.radius.md)
             .bg(theme.colors.background)
             .occlude()
-            .child(pill),
+            .child(pill)
+            .into_any_element(),
     )
 }
 

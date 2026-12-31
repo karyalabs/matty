@@ -6585,6 +6585,12 @@ impl MainWindow {
         if !settings::get(cx).go_to_keys || self.login.is_some() {
             context.add(actions::GO_TO_OFF);
         }
+        // Escape cancels adding a server from anywhere in the window, not
+        // only from the card: a call's Leave beside it takes the focus and
+        // then goes away.
+        if (self.login.as_ref()).is_some_and(|login| login.read(cx).model().adding) {
+            context.add(actions::ADD_SERVER);
+        }
         context
     }
 
@@ -10294,6 +10300,11 @@ impl Render for MainWindow {
             .map(|root| Self::on_team_actions(root, cx))
             .map(|root| Self::on_split_actions(root, cx))
             .on_action(cx.listener(Self::start_or_join_call))
+            .on_action(
+                cx.listener(|this, _: &actions::CancelAddServer, window, cx| {
+                    this.cancel_add_server(window, cx)
+                }),
+            )
             .on_action(cx.listener(|this, _: &actions::ReopenThread, window, cx| {
                 this.reopen_thread(window, cx)
             }))
@@ -10601,20 +10612,7 @@ impl Render for MainWindow {
                 // These screens have no sidebar or header for the call.
                 (self.login.is_some() || self.mfa_setup || self.terms.is_some())
                     .then(|| crate::calls::pill_alone(window, cx))
-                    .flatten()
-                    .map(|pill| {
-                        // A click on the call takes the focus from the
-                        // sign-in card, and Escape still cancels adding.
-                        let adding = (self.login.as_ref())
-                            .is_some_and(|login| login.read(cx).model().adding);
-                        pill.when(adding, |call| {
-                            call.key_context(actions::ADD_SERVER).on_action(cx.listener(
-                                |this, _: &actions::CancelAddServer, window, cx| {
-                                    this.cancel_add_server(window, cx)
-                                },
-                            ))
-                        })
-                    }),
+                    .flatten(),
             )
             .child(self.right_drawer(layout.panel))
             .child(self.sidebar_drawer(layout.sidebar, cx))

@@ -51,7 +51,7 @@ pub fn pill(_: bool, _: &mut App) -> Option<AnyElement> {
     None
 }
 
-pub fn pill_alone(_: &Window, _: &mut App) -> Option<gpui_kit::Div> {
+pub fn pill_alone(_: &Window, _: &mut App) -> Option<AnyElement> {
     None
 }
 
