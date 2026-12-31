@@ -331,7 +331,7 @@ index 896d3169d4008a1f747bc999ecfe96a7b5e3b4d5..ff0ddaebfdfd2e680ae1c90ccaa6c1e8
                      font_id: run.font_id,
                      glyphs: glyphs.into_iter().collect(),
 diff --git a/src/text/inline_flow.rs b/src/text/inline_flow.rs
-index e9196d52a1cc7381670d9befb781965516011f47..5c795fa5364bed247e3640711e3ed63b48c68073 100644
+index e9196d52a1cc7381670d9befb781965516011f47..156c6eaa5c4137722651540a3aecef94d44a1b9d 100644
 --- a/src/text/inline_flow.rs
 +++ b/src/text/inline_flow.rs
 @@ -4,6 +4,7 @@ use std::{
@@ -720,7 +720,7 @@ index e9196d52a1cc7381670d9befb781965516011f47..5c795fa5364bed247e3640711e3ed63b
      }
  }
  
-@@ -1640,6 +1770,240 @@ impl<'a> FlowItems<'a> {
+@@ -1640,6 +1770,243 @@ impl<'a> FlowItems<'a> {
      }
  }
  
@@ -736,9 +736,7 @@ index e9196d52a1cc7381670d9befb781965516011f47..5c795fa5364bed247e3640711e3ed63b
 +    /// `None` for a flow that only reads from the left.
 +    fn new(flow: &FlowItems) -> Option<Self> {
 +        let any_rtl = flow.items.iter().any(|item| match item {
-+            MeasureItem::Text { text, .. } | MeasureItem::Object { text, .. } => {
-+                !text.is_ascii() && text.chars().any(|c| is_rtl(bidi_class(c)))
-+            }
++            MeasureItem::Text { text, .. } | MeasureItem::Object { text, .. } => has_rtl(text),
 +            MeasureItem::Image { .. } => false,
 +        });
 +        if !any_rtl {
@@ -898,6 +896,11 @@ index e9196d52a1cc7381670d9befb781965516011f47..5c795fa5364bed247e3640711e3ed63b
 +    turned.to_string()
 +}
 +
++/// Whether any of `text` reads from the right.
++pub(super) fn has_rtl(text: &str) -> bool {
++    !text.is_ascii() && text.chars().any(|c| is_rtl(bidi_class(c)))
++}
++
 +fn is_rtl(class: BidiClass) -> bool {
 +    matches!(
 +        class,
@@ -961,7 +964,7 @@ index e9196d52a1cc7381670d9befb781965516011f47..5c795fa5364bed247e3640711e3ed63b
  /// A text item's highlights, links and runs of one font size.
  struct TextRanges<'a> {
      highlights: Ranges<'a, InlineHighlight>,
-@@ -2124,10 +2488,10 @@ enum ShapedSpan {
+@@ -2124,10 +2491,10 @@ enum ShapedSpan {
          range: Range<usize>,
          line: Box<ShapedLine>,
          padding: Pixels,
@@ -974,7 +977,7 @@ index e9196d52a1cc7381670d9befb781965516011f47..5c795fa5364bed247e3640711e3ed63b
      },
      Fixed {
          range: Range<usize>,
-@@ -2198,19 +2562,12 @@ fn shaped_spans(
+@@ -2198,19 +2565,12 @@ fn shaped_spans(
  
  impl ShapedSpan {
      fn text(range: Range<usize>, line: ShapedLine, padding: Pixels) -> Self {
@@ -996,7 +999,7 @@ index e9196d52a1cc7381670d9befb781965516011f47..5c795fa5364bed247e3640711e3ed63b
          }
      }
  
-@@ -2235,11 +2592,10 @@ impl ShapedSpan {
+@@ -2235,11 +2595,10 @@ impl ShapedSpan {
                  if start >= end {
                      return Pixels::ZERO;
                  }
@@ -1011,7 +1014,7 @@ index e9196d52a1cc7381670d9befb781965516011f47..5c795fa5364bed247e3640711e3ed63b
                  };
                  x_for_index(end - span_range.start) - x_for_index(start - span_range.start)
                      + *padding
-@@ -2267,10 +2623,8 @@ impl ShapedSpan {
+@@ -2267,10 +2626,8 @@ impl ShapedSpan {
                  ..
              } => {
                  *padding >= Pixels::ZERO
@@ -1024,7 +1027,7 @@ index e9196d52a1cc7381670d9befb781965516011f47..5c795fa5364bed247e3640711e3ed63b
              }
              Self::Fixed { width, .. } => *width >= Pixels::ZERO,
          }
-@@ -3375,6 +3729,142 @@ mod tests {
+@@ -3375,6 +3732,142 @@ mod tests {
              "the trailing word wraps to a second line: {text_lines:?}"
          );
      }
@@ -1274,3 +1277,49 @@ index 5202fd87e1705a739aef7a539bec4bf1e6f27629..5c90b8afacac6697277bd0f1e8e979f1
  mod inline;
  mod inline_element;
  mod inline_flow;
+diff --git a/src/text/node.rs b/src/text/node.rs
+index fdca044a39430182756ab0d105fc4e4c8146fa9a..09be9a873394f7e957d8fac1b7293e1da7e94887 100644
+--- a/src/text/node.rs
++++ b/src/text/node.rs
+@@ -26,7 +26,7 @@ use crate::{
+             Inline, InlineHighlight, InlineState, code_insets, combine_highlights, fade_highlights,
+             foreground_highlights, point_in_text_selection, text_runs, text_size_ranges,
+         },
+-        inline_flow::{InlineFlow, InlineFlowItem, slice_ranges},
++        inline_flow::{InlineFlow, InlineFlowItem, has_rtl, slice_ranges},
+         range_highlight::{RangeHighlightFrame, RangePaint, RevealAt, RevealRequest},
+         stream_fade::{StreamFadeFrame, TextLeafKey},
+     },
+@@ -3348,8 +3348,12 @@ impl Paragraph {
+         // line, as words do. The plain path draws a bare image box.
+         // A script mark needs the flow too: a plain `Inline` is one
+         // `StyledText`, and its runs cannot change font size or baseline.
++        // So does right-to-left text: a `StyledText` breaks its line where the
++        // glyphs reach the edge from the left, which there is not where the
++        // text does.
+         self.children.iter().any(|child| child.custom.is_some())
+             || has_image
++            || self.children.iter().any(|child| has_rtl(&child.text))
+             || self.children.iter().any(|child| {
+                 child
+                     .marks
+@@ -7163,7 +7167,7 @@ mod tests {
+     /// Superscript and subscript change size and baseline, which a plain
+     /// `Inline` cannot paint, so a script mark takes the inline flow.
+     #[test]
+-    fn a_paragraph_with_a_superscript_is_an_inline_flow() {
++    fn a_paragraph_a_plain_text_cannot_draw_is_an_inline_flow() {
+         use crate::text::format::markdown;
+ 
+         let mut node_cx = NodeContext::default();
+@@ -7171,6 +7175,10 @@ mod tests {
+             ("plain body", false),
+             ("mc<sup>2</sup>", true),
+             ("H<sub>2</sub>O", true),
++            // Right-to-left text only wraps in the flow.
++            ("שלום", true),
++            ("see مرحبا", true),
++            ("中文 é", false),
+         ] {
+             let document = markdown::parse(source, &mut node_cx).unwrap();
+             let BlockNode::Paragraph(paragraph) = &document.blocks[0] else {

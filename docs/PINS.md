@@ -220,7 +220,10 @@ them (`unicode-bidi`, which the crate already used), and a piece is cut where
 the direction changes. Such text also measured as wide as its first letter, so
 a long message never wrapped. A drag across the pieces selects the text between
 its two ends, which need not be what is between them on the screen. Text with no
-right-to-left letter takes the same path as before.
+right-to-left letter takes the same path as before. A paragraph with one is always laid
+out this way, also without code in it: GPUI's own wrapping breaks a line where
+its glyphs reach the edge from the left, and a long Hebrew message showed one
+letter on Linux and the web.
 
 It also unpacks [Karya PDF](https://github.com/karyalabs/karya-pdf), which
 shows PDF attachments, in ignored `vendor/karya-pdf`. A release there holds
