@@ -1190,12 +1190,12 @@ impl Engine {
                     if count == 0 {
                         break;
                     }
-                    self.apply_batch(&mut batch, &mut dirty);
+                    self.apply_batch(&mut batch, false, &mut dirty);
                     // Another process holds the database: nothing else can
                     // be written either.
                     while !batch.is_empty() && !inbox.is_closed() {
                         matty_api::rt::sleep(STORE_AGAIN).await;
-                        self.apply_batch(&mut batch, &mut dirty);
+                        self.apply_batch(&mut batch, false, &mut dirty);
                     }
                 }
                 // The engine holds a sender, so this never closes.
@@ -1327,7 +1327,9 @@ impl Engine {
     /// Applies `batch`. It stays whole when another process holds the
     /// database. When a write fails later on, the messages to send in it are
     /// tried again on their own: the composers they came from are empty.
-    fn apply_batch(&mut self, batch: &mut Vec<Message>, dirty: &mut Dirty) {
+    /// Until there is room on the disk they are nowhere else, so the user
+    /// hears of it, but not each time they are tried (`again`).
+    fn apply_batch(&mut self, batch: &mut Vec<Message>, again: bool, dirty: &mut Dirty) {
         let mut sends = Vec::new();
         for message in batch.iter() {
             if let Message::Command(send @ Command::SendPost { .. }) = message {
@@ -1343,6 +1345,9 @@ impl Engine {
             batch.clear();
         }
         if batch.is_empty() {
+            if error.is_full() && !again && !sends.is_empty() {
+                dirty.failed(no_room(&sends));
+            }
             self.store_again(sends);
         }
     }
@@ -5476,7 +5481,7 @@ impl Engine {
                 let mut sends = std::mem::take(&mut self.unstored).into_iter();
                 while let Some(send) = sends.next() {
                     let mut alone = vec![Message::Command(send.clone())];
-                    self.apply_batch(&mut alone, dirty);
+                    self.apply_batch(&mut alone, true, dirty);
                     if !alone.is_empty() {
                         // Locked: each more would wait for it too.
                         self.store_again(std::iter::once(send).chain(sends).collect());
@@ -7639,6 +7644,20 @@ fn log_oddity(oddity: matty_api::lenient::Oddity<'_>) {
     }
 }
 
+/// That `sends` are not stored, with what they say for the user to copy.
+fn no_room(sends: &[Command]) -> CommandError {
+    let texts = sends.iter().filter_map(|send| match send {
+        Command::SendPost { message, .. } => Some(message.as_str()).filter(|text| !text.is_empty()),
+        _ => None,
+    });
+    CommandError::Server {
+        action: "store message",
+        target: texts.collect::<Vec<_>>().join("\n\n"),
+        error: "The disk is full. Keep Matty open until there is room, or your message is lost."
+            .into(),
+    }
+}
+
 /// Stores a team's categories in place of those cached. Not when the server
 /// sent a category or one of its channels that did not decode (`whole` is
 /// false) and the cache has the team's: those stay as they are, since what
@@ -8729,7 +8748,7 @@ mod tests {
         let mut dirty = Dirty::default();
         let lock = other.write().unwrap();
         let mut batch = vec![Message::Command(send.clone())];
-        engine.apply_batch(&mut batch, &mut dirty);
+        engine.apply_batch(&mut batch, false, &mut dirty);
         assert_eq!(batch.len(), 1, "still to be applied");
         engine.unstored.push(send);
         engine.write_loaded(Loaded::StoreAgain, &mut dirty).unwrap();
@@ -8778,16 +8797,30 @@ mod tests {
         };
         let mut dirty = Dirty::default();
         let mut batch = vec![Message::Command(draft), Message::Command(send)];
-        engine.apply_batch(&mut batch, &mut dirty);
+        engine.apply_batch(&mut batch, false, &mut dirty);
         assert!(batch.is_empty(), "a full disk is not a lock to wait for");
         assert_eq!(engine.unstored.len(), 1);
+        let mut told = std::mem::take(&mut dirty.direct);
+        told.retain(|change| matches!(change, ChangeSet::Failed(_)));
+        let [
+            ChangeSet::Failed(CommandError::Server {
+                action: "store message",
+                target,
+                ..
+            }),
+        ] = &told[..]
+        else {
+            panic!("the user hears of it: {told:?}");
+        };
+        assert_eq!(*target, "long ".repeat(4000), "what to copy");
         let conn = engine.store.conn();
         assert!(conn.is_autocommit(), "the failed write is over");
         assert!(queue::for_channel(conn, "c1").unwrap().is_empty());
         assert_eq!(posts::draft(conn, "c2", "").unwrap(), None);
-        // Still full.
+        // Still full, which was said.
         engine.write_loaded(Loaded::StoreAgain, &mut dirty).unwrap();
         assert_eq!(engine.unstored.len(), 1);
+        assert_eq!(dirty.direct, []);
         cap(&engine, pages + 1000);
         engine.write_loaded(Loaded::StoreAgain, &mut dirty).unwrap();
         assert!(engine.unstored.is_empty());

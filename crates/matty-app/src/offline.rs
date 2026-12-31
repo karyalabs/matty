@@ -40,6 +40,7 @@ pub fn refusal(action: &str) -> Option<SharedString> {
         "add reaction" => t!("offline-add-reaction"),
         "remove reaction" => t!("offline-remove-reaction"),
         "edit" => t!("offline-edit"),
+        "store message" => t!("offline-store-message"),
         "delete" | "delete the message" => t!("offline-delete"),
         "remove link preview" => t!("offline-remove-link-preview"),
         "save message" => t!("offline-save-message"),
@@ -171,7 +172,7 @@ pub fn reason(sentence: &str) -> SharedString {
     crate::i18n::same_as(sentence, &REASONS).unwrap_or_else(|| sentence.to_owned().into())
 }
 
-const REASONS: [&str; 25] = [
+const REASONS: [&str; 26] = [
     "reason-archived",
     "reason-message-too-long",
     "reason-not-allowed",
@@ -196,6 +197,7 @@ const REASONS: [&str; 25] = [
     "reason-secret",
     "reason-address",
     "reason-disk",
+    "reason-disk-full",
     "reason-unreadable-file",
 ];
 
@@ -329,6 +331,7 @@ mod tests {
             include_str!("../../matty-sync/src/apps.rs"),
             include_str!("../../matty-sync/src/bookmarks.rs"),
             include_str!("../../matty-sync/src/download.rs"),
+            include_str!("../../matty-sync/src/engine.rs"),
             include_str!("../../matty-sync/src/outbox.rs"),
         ]
         .concat();

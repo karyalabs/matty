@@ -25,4 +25,5 @@ reason-code = Enter the code from your authenticator app.
 reason-secret = This server needs an authentication secret, or a different one.
 reason-address = That does not look like a server address.
 reason-disk = Check that the folder has room and that Matty may write to it.
+reason-disk-full = The disk is full. Keep Matty open until there is room, or your message is lost.
 reason-unreadable-file = Matty couldn't read the file.

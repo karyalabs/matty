@@ -16,13 +16,14 @@ offline-dialog = You're offline. Try again when you're back online.
 refused-notice = { $refused } { $reason }
 # $names is a list of people, such as "Ada and Sam"; everyone else was added.
 refused-add-members = Couldn't add { $names }. { $reason }
-# On the notice for an edit the server refused: copies what the user wrote.
+# On the notice for an edit the server refused, or a message the full disk has no room for: copies what the user wrote.
 refused-copy-text = Copy my text
 refused-dismiss = Dismiss
 
 offline-add-reaction = Couldn't add the reaction.
 offline-remove-reaction = Couldn't remove the reaction.
 offline-edit = Couldn't save your edit.
+offline-store-message = Couldn't save your message on this computer.
 offline-remove-link-preview = Couldn't remove the link preview.
 offline-delete = Couldn't delete the message.
 offline-save-message = Couldn't save the message.

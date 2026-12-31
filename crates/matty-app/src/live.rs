@@ -605,7 +605,8 @@ pub struct Update {
     pub group_members: Option<(String, Vec<UserProfile>, i64)>,
     /// Something the server or an App refused, for a toast (#226).
     pub refused: Option<SharedString>,
-    /// The text of an edit the server refused, to copy from that toast.
+    /// The text of an edit the server refused, or of a message there was no
+    /// room to store, to copy from that toast.
     pub unsaved_edit: Option<SharedString>,
     /// A file's public link arrived, by the file's id, for the window
     /// that asked to copy it.
@@ -5114,6 +5115,9 @@ impl Live {
                         }
                     }
                     "join channel" => update.join_failed = Some(target.clone().into()),
+                    "store message" if !target.is_empty() => {
+                        update.unsaved_edit = Some(target.clone().into());
+                    }
                     // Such as an address another channel has: the sidebar,
                     // header and Rename dialog go back to what the server
                     // holds.
@@ -8245,6 +8249,22 @@ pub(crate) mod tests {
         };
         assert_eq!(model.posts.len(), 3);
         assert_eq!(refused("add members", None), None);
+    }
+
+    #[test]
+    fn a_message_a_full_disk_has_no_room_for_can_be_copied() {
+        let mut live = live();
+        let update = live.apply(&change::refused(
+            "store message",
+            "as I wrote it",
+            "The disk is full. Keep Matty open until there is room, or your message is lost.",
+        ));
+        assert_eq!(
+            update.refused.expect("a toast"),
+            "Couldn't save your message on this computer. The disk is full. \
+             Keep Matty open until there is room, or your message is lost."
+        );
+        assert_eq!(update.unsaved_edit.as_deref(), Some("as I wrote it"));
     }
 
     #[test]
