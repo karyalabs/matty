@@ -14,6 +14,25 @@ pub const REMOVE_LINK_PREVIEW: &str = "remove_link_preview";
 /// nobody gave.
 const OPEN_GRAPH_SIZE: (i64, i64) = (1200, 630);
 
+/// The most characters a link's card shows of a page's title, its
+/// description and its site's name. Mattermost cuts them to 300, 300 and 30
+/// before it sends them; what another server sends is as long as it likes,
+/// and megabytes of text are laid out with every frame.
+pub const MAX_TITLE: usize = 300;
+/// See [`MAX_TITLE`].
+pub const MAX_DESCRIPTION: usize = 500;
+/// See [`MAX_TITLE`].
+pub const MAX_SITE_NAME: usize = 100;
+/// The longest address a linked picture has. A longer one is not fetched.
+pub const MAX_PICTURE_URL: usize = 8192;
+
+/// Cuts `text` to `most` characters.
+fn clip(text: &mut String, most: usize) {
+    if let Some((end, _)) = text.char_indices().nth(most) {
+        text.truncate(end);
+    }
+}
+
 /// Whether `url` is on the web.
 pub fn is_web_page(url: &str) -> bool {
     url.starts_with("https://") || url.starts_with("http://")
@@ -42,7 +61,8 @@ impl LinkedPicture {
         let measured = images.get(url);
         let size = measured.map_or(declared, |image| (image.width, image.height));
         let (width, height) = (u32::try_from(size.0).ok()?, u32::try_from(size.1).ok()?);
-        (!url.is_empty() && width > 0 && height > 0).then(|| Self {
+        let fits = !url.is_empty() && url.len() <= MAX_PICTURE_URL;
+        (fits && width > 0 && height > 0).then(|| Self {
             url: url.to_owned(),
             width,
             height,
@@ -83,7 +103,10 @@ pub fn link_preview(post: &Post) -> Option<LinkPreview<'_>> {
                 LinkedPicture::new(&embed.url, images, (0, 0)).map(LinkPreview::Picture)
             }
             EmbedKind::OpenGraph => {
-                let page = embed.opengraph()?;
+                let mut page = embed.opengraph()?;
+                clip(&mut page.title, MAX_TITLE);
+                clip(&mut page.description, MAX_DESCRIPTION);
+                clip(&mut page.site_name, MAX_SITE_NAME);
                 let picture = page.images.first().and_then(|image| {
                     let url = match image.secure_url.as_str() {
                         "" => &image.url,
@@ -136,5 +159,97 @@ fn field_value(value: &Value) -> String {
         Value::String(text) => text.clone(),
         Value::Null => String::new(),
         other => other.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use matty_api::models::{PostEmbed, PostMetadata};
+    use serde_json::json;
+
+    use super::*;
+
+    fn page(data: Value) -> Post {
+        Post {
+            metadata: PostMetadata {
+                embeds: vec![PostEmbed {
+                    kind: EmbedKind::OpenGraph,
+                    url: "https://example.com/a".into(),
+                    data: Some(data),
+                }],
+                ..PostMetadata::default()
+            },
+            ..Post::default()
+        }
+    }
+
+    fn picture(post: &Post) -> Option<LinkedPicture> {
+        match link_preview(post) {
+            Some(LinkPreview::Page { picture, .. }) => picture,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_page_that_says_megabytes_about_itself_is_cut_short() {
+        let long = "é".repeat(2_000_000);
+        let post = page(json!({ "title": long, "description": long, "site_name": long }));
+        let Some(LinkPreview::Page { page, .. }) = link_preview(&post) else {
+            panic!("no preview");
+        };
+        assert_eq!(page.title.chars().count(), MAX_TITLE);
+        assert_eq!(page.description.chars().count(), MAX_DESCRIPTION);
+        assert_eq!(page.site_name.chars().count(), MAX_SITE_NAME);
+        // A short one is left as it is.
+        let post = page_titled("Ada’s notes");
+        let Some(LinkPreview::Page { page, .. }) = link_preview(&post) else {
+            panic!("no preview");
+        };
+        assert_eq!(page.title, "Ada’s notes");
+    }
+
+    fn page_titled(title: &str) -> Post {
+        page(json!({ "title": title }))
+    }
+
+    #[test]
+    fn a_pictures_size_is_kept_only_when_it_can_be_one() {
+        let sized = |width: Value, height: Value| {
+            let image =
+                json!({ "url": "https://example.com/a.png", "width": width, "height": height });
+            picture(&page(json!({ "images": [image] })))
+                .map(|picture| (picture.width, picture.height))
+        };
+        assert_eq!(sized(json!(640), json!(480)), Some((640, 480)));
+        // None, nothing, less than nothing or more than a size holds: the
+        // size Open Graph recommends.
+        for (width, height) in [
+            (json!(0), json!(0)),
+            (json!(640), json!(0)),
+            (json!(-640), json!(480)),
+            (json!(i64::MAX), json!(480)),
+            (json!(i64::MIN), json!(i64::MIN)),
+        ] {
+            assert_eq!(sized(width, height), Some((1200, 630)));
+        }
+        assert_eq!(sized(json!(u32::MAX), json!(1)), Some((u32::MAX, 1)));
+    }
+
+    #[test]
+    fn a_picture_with_an_endless_address_is_left_out() {
+        let at = |url: String| {
+            let image = json!({ "url": url, "width": 640, "height": 480 });
+            picture(&page(json!({ "images": [image] })))
+        };
+        assert!(at("https://example.com/a.png".into()).is_some());
+        assert!(
+            at(format!(
+                "https://example.com/{}",
+                "a".repeat(MAX_PICTURE_URL)
+            ))
+            .is_none()
+        );
+        assert!(at(format!("data:image/png;base64,{}", "A".repeat(3_000_000))).is_none());
+        assert!(at(String::new()).is_none());
     }
 }

@@ -151,8 +151,8 @@ fn progress_step(received: u64, total: Option<u64>) -> u64 {
 pub(crate) fn unique_path(folder: &Path, name: &str) -> PathBuf {
     let name = Path::new(name)
         .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .filter(|name| !name.starts_with('.'))
+        .map(|name| storable(&name.to_string_lossy()))
+        .filter(|name| !name.is_empty() && !name.starts_with('.'))
         .unwrap_or_else(|| "file".to_owned());
     let path = folder.join(&name);
     if !path.exists() {
@@ -170,6 +170,33 @@ pub(crate) fn unique_path(folder: &Path, name: &str) -> PathBuf {
         .map(|n| folder.join(format!("{stem} ({n}){extension}")))
         .find(|path| !path.exists())
         .unwrap_or(path)
+}
+
+/// The longest name a saved file gets, in bytes: most disks take 255, and
+/// a number may still follow.
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
+const MAX_NAME: usize = 240;
+
+/// `name` as a disk takes it: without control characters, which no name may
+/// hold or which break a line where it is listed, and cut to [`MAX_NAME`]
+/// before its extension. Without this the whole file arrived and could not
+/// be given its name.
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
+fn storable(name: &str) -> String {
+    let name: String = name.chars().filter(|c| !c.is_control()).collect();
+    if name.len() <= MAX_NAME {
+        return name;
+    }
+    // An extension is short; anything longer is part of the name.
+    let extension = match name.rfind('.') {
+        Some(dot) if dot > 0 && name.len() - dot <= 16 => &name[dot..],
+        _ => "",
+    };
+    let mut end = MAX_NAME - extension.len();
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}{extension}", &name[..end])
 }
 
 #[cfg(test)]
@@ -199,6 +226,29 @@ mod tests {
         assert_eq!(
             unique_path(dir.path(), "README"),
             dir.path().join("README (1)")
+        );
+    }
+
+    #[test]
+    fn a_name_the_disk_would_refuse_is_cut_or_cleaned() {
+        let dir = tempfile::tempdir().unwrap();
+        // 800 bytes of name, more than a disk takes.
+        let long = format!("{}.tar.gz", "é".repeat(400));
+        for number in ["", " (1)", " (2)"] {
+            let path = unique_path(dir.path(), &long);
+            let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+            assert!(name.len() <= 255, "{} bytes", name.len());
+            assert!(name.starts_with("ééé") && name.ends_with(&format!("{number}.gz")));
+            std::fs::write(&path, b"").expect("the disk takes the name");
+        }
+        // No name holds a NUL, and a line break splits it in a list.
+        let path = unique_path(dir.path(), "notes\0 for\r\n Ada\u{7}.txt");
+        assert_eq!(path, dir.path().join("notes for Ada.txt"));
+        std::fs::write(&path, b"").expect("the disk takes the name");
+        assert_eq!(unique_path(dir.path(), "\0\n"), dir.path().join("file"));
+        assert_eq!(
+            unique_path(dir.path(), "\0.bashrc"),
+            dir.path().join("file")
         );
     }
 

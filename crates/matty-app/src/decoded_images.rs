@@ -130,6 +130,20 @@ const ZOOMED_MAX_SIDE: u32 = 4096;
 /// The most pixels one picture is decoded to: a 24 megapixel photo whole,
 /// 96 MB.
 const MAX_PIXELS: u64 = 24_000_000;
+/// The most pixels a picture may say it has and still be decoded, checked
+/// before any are allocated: a few hundred bytes can claim 65,535 by 65,535,
+/// which is 16 GB. As RGBA these are 512 MB, more than any photo a server
+/// takes.
+const MAX_SOURCE_PIXELS: u64 = 128_000_000;
+/// The most bytes a picture may decode to before it is scaled down, checked
+/// as well: a pixel is up to 16 bytes.
+const MAX_SOURCE_BYTES: u64 = MAX_SOURCE_PIXELS * 4;
+/// The most a GIF's frames take together once scaled: about 500 frames of
+/// 480 by 270. Its later frames are left out.
+const MAX_GIF_BYTES: u64 = 256 << 20;
+/// The most pixels drawn over all of a GIF's frames before scaling, which
+/// bounds the time it takes: each frame of 20 bytes redraws the whole canvas.
+const MAX_GIF_WORK_PIXELS: u64 = 1 << 30;
 
 impl Fit {
     /// The longest side, in pixels: for a chip, a tile and a card at zoom 1 on a
@@ -862,12 +876,12 @@ fn decode_in_background(key: Key, encoded: Encoded, side: u32, cx: &mut App) {
     }
     let (still, first_frame) = async_channel::bounded(1);
     let decoding = cx.background_executor().spawn(async move {
-        match encoded {
+        contained(move || match encoded {
             Encoded::Image(image) => {
                 decode(&image, filling(key.1, side, &image.bytes), Some(still))
             }
             Encoded::File(path) => decode_file(&path, key.1, side, Some(still)),
-        }
+        })
     });
     cx.spawn(async move |cx| {
         if let Ok(still) = first_frame.recv().await {
@@ -909,9 +923,19 @@ async fn decode_gif(
     };
     let mut here = true;
     if let Some(answers) = crate::browser_decode::decode(&image.bytes, image.format, max_side) {
-        while let Ok(Ok(picture)) = answers.recv().await {
+        let most =
+            image::ImageReader::with_format(Cursor::new(&image.bytes), image::ImageFormat::Gif)
+                .into_dimensions()
+                .map_or(1, |(width, height)| {
+                    gif_frame_limit(width, height, max_side)
+                });
+        let mut kept = 0;
+        while kept < most
+            && let Ok(Ok(picture)) = answers.recv().await
+        {
             keep(browser_frame(picture)?, cx);
             here = false;
+            kept += 1;
         }
     }
     if here {
@@ -934,9 +958,19 @@ fn gif_frames(
     bytes: &[u8],
     max_side: u32,
 ) -> Result<impl Iterator<Item = Result<Frame, String>>, String> {
-    let decoder = image::codecs::gif::GifDecoder::new(Cursor::new(bytes)).map_err(err)?;
+    let mut decoder = image::codecs::gif::GifDecoder::new(Cursor::new(bytes)).map_err(err)?;
+    let (width, height) = decoder.dimensions();
+    if u64::from(width) * u64::from(height) > MAX_PIXELS {
+        return Err(TOO_LARGE.into());
+    }
+    // The canvas, a frame and the two drawn together. Without this a frame
+    // may be larger than the canvas, up to 16 GB.
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(3 * 4 * MAX_PIXELS);
+    decoder.set_limits(limits).map_err(err)?;
+    let most = gif_frame_limit(width, height, max_side);
     let mut failed = 0;
-    let whole = decoder.into_frames().map_while(move |frame| {
+    let whole = decoder.into_frames().take(most).map_while(move |frame| {
         failed = if frame.is_ok() { 0 } else { failed + 1 };
         (failed < MAX_FAILED_FRAMES).then_some(frame.ok())
     });
@@ -945,6 +979,24 @@ fn gif_frames(
         let buffer = bgra(shrunk(frame.into_buffer().into(), max_side)?);
         Ok(Frame::from_parts(buffer, 0, 0, delay))
     }))
+}
+
+/// How many frames of a GIF with a `width` by `height` canvas are decoded
+/// for drawing within `max_side`: as many as stay within [`MAX_GIF_BYTES`]
+/// and [`MAX_GIF_WORK_PIXELS`], and one at least.
+fn gif_frame_limit(width: u32, height: u32, max_side: u32) -> usize {
+    let (width, height) = (u64::from(width.max(1)), u64::from(height.max(1)));
+    let (long, side) = (width.max(height), u64::from(max_side.max(1)));
+    let scaled = |length: u64| {
+        if long > side {
+            (length * side / long).max(1)
+        } else {
+            length
+        }
+    };
+    let kept = MAX_GIF_BYTES / (scaled(width) * scaled(height) * 4);
+    let drawn = MAX_GIF_WORK_PIXELS / (width * height);
+    kept.min(drawn).max(1) as usize
 }
 
 /// Takes a GIF's first frame while the others decode.
@@ -1312,6 +1364,13 @@ fn decode_bytes(
         let mut decoder = image::ImageReader::with_format(Cursor::new(bytes), format)
             .into_decoder()
             .map_err(err)?;
+        // Nothing is allocated for the pixels until here.
+        let (width, height) = decoder.dimensions();
+        if u64::from(width) * u64::from(height) > MAX_SOURCE_PIXELS
+            || decoder.total_bytes() > MAX_SOURCE_BYTES
+        {
+            return Err(TOO_LARGE.into());
+        }
         let orientation = decoder.orientation().map_err(err)?;
         let mut picture = DynamicImage::from_decoder(decoder).map_err(err)?;
         picture.apply_orientation(orientation);
@@ -1404,9 +1463,53 @@ fn err(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 
+/// Why a picture that claims more pixels than Matty decodes is refused.
+const TOO_LARGE: &str = "the picture has too many pixels"; // i18n-ignore: a log message
+
+/// Runs `decode` on a background thread. A panic inside a decoder library
+/// is an error like any other: left alone it would end the thread, which
+/// decodes every later picture too, and then the app as the picture's task
+/// is awaited.
+fn contained(decode: impl FnOnce() -> Result<RenderImage, String>) -> Result<RenderImage, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(decode))
+        .unwrap_or_else(|_| Err("the decoder panicked".into())) // i18n-ignore: a log message
+}
+
+/// Pictures a server may send to do harm, for tests here and where a
+/// picture is drawn.
+#[cfg(test)]
+pub(crate) mod hostile {
+    /// A PNG chunk's checksum.
+    fn crc(bytes: &[u8]) -> u32 {
+        !bytes.iter().fold(!0u32, |crc, byte| {
+            (0..8).fold(crc ^ u32::from(*byte), |crc, _| {
+                (crc >> 1) ^ (0xEDB8_8320 & 0u32.wrapping_sub(crc & 1))
+            })
+        })
+    }
+
+    /// The start of a PNG that says it is `width` by `height` of 8-bit
+    /// RGBA, and the first bytes of its pixels: 59 bytes.
+    pub(crate) fn png_claiming(width: u32, height: u32) -> Vec<u8> {
+        let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+        let mut header = b"IHDR".to_vec();
+        header.extend(width.to_be_bytes());
+        header.extend(height.to_be_bytes());
+        header.extend([8, 6, 0, 0, 0]);
+        let pixels = b"IDAT\x78\x9c\x63\x00".to_vec();
+        for chunk in [header, pixels] {
+            bytes.extend((chunk.len() as u32 - 4).to_be_bytes());
+            bytes.extend(&chunk);
+            bytes.extend(crc(&chunk).to_be_bytes());
+        }
+        bytes
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hostile::png_claiming;
 
     fn png(width: u32, height: u32) -> Arc<Image> {
         let picture = RgbaImage::from_pixel(width, height, image::Rgba([255, 0, 0, 255]));
@@ -1651,6 +1754,161 @@ mod tests {
                     .max();
                 assert!(apart <= Some(3), "{apart:?} levels apart at {side}");
             }
+        }
+    }
+
+    /// A GIF of `frames` on a `canvas`, each given as left, top, width and
+    /// height, with colors of its own and one data block that draws a
+    /// single pixel.
+    fn bare_gif(canvas: (u16, u16), frames: &[[u16; 4]]) -> Vec<u8> {
+        let mut bytes = b"GIF89a".to_vec();
+        for side in [canvas.0, canvas.1] {
+            bytes.extend(side.to_le_bytes());
+        }
+        bytes.extend([0, 0, 0]);
+        for frame in frames {
+            bytes.push(0x2C);
+            for number in frame {
+                bytes.extend(number.to_le_bytes());
+            }
+            // Two colors of its own, then LZW: clear, color 0, end.
+            bytes.extend([0x80, 0, 0, 0, 255, 255, 255, 2, 2, 0x44, 1, 0]);
+        }
+        bytes.push(0x3B);
+        bytes
+    }
+
+    fn decoded_gif(bytes: Vec<u8>, side: u32) -> Result<RenderImage, String> {
+        decode(&Image::from_bytes(ImageFormat::Gif, bytes), side)
+    }
+
+    #[test]
+    fn a_picture_that_claims_too_many_pixels_is_refused_before_any_are_kept() {
+        // 16 GB of pixels in 59 bytes: allocating them ends the app where
+        // the system refuses, and fills its memory where it does not.
+        let bomb = Image::from_bytes(ImageFormat::Png, png_claiming(65_535, 65_535));
+        assert_eq!(decode(&bomb, 768).unwrap_err(), TOO_LARGE);
+        let just_over = Image::from_bytes(ImageFormat::Png, png_claiming(16_000, 8001));
+        assert_eq!(decode(&just_over, 768).unwrap_err(), TOO_LARGE);
+        // One within the limit gets as far as its pixels, which are cut off.
+        let cut = Image::from_bytes(ImageFormat::Png, png_claiming(1600, 800));
+        assert_ne!(decode(&cut, 768).unwrap_err(), TOO_LARGE);
+    }
+
+    #[test]
+    fn a_gif_that_claims_a_huge_canvas_or_frame_is_refused() {
+        // The canvas is drawn whole for every frame, whatever the frame's size.
+        let canvas = bare_gif((65_535, 65_535), &[[0, 0, 1, 1]]);
+        assert_eq!(decoded_gif(canvas, 768).err().unwrap(), TOO_LARGE);
+        let canvas = bare_gif((6000, 4001), &[[0, 0, 1, 1]]);
+        assert_eq!(decoded_gif(canvas, 768).err().unwrap(), TOO_LARGE);
+        // A frame may claim more than its canvas: it is left out.
+        let frame = bare_gif((8, 8), &[[0, 0, 1, 1], [0, 0, 65_535, 65_535]]);
+        assert_eq!(decoded_gif(frame, 768).unwrap().frame_count(), 1);
+        let only = bare_gif((8, 8), &[[0, 0, 65_535, 65_535]]);
+        assert!(decoded_gif(only, 768).is_err());
+    }
+
+    #[test]
+    fn a_gif_of_endless_frames_stops_within_its_memory() {
+        // 4 MB a frame as drawn, from 20 bytes each.
+        let frames = vec![[0, 0, 1, 1]; 80];
+        let flood = bare_gif((1024, 1024), &frames);
+        assert!(flood.len() < 2000);
+        let decoded = decoded_gif(flood, 1024).unwrap();
+        assert_eq!(decoded.frame_count(), 64);
+        assert_eq!(bytes_of(&decoded) as u64, MAX_GIF_BYTES);
+
+        // Small frames: as many as their bytes allow.
+        assert_eq!(gif_frame_limit(480, 270, 768), 517);
+        assert_eq!(gif_frame_limit(16, 16, 96), 262_144);
+        // Scaled down, the bytes kept say little: the canvas drawn counts.
+        assert_eq!(gif_frame_limit(4096, 4096, 48), 64);
+        assert_eq!(gif_frame_limit(6000, 4000, 768), 44);
+        assert_eq!(gif_frame_limit(65_535, 1, 48), 16_384);
+        assert_eq!(gif_frame_limit(0, 0, 0), 1 << 26);
+    }
+
+    #[test]
+    fn a_decoder_that_panics_fails_one_picture_only() {
+        let thread = std::thread::spawn(|| {
+            let failed = contained(|| panic!("a decoder's bug"));
+            (failed, contained(|| decode(&png(4, 4), 96)).map(|_| ()))
+        });
+        let (failed, next) = thread.join().expect("the thread goes on");
+        assert!(failed.is_err());
+        assert_eq!(next, Ok(()));
+    }
+
+    /// One picture in every format Matty decodes and can write.
+    fn samples() -> Vec<(image::ImageFormat, Vec<u8>)> {
+        use image::ImageFormat::*;
+        let picture = DynamicImage::ImageRgba8(RgbaImage::from_fn(24, 16, |x, y| {
+            image::Rgba([(x * 10) as u8, (y * 15) as u8, (x * y) as u8, 255])
+        }));
+        let mut samples = Vec::new();
+        for format in [Png, Jpeg, WebP, Gif, Bmp, Tiff, Ico, Pnm] {
+            let mut bytes = Vec::new();
+            let picture = match format {
+                Jpeg | Pnm => DynamicImage::ImageRgb8(picture.to_rgb8()),
+                _ => picture.clone(),
+            };
+            if picture
+                .write_to(&mut Cursor::new(&mut bytes), format)
+                .is_ok()
+            {
+                samples.push((format, bytes));
+            }
+        }
+        samples
+    }
+
+    #[test]
+    fn damaged_pictures_fail_to_decode_and_nothing_more() {
+        let samples = samples();
+        assert!(samples.len() >= 4, "{samples:?}");
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        let mut random = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for (format, whole) in &samples {
+            assert!(
+                decode_bytes(whole, *format, 256, None).is_ok(),
+                "{format:?}"
+            );
+            // Cut anywhere: with its pixels missing it fails, and with only
+            // its end missing it may still draw.
+            for end in 0..whole.len() {
+                let cut = decode_bytes(&whole[..end], *format, 256, None);
+                assert!(cut.is_err() || end > 16, "{format:?} cut at {end}");
+            }
+            // A few bytes changed, the sizes in its header among them: it
+            // decodes to something or fails, and does not panic.
+            for _ in 0..1500 {
+                let mut damaged = whole.clone();
+                for _ in 0..1 + random() % 3 {
+                    let at = random() as usize % damaged.len().min(64 + random() as usize % 2048);
+                    damaged[at] = random() as u8;
+                }
+                let _ = decode_bytes(&damaged, *format, 256, None);
+                // What reads only its size guesses the format itself.
+                let _ = filling(Fit::Tile, 384, &damaged);
+            }
+            // A file that is not what its name or the server says it is.
+            for (other, bytes) in &samples {
+                if other != format {
+                    let _ = decode_bytes(bytes, *format, 256, None);
+                }
+            }
+            let page = b"<!DOCTYPE html><html><body>Not a picture</body></html>";
+            assert!(
+                decode_bytes(page, *format, 256, None).is_err(),
+                "{format:?}"
+            );
+            assert!(decode_bytes(&[], *format, 256, None).is_err(), "{format:?}");
         }
     }
 

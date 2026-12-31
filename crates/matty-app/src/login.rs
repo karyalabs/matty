@@ -1370,7 +1370,10 @@ impl Render for LoginView {
             })
             .children(image.map(|image| {
                 use gpui_kit::StyledImage as _;
-                gpui_kit::img(gpui_kit::ImageSource::Image(image.0))
+                // Decoded within limits, like a message's picture: it is
+                // whatever the server at a typed address sends.
+                let fit = crate::decoded_images::Fit::Card;
+                gpui_kit::img(crate::decoded_images::source(&image.0, fit))
                     .max_w_full()
                     .max_h(scaled(&theme, 116.))
                     .object_fit(gpui_kit::ObjectFit::Contain)
@@ -1793,6 +1796,36 @@ mod tests {
         card.set_model(methods);
         card.set_model(waiting_for_gitlab());
         assert!(!card.shows("Use a personal access token instead"));
+    }
+
+    /// The picture is whatever a server sends to someone who has only typed
+    /// its address: 59 bytes can claim 16 GB of pixels.
+    #[gpui_kit::test]
+    fn a_brand_image_that_claims_too_many_pixels_only_fails_to_show(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::decoded_images::{Decoded, Fit, decoded, hostile::png_claiming};
+        let image = std::sync::Arc::new(gpui_kit::Image::from_bytes(
+            gpui_kit::ImageFormat::Png,
+            png_claiming(65_535, 65_535),
+        ));
+        let brand = Brand {
+            image: Some(BrandImage(image.clone())),
+            text: None,
+        };
+        let mut card = Card::open(
+            cx,
+            LoginModel {
+                step: LoginStep::Methods(server(SignInMethods {
+                    brand: Some(brand),
+                    ..methods(true, false)
+                })),
+                ..LoginModel::default()
+            },
+        );
+        card.cx.run_until_parked();
+        card.redraw();
+        assert_eq!(decoded(&image, Fit::Card), Decoded::Failed);
     }
 
     #[gpui_kit::test]
