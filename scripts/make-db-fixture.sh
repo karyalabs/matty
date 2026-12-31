@@ -5,4 +5,5 @@
 # regenerate the fixture of a version that has shipped.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+[ -d vendor/cosmic-text ] || python3 scripts/prepare-gpui.py
 cargo run --locked -q -p matty-store --example db_fixture -- "$@"

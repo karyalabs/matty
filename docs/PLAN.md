@@ -843,7 +843,7 @@ and manually on the reference machines before each release.
 - **Performance:** a seeded large server (50 channels, 100k posts, 5k users)
   and a benchmark script that records the budget metrics in section 9.
 - **Dogfooding:** run Matty against a real team server daily from M1 alpha;
-  file every paper cut.
+  file every paper cut. (Dropped: #181 and #182 were closed as not planned.)
 
 ## 12. Milestone acceptance
 
