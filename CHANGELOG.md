@@ -26,6 +26,8 @@ Fixed, Removed.
 - Web: typing Chinese, Japanese, Korean or another language with an input method no longer types the first key twice, sends a message early or deletes twice.
 - Web: Arabic, Hebrew, Hindi, Chinese, Japanese and Korean text shows. It was empty boxes before.
 - Hebrew and Arabic messages with code, mentions or hashtags show their words in the right order. Long ones wrap, with or without code; before, most of the text could be missing.
+- Long Hebrew and Arabic headings, table cells and channel descriptions wrap in the right order. Links in Hebrew and Arabic text open where you click them.
+- Linux and web: a number at the start of Hebrew or Arabic text shows. It was left out before.
 - A bot's message card shows even when the bot left a text field empty or sent a number there. The whole card was missing before.
 - Forms that integrations open keep to the days and times they ask for on Mattermost 12, which sends these in a new way that Matty did not read. A form that names a time zone shows and sends its time in that zone.
 - A form that starts with a menu of people or channels takes the keyboard as it opens. Typing and Escape did nothing before.
@@ -41,6 +43,9 @@ Fixed, Removed.
 - Web: a picture pasted while editing a message, in a split view or in Threads goes where the caret is.
 - A thread you read or stop following while the Threads list is still loading no longer comes back as unread. "Mark all as read" there also covers threads that were not loaded yet.
 - A draft you edit on another device shows here too when this computer's clock is ahead.
+- Being added to a channel while Matty is open shows one mention, not two.
+- A channel no longer shows as unread when someone only joins or leaves it.
+- Messages that arrive just as you open a channel no longer stay unread after you have seen them.
 
 ## [1.7.0] - 2026-12-30
 

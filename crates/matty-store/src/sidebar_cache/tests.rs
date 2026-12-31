@@ -178,6 +178,7 @@ fn step(conn: &Connection, random: &mut Random) -> Result<&'static str> {
                 by_me: random.one_in(4),
                 mentions_me: random.one_in(3),
                 urgent: random.one_in(9),
+                uncounted: random.one_in(7),
             };
             sidebar::count_post(conn, id, ME, &post)?;
             "a post"

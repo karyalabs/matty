@@ -236,7 +236,7 @@ class _ClosedPreviewState extends State<ClosedPreview> {
                     style: TextTheme.of(context).labelLarge!.copyWith(color: color),
                   ),
                   Icon(
-                    _open ? LucideIcons.chevronDown : LucideIcons.chevronRight,
+                    _open ? LucideIcons.chevronDown : LucideIcons.chevronRightDir,
                     size: 16,
                     color: color,
                   ),

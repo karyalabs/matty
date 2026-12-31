@@ -17,6 +17,28 @@ const KINDS: [&str; 10] = [
     "system_remove_from_team",
 ];
 
+/// The post types the server leaves out of a channel's message counts (its
+/// `JoinLeaveMessagePostTypes`, the same since at least Mattermost 10.5).
+/// The guest types are not among them: the server counts those.
+const UNCOUNTED: [&str; 10] = [
+    "system_join_leave",
+    "system_add_remove",
+    "system_join_channel",
+    "system_leave_channel",
+    "system_join_team",
+    "system_leave_team",
+    "system_add_to_channel",
+    "system_remove_from_channel",
+    "system_add_to_team",
+    "system_remove_from_team",
+];
+
+/// Whether the server counts `post` as a message of its channel: a channel
+/// is not unread because someone joined or left it.
+pub fn counts_as_message(post: &Post) -> bool {
+    !UNCOUNTED.contains(&post.kind.as_str())
+}
+
 /// Whether `post` says that others joined or left: neither done by the user
 /// `me` nor about them.
 pub fn is_others(post: &Post, me: &str) -> bool {

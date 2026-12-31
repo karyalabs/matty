@@ -55,10 +55,11 @@ class _CodeTextState extends State<CodeText> {
     // Off the scale: code is read by its columns, so more of a line fits.
     final style = mono.copyWith(fontSize: 13, height: widget.height);
     final pieces = _read[(widget.language, widget.code)];
-    if (pieces == null) return Text(widget.code, style: style);
+    if (pieces == null) return Text(widget.code, style: style, textDirection: .ltr);
     final dark = Theme.of(context).brightness == .dark;
     return Text.rich(
       style: style,
+      textDirection: .ltr,
       TextSpan(
         children: [
           for (final CodePiece(:text, :look) in pieces)
@@ -99,10 +100,14 @@ class const WholeCode(final String code, {super.key, required final String langu
       child: ListView(
         padding: rowsPadding(context, top: 16),
         children: [
-          SingleChildScrollView(
-            scrollDirection: .horizontal,
-            padding: const .symmetric(horizontal: 16),
-            child: CodeText(code, language: language, height: 1.4),
+          // It opens at the start of the lines.
+          Directionality(
+            textDirection: .ltr,
+            child: SingleChildScrollView(
+              scrollDirection: .horizontal,
+              padding: const .symmetric(horizontal: 16),
+              child: CodeText(code, language: language, height: 1.4),
+            ),
           ),
         ],
       ),

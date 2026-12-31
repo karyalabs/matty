@@ -40,12 +40,22 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Future<void> open(WidgetTester tester, {Pictures? pictures, bool small = false}) async {
+  Future<void> open(
+    WidgetTester tester, {
+    Pictures? pictures,
+    bool small = false,
+    TextDirection? direction,
+  }) async {
     small ? onSmallPhone(tester) : onPhone(tester);
     core = MattyCore(pictures: pictures);
     addTearDown(core.dispose);
     expect(await tester.runAsync(() => core.openDemo(latest: false)), isNull);
-    await tester.pumpWidget(Core(core: core, child: const MattyApp()));
+    await tester.pumpWidget(
+      Core(
+        core: core,
+        child: MattyApp(direction: direction),
+      ),
+    );
     await waitFor(tester, () => core.sections.isNotEmpty && core.teams.isNotEmpty);
   }
 
@@ -414,6 +424,33 @@ void main() {
   testWidgets('every screen fits large text on a small phone', (tester) async {
     await open(tester, small: true);
     final wrong = await tooLarge(() => walk(tester, () async {}));
+    expect(wrong, isEmpty);
+  });
+
+  testWidgets('every screen can be mirrored', (tester) async {
+    await open(tester, small: true, direction: .rtl);
+    final team = tester.getCenter(
+      find.descendant(of: find.byType(TeamBar), matching: find.text('Lumen Labs')),
+    );
+    expect(team.dx, greaterThan(160));
+    final wrong = await tooLarge(
+      () => walk(tester, () async {
+        // What leads back and on points the other way too.
+        final icons = tester.widgetList<Icon>(find.byType(Icon)).map((icon) => icon.icon).toSet();
+        expect(
+          icons.intersection({
+            LucideIcons.chevronLeft,
+            LucideIcons.chevronRight,
+            LucideIcons.arrowLeft,
+            LucideIcons.arrowRight,
+          }),
+          isEmpty,
+        );
+        if (find.byType(BackButton).evaluate().isNotEmpty) {
+          expect(tester.getCenter(find.byType(BackButton).last).dx, greaterThan(160));
+        }
+      }),
+    );
     expect(wrong, isEmpty);
   });
 

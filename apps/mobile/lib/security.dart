@@ -124,7 +124,7 @@ class _SecurityScreenState extends State<SecurityScreen> with Waits, ForAccount 
             for (final device in devices)
               ListTile(
                 minTileHeight: 60,
-                contentPadding: const .only(left: 16, right: 4),
+                contentPadding: const .directional(start: 16, end: 4),
                 leading: const Icon(LucideIcons.monitorSmartphone, size: 20),
                 title: Text(device.name),
                 subtitle: Text('Last active: ${Moment(device.activeAt).short(context)}'),

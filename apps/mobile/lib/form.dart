@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'direction.dart';
 import 'theme.dart';
 
 /// A labeled box to type in, with what is wrong below it.
@@ -61,41 +62,45 @@ class const LabeledField({
       Semantics(
         container: true,
         label: label,
-        child: TextField(
-          controller: controller,
-          focusNode: focus,
-          readOnly: locked,
-          enableInteractiveSelection: !locked,
-          style: locked
-              ? TextTheme.of(context).bodyLarge!
-                    .copyWith(color: ColorScheme.of(context).onSurfaceVariant)
-              : null,
-          autofocus: autofocus,
-          obscureText: hidden,
-          minLines: 1,
-          maxLines: long ? 6 : 1,
-          autocorrect: false,
-          textCapitalization: words ? .words : (sentences ? .sentences : .none),
-          enableSuggestions: false,
-          keyboardType: keyboard,
-          textInputAction: action,
-          autofillHints: autofill,
-          inputFormatters: [
-            if (digits case final digits?) ...[
-              FilteringTextInputFormatter.digitsOnly,
-              LengthLimitingTextInputFormatter(digits),
+        child: Written(
+          controller,
+          builder: (direction) => TextField(
+            controller: controller,
+            textDirection: direction,
+            focusNode: focus,
+            readOnly: locked,
+            enableInteractiveSelection: !locked,
+            style: locked
+                ? TextTheme.of(context).bodyLarge!
+                      .copyWith(color: ColorScheme.of(context).onSurfaceVariant)
+                : null,
+            autofocus: autofocus,
+            obscureText: hidden,
+            minLines: 1,
+            maxLines: long ? 6 : 1,
+            autocorrect: false,
+            textCapitalization: words ? .words : (sentences ? .sentences : .none),
+            enableSuggestions: false,
+            keyboardType: keyboard,
+            textInputAction: action,
+            autofillHints: autofill,
+            inputFormatters: [
+              if (digits case final digits?) ...[
+                const DigitsFormatter(),
+                LengthLimitingTextInputFormatter(digits),
+              ],
             ],
-          ],
-          onChanged: onChanged,
-          // The keyboard stays up, for what has to be put right.
-          onEditingComplete: onSubmitted == null ? null : () {},
-          onSubmitted: (_) => onSubmitted?.call(),
-          decoration: InputDecoration(
-            hintText: hint,
-            suffixIcon: end,
-            suffixIconConstraints: const BoxConstraints(),
-            contentPadding: const .symmetric(horizontal: 12, vertical: fieldInset),
-            border: boxBorder,
+            onChanged: onChanged,
+            // The keyboard stays up, for what has to be put right.
+            onEditingComplete: onSubmitted == null ? null : () {},
+            onSubmitted: (_) => onSubmitted?.call(),
+            decoration: InputDecoration(
+              hintText: hint,
+              suffixIcon: end,
+              suffixIconConstraints: const BoxConstraints(),
+              contentPadding: const .symmetric(horizontal: 12, vertical: fieldInset),
+              border: boxBorder,
+            ),
           ),
         ),
       ),
@@ -159,7 +164,7 @@ class const ChoiceBox(
                   constraints: const BoxConstraints(minHeight: 44),
                   // As far in as what is typed in a box.
                   padding: const .symmetric(horizontal: 12, vertical: fieldInset),
-                  alignment: .centerLeft,
+                  alignment: .centerStart,
                   child: Text(
                     value.isEmpty ? hint : value,
                     style: TextTheme.of(context).bodyLarge!
@@ -177,7 +182,7 @@ class const ChoiceBox(
             )
           else
             Padding(
-              padding: const .only(right: 12),
+              padding: const .directional(end: 12),
               child: Icon(icon, size: 20, color: colors.onSurfaceVariant),
             ),
         ],
@@ -270,7 +275,7 @@ class const ShownOnce(final String about, {super.key, required final Map<String,
 
     Widget box(String name) => Container(
       constraints: const BoxConstraints(minHeight: 44),
-      padding: const .only(left: 12),
+      padding: const .directional(start: 12),
       decoration: BoxDecoration(
         color: ColorScheme.of(context).surfaceContainer,
         borderRadius: .circular(10),
@@ -336,7 +341,7 @@ class const WordRows(
       for (final word in words)
         ListTile(
           minTileHeight: 52,
-          contentPadding: const .only(left: 16, right: 4),
+          contentPadding: const .directional(start: 16, end: 4),
           title: Text(word),
           trailing: IconButton(
             tooltip: 'Remove $word',

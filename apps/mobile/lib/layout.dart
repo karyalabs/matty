@@ -89,9 +89,9 @@ class const Parts(
       ? child
       : Align(
           alignment: switch (side) {
-            .start => .centerLeft,
+            .start => .centerStart,
             .center => .center,
-            .end => .centerRight,
+            .end => .centerEnd,
           },
           heightFactor: 1,
           child: child,
@@ -111,9 +111,9 @@ class const Parts(
     if (group.accent case final accent?) {
       child = DecoratedBox(
         decoration: BoxDecoration(
-          border: Border(left: BorderSide(color: _color(accent, colors), width: 3)),
+          border: BorderDirectional(start: BorderSide(color: _color(accent, colors), width: 3)),
         ),
-        child: Padding(padding: const .only(left: 12), child: child),
+        child: Padding(padding: const .directional(start: 12), child: child),
       );
     }
     if (!group.border && !group.gray) return child;
@@ -333,8 +333,8 @@ class _ShortenedState extends State<_Shortened> {
           ),
           // Over it, so that nothing moves when it comes.
           if (_more)
-            Positioned(
-              left: 0,
+            PositionedDirectional(
+              start: 0,
               bottom: 0,
               child: TextButton(
                 onPressed: () => Core.read(context).fold(widget.id, open: true),
