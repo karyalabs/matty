@@ -193,6 +193,19 @@ class MattyCore extends ChangeNotifier {
   int? mentionsFrom;
   bool olderMentionsFailed = false;
 
+  /// The server has not said yet whether anyone mentioned the user in the open
+  /// team, and whether it could not.
+  bool get mentionsLoading =>
+      loading ||
+      !_mentionsKnown &&
+          !olderMentionsFailed &&
+          online &&
+          // Nobody asks before that.
+          !needsMfa &&
+          teams.isNotEmpty;
+  bool get mentionsMissing => !_mentionsKnown && olderMentionsFailed;
+  bool _mentionsKnown = false;
+
   /// Until this moment [activity] has every mention and thread.
   int? allFrom;
 
@@ -229,6 +242,9 @@ class MattyCore extends ChangeNotifier {
 
   /// More about the open channels, by channel id.
   final about = <String, ChannelAbout>{};
+
+  /// The open channels of another team, which Home does not list.
+  final otherTeams = <String, ChannelRow?>{};
 
   /// Pinned messages by channel id, once asked for.
   final pinned = <String, List<ActivityRow>>{};
@@ -328,6 +344,9 @@ class MattyCore extends ChangeNotifier {
   final details = StreamController<CoreEvent_Details>.broadcast();
   final ownDetails = StreamController<CoreEvent_OwnDetails>.broadcast();
   final messagesMoved = StreamController<CoreEvent>.broadcast();
+
+  /// A message the user reported went to the reviewers.
+  final reported = StreamController<CoreEvent>.broadcast();
 
   /// The next of [events] once [ask] ran, or null when it failed, which the
   /// app says, or took too long.
@@ -769,6 +788,9 @@ class MattyCore extends ChangeNotifier {
   /// next one.
   Future<void> signOut() async {
     _leaving = true;
+    // A server can take a minute to answer, and once the account is off the
+    // list nothing locks what is on screen.
+    _show(.starting);
     _late.remove(account);
     _notUp.remove(account);
     if (accounts.current case final account?) {
@@ -902,6 +924,7 @@ class MattyCore extends ChangeNotifier {
     olderThreadsFailed = false;
     mentionsFrom = null;
     olderMentionsFailed = false;
+    _mentionsKnown = false;
     allFrom = null;
     drafts = const [];
     scheduled = const [];
@@ -925,6 +948,7 @@ class MattyCore extends ChangeNotifier {
     _stopTimers();
     members.clear();
     about.clear();
+    otherTeams.clear();
     versions.clear();
     notLoaded.clear();
     pinned.clear();
@@ -1084,6 +1108,7 @@ class MattyCore extends ChangeNotifier {
         saved = event.rows;
       case CoreEvent_About():
         about[event.channelId] = event.about;
+        otherTeams[event.channelId] = event.elsewhere;
       case CoreEvent_Versions():
         versions[event.postId] = event.rows;
       case CoreEvent_Pinned():
@@ -1156,6 +1181,7 @@ class MattyCore extends ChangeNotifier {
         olderThreadsFailed = event.olderFailed;
         mentionsFrom = event.mentionsFrom;
         olderMentionsFailed = event.mentionsFailed;
+        _mentionsKnown = event.mentionsKnown;
         allFrom = event.allFrom;
       case CoreEvent_Drafts():
         _takeDrafts(event.rows);
@@ -1218,6 +1244,8 @@ class MattyCore extends ChangeNotifier {
         ownDetails.add(event);
       case CoreEvent_Moved():
         messagesMoved.add(event);
+      case CoreEvent_Reported():
+        reported.add(event);
       case CoreEvent_Terms():
         terms = event.id.isEmpty ? null : event;
       case CoreEvent_Chosen():
@@ -1448,7 +1476,7 @@ class MattyCore extends ChangeNotifier {
   /// A channel as it stands now, or [row] when it is no longer listed.
   ChannelRow latest(ChannelRow row) => messages
       .followedBy(sections.expand((section) => section.channels))
-      .firstWhere((other) => other.id == row.id, orElse: () => row);
+      .firstWhere((other) => other.id == row.id, orElse: () => otherTeams[row.id] ?? row);
 
   /// An attached image, or null until it has loaded. The first call asks for
   /// it.
@@ -1804,6 +1832,7 @@ class MattyCore extends ChangeNotifier {
     details.close();
     ownDetails.close();
     messagesMoved.close();
+    reported.close();
     gifs.close();
     commands.close();
     suggestions.close();

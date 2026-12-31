@@ -267,6 +267,10 @@ class _BookmarkScreenState extends State<BookmarkScreen> with ForAccount {
     null => ('', ''),
   };
   BookmarkProblem? _problem;
+  bool _saving = false;
+
+  /// The bookmarks there were before this one was sent.
+  Set<String>? _known;
 
   bool get _isFile => widget.file != null || widget.bookmark?.file != null;
 
@@ -298,14 +302,34 @@ class _BookmarkScreenState extends State<BookmarkScreen> with ForAccount {
       }
       return;
     }
+    final before = widget.bookmark;
+    final (name, link) = rust.bookmarkAsSaved(name: _name.text, link: _isFile ? null : _link.text);
+    final core = Core.read(context);
+    List<Bookmark> rows() => core.about[widget.channelId]?.bookmarks.rows ?? const [];
+    final known = _known ??= {for (final row in rows()) row.id};
+    // It gets another id when it was someone else's.
+    bool saved() => rows().any(
+      (row) =>
+          (row.link ?? link) == link &&
+          (row.id == before?.id
+              ? row.name == name && row.emojiName == _emoji.$1
+              : !known.contains(row.id)),
+    );
+    if (saved()) return Navigator.pop(context);
+    // What was wrong the last time.
+    ScaffoldMessenger.of(context).removeCurrentSnackBar();
+    setState(() => _saving = true);
     rust.saveBookmark(
       account: account,
       channelId: widget.channelId,
-      bookmarkId: widget.bookmark?.id,
+      bookmarkId: before?.id,
       name: _name.text,
       link: _isFile ? '' : _link.text,
       emoji: _emoji.$1,
     );
+    await core.answered(() => !mounted || saved(), const Duration(seconds: 30));
+    if (!mounted) return;
+    if (!saved()) return setState(() => _saving = false);
     Navigator.pop(context);
   }
 
@@ -323,7 +347,9 @@ class _BookmarkScreenState extends State<BookmarkScreen> with ForAccount {
         titleSpacing: 0,
         title: Text(widget.bookmark == null ? 'Add bookmark' : 'Edit bookmark'),
         bottom: const BarLine(),
-        actions: [BarButton(widget.bookmark == null ? 'Add' : 'Save', onPressed: _save)],
+        actions: [
+          BarButton(widget.bookmark == null ? 'Add' : 'Save', onPressed: _saving ? null : _save),
+        ],
       ),
       body: ListView(
         keyboardDismissBehavior: .onDrag,

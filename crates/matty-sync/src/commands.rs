@@ -352,8 +352,27 @@ impl Write {
 
 /// Whether `preferences` are one post's Save or Remove from Saved, which the
 /// user hears about, rather than a setting synced in the background.
-fn saved_post(preferences: &[matty_api::models::Preference]) -> bool {
+pub(crate) fn saved_post(preferences: &[matty_api::models::Preference]) -> bool {
     matches!(preferences, [one] if one.category == crate::engine::SAVED_CATEGORY)
+}
+
+/// What a change to preferences came to. One that did not reach the server
+/// goes again later, except Save, which the user is told about and does again.
+fn later(
+    outcome: Result<(), ApiError>,
+    preferences: Vec<matty_api::models::Preference>,
+    removed: bool,
+) -> Result<Option<Loaded>, ApiError> {
+    match outcome {
+        Err(error) if unreachable(&error) && !saved_post(&preferences) => {
+            tracing::warn!(%error, "preferences wait for the server");
+            Ok(Some(Loaded::PreferencesUnsent {
+                preferences,
+                removed,
+            }))
+        }
+        outcome => outcome.map(|()| None),
+    }
 }
 
 /// What a write to a draft changes ([`Write::changes`]).
@@ -797,12 +816,12 @@ pub(crate) async fn run(
                 categories(&client, team_id).await?
             }
             Write::Preferences(preferences) => {
-                client.save_preferences(&user_id, &preferences).await?;
-                None
+                let saved = client.save_preferences(&user_id, &preferences).await;
+                later(saved, preferences, false)?
             }
             Write::DeletePreferences(preferences) => {
-                client.delete_preferences(&user_id, &preferences).await?;
-                None
+                let removed = client.delete_preferences(&user_id, &preferences).await;
+                later(removed, preferences, true)?
             }
             Write::Listing(listing) => {
                 let found: Result<_, ApiError> = async {
