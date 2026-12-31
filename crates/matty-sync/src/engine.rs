@@ -1011,6 +1011,8 @@ pub(crate) struct Engine {
     /// How often in a row a channel's membership, asked for by itself, came
     /// back older than what the store has, and was asked for again.
     stale_memberships: HashMap<String, u8>,
+    /// See [`events::JustViewed`].
+    just_viewed: events::JustViewed,
     /// Thumbnails on their way from the server.
     fetching: BTreeSet<String>,
     /// The pictures of pages of posts, which take turns.
@@ -1081,6 +1083,7 @@ impl Engine {
             media: None,
             touched_media: Vec::new(),
             stale_memberships: HashMap::new(),
+            just_viewed: HashMap::new(),
             fetching: BTreeSet::new(),
             images: ImageQueue::default(),
             muted_tried: HashSet::new(),
@@ -1644,7 +1647,14 @@ impl Engine {
                     self.open_thread_lists.remove(&team_id);
                 }
                 Command::Event(event) => {
-                    events::apply(&tx, *event, self.me.as_deref(), dirty, &mut fetches)?;
+                    events::apply(
+                        &tx,
+                        *event,
+                        self.me.as_deref(),
+                        dirty,
+                        &mut fetches,
+                        &mut self.just_viewed,
+                    )?;
                 }
                 Command::Resync => {
                     if let Some(session) = &mut self.session {
@@ -1745,7 +1755,14 @@ impl Engine {
                             ..post
                         });
                         let me = self.me.as_deref();
-                        events::apply(&tx, WsEvent::PostEdited(post), me, dirty, &mut fetches)?;
+                        events::apply(
+                            &tx,
+                            WsEvent::PostEdited(post),
+                            me,
+                            dirty,
+                            &mut fetches,
+                            &mut self.just_viewed,
+                        )?;
                     }
                 }
                 Command::DeletePost { post_id }
@@ -1757,7 +1774,14 @@ impl Engine {
                             ..post
                         });
                         let me = self.me.as_deref();
-                        events::apply(&tx, WsEvent::PostDeleted(post), me, dirty, &mut fetches)?;
+                        events::apply(
+                            &tx,
+                            WsEvent::PostDeleted(post),
+                            me,
+                            dirty,
+                            &mut fetches,
+                            &mut self.just_viewed,
+                        )?;
                     }
                 }
                 Command::EditPost {
@@ -2505,7 +2529,14 @@ impl Engine {
                             ..post
                         });
                         let me = self.me.as_deref();
-                        events::apply(&tx, WsEvent::PostEdited(post), me, dirty, &mut fetches)?;
+                        events::apply(
+                            &tx,
+                            WsEvent::PostEdited(post),
+                            me,
+                            dirty,
+                            &mut fetches,
+                            &mut self.just_viewed,
+                        )?;
                     }
                 }
                 Command::Request(request) => writes.push(Write::Asked(request)),
@@ -3581,7 +3612,14 @@ impl Engine {
                     _ => {}
                 }
             }
-            events::apply(&tx, event, self.me.as_deref(), dirty, &mut fetches)?;
+            events::apply(
+                &tx,
+                event,
+                self.me.as_deref(),
+                dirty,
+                &mut fetches,
+                &mut self.just_viewed,
+            )?;
         }
         tx.commit()?;
         fetches.dedup();
@@ -4971,6 +5009,7 @@ impl Engine {
                     self.me.as_deref(),
                     dirty,
                     &mut fetches,
+                    &mut self.just_viewed,
                 )?;
             }
             Loaded::DeleteDue => self.send_held_deletes(dirty)?,
@@ -4988,6 +5027,7 @@ impl Engine {
                         self.me.as_deref(),
                         dirty,
                         &mut fetches,
+                        &mut self.just_viewed,
                     )?;
                 }
             }

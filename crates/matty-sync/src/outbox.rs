@@ -527,7 +527,15 @@ mod tests {
                         post: server_post(),
                         ..Posted::default()
                     }));
-                    events::apply(conn, event, Some(ME), &mut dirty, &mut Vec::new()).unwrap();
+                    events::apply(
+                        conn,
+                        event,
+                        Some(ME),
+                        &mut dirty,
+                        &mut Vec::new(),
+                        &mut Default::default(),
+                    )
+                    .unwrap();
                 }
             }
             let ids: Vec<String> = conn
@@ -723,7 +731,15 @@ mod tests {
                             post: post.clone(),
                             ..Posted::default()
                         }));
-                        events::apply(conn, event, Some(ME), &mut dirty, &mut Vec::new()).unwrap();
+                        events::apply(
+                            conn,
+                            event,
+                            Some(ME),
+                            &mut dirty,
+                            &mut Vec::new(),
+                            &mut Default::default(),
+                        )
+                        .unwrap();
                     }
                 }
                 Step::Edit(channel, n) => {

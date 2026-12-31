@@ -195,3 +195,89 @@ async fn being_added_to_a_channel_is_one_mention() {
     // "added to the channel" message out of the channel's counts.
     assert_eq!((shown.unreads.messages, shown.unreads.mentions), (0, 1));
 }
+
+/// What a connected engine shows for a channel, and what a fresh load of
+/// the same account shows: (messages, mentions).
+async fn shown_and_fresh(world: &World, engine: &Engine, channel_id: &str) -> [(i64, i64); 2] {
+    engine.settle(std::time::Duration::from_millis(1500)).await;
+    let shown = engine.sidebar(channel_id, |_| true).await.unreads;
+    let fresh = Engine::start(&world.me).await;
+    let want = fresh.sidebar(channel_id, |_| true).await.unreads;
+    fresh.stop().await;
+    [
+        (shown.messages, shown.mentions),
+        (want.messages, want.mentions),
+    ]
+}
+
+/// Posts made while a view is on its way to the server: the server reads
+/// those it made before it took the view, and their events can arrive after
+/// the view's. The connected engine must end up with what a fresh load of
+/// the account shows, in a channel and in a direct message.
+#[tokio::test(flavor = "multi_thread")]
+async fn posts_racing_a_view_are_unread_as_the_server_has_them() {
+    let Some(world) = World::new().await else {
+        return;
+    };
+    let engine = Engine::start(&world.me).await;
+    let direct: matty_api::models::Channel = world
+        .other
+        .client
+        .post(
+            "channels/direct",
+            &serde_json::json!([world.other.id, world.me.id]),
+        )
+        .await
+        .unwrap();
+    let say = |channel_id: &str, message: &str, root_id: &str| {
+        let new = matty_api::NewPost {
+            channel_id: channel_id.into(),
+            message: message.into(),
+            root_id: root_id.into(),
+            ..matty_api::NewPost::default()
+        };
+        let client = world.other.client.clone();
+        async move { client.create_post(&new).await.unwrap() }
+    };
+    let text = format!("@{} around", world.me.username);
+    let mut wrong = Vec::new();
+    for round in 0..4 {
+        for id in [&world.channel.id, &direct.id] {
+            let root = say(id, &text, "").await;
+            engine.sidebar(id, |c| c.unreads.mentions >= 1).await;
+            engine.send(Command::ViewChannel {
+                channel_id: id.clone(),
+                prev_channel_id: String::new(),
+            });
+            tokio::join!(
+                say(id, &text, ""),
+                say(id, &text, &root.id),
+                say(id, &text, "")
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+            let [shown, fresh] = shown_and_fresh(&world, &engine, id).await;
+            if shown != fresh {
+                wrong.push(format!(
+                    "round {round}, {}: shows {shown:?}, a fresh load {fresh:?}",
+                    if *id == direct.id {
+                        "direct"
+                    } else {
+                        "channel"
+                    }
+                ));
+            }
+            // Read it all before the next round.
+            engine.send(Command::ViewChannel {
+                channel_id: id.clone(),
+                prev_channel_id: String::new(),
+            });
+            crate::world::eventually("the channel read on the server", || async {
+                let member = world.me.client.my_channel_member(id).await.unwrap();
+                member.mention_count == 0
+            })
+            .await;
+            engine.sidebar(id, |c| c.unreads.mentions == 0).await;
+        }
+    }
+    assert!(wrong.is_empty(), "(messages, mentions): {wrong:#?}");
+}

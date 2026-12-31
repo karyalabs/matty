@@ -50,6 +50,19 @@ fn stats_change(channel_id: String, fetches: &mut Vec<Fetch>) {
     }
 }
 
+/// When the server last told of the user viewing each channel, for a
+/// short while after. It makes a post, then counts it for each member, and
+/// only later sends the post's event; a view taken in between reads the
+/// post, and its event can arrive first. The view's event does not say
+/// which posts it read (its time is from before the view), so the first
+/// post from someone else that follows a view closely asks for the
+/// membership, which does.
+pub(crate) type JustViewed = std::collections::HashMap<String, web_time::Instant>;
+
+/// How long after a view's event a post's event may still be of a post from
+/// before the view.
+const VIEW_OUTRUNS_POSTS: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// Applies one event. `me` is the signed-in user's id, once known.
 pub(crate) fn apply(
     conn: &Connection,
@@ -57,6 +70,7 @@ pub(crate) fn apply(
     me: Option<&str>,
     dirty: &mut Dirty,
     fetches: &mut Vec<Fetch>,
+    just_viewed: &mut JustViewed,
 ) -> Result<(), StoreError> {
     let me_is = |user_id: &str| me == Some(user_id);
     match event {
@@ -67,7 +81,7 @@ pub(crate) fn apply(
                 return Ok(());
             }
             let mentions_me = me.is_some_and(|me| posted.mentions.iter().any(|id| id == me));
-            new_post(conn, &post, me, mentions_me, dirty, fetches)?;
+            new_post(conn, &post, me, mentions_me, dirty, fetches, just_viewed)?;
             // The user's own posts do not notify, except those an incoming
             // webhook posts under their name, as in the web app.
             let from_webhook = matty_model::authors::from_webhook(&post);
@@ -118,7 +132,7 @@ pub(crate) fn apply(
                 }
                 // The edit outran `posted`: count it now, so the late
                 // `posted` is a no-op and nothing counts twice.
-                return new_post(conn, &post, me, false, dirty, fetches);
+                return new_post(conn, &post, me, false, dirty, fetches, just_viewed);
             };
             if stored.is_pinned != post.is_pinned {
                 dirty.direct.push(ChangeSet::PinCount {
@@ -212,6 +226,7 @@ pub(crate) fn apply(
         }
         WsEvent::PostUnread { channel_id, unread } => {
             if let Some(me) = me {
+                just_viewed.remove(&channel_id);
                 sidebar::set_read_state(conn, &channel_id, me, &unread)?;
                 touch_channel(conn, &channel_id, dirty)?;
                 dirty.direct.push(ChangeSet::MarkedUnread {
@@ -229,6 +244,7 @@ pub(crate) fn apply(
         WsEvent::MultipleChannelsViewed { channel_times } => {
             if let Some(me) = me {
                 for (channel_id, viewed_at) in channel_times {
+                    just_viewed.insert(channel_id.clone(), web_time::Instant::now());
                     sidebar::mark_viewed(conn, &channel_id, me, viewed_at, Some(viewed_at))?;
                     touch_channel(conn, &channel_id, dirty)?;
                 }
@@ -507,6 +523,7 @@ fn new_post(
     mentions_me: bool,
     dirty: &mut Dirty,
     fetches: &mut Vec<Fetch>,
+    just_viewed: &mut JustViewed,
 ) -> Result<(), StoreError> {
     posts::insert_posts(conn, std::slice::from_ref(post))?;
     // Our own send, echoed before the REST response: it is delivered.
@@ -556,6 +573,17 @@ fn new_post(
         )?;
         if !counted {
             fetches.push(Fetch::Channel(post.channel_id.clone()));
+        } else if post.user_id != me
+            && just_viewed
+                .remove(&post.channel_id)
+                .is_some_and(|at| at.elapsed() < VIEW_OUTRUNS_POSTS)
+        {
+            // Counted as unread here all the same: a post from after the
+            // view is, and the membership only says so again.
+            let fetch = Fetch::Membership(post.channel_id.clone());
+            if !fetches.contains(&fetch) {
+                fetches.push(fetch);
+            }
         }
     }
     touch_channel(conn, &post.channel_id, dirty)?;

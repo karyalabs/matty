@@ -1024,6 +1024,67 @@ mod fetches {
         server.verify().await;
     }
 
+    /// The server makes a post, and sends its event only after counting it
+    /// for everyone. A view in between reads the post, and the view's event
+    /// can come first: the post then showed as unread until the next load.
+    /// The view's event does not say which posts it read, so the engine
+    /// asks for the membership, once, when a post follows a view.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_post_right_after_a_view_asks_what_the_view_read() {
+        let server = common::server().await;
+        // The server's answer: the view read the channel's one message.
+        on(&server, "GET", "channels/c1/members/me")
+            .once(json!({
+                "channel_id": "c1", "user_id": ME, "msg_count": 1, "msg_count_root": 1,
+                "mention_count": 0, "mention_count_root": 0, "last_viewed_at": 20,
+                "last_update_at": 20, "notify_props": {"mark_unread": "all"}
+            }))
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("account.sqlite");
+        let (sync, changes) = spawned_over(Store::open(&path).unwrap(), &server);
+        wait_for!(changes, ChangeSet::Connection(Connection::Loaded));
+        let unread = || {
+            let store = Store::open(&path).unwrap();
+            let channel = sidebar::channel(store.conn(), "c1").unwrap().unwrap();
+            let member = sidebar::channel_member(store.conn(), "c1", ME).unwrap();
+            member.map(|member| channel.total_msg_count - member.msg_count)
+        };
+        // The view's event carries the newest post's time from before the
+        // view, and p2 was posted in between.
+        sync.send(event(WsEvent::MultipleChannelsViewed {
+            channel_times: HashMap::from([("c1".to_owned(), 10)]),
+        }));
+        sync.send(posted(post("p2", "c1", "", "u2", 20), &[]));
+        let mut asked = false;
+        for _ in 0..100 {
+            asked = server
+                .received_requests()
+                .await
+                .unwrap()
+                .iter()
+                .any(|request| request.url.path().ends_with("channels/c1/members/me"));
+            if asked && unread() == Some(0) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(asked, "the membership was not asked for");
+        assert_eq!(unread(), Some(0), "the view read it");
+        // The next post is new, and nothing is asked (the answer above is
+        // given only once).
+        sync.send(posted(post("p3", "c1", "", "u2", 30), &[]));
+        for _ in 0..100 {
+            if unread() == Some(1) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(unread(), Some(1));
+        drop(sync);
+        server.verify().await;
+    }
+
     /// The answer can be from before a later mention: the server read the
     /// membership, another mention came and was counted here, and only then
     /// did the answer arrive. It must not take the later mention back, nor
