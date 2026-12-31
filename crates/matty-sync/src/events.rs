@@ -64,7 +64,17 @@ pub(crate) fn apply(
                 return Ok(());
             }
             let mentions_me = me.is_some_and(|me| posted.mentions.iter().any(|id| id == me));
+            // Before `new_post`, which takes a send of our own off the outbox.
+            let sent_here = outbox::get(conn, &post.pending_post_id)?.is_some();
             new_post(conn, &post, me, mentions_me, dirty, fetches)?;
+            // A webhook or the server may post under the user's name too.
+            let written =
+                !matty_model::authors::from_webhook(&post) && !post.kind.starts_with("system_");
+            if me.is_some_and(|me| post.user_id == me) && written && !sent_here {
+                dirty
+                    .direct
+                    .push(ChangeSet::SentElsewhere(Arc::new(post.clone())));
+            }
             // The user's own posts do not notify, except those an incoming
             // webhook posts under their name, as in the web app.
             let from_webhook = matty_model::authors::from_webhook(&post);
