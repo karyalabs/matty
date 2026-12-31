@@ -1114,13 +1114,13 @@ impl Session {
         let mut earlier = state.moving.iter();
         if let Some((pending_post_id, (_, to))) = earlier.find(|(_, (id, _))| *id == post_id) {
             let pending_post_id = pending_post_id.clone();
-            if *to == channel_id {
-                self.send(Command::Retry { pending_post_id });
-                return true;
-            }
             let refused = state.failed.get(to);
             if !refused.is_some_and(|failed| failed.contains_key(&pending_post_id)) {
-                return false;
+                let same = *to == channel_id;
+                if same {
+                    self.send(Command::Retry { pending_post_id });
+                }
+                return same;
             }
             state.moving.remove(&pending_post_id);
             self.send(Command::Discard { pending_post_id });
