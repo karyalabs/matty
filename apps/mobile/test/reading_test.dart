@@ -574,6 +574,26 @@ void main() {
     await stop(tester);
   });
 
+  testWidgets('nothing loads for ever where nobody can mention the user', (tester) async {
+    for (final without in [
+      () => server.answers['GET users/me/teams'] = <Object>[],
+      () => server
+        ..mfa = true
+        ..mfaRequired = true,
+    ]) {
+      await begin(tester);
+      without();
+      await findServer(tester);
+      await signIn(tester, 'ada', 'right');
+      await waitFor(tester, () => shows('Activity') && core.online && !core.loading);
+      expect(core.teams.isEmpty || core.needsMfa, isTrue);
+      await tester.tap(find.text('Activity'));
+      await waitFor(tester, () => find.byType(EmptyPull).evaluate().isNotEmpty);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      await stop(tester);
+    }
+  });
+
   testWidgets('messages and people are said to be missing only once they are', (tester) async {
     await begin(tester);
     await enter(tester, 'Town Square');

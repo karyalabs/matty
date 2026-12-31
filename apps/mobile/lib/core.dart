@@ -189,7 +189,14 @@ class MattyCore extends ChangeNotifier {
 
   /// The server has not said yet whether anyone mentioned the user in the open
   /// team, and whether it could not.
-  bool get mentionsLoading => loading || !_mentionsKnown && !olderMentionsFailed && online;
+  bool get mentionsLoading =>
+      loading ||
+      !_mentionsKnown &&
+          !olderMentionsFailed &&
+          online &&
+          // Nobody asks before that.
+          !needsMfa &&
+          teams.isNotEmpty;
   bool get mentionsMissing => !_mentionsKnown && olderMentionsFailed;
   bool _mentionsKnown = false;
 
