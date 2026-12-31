@@ -682,7 +682,9 @@ pub fn load_versions(post_id: String) {
 
 /// Deletes a message and its replies, or drops one that was not sent.
 pub fn delete_message(post_id: String) {
-    session().delete_message(post_id);
+    if let Some(session) = session::current() {
+        session.delete_message(post_id);
+    }
 }
 
 /// Sends a message that failed again.
@@ -783,7 +785,9 @@ pub fn message_group(user_ids: Vec<String>) {
 
 /// Asks the server for what the phone may have missed.
 pub fn catch_up() {
-    session().catch_up();
+    if let Some(session) = session::current() {
+        session.catch_up();
+    }
 }
 
 /// Acknowledges a message that asks for it, or takes that back.
