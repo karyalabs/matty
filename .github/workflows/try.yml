@@ -73,7 +73,7 @@ jobs:
           if [[ "$RUNNER_OS" == macOS ]]; then
             brew install -q postgresql@16 >/dev/null 2>&1 || true
             export PATH="$(brew --prefix postgresql@16)/bin:$PATH"
-          else export PATH="$PGBIN:$PATH"; fi
+          else export PATH="$(cygpath "$PGBIN"):$PATH"; fi
           initdb -D pg -U mm -A trust -E UTF8 --locale=C >/dev/null
           pg_ctl -D pg -o "-p 5544" -l pg.log -w start
           createdb -h 127.0.0.1 -p 5544 -U mm mattermost

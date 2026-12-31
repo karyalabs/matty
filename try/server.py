@@ -14,3 +14,8 @@ print("server up after",i,"s",flush=True)
 # The first account on a new server is its admin.
 u.urlopen(u.Request(B+"users",data=json.dumps({"email":"admin@example.com","username":"admin","password":"Password1!"}).encode(),method="POST"))
 subprocess.run([sys.executable,"scripts/seed.py","--server","http://127.0.0.1:8065","--posts","600","--users","12"],check=True)
+# One team, so that a channel's name means one channel.
+def call(m,p,b=None,t=""): return u.urlopen(u.Request(B+p,method=m,data=None if b is None else json.dumps(b).encode(),headers={"Authorization":"Bearer "+t}))
+r=call("POST","users/login",{"login_id":"admin","password":"Password1!"}); t=r.headers["Token"]
+get=lambda p: json.load(call("GET",p,t=t))
+call("DELETE",f"teams/{get('teams/name/ops')['id']}/members/{get('users/username/tester')['id']}",t=t)
