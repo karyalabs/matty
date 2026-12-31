@@ -83,12 +83,14 @@ services:
 
 ### Without Docker
 
-**1. Unpack the release** where your web server can read it. Set `version`
-to the newest one on the
-[releases page](https://github.com/karyalabs/matty/releases/latest):
+**1. Unpack the release** where your web server can read it. The first two
+lines ask GitHub which
+[release](https://github.com/karyalabs/matty/releases/latest) is the newest;
+to install another, set `version` yourself:
 
 ```sh
-version=1.2.0
+latest=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/karyalabs/matty/releases/latest)
+version=${latest##*/v}
 curl -fLO "https://github.com/karyalabs/matty/releases/download/v$version/Matty-$version-web.tar.gz"
 sudo mkdir -p /var/www
 sudo tar -xzf "Matty-$version-web.tar.gz" -C /var/www    # makes /var/www/matty

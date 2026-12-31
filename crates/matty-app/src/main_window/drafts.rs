@@ -12,6 +12,7 @@ use std::time::Duration;
 use gpui_kit::{App, Context, Entity, SharedString, Window};
 
 use super::MainWindow;
+use crate::attachments::Upload;
 use crate::surface::PostHost as _;
 use crate::ui::toast::Notice;
 
@@ -172,26 +173,63 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if draft.is_none() && (self.composer_shows(&key, cx) || popout::shows_draft(&key, cx)) {
+        if draft.is_none()
+            && (self.composer_holds(&key, &|_, _| true, cx)
+                || popout::holds_draft(&key, &|_, _| true, cx))
+        {
             return;
         }
         self.draft_stored(key, draft, window, cx);
     }
 
-    /// Whether a composer on screen holds `key`'s draft with something in it.
-    fn composer_shows(&self, key: &DraftKey, cx: &App) -> bool {
+    /// The user sent `post` from another device or tab: a draft here that is
+    /// the same message was that one, also in a composer that shows it. What
+    /// was written here since stays, and so does a file still on its way.
+    pub(super) fn draft_sent(
+        &mut self,
+        post: &matty_api::models::Post,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = DraftKey::thread(post.channel_id.clone(), post.root_id.clone());
+        let (Some(live), Some(kept)) = (self.live.as_ref(), DraftBook::get(cx, &key)) else {
+            return;
+        };
+        let more = |text: &str, uploads: &[Upload]| {
+            let ids: Vec<_> = uploads.iter().map(|upload| upload.id.clone()).collect();
+            let file_ids = live.file_ids(&ids);
+            file_ids.len() != uploads.len() || !post.says(text, &file_ids)
+        };
+        // The book doesn't know what was typed or added a moment ago.
+        if more(&kept.text, &kept.uploads)
+            || self.composer_holds(&key, &more, cx)
+            || popout::holds_draft(&key, &more, cx)
+        {
+            return;
+        }
+        self.clear_draft(key, window, cx);
+    }
+
+    /// Whether a composer on screen holds `key`'s draft with something in it
+    /// that `test` is true of.
+    fn composer_holds(
+        &self,
+        key: &DraftKey,
+        test: &dyn Fn(&str, &[Upload]) -> bool,
+        cx: &App,
+    ) -> bool {
         if key.is_thread() {
             self.thread_panes(cx)
                 .into_iter()
-                .any(|pane| pane.read(cx).shows_draft(key, cx))
+                .any(|pane| pane.read(cx).holds_draft(key, test, cx))
         } else {
-            self.channel.read(cx).shows_draft(key, cx)
+            self.channel.read(cx).holds_draft(key, test, cx)
                 || self
                     .split
                     .pane
                     .as_ref()
                     .and_then(|pane| pane.read(cx).channel_view())
-                    .is_some_and(|view| view.read(cx).shows_draft(key, cx))
+                    .is_some_and(|view| view.read(cx).holds_draft(key, test, cx))
         }
     }
 

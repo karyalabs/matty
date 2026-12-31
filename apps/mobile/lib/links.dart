@@ -62,6 +62,8 @@ Future<void> followLink(
   required Disguise? disguise,
   bool elsewhere = true,
 }) async {
+  // What it leads to would be read behind the lock.
+  if (!await Core.read(context).guard.opened() || !context.mounted) return;
   if (disguise case Disguise(:final shown, :final real)) {
     final sure = await confirm(
       context,

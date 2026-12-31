@@ -6,6 +6,7 @@
 use super::rows::RichBlock;
 use crate::session::{session, session_of, with_session};
 use flutter_rust_bridge::frb;
+use std::collections::HashMap;
 
 /// A button or a menu on a card.
 #[derive(Clone, Debug, PartialEq)]
@@ -20,6 +21,8 @@ pub struct CardAction {
     pub off: bool,
     /// The choices of a menu. Null for a button.
     pub menu: Option<ChoiceList>,
+    /// What `run_action` takes besides.
+    pub query: Option<HashMap<String, String>>,
 }
 
 /// How an integration wants a button to look.
@@ -80,6 +83,15 @@ pub enum ChoiceSource {
 pub struct Form {
     /// Tells it from the others, also from the next step of the same one.
     pub number: u32,
+    /// How many forms are open below it.
+    pub depth: u32,
+    /// How many of those over it stay open. The others are closed.
+    pub above: u32,
+    /// Why it is there.
+    pub came: FormCame,
+    /// Its integration is asked for it again when one over it closes, so
+    /// until `CoreEvent::FormAnswered` or the new one it waits.
+    pub returns: bool,
     /// Its title.
     pub title: String,
     /// What it says above the fields.
@@ -88,6 +100,11 @@ pub struct Form {
     pub submit: String,
     /// What to fill in.
     pub fields: Vec<FormField>,
+    /// The buttons that send it in place of the one, when there are any. What
+    /// the pressed one stands for goes along as `submit_field`.
+    pub submit_choices: Vec<Choice>,
+    /// See `submit_choices`.
+    pub submit_field: String,
 }
 
 /// Something to fill in on a form.
@@ -153,6 +170,54 @@ pub enum FieldKind {
         /// The time zone its time is in, or empty for the user's own.
         zone: String,
     },
+    /// Any number of a few choices that all show.
+    Checks {
+        /// The choices.
+        list: ChoiceList,
+    },
+    /// The same choices for each of a few things.
+    Matrix {
+        /// The things, each with the values chosen at the start.
+        rows: Vec<MatrixRow>,
+        /// The choices.
+        columns: Vec<Choice>,
+        /// A row takes more than one.
+        many: bool,
+    },
+    /// A part of the form that can be closed. Nothing goes in it by itself.
+    Section {
+        /// Its fields.
+        fields: Vec<FormField>,
+        /// It starts open.
+        open: bool,
+    },
+    /// A button that opens another form over this one. `press_button` presses
+    /// it.
+    Button,
+    /// Something only other apps can show.
+    Unknown,
+}
+
+/// Why a form is there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FormCame {
+    /// It was opened, or it is the next step.
+    Opened,
+    /// It is the one that was there, after the user changed a field.
+    Changed,
+    /// It is the one that was there, after the one over it closed.
+    Returned,
+}
+
+/// A row of `FieldKind::Matrix`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MatrixRow {
+    /// What it is called for its integration.
+    pub value: String,
+    /// What the user reads.
+    pub label: String,
+    /// The values chosen at the start.
+    pub start: Vec<String>,
 }
 
 /// What is typed in a field.
@@ -233,6 +298,11 @@ pub enum FilledValue {
         /// In milliseconds since 1970, or null for none.
         at: Option<i64>,
     },
+    /// What was chosen in each row.
+    Rows {
+        /// The values, in the order of the rows.
+        rows: Vec<Vec<String>>,
+    },
 }
 
 /// What is wrong with a form.
@@ -245,8 +315,15 @@ pub struct FormProblem {
 }
 
 /// Presses a button on a message's card, or picks `value` from a menu there.
-pub fn run_action(post_id: String, action_id: String, value: Option<String>) {
-    with_session(|session| session.run_action(post_id, action_id, value));
+/// A button in the message's text has a `query`. False when the message is not
+/// there any more.
+pub fn run_action(
+    post_id: String,
+    action_id: String,
+    value: Option<String>,
+    query: Option<HashMap<String, String>>,
+) -> bool {
+    session().run_action(post_id, action_id, value, query)
 }
 
 /// The people or the channels a menu offers, by name.
@@ -275,6 +352,23 @@ pub fn send_form(account: String, number: u32, filled: Vec<Filled>) -> Vec<FormP
 #[frb(sync)]
 pub fn form_changed(account: String, number: u32, name: String, filled: Vec<Filled>) -> bool {
     session_of(&account).is_some_and(|session| session.form_changed(number, name, &filled))
+}
+
+/// Presses a button in a form. Its integration may answer with another form,
+/// and `CoreEvent::FormAnswered` says that it heard. False when there is
+/// nothing to wait for, or the open account is not the one with the key
+/// `account`.
+#[frb(sync)]
+pub fn press_button(account: String, number: u32, name: String, filled: Vec<Filled>) -> bool {
+    session_of(&account).is_some_and(|session| session.press_button(number, &name, &filled))
+}
+
+/// Notes what is in a form as another one opens over it.
+#[frb(sync)]
+pub fn form_covered(account: String, number: u32, filled: Vec<Filled>) {
+    if let Some(session) = session_of(&account) {
+        session.form_covered(number, &filled);
+    }
 }
 
 /// Asks the integration for the choices that go with what was typed, which
