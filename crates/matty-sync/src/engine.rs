@@ -5219,6 +5219,7 @@ impl Engine {
             }
         }
         changes.extend(loaded);
+        let mut unknown = Vec::new();
         for root_id in dirty.threads {
             let open = self.open_threads.contains(&root_id);
             let pages = if open {
@@ -5274,11 +5275,16 @@ impl Engine {
                     }
                     // Ahead of the posts, as an open channel is.
                     if let Some(root) = thread.first()
+                        && !root.channel_id.is_empty()
                         && !self.thread_channels.contains_key(&root_id)
                     {
                         let me = self.me.as_deref();
                         let id = &root.channel_id;
                         changes.extend(channel_change(conn, me, &mut self.sent_channels, id));
+                        // One the sidebar never had, as when a channel opens.
+                        if matches!(sidebar::channel(conn, id), Ok(None)) {
+                            unknown.push(id.clone());
+                        }
                         self.thread_channels.insert(root_id.clone(), id.clone());
                     }
                     let tells = older.is_some() || thread.is_empty();
@@ -5400,6 +5406,9 @@ impl Engine {
         for change in changes {
             self.subscribers
                 .retain(|subscriber| subscriber.try_send(change.clone()).is_ok());
+        }
+        for channel_id in unknown {
+            self.fetch(Fetch::Channel(channel_id));
         }
         for channel_id in unexplained {
             self.fetch(Fetch::UnreadPosts {
