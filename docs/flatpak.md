@@ -29,14 +29,17 @@ release.
    a client never sees a summary that names a missing object. The summary
    and its signature go last and together. A client that reads one of each
    in those few seconds refuses the update and gets it at its next try.
+   `upload` stops before it changes anything when the address already has
+   another signing key.
    Betas don't update the repository.
-3. `scripts/flatpak-repo check` asks the public address for the release,
-   as a new computer would, and fails the job when it serves another commit
-   or a signature the published key doesn't match.
+3. `scripts/flatpak-repo check` downloads the whole release from the public
+   address and checks it against the published key. It fails the job when a
+   file is missing, the commit is another one or the signature is wrong.
 
 If the job fails, the GitHub release stands and Flatpak users stay on the
 version before. Fix the cause and choose **Re-run failed jobs** on that
-Release run: every step can be repeated. GitHub keeps the run's
+Release run: every step can be repeated. Do it soon if the upload stopped
+between a summary and its signature, because updates fail until then. GitHub keeps the run's
 `flatpak-repo` artifact for 90 days.
 
 To take back a bad release, publish a newer one. Don't re-run `Flatpak
@@ -60,8 +63,9 @@ on the website's Worker.
 
 - `MATTY_FLATPAK_GPG_KEY` in the `release` environment: an armored,
   passphrase-free signing key. Every installed copy trusts this key, so
-  keep a backup. If the key changes, every user has to add the remote
-  again.
+  keep a backup. If the key is lost, every user has to remove the remote and
+  install again. For that case, delete `karyalabs.flatpakrepo` from the
+  bucket, or the upload refuses the new key.
 - The R2 bucket `matty-flatpak`, with the custom domain
   `flatpak.karyalabs.dev`.
 - `CLOUDFLARE_API_TOKEN` (already used for the web deploy) needs write

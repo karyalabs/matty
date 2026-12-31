@@ -10,10 +10,11 @@
 #
 # build needs flatpak and flatpak-builder, and installs the runtime from
 # Flathub for the current user. sign needs gpg and the armored private key
-# in MATTY_FLATPAK_GPG_KEY; it also writes the .flatpakref and .flatpakrepo
-# next to REPO. upload needs npx and CLOUDFLARE_API_TOKEN (with R2 write
+# in MATTY_FLATPAK_GPG_KEY; it also writes the .flatpakref, .flatpakrepo and
+# icon next to REPO. upload needs npx and CLOUDFLARE_API_TOKEN (with R2 write
 # access) and CLOUDFLARE_ACCOUNT_ID. check needs ostree. MATTY_FLATPAK_BUCKET
-# and MATTY_FLATPAK_URL name another bucket and address, for a trial.
+# and MATTY_FLATPAK_URL name another bucket and address, for a trial. Paths
+# are relative to the root of the source tree.
 set -euo pipefail
 
 app="dev.karyalabs.Matty"
@@ -100,7 +101,32 @@ sign() {
 		DefaultBranch=$branch
 		GPGKey=$public
 	EOF
+	cp "packaging/linux/$app.svg" "$repo/../"
 	echo "Signed $repo with $key"
+}
+
+# The key in a .flatpakref or .flatpakrepo.
+public_key() {
+	sed -n 's/^GPGKey=//p' "$1"
+}
+
+# Installed copies trust the key they were installed with, so a repository
+# signed with another one would break every one of them.
+same_key() {
+	local mine="$1" status
+	tmp="$(mktemp -d)"
+	trap 'rm -rf "$tmp"' EXIT
+	status="$(curl -sS --retry 5 -o "$tmp/served" -w '%{http_code}' "$url/karyalabs.flatpakrepo")"
+	case "$status" in
+		404) echo "Nothing at $url yet: this is the first upload" ;;
+		200)
+			if [[ "$(public_key "$tmp/served")" != "$(public_key "$mine")" ]]; then
+				echo "$url has another signing key; every installed copy would refuse this one (docs/flatpak.md)" >&2
+				exit 1
+			fi
+			;;
+		*) echo "could not read the signing key at $url: HTTP $status" >&2; exit 1 ;;
+	esac
 }
 
 # Uploads each path on stdin, relative to the repository, four at a time.
@@ -130,6 +156,7 @@ upload() {
 	for file in summary summary.sig summary.idx summary.idx.sig; do
 		[[ -f "$repo/$file" ]] || { echo "$repo is not signed: no $file" >&2; exit 1; }
 	done
+	same_key "$repo/../karyalabs.flatpakrepo"
 	# Fetched once here, so the parallel uploads don't all install it.
 	npx --yes wrangler@4 --version </dev/null >/dev/null
 
@@ -140,7 +167,7 @@ upload() {
 	(cd "$repo" && find "${dirs[@]}" -type f | sort) |
 		put_repo_files "public, max-age=31536000, immutable"
 	(cd "$repo" && find refs -type f | sort && echo config) | put_repo_files no-cache
-	put "$app.svg" "packaging/linux/$app.svg" image/svg+xml "public, max-age=3600"
+	put "$app.svg" "$repo/../$app.svg" image/svg+xml "public, max-age=3600"
 	put "$app.flatpakref" "$repo/../$app.flatpakref" application/vnd.flatpak.ref no-cache
 	put karyalabs.flatpakrepo "$repo/../karyalabs.flatpakrepo" application/vnd.flatpak.repo no-cache
 	# Together, since a client that reads a new summary with the old
@@ -151,22 +178,27 @@ upload() {
 
 check() {
 	local repo="${1:?usage: scripts/flatpak-repo check REPO}"
-	local want have home
-	want="$(ostree --repo="$repo" rev-parse "app/$app/x86_64/$branch")"
-	# A home of its own: this must not touch the remotes of whoever runs it.
-	home="$(mktemp -d)"
-	# shellcheck disable=SC2064
-	trap "rm -rf '$home'" EXIT
-	curl -fsS --retry 5 --retry-all-errors -o "$home/karyalabs.flatpakrepo" "$url/karyalabs.flatpakrepo"
-	curl -fsS --retry 5 --retry-all-errors -o /dev/null "$url/$app.flatpakref"
-	export HOME="$home" XDG_DATA_HOME="$home/data" XDG_CACHE_HOME="$home/cache"
-	flatpak remote-add --user karyalabs "$home/karyalabs.flatpakrepo"
-	have="$(flatpak remote-info --user --show-commit karyalabs "$app//$branch")"
+	local ref="app/$app/x86_64/$branch" want have
+	want="$(ostree --repo="$repo" rev-parse "$ref")"
+	tmp="$(mktemp -d)"
+	trap 'rm -rf "$tmp"' EXIT
+	local file
+	for file in "$app.flatpakref" karyalabs.flatpakrepo "$app.svg"; do
+		curl -fsS --retry 5 --retry-all-errors -o "$tmp/$file" "$url/$file"
+	done
+	# Every file of the release is fetched, as an install does, with the
+	# signatures checked against the key that people get.
+	public_key "$tmp/$app.flatpakref" | base64 -d >"$tmp/key.gpg"
+	ostree --repo="$tmp/repo" init --mode=archive
+	ostree --repo="$tmp/repo" remote add --set=gpg-verify-summary=true \
+		--gpg-import="$tmp/key.gpg" karyalabs "$url/repo"
+	ostree --repo="$tmp/repo" pull karyalabs "$ref"
+	have="$(ostree --repo="$tmp/repo" rev-parse "karyalabs:$ref")"
 	if [[ "$have" != "$want" ]]; then
 		echo "$url/repo/ serves commit $have, not $want" >&2
 		exit 1
 	fi
-	echo "$url/repo/ serves $app at $have, with a good signature"
+	echo "$url/repo/ serves all of $app at $have, with a good signature"
 }
 
 case "${1:-}" in

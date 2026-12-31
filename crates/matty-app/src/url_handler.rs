@@ -214,18 +214,13 @@ mod platform {
         Some(dirs::data_dir()?.join("applications").join(DESKTOP_ID))
     }
 
-    fn packaged() -> bool {
+    fn packaged(id: &str) -> bool {
         std::env::var("XDG_DATA_DIRS")
             .ok()
             .filter(|dirs| !dirs.is_empty())
             .unwrap_or_else(|| "/usr/local/share:/usr/share".to_owned())
             .split(':')
-            .any(|dir| {
-                Path::new(dir)
-                    .join("applications")
-                    .join(DESKTOP_ID)
-                    .exists()
-            })
+            .any(|dir| Path::new(dir).join("applications").join(id).exists())
     }
 
     /// Writes this copy's entry where Matty has none, as for an AppImage.
@@ -238,7 +233,7 @@ mod platform {
             return Ok(());
         };
         let own = links_entry(&crate::login_item::this_exec()?);
-        let packaged = packaged();
+        let packaged = packaged(DESKTOP_ID);
         let users = match std::fs::read_to_string(&path) {
             Ok(entry) => Some(entry),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
@@ -276,14 +271,25 @@ mod platform {
     /// Moves what an earlier Matty set under its old app id to the new one:
     /// the desktop entry it wrote, and being the default for links.
     fn follow_rename() {
-        let old = dirs::data_dir().map(|dir| dir.join("applications").join(OLD_DESKTOP_ID));
-        if let Some(old) = old
-            && std::fs::read_to_string(&old).is_ok_and(|entry| is_ours(&entry))
-        {
+        let (Some(old), Some(new)) = (
+            dirs::data_dir().map(|dir| dir.join("applications").join(OLD_DESKTOP_ID)),
+            users_entry(),
+        ) else {
+            return;
+        };
+        let ours = std::fs::read_to_string(&old).is_ok_and(|entry| is_ours(&entry));
+        if ours {
             installed();
-            if let Err(error) = std::fs::remove_file(&old) {
-                tracing::warn!(%error, "could not remove the old desktop entry for links");
-            }
+        }
+        if !new.exists() && !packaged(DESKTOP_ID) {
+            return;
+        }
+        if ours && let Err(error) = std::fs::remove_file(&old) {
+            tracing::warn!(%error, "could not remove the old desktop entry for links");
+        }
+        // An entry the person wrote, or an older Matty's package, still works.
+        if old.exists() || packaged(OLD_DESKTOP_ID) {
+            return;
         }
         let list = dirs::config_dir()
             .and_then(|dir| std::fs::read_to_string(dir.join("mimeapps.list")).ok())
