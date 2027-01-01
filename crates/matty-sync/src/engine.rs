@@ -877,6 +877,8 @@ struct Session {
     collapsed_threads: bool,
     /// Open channels fetched over this session.
     fetched: BTreeSet<String>,
+    /// Those of them whose posts are still on their way.
+    awaited: BTreeSet<String>,
     /// Those of them fetched before they opened, whose bookmarks are still
     /// to be asked for.
     prefetched: HashMap<String, Prefetched>,
@@ -943,6 +945,12 @@ impl Session {
 }
 
 impl Session {
+    /// Whether the channel's first posts are on their way, over a connection
+    /// that is up. Without one the app says so rather than wait.
+    fn awaits(&self, channel_id: &str) -> bool {
+        self.online && self.awaited.contains(channel_id)
+    }
+
     /// Gives up the connection unless the server answers on it `within` a
     /// while. False without one.
     fn check(&self, within: Duration) -> bool {
@@ -1487,6 +1495,7 @@ impl Engine {
                         user_id: String::new(),
                         collapsed_threads: cached_crt(&tx)?,
                         fetched: BTreeSet::new(),
+                        awaited: BTreeSet::new(),
                         prefetched: HashMap::new(),
                         prefetch: Vec::new(),
                         unread_ahead: Vec::new(),
@@ -2970,6 +2979,9 @@ impl Engine {
     /// A channel's posts came. An open one says so, so the app takes its
     /// "couldn't load" line away and knows an empty channel from a new one.
     fn channel_loaded(&mut self, channel_id: &str, dirty: &mut Dirty) {
+        if let Some(session) = &mut self.session {
+            session.awaited.remove(channel_id);
+        }
         if self.failed_channels.remove(channel_id) || self.open_channels.contains(channel_id) {
             dirty.connection(Connection::ChannelLoaded {
                 channel_id: channel_id.to_owned(),
@@ -3976,6 +3988,7 @@ impl Engine {
             gap: session.catch_ups.gap,
         };
         session.prefetched.insert(channel_id.to_owned(), asked);
+        session.awaited.insert(channel_id.to_owned());
         first_page(self.store.conn(), &mut session.catch_ups, channel_id);
         matty_api::rt::spawn(load::open_channel(
             session.client.clone(),
@@ -5283,6 +5296,9 @@ impl Engine {
                         // the requests theirs. A dial that fails says
                         // nothing about them.
                         let dropped = std::mem::replace(&mut session.online, online) && !online;
+                        if dropped {
+                            dirty.channels.extend(session.awaited.iter().cloned());
+                        }
                         if dropped && !std::mem::take(&mut session.moved) {
                             session.client.fresh_connections();
                         }
@@ -5894,9 +5910,11 @@ impl Engine {
             Loaded::PostsFailed { channel_id, error } => {
                 if let Some(session) = &mut self.session {
                     session.fetched.remove(&channel_id);
+                    session.awaited.remove(&channel_id);
                     session.catch_ups.failed(&channel_id);
                 }
                 self.ahead_answered(&channel_id);
+                dirty.channels.insert(channel_id.clone());
                 self.failed_channels.insert(channel_id.clone());
                 dirty.connection(Connection::ChannelFailed { channel_id, error });
             }
@@ -6201,6 +6219,24 @@ impl Engine {
                 floor,
                 roots_only,
             ) {
+                // The messages are on their way. Without them the channel
+                // would look empty, or as if the one that a thread or a
+                // mention brought along were all of it.
+                Ok(window)
+                    if self
+                        .session
+                        .as_ref()
+                        .is_some_and(|session| session.awaits(&channel_id))
+                        && self
+                            .history
+                            .get(&channel_id)
+                            .is_none_or(|history| history.anchor.is_none())
+                        && window.iter().all(|post| post.id != post.pending_post_id)
+                        && (window.is_empty()
+                            || matches!(
+                                since(conn, &posts::channel_since_key(&channel_id)),
+                                Ok(None)
+                            )) => {}
                 Ok(window) => {
                     if !roots_only {
                         match reply_roots(conn, &window) {

@@ -37,6 +37,7 @@ Fixed, Removed.
 - The AD/LDAP field on the sign-in page has the name your admin gave it, such as "Employee number".
 - When an admin changes what you may do, such as making you a team admin or a channel read-only, Matty follows at once. Before, it took a restart.
 - A message that deletes itself opens and goes on all your devices together.
+- A channel that you open for the first time no longer shows "Welcome to" and its name, as if nobody had written in it, until its messages come.
 
 ## [1.8.0] - 2027-01-01
 
