@@ -15,9 +15,10 @@ use gpui_kit::{
 
 use matty_model::people::{Answer, Lookup, name_typed};
 
+use crate::channel::OtherChannels;
 use crate::later::Later as _;
 use crate::palette::CommandList;
-use crate::sidebar::{ChannelKind, Presence, SidebarModel, TagLook as _};
+use crate::sidebar::{ChannelKind, ChannelRow, Presence, SidebarModel, TagLook as _};
 use crate::style::{self, id, muted_icon, row};
 use crate::t;
 use crate::ui::{
@@ -33,7 +34,7 @@ mod places;
 pub use people::FoundPerson;
 use people::PERSON_PREFIX;
 pub(crate) use places::RECENT;
-use places::{ALL_SERVERS, NO_SERVER_MATCH, SERVER_PREFIX, TEAM_PREFIX};
+use places::{ALL_SERVERS, NO_SERVER_MATCH, SERVER_PREFIX, TEAM_PREFIX, matches};
 pub use places::{Elsewhere, RecentThread, ServerChannels, TeamChannels};
 
 /// What the switcher asks the window to do.
@@ -85,6 +86,12 @@ pub enum SwitcherEvent {
     /// The typing paused on a name: ask the server who has it.
     /// [`Switcher::people_found`] takes the answer.
     FindPeople(String),
+    /// The user typed before the team's other public channels came: the
+    /// window asks for them, and [`OtherChannels`] keeps them.
+    WantChannels,
+    /// The user picked a public channel they are not in, by id: join it and
+    /// open it.
+    Join(SharedString),
     /// The user picked a recent thread (#1636).
     OpenThread {
         channel: SharedString,
@@ -105,6 +112,12 @@ const CREATE_PREFIX: &str = "~create:";
 const THREAD_PREFIX: &str = "~thread:";
 /// The value of a closed conversation's row; the person's id follows it.
 const CLOSED_PREFIX: &str = "~closed:";
+/// The value of a channel the user can join; its id follows it.
+const JOIN_PREFIX: &str = "~join:";
+
+/// At most this many channels to join are listed.
+const JOINABLE: usize = 8;
+
 /// The value of the open-link row; the link follows it.
 const LINK_PREFIX: &str = "~link:";
 /// The value of a "Send to …" row: the channel id, `:`, then the text.
@@ -150,7 +163,7 @@ fn send_target<'a>(
 /// "Create channel “…”" for typed words no channel of the team is named,
 /// by its name or its URL handle (#1658). A link or something too long
 /// for a channel name gets none.
-fn create_item(query: &str, model: &SidebarModel) -> Option<CommandItem> {
+fn create_item(query: &str, model: &SidebarModel, others: &[ChannelRow]) -> Option<CommandItem> {
     // "~" and "#" only say a channel is meant (#1840).
     let name = query.trim().trim_start_matches(['~', '#']).trim_start();
     // "@" looks for people only (#1840): no channel to make.
@@ -164,7 +177,8 @@ fn create_item(query: &str, model: &SidebarModel) -> Option<CommandItem> {
         return None;
     }
     let wanted = name.to_lowercase();
-    let taken = model.rows().filter(|row| !row.kind.is_direct()).any(|row| {
+    let channels = model.rows().filter(|row| !row.kind.is_direct());
+    let taken = channels.chain(others).any(|row| {
         row.name.to_lowercase() == wanted
             || row
                 .handle
@@ -421,6 +435,10 @@ impl Switcher {
         let looks = self.forwarding.is_none()
             && self.elsewhere.can_find
             && !crate::links::looks_like_link(query);
+        // "~" or "#" says a channel is meant; else, once the typing pauses.
+        if looks && query.starts_with(['~', '#']) {
+            Self::want_channels(cx);
+        }
         let name = name_typed(query).filter(|_| looks);
         if name.is_none() {
             self.people.clear();
@@ -429,6 +447,7 @@ impl Switcher {
         if self.lookup.typed(name) {
             self.waited = false;
             self._pause = Some(cx.after(PAUSE, |this, cx| {
+                Self::want_channels(cx);
                 let name = this.lookup.ask();
                 this.find(name, cx);
                 this._pause = Some(cx.after(PATIENCE, |this, cx| {
@@ -441,9 +460,22 @@ impl Switcher {
         }
     }
 
+    fn want_channels(cx: &mut Context<Self>) {
+        if OtherChannels::read(cx).is_empty() {
+            cx.emit(SwitcherEvent::WantChannels);
+        }
+    }
+
     fn find(&self, name: Option<String>, cx: &mut Context<Self>) {
         if let Some(name) = name {
             cx.emit(SwitcherEvent::FindPeople(name));
+        }
+    }
+
+    /// The team's public channels the user is not in have come.
+    pub fn joinable_came(&mut self, cx: &mut Context<Self>) {
+        if self.list.handle.is_open() && !self.joinable(self.query.trim(), cx).is_empty() {
+            self.relist(cx);
         }
     }
 
@@ -543,6 +575,8 @@ impl Switcher {
             .or_else(|| value.strip_prefix(PERSON_PREFIX))
         {
             SwitcherEvent::Message(user.to_string().into())
+        } else if let Some(channel) = value.strip_prefix(JOIN_PREFIX) {
+            SwitcherEvent::Join(channel.to_string().into())
         } else if let Some(index) = value.strip_prefix(THREAD_PREFIX) {
             let thread = self.elsewhere.threads.get(index.parse::<usize>().ok()?)?;
             SwitcherEvent::OpenThread {
@@ -682,7 +716,8 @@ impl Switcher {
             // As with channels, rows that only have the letters give way to
             // people who have the name.
             let gives_way = scattered && kept.is_none();
-            let found = self.found(places, if gives_way { &[] } else { &items });
+            let mut found = self.found(places, if gives_way { &[] } else { &items });
+            found.extend(self.joinable(&query, cx));
             if gives_way && !found.is_empty() {
                 let matches = t!("switcher-group-matches");
                 items.retain(|item| item.group.as_ref() != Some(&matches));
@@ -742,6 +777,34 @@ impl Switcher {
         conversations.into_iter().chain(people).collect()
     }
 
+    /// The team's public channels that have what is typed and that the user
+    /// is not in, best matches first, as Mattermost's switcher lists them.
+    fn joinable(&self, query: &str, cx: &App) -> Vec<CommandItem> {
+        let wanted = query.trim_start_matches(['~', '#']).trim_start();
+        if !self.elsewhere.can_find || wanted.is_empty() || wanted.starts_with('@') {
+            return Vec::new();
+        }
+        let wanted = wanted.to_lowercase();
+        let others = OtherChannels::read(cx);
+        let mut found: Vec<(u8, &ChannelRow)> = (others.iter())
+            .filter_map(|row| {
+                let names = [Some(&row.name), row.handle.as_ref()].into_iter().flatten();
+                let ranks = names.filter_map(|name| matches(&wanted, &name.to_lowercase()));
+                Some((ranks.min().filter(|rank| *rank < 3)?, row))
+            })
+            .filter(|(_, row)| self.model.row(&row.id).is_none())
+            .collect();
+        found.sort_by_cached_key(|(rank, row)| (*rank, row.name.to_lowercase()));
+        let found = found.into_iter().take(JOINABLE);
+        found
+            .map(|(_, row)| {
+                CommandItem::new(format!("{JOIN_PREFIX}{}", row.id), row.name.clone())
+                    .group(t!("switcher-group-joinable"))
+                    .icon(LucideIcon::Hash)
+            })
+            .collect()
+    }
+
     /// Adds what the switcher offers besides places when it is there to go
     /// somewhere: a link to open, a message to send, a channel to make,
     /// searches, and conversations and threads left lately. `wanted` is
@@ -788,7 +851,7 @@ impl Switcher {
             );
         }
         if self.elsewhere.can_create {
-            items.extend(create_item(query, &self.model));
+            items.extend(create_item(query, &self.model, &OtherChannels::read(cx)));
         }
         // Pinned searches, one Enter from running (#1592).
         for pin in &settings.pinned_searches {
@@ -1198,17 +1261,17 @@ mod tests {
             )],
             ..SidebarModel::default()
         };
-        let made = create_item(" design reviews ", &model).expect("offered");
+        let made = create_item(" design reviews ", &model, &[]).expect("offered");
         assert_eq!(made.value.as_ref(), "~create:design reviews");
-        assert!(create_item("town square", &model).is_none());
-        assert!(create_item("Town-Square", &model).is_none());
-        assert!(create_item("  ", &model).is_none());
-        assert!(create_item("https://example.com/x", &model).is_none());
+        assert!(create_item("town square", &model, &[]).is_none());
+        assert!(create_item("Town-Square", &model, &[]).is_none());
+        assert!(create_item("  ", &model, &[]).is_none());
+        assert!(create_item("https://example.com/x", &model, &[]).is_none());
         // #2170: one or two letters look for a channel; no Create row.
-        assert!(create_item("la", &model).is_none());
-        assert!(create_item("#ab", &model).is_none());
-        assert!(create_item("lab", &model).is_some());
-        assert!(create_item(&"x".repeat(65), &model).is_none());
+        assert!(create_item("la", &model, &[]).is_none());
+        assert!(create_item("#ab", &model, &[]).is_none());
+        assert!(create_item("lab", &model, &[]).is_some());
+        assert!(create_item(&"x".repeat(65), &model, &[]).is_none());
     }
 
     #[test]

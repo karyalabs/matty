@@ -14,6 +14,7 @@ Fixed, Removed.
 - Personal access tokens show when they expire, and you choose that when you create one. On a server that limits how long a token may last, creating one failed before. "Regenerate" gives a token a new secret without making a new one (needs Mattermost 11.10).
 - In Channel info and the command palette, people who may edit a channel can hide its join and leave messages for everyone (needs Mattermost 12), and choose a default category: the place in the sidebar where people who join find the channel. "Create channel" asks for a default category too.
 - When a plugin of the server blocks a file you send or download, Matty says why in the plugin's own words. Other short notices from plugins show too (needs Mattermost 11.5).
+- The channel switcher also lists the team's public channels you are not in. Enter joins and opens them.
 
 ### Changed
 

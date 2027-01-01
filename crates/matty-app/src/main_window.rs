@@ -482,6 +482,8 @@ pub struct MainWindow {
     /// The person picked in the switcher whose direct message the server is
     /// making.
     picked_person: Option<SharedString>,
+    /// The channel picked in the switcher that the user is joining.
+    picked_channel: Option<SharedString>,
     /// The command palette (Cmd/Ctrl+Shift+P).
     palette: Entity<Palette>,
     /// Unmutes the channel whose timed mute ends first, when it does.
@@ -1550,6 +1552,7 @@ impl MainWindow {
             channel,
             switcher,
             picked_person: None,
+            picked_channel: None,
             palette,
             mute_timer: None,
             nudge_timer: None,
@@ -3806,6 +3809,8 @@ impl MainWindow {
                 })
                 .collect();
             cx.set_global(crate::channel::OtherChannels(others));
+            self.switcher
+                .update(cx, |switcher, cx| switcher.joinable_came(cx));
             self.browse
                 .update(cx, |browse, cx| browse.set_channels(channels, cx));
         }
@@ -4272,7 +4277,7 @@ impl MainWindow {
         }
         if let Some(id) = update.ready {
             self.finish_like(&id);
-            if !self.open_picked_person(&id, window, cx) {
+            if !self.open_picked(&id, window, cx) {
                 self.open_channel(id, window, cx);
             }
             self.finish_link_jump(window, cx);

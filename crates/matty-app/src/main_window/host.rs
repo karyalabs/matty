@@ -468,17 +468,7 @@ impl WindowHost for MainWindow {
                     );
                 }
             }
-            ChannelEvent::WantChannels => {
-                if let Some(live) = &self.live
-                    && let Some(team) = live.team()
-                    && self.others_asked.as_deref() != Some(team)
-                {
-                    self.others_asked = Some(team.into());
-                    live.send(matty_sync::Command::Browse {
-                        team_id: team.to_string(),
-                    });
-                }
-            }
+            ChannelEvent::WantChannels => self.want_channels(),
             ChannelEvent::ToggleFavorite(favorite) => {
                 self.set_favorite(here, *favorite, cx);
                 self.refresh_channel_info(cx);
