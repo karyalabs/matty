@@ -256,7 +256,7 @@ pub fn time_zone(element: &DialogElement) -> Option<(&str, TimeZone)> {
 /// time that is not in the user's own.
 pub fn help(element: &DialogElement) -> String {
     let zone = time_zone(element)
-        .map(|(name, _)| format!("Times are in {} time.", name.replace('_', " ")));
+        .map(|(name, _)| format!("Times are shown in {} time.", name.replace('_', " ")));
     [Some(element.help_text.clone()), zone]
         .into_iter()
         .flatten()
@@ -511,7 +511,7 @@ mod tests {
              "location_timezone": "Asia/Kolkata"}}"#,
         );
         assert_eq!(limits(&new), ("today", "+1y"));
-        assert_eq!(help(&new), "For all.\nTimes are in Asia/Kolkata time.");
+        assert_eq!(help(&new), "For all.\nTimes are shown in Asia/Kolkata time.");
         assert_eq!(minutes_apart(&new), 30);
 
         let old = read(
