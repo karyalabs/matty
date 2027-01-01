@@ -4,6 +4,8 @@
 //! [`PostEvent`] what both ask the window to do. The post rows themselves
 //! are [`crate::post_row`]'s.
 
+mod quote_button;
+
 use std::collections::HashMap;
 use std::ops::DerefMut;
 use std::sync::Arc;
@@ -14,8 +16,9 @@ use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, ClipboardEntry, ClipboardItem, Context, Div,
     DraggedText, Entity, EventEmitter, ExternalPaths, FocusHandle, Focusable as _,
     InteractiveElement as _, IntoElement, KeyContext, Keystroke, MouseButton, MouseDownEvent,
-    ParentElement as _, Pixels, Point, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Task, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
+    MouseUpEvent, ParentElement as _, Pixels, Point, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 
 use crate::actions;
@@ -365,6 +368,11 @@ pub struct Surface {
     /// The text selected when a post's menu opened, for its Quote: the
     /// click on the menu item clears the window's selection first.
     pub(crate) menu_selection: String,
+    /// The post the pointer was last pressed on: what it selects starts
+    /// there.
+    pub(crate) pressed_post: Option<SharedString>,
+    /// The button that quotes the words just selected, while it shows.
+    pub(crate) quote_button: Option<quote_button::Offer>,
     /// Where the link under the pointer goes, over the line under the
     /// composer.
     pub(crate) link_status: Entity<crate::link_status::LinkStatus>,
@@ -667,6 +675,8 @@ impl Surface {
             find: None,
             menu,
             menu_selection: String::new(),
+            pressed_post: None,
+            quote_button: None,
             link_status: cx.new(|cx| crate::link_status::LinkStatus::new(window, cx)),
             link_check: Default::default(),
             links_dialog,
@@ -1995,6 +2005,77 @@ pub(crate) trait PostHost:
             window,
             cx,
         ))
+    }
+
+    /// The pane with the button that quotes the words selected in one of its
+    /// posts: it comes as the pointer lets go of them.
+    fn with_quote_button(&self, pane: Div, cx: &mut Context<Self>) -> Div {
+        let release = cx.listener(|this, event: &MouseUpEvent, window, cx| {
+            if event.button == MouseButton::Left
+                && let Some(post) = this.pressed_post.take()
+            {
+                let at = event.position;
+                let view = cx.weak_entity();
+                // The words are known once they are drawn as selected.
+                // Reading them reads this view when they are a whole message.
+                window.on_next_frame(move |window, _| {
+                    window.on_next_frame(move |window, cx| {
+                        let text = crate::ui::message::selection_copy_text(window, cx);
+                        view.update(cx, |this, cx| this.offer_quote(post, text, at, cx))
+                            .ok();
+                    });
+                });
+            }
+        });
+        let pane = pane.capture_any_mouse_up(release);
+        let shown = |offer: &&quote_button::Offer| self.shown_post(&offer.post).is_some();
+        let Some(offer) = self.quote_button.as_ref().filter(shown) else {
+            return pane;
+        };
+        pane.capture_key_down(cx.listener(|this, _, _, cx| this.drop_quote(cx)))
+            .child(quote_button::scrolls(
+                cx.processor(|this, (), _, cx| this.drop_quote(cx)),
+            ))
+            .child(quote_button::button(
+                offer,
+                cx.listener(|this, _, window, cx| {
+                    if let Some(offer) = this.quote_button.take() {
+                        let text = offer.text.trim();
+                        this.add_to_end(|draft| channel::quoted(draft, text), window, cx);
+                    }
+                    cx.notify();
+                }),
+                cx.processor(|this, (), _, cx| this.drop_quote(cx)),
+                cx,
+            ))
+    }
+
+    fn drop_quote(&mut self, cx: &mut Context<Self>) {
+        if self.quote_button.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Shows the button at `at` when the words selected are all in `post`
+    /// and can be quoted in the box below it.
+    fn offer_quote(
+        &mut self,
+        post: SharedString,
+        text: String,
+        at: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let can = !text.trim().is_empty()
+            && self.picking.is_none()
+            && self.shown_post(&post).is_some_and(|post| {
+                self.menu_place(post, cx).write
+                    && channel::quotable(post)
+                    && (channel::holds(&post.body, &text) || post.body.trim() == text.trim())
+            });
+        if can {
+            self.quote_button = Some(quote_button::Offer { post, text, at });
+            cx.notify();
+        }
     }
 
     fn pick_emoji(&mut self, name: SharedString, window: &mut Window, cx: &mut Context<Self>) {

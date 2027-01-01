@@ -169,6 +169,12 @@ class Display:
                 self.point(value)
                 if kind != "h":
                     self.x("click", 1 if kind == "c" else 3)
+            elif kind == "d":
+                for number, at in enumerate(value.split()):
+                    self.point(at)
+                    if number == 0:
+                        self.x("mousedown", 1)
+                self.x("mouseup", 1)
             elif kind == "w":
                 notches = int(value)
                 for _ in range(abs(notches)):

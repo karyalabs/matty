@@ -3768,6 +3768,7 @@ impl RightPaneView {
         let menu_post = std::rc::Rc::new(post.clone());
         let at_view = view.clone();
         let menu_view = view.clone();
+        let (press_view, pressed) = (view.clone(), id.clone());
         let selector = format!("thread.{id}");
         div()
             .debug_selector(move || selector.clone())
@@ -3777,6 +3778,11 @@ impl RightPaneView {
                     let shown = bounds.intersect(&window.content_mask().bounds);
                     at_view.update(cx, |this, _| this.selected_at = shown).ok();
                 })
+            })
+            .on_mouse_down(gpui_kit::MouseButton::Left, move |_, _, cx| {
+                press_view
+                    .update(cx, |this, _| this.pressed_post = Some(pressed.clone()))
+                    .ok();
             })
             // On release, after a link under the pointer has had the
             // chance to open its own menu instead (#757).
@@ -7633,7 +7639,9 @@ impl Render for RightPaneView {
             // Escape closes find in the thread, or leaves a picked reply for
             // the reply box, before it closes the pane.
             .on_action(cx.listener(|this, _: &CloseRightPane, window, cx| {
-                if this.picking.is_some() {
+                if this.quote_button.is_some() {
+                    this.drop_quote(cx);
+                } else if this.picking.is_some() {
                     this.stop_picking(window, cx);
                 } else if this.find.is_some() {
                     this.close_find(window, cx);
@@ -7663,6 +7671,7 @@ impl Render for RightPaneView {
             // No border of its own: the split's line, the drawer's edge or
             // the sidebar's line beside it already draws one.
             .bg(theme.colors.background);
+        let root = self.with_quote_button(root, cx);
         self.watch_sends(cx);
         if let Some(RightPaneContent::Thread(thread)) = &self.content
             && self.menus_gen != self.thread_gen

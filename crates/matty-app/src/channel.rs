@@ -2632,13 +2632,18 @@ fn copy_source(body: &str, quoted: &[crate::embeds::QuotedPost], cx: &App) -> St
     text
 }
 
+/// Whether the post whose Markdown is `body` shows the words `selected`.
+pub(crate) fn holds(body: &str, selected: &str) -> bool {
+    let squash = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    squash(&plain_text(body)).contains(&squash(selected))
+}
+
 /// What Quote quotes from a post whose Markdown is `body`: the text
 /// selected in the window when it lies inside the post, as the web app's
 /// "Quote selection" does, else the whole post.
 pub(crate) fn quote_source(body: &str, selected: &str) -> String {
     let selected = selected.trim();
-    let squash = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if !selected.is_empty() && squash(&plain_text(body)).contains(&squash(selected)) {
+    if !selected.is_empty() && holds(body, selected) {
         selected.to_string()
     } else {
         body.to_string()
@@ -8314,6 +8319,7 @@ impl ChannelView {
         });
         let at_view = cx.weak_entity();
         let pressed = post.replies.is_some().then(|| id.clone());
+        let selects = id.clone();
         // Right-click selects the row and opens the same actions as the
         // toolbar's "More" button, plus reply and react (PLAN §4.2). It
         // opens on release, after a link under the pointer has had the
@@ -8336,6 +8342,10 @@ impl ChannelView {
                     this.select_for_menu(&id, window, cx);
                     this.open_post_menu(&id, event.position, window, cx);
                 }),
+            )
+            .on_mouse_down(
+                gpui_kit::MouseButton::Left,
+                cx.listener(move |this, _, _, _| this.pressed_post = Some(selects.clone())),
             )
             // The release opens the thread: its replies get a head start.
             .when_some(pressed, |row, id| {
@@ -9367,7 +9377,9 @@ impl Render for ChannelView {
             // Escape ends an edit or a selection first; only then does it
             // reach the window, which marks the channel read (#147).
             .on_action(cx.listener(|this, _: &MarkChannelRead, window, cx| {
-                if this.picking.is_some() {
+                if this.quote_button.is_some() {
+                    this.drop_quote(cx);
+                } else if this.picking.is_some() {
                     this.stop_picking(window, cx);
                 } else if this.find.is_some() {
                     this.close_find(window, cx);
@@ -9391,6 +9403,7 @@ impl Render for ChannelView {
             .on_action(cx.listener(|this, _: &actions::JumpToNewMessages, _, cx| {
                 this.jump_to_new_messages(cx)
             }));
+        let root = self.with_quote_button(root, cx);
         let Some(channel) = self.model.clone() else {
             return root.child(Self::empty(self.connected, cx));
         };

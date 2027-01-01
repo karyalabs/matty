@@ -297,3 +297,60 @@ fn a_reply_takes_text_where_it_is_dropped(cx: &mut TestAppContext) {
         "the channel's draft is as it was"
     );
 }
+
+/// Words selected in a message bring up a button that quotes them in the
+/// box below; anything else done sends it away.
+#[gpui_kit::test]
+fn selected_words_offer_to_be_quoted(cx: &mut TestAppContext) {
+    let mut cx = open(cx);
+    let offered = |cx: &mut VisualTestContext| {
+        for _ in 0..2 {
+            cx.settle();
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+        }
+        cx.has("Quote selection")
+    };
+    let body = message(&mut cx, "Here is the doc Jonas");
+    let word = point(body.left() + px(12.), body.top() + px(8.));
+
+    click(&mut cx, word, 2);
+    assert!(offered(&mut cx));
+    cx.simulate_keystrokes("escape");
+    assert!(!offered(&mut cx));
+
+    click(&mut cx, word, 2);
+    assert!(offered(&mut cx));
+    click(&mut cx, body.bottom_right() + point(px(-4.), px(-4.)), 1);
+    assert!(!offered(&mut cx), "a press elsewhere");
+
+    click(&mut cx, word, 2);
+    assert!(offered(&mut cx));
+    cx.simulate_event(gpui_kit::ScrollEvent {
+        position: word,
+        delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(1.))),
+        ..Default::default()
+    });
+    assert!(!offered(&mut cx), "the words move from under it");
+
+    // Words of two messages are no one's quote. The press lets go of the
+    // words selected, which it would drag.
+    click(&mut cx, body.bottom_right() + point(px(-4.), px(-4.)), 1);
+    let body = message(&mut cx, "Here is the doc Jonas");
+    let word = point(body.left() + px(12.), body.top() + px(8.));
+    let next = message(&mut cx, "On it. Code blocks");
+    press(&mut cx, word, 1);
+    drag_to(&mut cx, point(next.left() + px(60.), next.top() + px(8.)));
+    release(
+        &mut cx,
+        point(next.left() + px(60.), next.top() + px(8.)),
+        1,
+    );
+    assert!(!offered(&mut cx));
+
+    click(&mut cx, word, 2);
+    assert!(offered(&mut cx));
+    let button = cx.center("Quote selection");
+    click(&mut cx, button, 1);
+    assert_eq!(draft(&mut cx).trim_end(), "> Here");
+    assert!(!offered(&mut cx));
+}
