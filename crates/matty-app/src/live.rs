@@ -4306,6 +4306,7 @@ impl Live {
             tag: AuthorTag::shown(user, self.guest_tags),
             email: (!user.email.is_empty()).then(|| user.email.clone().into()),
             last_active,
+            nickname: user.nickname.clone().into(),
             full_name: Some(
                 format!("{} {}", user.first_name, user.last_name)
                     .trim()

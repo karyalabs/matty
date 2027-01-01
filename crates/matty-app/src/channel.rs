@@ -10464,7 +10464,9 @@ fn people_suggestions<'a>(
         person_match(
             query,
             &profile.username,
-            [profile.display_name.as_ref()].into_iter().chain(full_name),
+            [profile.display_name.as_ref(), profile.nickname.as_ref()]
+                .into_iter()
+                .chain(full_name),
             profile.position.as_deref().unwrap_or_default(),
         )
     };
@@ -12447,6 +12449,112 @@ mod tests {
             })
         });
         assert_eq!(*asked.borrow(), ["gr"]);
+    }
+
+    /// Names after a mark, over several words or without their accents are
+    /// completed in the message box, which Escape stops for that name.
+    #[gpui_kit::test]
+    fn names_complete_after_a_mark_and_over_a_space(cx: &mut TestAppContext) {
+        let model = ChannelModel {
+            profiles: vec![UserProfile {
+                display_name: "Zoë Hopper".into(),
+                nickname: "Ducky".into(),
+                ..person("zhopper")
+            }],
+            ..small(vec![post("p1", "Today")])
+        };
+        let (view, cx) = open(model, cx);
+        focus_composer(&view, cx);
+        draw(cx);
+        let text = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|_, cx| view.read(cx).composer.read(cx).value(cx))
+        };
+        let shows = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|_, cx| view.read(cx).composer.read(cx).is_autocomplete_open())
+        };
+        for (typed, done) in [
+            ("thanks (@zho", "thanks (@zhopper "),
+            ("hi @zoe ho", "hi @zhopper "),
+            ("hi @zoe", "hi @zhopper "),
+            ("hi @duck", "hi @zhopper "),
+        ] {
+            cx.simulate_input(typed);
+            assert!(shows(cx), "{typed}");
+            cx.simulate_keystrokes("enter");
+            assert_eq!(text(cx), done);
+            assert!(!shows(cx));
+            cx.simulate_keystrokes("secondary-a backspace");
+        }
+
+        // The sentence goes on: nothing is in the way of Enter.
+        cx.simulate_input("hi @zoe ho");
+        assert!(shows(cx));
+        cx.simulate_input("w are you");
+        assert!(!shows(cx));
+        cx.simulate_keystrokes("secondary-a backspace");
+
+        // Closed with Escape it stays closed, until another name.
+        cx.simulate_input("(@zh");
+        cx.simulate_keystrokes("escape");
+        cx.simulate_input("o");
+        assert!(!shows(cx));
+        cx.simulate_input(" (@zh");
+        assert!(shows(cx));
+        // The caret leaves the name.
+        cx.simulate_keystrokes("home");
+        assert!(!shows(cx));
+
+        // A draft put back while the user is elsewhere opens nothing.
+        cx.update(|window, cx| {
+            window.blur(cx);
+            let composer = view.read(cx).composer.clone();
+            composer.update(cx, |composer, cx| {
+                composer.set_value("hi (@zho", window, cx)
+            });
+        });
+        assert!(!shows(cx));
+    }
+
+    /// Enter saves an edit whose message ends with a name, until it is typed on.
+    #[gpui_kit::test]
+    fn an_opened_edit_suggests_nothing_until_typed(cx: &mut TestAppContext) {
+        let mut mine = post("p1", "Today");
+        mine.body = "ask (@zho".into();
+        mine.mine = true;
+        let model = ChannelModel {
+            profiles: vec![person("zhopper")],
+            ..small(vec![mine])
+        };
+        let (view, cx) = open(model, cx);
+        view.update_in(cx, |view, window, cx| {
+            view.start_edit("p1".into(), window, cx)
+        });
+        for _ in 0..3 {
+            draw(cx);
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+        }
+        let shows = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            let editing = |view: &ChannelView| view.editing.as_ref().unwrap().composer.clone();
+            cx.update(|_, cx| editing(view.read(cx)).read(cx).is_autocomplete_open())
+        };
+        view.update(cx, |view, cx| {
+            let input = view
+                .editing
+                .as_ref()
+                .unwrap()
+                .composer
+                .read(cx)
+                .input()
+                .clone();
+            input.update(cx, |_, cx| cx.notify());
+        });
+        assert!(!shows(cx));
+        cx.simulate_input("p");
+        assert!(shows(cx));
     }
 
     /// An older page going in above a bottom-aligned transcript keeps the

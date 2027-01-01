@@ -140,6 +140,7 @@ pub mod transcript;
 pub mod tray;
 #[cfg(target_os = "windows")]
 mod tray_window;
+mod typed_names;
 mod ui;
 #[cfg(not(target_family = "wasm"))]
 mod updater;
