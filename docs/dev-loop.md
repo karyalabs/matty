@@ -3,6 +3,7 @@
 `scripts/dev` prepares everything by itself. Before using Cargo directly, run
 `python3 scripts/prepare-gpui.py`, and again after pulling: until it has, every
 Cargo command fails. After a pull it writes only the GPUI files that changed.
+If you forget, the build warns that `vendor/gpui` is older than the patches.
 
 | To | Run |
 | --- | --- |
@@ -21,6 +22,9 @@ scrolled stays. Install `dx` once, at the version `Cargo.lock` has for
 `subsecond` (the script prints the command). Without it, `scripts/dev` is
 `cargo run`.
 
+A change shows about as soon as a plain build would be done, 11 seconds on
+four cores. What it saves is the way back to where you were.
+
 The first run builds everything again in `target/x86_64-unknown-linux-gnu`
 (or your platform's name), since a patchable build needs its own flags.
 
@@ -31,6 +35,9 @@ What it can't do:
   crash the app.
 - **Redo what ran once**: `init`, the constructor of an open view, a listener
   registered at the start.
+- **Reach a function whose address a view keeps.** GPUI finds the new code of
+  a view's `render` and of all it calls by name. A `fn` in a view's field stays the
+  old one, so hand it over again on every draw, as `PanePart::draw` does.
 - **Patch a crate `matty-demo` uses** (`matty-api`, `matty-store`,
   `matty-sync`, and `matty-model` and `matty-notify` through it). dx 0.7.10 rebuilds every workspace crate that depends on an
   edited one, and fails on those that are no part of the app. Press `r`.

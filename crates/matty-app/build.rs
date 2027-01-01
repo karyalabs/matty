@@ -14,6 +14,7 @@ fn main() {
     pdf_viewer();
     join_locales();
     build_info();
+    vendored_gpui();
 }
 
 /// Sets `pdf` where PDFs open in Matty, the targets that depend on
@@ -62,6 +63,29 @@ fn join_locales() {
     }
     listed.push_str("]\n");
     std::fs::write(out.with_extension("rs"), listed).expect("list the languages");
+}
+
+/// Says when `vendor/gpui` is from before a pull that changed the patches: the
+/// compiler only names a field or a method of GPUI that it can't find.
+fn vendored_gpui() {
+    let root =
+        Path::new(&std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets it")).join("../..");
+    let wanted = root.join("patches/gpui/series.json");
+    // Written by scripts/prepare-gpui.py; a source tarball has none.
+    let held = root.join("vendor/gpui/.git/matty-tree");
+    let (Ok(series), Ok(tree)) = (
+        std::fs::read_to_string(&wanted),
+        std::fs::read_to_string(&held),
+    ) else {
+        return;
+    };
+    println!("cargo:rerun-if-changed={}", wanted.display());
+    println!("cargo:rerun-if-changed={}", held.display());
+    if !series.contains(tree.trim()) {
+        println!(
+            "cargo:warning=vendor/gpui is older than patches/gpui. Run `python3 scripts/prepare-gpui.py`, then build again."
+        );
+    }
 }
 
 /// The commit a build comes from and its date, and the GPUI and gpuicn it

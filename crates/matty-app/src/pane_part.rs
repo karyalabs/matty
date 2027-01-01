@@ -50,6 +50,8 @@ impl<T: 'static> PanePart<T> {
             })
             .clone();
         let height = part.update(cx, |part, _| {
+            // A hot reload leaves the address of the first one behind.
+            part.build = build;
             if std::mem::replace(&mut part.widths, widths) != widths {
                 part.height = None;
             }
@@ -107,5 +109,71 @@ impl<T: 'static> Render for PanePart<T> {
                     }
                 }
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::channel::Transcript;
+    use gpui_kit::TestAppContext;
+
+    /// Draws its parts with the functions of before or after a hot reload.
+    #[derive(Default)]
+    struct Pane {
+        reloaded: bool,
+        part: Option<Entity<PanePart<Self>>>,
+        transcript: Option<Entity<Transcript<Self>>>,
+        drawn: Vec<&'static str>,
+    }
+
+    impl Pane {
+        fn before(&mut self, _: &mut Window, _: &mut Context<Self>) -> AnyElement {
+            self.drawn.push("before");
+            div().into_any_element()
+        }
+
+        fn after(&mut self, _: &mut Window, _: &mut Context<Self>) -> AnyElement {
+            self.drawn.push("after");
+            div().into_any_element()
+        }
+    }
+
+    impl Render for Pane {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let build = if self.reloaded {
+                Self::after
+            } else {
+                Self::before
+            };
+            let generation = |pane: &Self| u64::from(pane.reloaded);
+            let now = generation(self);
+            div()
+                .size_full()
+                .child(PanePart::draw(&mut self.part, 100., window, cx, build))
+                .child(Transcript::draw(
+                    &mut self.transcript,
+                    generation,
+                    now,
+                    build,
+                    cx,
+                ))
+        }
+    }
+
+    /// The parts live longer than the code: `scripts/dev` swaps it under
+    /// them, and the next frame has to come from the new one.
+    #[gpui_kit::test]
+    fn parts_draw_with_the_function_they_were_given_last(cx: &mut TestAppContext) {
+        let (pane, cx) = cx.add_window_view(|_, _| Pane::default());
+        cx.run_until_parked();
+        pane.update(cx, |pane, cx| {
+            assert!(pane.drawn.contains(&"before"));
+            pane.drawn.clear();
+            pane.reloaded = true;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        pane.update(cx, |pane, _| assert_eq!(pane.drawn, ["after", "after"]));
     }
 }

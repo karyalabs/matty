@@ -9395,24 +9395,13 @@ impl Render for ChannelView {
         let Some(channel) = self.model.clone() else {
             return root.child(Self::empty(self.connected, cx));
         };
-        let transcript_gen = self.transcript_gen;
-        let transcript = self
-            .transcript
-            .get_or_insert_with(|| {
-                let channel = cx.entity();
-                let generation = |view: &Self| view.transcript_gen;
-                cx.new(|cx| {
-                    Transcript::new(
-                        channel,
-                        transcript_gen,
-                        generation,
-                        Self::transcript_body,
-                        cx,
-                    )
-                })
-            })
-            .clone();
-        let body = transcript.cached(gpui_kit::StyleRefinement::default().size_full());
+        let body = Transcript::draw(
+            &mut self.transcript,
+            |view| view.transcript_gen,
+            self.transcript_gen,
+            Self::transcript_body,
+            cx,
+        );
         let overlay = crate::attachments::drop_overlay(
             "channel.drop",
             crate::attachments::drop_title(&channel.name, channel.kind.is_direct()),
@@ -9558,26 +9547,36 @@ pub(crate) struct Transcript<V> {
 }
 
 impl<V: 'static> Transcript<V> {
-    /// `generation` counts what `body`, which draws it, depends on in `view`.
-    pub(crate) fn new(
-        view: Entity<V>,
-        last_gen: u64,
+    /// The view in `slot`, made the first time, with its last frame kept.
+    /// `generation` counts what `body`, which draws it, depends on in the
+    /// view it is in, and is now at `current`.
+    pub(crate) fn draw(
+        slot: &mut Option<Entity<Self>>,
         generation: fn(&V) -> u64,
+        current: u64,
         body: fn(&mut V, &mut Window, &mut Context<V>) -> gpui_kit::AnyElement,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        Self {
-            last_gen,
-            body,
-            _follow: cx.observe(&view, move |this, view, cx| {
-                let current = generation(view.read(cx));
-                if current != this.last_gen {
-                    this.last_gen = current;
-                    cx.notify();
-                }
-            }),
-            view: view.downgrade(),
-        }
+        cx: &mut Context<V>,
+    ) -> impl IntoElement + use<V> {
+        let transcript = slot.get_or_insert_with(|| {
+            let view = cx.entity();
+            cx.new(|cx| Self {
+                last_gen: current,
+                body,
+                _follow: cx.observe(&view, move |this: &mut Self, view, cx| {
+                    let current = generation(view.read(cx));
+                    if current != this.last_gen {
+                        this.last_gen = current;
+                        cx.notify();
+                    }
+                }),
+                view: view.downgrade(),
+            })
+        });
+        // A hot reload leaves the address of the first one behind.
+        transcript.update(cx, |this, _| this.body = body);
+        transcript
+            .clone()
+            .cached(gpui_kit::StyleRefinement::default().size_full())
     }
 }
 

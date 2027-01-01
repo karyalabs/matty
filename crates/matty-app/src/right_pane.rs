@@ -4198,17 +4198,13 @@ impl RightPaneView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        let thread_gen = self.thread_gen;
-        let transcript = self
-            .thread_transcript
-            .get_or_insert_with(|| {
-                let pane = cx.entity();
-                let generation = |pane: &Self| pane.thread_gen;
-                let body = Self::thread_transcript_body;
-                cx.new(|cx| Transcript::new(pane, thread_gen, generation, body, cx))
-            })
-            .clone()
-            .cached(gpui_kit::StyleRefinement::default().size_full());
+        let transcript = Transcript::draw(
+            &mut self.thread_transcript,
+            |pane| pane.thread_gen,
+            self.thread_gen,
+            Self::thread_transcript_body,
+            cx,
+        );
         let overlay = crate::attachments::drop_overlay(
             "right-pane.drop",
             crate::attachments::drop_title(&thread.channel_name, thread.direct),
