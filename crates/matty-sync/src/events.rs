@@ -211,7 +211,7 @@ pub(crate) fn apply(
                         .is_some_and(|member| member.last_viewed_at >= post.create_at),
                     None => false,
                 };
-                if !only_loaded || deleted || read {
+                if !(only_loaded || asks.totals.missed(&post)) || deleted || read {
                     return Ok(());
                 }
             }
@@ -776,6 +776,7 @@ fn count_new(
 ) -> Result<(), StoreError> {
     let is_root = post.root_id.is_empty();
     if let Some(me) = me {
+        asks.totals.counted(post);
         // The server counts a mention before it sends the post's event. A
         // membership it changed at or after the post may hold the mention
         // already (seen as two mentions for one "added to the channel"
