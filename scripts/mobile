@@ -28,9 +28,18 @@ bridge=2.13.0
 tools="$root/target/mobile-tools"
 export PATH="$tools/bin:$PATH"
 
+# The Flutter that CI uses.
+flutter_version="$(sed -n 's/^ *FLUTTER_VERSION: *"\{0,1\}\([0-9.]*\).*/\1/p' "$root/.github/workflows/mobile.yml")"
+
 need_flutter() {
 	command -v flutter >/dev/null && return
-	echo "Flutter is missing: https://docs.flutter.dev/get-started" >&2
+	echo "Flutter is missing. Install $flutter_version: https://docs.flutter.dev/get-started" >&2
+	exit 1
+}
+
+need_bridge() {
+	command -v flutter_rust_bridge_codegen >/dev/null && return
+	echo "The tool that writes the Dart code is missing: run scripts/mobile setup" >&2
 	exit 1
 }
 
@@ -54,6 +63,8 @@ setup() {
 }
 
 bridge() {
+	need_flutter
+	need_bridge
 	(cd "$app" && flutter_rust_bridge_codegen generate "$@")
 }
 
