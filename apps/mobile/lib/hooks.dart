@@ -95,7 +95,7 @@ class _IntegrationsScreenState extends State<IntegrationsScreen> with Waits {
   Widget build(BuildContext context) {
     final all = Core.of(context).integrations;
     return Screen(
-      appBar: AppBar(titleSpacing: 0, title: const Text('Integrations'), bottom: const BarLine()),
+      appBar: topBar('Integrations'),
       body: all == null
           ? waiting()
           : ListView(
@@ -113,12 +113,7 @@ class _IntegrationsScreenState extends State<IntegrationsScreen> with Waits {
                     kind.icon,
                     kind.title,
                     value: rows.isEmpty ? null : '${rows.length}',
-                    onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute<void>(
-                        builder: (_) => IntegrationScreen(widget.teamId, kind),
-                      ),
-                    ),
+                    onTap: () => openScreen(context, IntegrationScreen(widget.teamId, kind)),
                   ),
               ],
             ),
@@ -136,8 +131,7 @@ class const IntegrationScreen(final String teamId, final rust.IntegrationKind ki
 class _IntegrationScreenState extends State<IntegrationScreen> with ForAccount {
   rust.IntegrationKind get kind => widget.kind;
 
-  void _open(Widget screen) =>
-      Navigator.push(context, MaterialPageRoute<void>(builder: (_) => screen));
+  void _open(Widget screen) => openScreen(context, screen);
 
   void _edit([rust.IntegrationRow? row]) =>
       _open(IntegrationEditScreen(widget.teamId, kind, row?.id));
@@ -194,12 +188,7 @@ class _IntegrationScreenState extends State<IntegrationScreen> with ForAccount {
     final text = TextTheme.of(context);
     final quiet = ColorScheme.of(context).onSurfaceVariant;
     return Screen(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: Text(kind.title),
-        bottom: const BarLine(),
-        actions: [BarButton('Add', onPressed: _edit)],
-      ),
+      appBar: topBar(kind.title, actions: [BarButton('Add', onPressed: _edit)]),
       body: ListView.builder(
         padding: rowsPadding(context),
         itemCount: rows.length + 1,
@@ -312,11 +301,7 @@ class _IntegrationEditScreenState extends State<IntegrationEditScreen> with ForA
 
   @override
   Widget build(BuildContext context) => Screen(
-    appBar: AppBar(
-      titleSpacing: 0,
-      title: Text('${widget.id == null ? 'Add' : 'Edit'} ${widget.kind.one}'),
-      bottom: const BarLine(),
-    ),
+    appBar: topBar('${widget.id == null ? 'Add' : 'Edit'} ${widget.kind.one}'),
     body: SingleChildScrollView(
       keyboardDismissBehavior: .onDrag,
       padding: pagePadding(context),
@@ -423,11 +408,7 @@ class _NewSecretScreenState extends State<NewSecretScreen> with ForAccount {
   Widget build(BuildContext context) {
     final bot = widget.kind == .bots;
     return Screen(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: Text(bot ? 'Create token' : 'New secret'),
-        bottom: const BarLine(),
-      ),
+      appBar: topBar(bot ? 'Create token' : 'New secret'),
       body: switch (_secret) {
         null => const Center(child: CircularProgressIndicator.adaptive()),
         final secret => SingleChildScrollView(

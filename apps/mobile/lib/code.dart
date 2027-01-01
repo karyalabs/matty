@@ -81,10 +81,8 @@ class const WholeCode(final String code, {super.key, required final String langu
     extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Screen(
-    appBar: AppBar(
-      titleSpacing: 0,
-      title: const Text('Code'),
-      bottom: const BarLine(),
+    appBar: topBar(
+      'Code',
       actions: [
         IconButton(
           tooltip: 'Copy code',
