@@ -1,20 +1,30 @@
 name: Mobile
 
-# The phone app's Dart side (docs/mobile.md): the generated bridge code is up
-# to date, formatting, lints and the tests. Both apps are built after a merge. The Rust
-# side is a workspace crate, so check.yml covers the rest of it.
+# What builds the phone app's two apps, after a merge and by hand
+# (docs/mobile.md). Its checks and tests are in phone-check.yml, which a pull
+# request runs as part of check.yml.
 
 on:
-  pull_request:
-    paths: &paths
-      - 'apps/mobile/**'
-      - 'crates/matty-mobile/**'
-      - 'scripts/mobile'
-      - 'scripts/mobile-sizes.py'
-      - '.github/workflows/mobile.yml'
   push:
     branches: [master]
-    paths: *paths
+    # At least what scripts/ci/touches-phone.py says reaches the app, which
+    # its test checks.
+    paths:
+      - 'apps/mobile/**'
+      - 'crates/**'
+      - '!crates/matty/**'
+      - '!crates/matty-app/**'
+      - 'patches/**'
+      - 'scripts/mobile*'
+      - 'scripts/ci/touches-phone.py'
+      - 'scripts/prepare-gpui.py'
+      - 'Cargo.lock'
+      - 'Cargo.toml'
+      - 'rust-toolchain.toml'
+      - '.github/actions/flutter/**'
+      - '.github/workflows/check.yml'
+      - '.github/workflows/mobile.yml'
+      - '.github/workflows/phone-check.yml'
   workflow_dispatch:
     inputs:
       phones:
@@ -41,75 +51,21 @@ permissions:
 concurrency:
   # What is run by hand does not wait for the rest.
   group: mobile-${{ github.ref }}-${{ inputs.release }}-${{ inputs.pictures }}-${{ inputs.phones && github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 env:
   CARGO_INCREMENTAL: "0"
-  FLUTTER_VERSION: 3.50.4
 
 jobs:
-  mobile:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - &flutter
-        name: Flutter
-        run: |
-          git clone --quiet --depth 1 --branch "$FLUTTER_VERSION" \
-            https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
-          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: mobile-lint
-          # Where apps/mobile/hook/build.dart has Cargo build.
-          workspaces: . -> apps/mobile/.dart_tool/rust
-          save-if: ${{ github.ref == 'refs/heads/master' }}
-      # The bridge generator and cargo-expand take over two minutes to build.
-      # rust-cache clears everything in target/ that is not the workspace's.
-      # Saved before the checks, so a failing check does not lose them.
-      - uses: actions/cache/restore@v4
-        id: tools
-        with:
-          path: target/mobile-tools/bin
-          key: mobile-tools-${{ runner.os }}-${{ hashFiles('scripts/mobile') }}
-      - run: scripts/mobile setup
-      - uses: actions/cache/save@v4
-        if: steps.tools.outputs.cache-hit != 'true'
-        with:
-          path: target/mobile-tools/bin
-          key: ${{ steps.tools.outputs.cache-primary-key }}
-      - run: scripts/mobile check
-      - name: The list of the Android app's libraries is up to date
-        run: |
-          scripts/mobile libraries
-          if [[ -n "$(git status --porcelain -- apps/mobile/android/app/gradle.lockfile)" ]]; then
-            git diff -- apps/mobile/android/app/gradle.lockfile
-            echo "::error::Run scripts/mobile libraries and commit gradle.lockfile"
-            exit 1
-          fi
-
-  # A machine of its own, since the tests build the Rust library another way.
-  test:
-    if: ${{ !inputs.release && !inputs.pictures }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - *flutter
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: mobile-test
-          workspaces: . -> apps/mobile/.dart_tool/rust
-          save-if: ${{ github.ref == 'refs/heads/master' }}
-      - run: scripts/mobile test
+  checks:
+    uses: ./.github/workflows/phone-check.yml
 
   # Builds the two apps, unsigned, after a merge. GitHub's Macs are often short,
   # and the job is given up when none is free in about 15 minutes. It is not a
   # required check, and it stays off our own Mac, which the required one needs.
   build:
     name: build (${{ matrix.app }})
-    if: github.event_name != 'pull_request' && !inputs.release && !inputs.pictures && !inputs.phones
+    if: ${{ !inputs.release && !inputs.pictures && !inputs.phones }}
     runs-on: ${{ matrix.machine }}
     timeout-minutes: 40
     strategy:
@@ -122,7 +78,7 @@ jobs:
             machine: macos-26
     steps:
       - uses: actions/checkout@v4
-      - *flutter
+      - uses: ./.github/actions/flutter
       # The machine has other NDKs and points ANDROID_NDK_HOME at an older one,
       # which would compile the Rust side. Use the one Flutter asks for, as on
       # a developer's computer.
@@ -164,7 +120,7 @@ jobs:
       MATTY_BUILD: ${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
-      - *flutter
+      - uses: ./.github/actions/flutter
       - *ndk
       - name: Google Play's upload key
         if: matrix.app == 'android' && github.ref == 'refs/heads/master'
@@ -223,7 +179,7 @@ jobs:
             machine: macos-26
     steps:
       - uses: actions/checkout@v4
-      - *flutter
+      - uses: ./.github/actions/flutter
       - *ndk
       - name: Emulator
         if: matrix.app == 'android'
@@ -265,7 +221,7 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - *flutter
+      - uses: ./.github/actions/flutter
       - *ndk
       - uses: Swatinem/rust-cache@v2
         with:

@@ -1,7 +1,8 @@
 name: Check
 
 # The one check a pull request needs (docs/CI.md). Every pull request runs
-# the same jobs: no tiers, no labels, no path filters.
+# the same jobs, without tiers or labels. Only the phone app's are left out
+# when nothing it is built from changed.
 #
 # - linux: fmt, clippy and the plain-Rust checks; the workspace tests only
 #   after merge (macos already runs them on every pull request, and the
@@ -10,7 +11,8 @@ name: Check
 #   and the app icon through actool.
 # - deny: advisories, bans, licenses and sources, and the release train's
 #   tests.
-# - check: green when all three passed. This is the required check.
+# - phone: the phone app's checks and tests, when the change can reach it.
+# - check: green when all of them passed. This is the required check.
 #
 # Pull requests from this repository run the macOS job on Karya's own Mac, which
 # keeps its build output warm between jobs, and the rest on GitHub's machines.
@@ -137,6 +139,33 @@ jobs:
       - run: python3 -B scripts/ci/test_train.py
       - run: python3 -B scripts/ci/test_release_plan.py
       - run: python3 -B scripts/ci/test_security_notices.py
+      - run: python3 -B scripts/ci/test_touches_phone.py
+
+  # Whether the change can reach the phone app. After a merge mobile.yml runs
+  # the same checks by itself.
+  touched:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      phone: ${{ steps.files.outputs.phone }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The pull request merged into its base, and that base.
+          fetch-depth: 2
+      - id: files
+        run: |
+          set -eo pipefail
+          phone=false
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            phone=$(git -c core.quotePath=false diff --name-only --no-renames HEAD^1 HEAD | scripts/ci/touches-phone.py)
+          fi
+          echo "phone=$phone" | tee -a "$GITHUB_OUTPUT"
+
+  phone:
+    needs: touched
+    if: needs.touched.outputs.phone == 'true'
+    uses: ./.github/workflows/phone-check.yml
 
   # A release-train PR (docs/releasing.md) may only carry the one generated
   # commit the active plan approved, on the plan's base. No checkout and no
@@ -182,15 +211,20 @@ jobs:
     # A hosted run only fills the cache. GitHub drops its Mac job when no Mac
     # is free, and that must not report Nightly as failing.
     if: ${{ !cancelled() && !inputs.hosted }}
-    needs: [linux, macos, deny, release-train]
+    needs: [linux, macos, deny, touched, phone, release-train]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
       - env:
           RESULTS: linux=${{ needs.linux.result }} macos=${{ needs.macos.result }} deny=${{ needs.deny.result }}
           TRAIN: ${{ needs.release-train.result }}
+          TOUCHED: ${{ needs.touched.result }} ${{ needs.touched.outputs.phone }}
+          PHONE: ${{ needs.phone.result }}
         run: |
           echo "$RESULTS release-train=$TRAIN" | tr ' ' '\n'
+          echo "phone=$PHONE (touched: $TOUCHED)"
           # Only success passes: a job no machine picked up ends as "abandoned".
           [[ "$RESULTS" == "linux=success macos=success deny=success" ]]
           [[ "$TRAIN" == success || "$TRAIN" == skipped ]]
+          # Left out only when the change was looked at and can't reach the app.
+          [[ "$TOUCHED $PHONE" == "success true success" || "$TOUCHED $PHONE" == "success false skipped" ]]
