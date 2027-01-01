@@ -43,7 +43,7 @@ on:
 
 # A new push to a pull request cancels its older run.
 concurrency:
-  group: check-${{ github.event.pull_request.number || github.ref }}${{ inputs.hosted && '-hosted' || '' }}
+  group: check-${{ github.event.pull_request.number || github.ref }}${{ inputs.hosted && format('-{0}', github.workflow) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:

@@ -1,0 +1,35 @@
+name: Fill the build cache
+
+# A pull request's jobs on GitHub's machines start from a build cache that only
+# master can save (.github/actions/build-cache), and master's own checks run on
+# our machines. Without this, a merge that patches GPUI makes every pull request
+# build it again until the next Nightly.
+#
+# Cargo.lock and Cargo.toml are left to Nightly: each change of them saves all
+# crates again, about 2 GB of the 10 that GitHub keeps, and would push out the
+# caches of the release.
+#
+# Nobody is told of a red run here. It saves nothing, so pull requests stay
+# slower until the next Nightly; after-merge.yml tests the same commit and
+# reports what is wrong with it.
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'patches/**'
+      - 'rust-toolchain.toml'
+      - 'scripts/prepare-gpui.py'
+      - '.github/actions/build-cache/**'
+
+permissions:
+  contents: read
+
+jobs:
+  # One run waits for another, and only the newest waiting one is kept.
+  check:
+    uses: ./.github/workflows/check.yml
+    permissions:
+      contents: read
+      pull-requests: read
+    with:
+      hosted: true
