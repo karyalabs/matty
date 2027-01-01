@@ -5,6 +5,8 @@
 use crate::common::{
     self, ME, asked, connected, next, ok, on, refused, requested, server, until, wait_for,
 };
+use matty_api::ws::WsEvent;
+use matty_store::{Store, posts};
 use matty_sync::{ChangeSet, Command};
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path_regex, query_param_is_missing};
@@ -199,6 +201,7 @@ async fn the_thread_list_pages_until_a_short_page() {
     };
     on(&server, "GET", format!("users/{ME}/teams/t1/threads"))
         .and(query_param_is_missing("before"))
+        .and(query_param_is_missing("unread"))
         .once(json!({
             "threads": [thread("new", 300)], "total": 2,
         }))
@@ -235,6 +238,115 @@ async fn the_thread_list_pages_until_a_short_page() {
         team_id: "t1".into(),
     });
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+}
+
+/// A thread of the 70 that [`two_pages`] has. All are read but two that
+/// mention the user: 5, and 64 on the second page.
+fn numbered(i: i64) -> Value {
+    let id = format!("root{i:02}");
+    let unread = i64::from(i == 5 || i == 64);
+    json!({"id": id, "reply_count": 1, "last_reply_at": 1000 - i, "last_viewed_at": 1,
+           "participants": [], "unread_replies": unread, "unread_mentions": unread,
+           "post": {"id": id, "channel_id": "c1", "user_id": "ada", "root_id": "",
+                    "create_at": 100, "update_at": 100, "message": id}})
+}
+
+/// A team's threads 0 to 69, newest first, in pages of 60. None has changed.
+async fn two_pages(server: &MockServer) {
+    let list = |ids: Vec<i64>| {
+        let threads: Vec<Value> = ids.into_iter().map(numbered).collect();
+        json!({"threads": threads, "total": 70})
+    };
+    let route = format!("users/{ME}/teams/t1/threads");
+    on(server, "GET", route.as_str())
+        .and(query_param_is_missing("before"))
+        .and(query_param_is_missing("unread"))
+        .and(query_param_is_missing("since"))
+        .answer(list((0..60).collect()))
+        .await;
+    on(server, "GET", format!("{route}?since=1000"))
+        .answer(list(Vec::new()))
+        .await;
+    on(server, "GET", format!("{route}?unread=true"))
+        .once(list(vec![5, 64]))
+        .await;
+    on(server, "GET", format!("{route}?before=root59&per_page=25"))
+        .answer(list((60..70).collect()))
+        .await;
+}
+
+/// The badge counts the unread threads beyond the first page (#2794). They are
+/// not in the list before those between them and the page are.
+async fn badge_counts_all_pages(store: Store) {
+    let server = common::server_with_config(json!({"CollapsedThreads": "always_on"})).await;
+    two_pages(&server).await;
+    let (sync, changes) = common::opened_over(store, &server);
+    wait_for!(
+        changes, ChangeSet::Unreads { teams }
+            if teams.iter().any(|t| t.id == "t1" && t.mentions == 2)
+    );
+    sync.send(Command::OpenThreadList {
+        team_id: "t1".into(),
+    });
+    wait_for!(
+        changes, ChangeSet::ThreadList { threads, unlisted, more: true, .. }
+            if threads.len() == 60 && unlisted[..] == [("root64".to_owned(), 1)]
+    );
+    sync.send(Command::LoadMoreThreads {
+        team_id: "t1".into(),
+    });
+    let (threads, roots) = wait_for!(
+        changes, ChangeSet::ThreadList { threads, roots, unlisted, more: false, .. }
+            if threads.len() == 70 && unlisted.is_empty() => (threads, roots)
+    );
+    assert!(threads.iter().map(|t| &t.id).is_sorted());
+    assert_eq!(roots.len(), 70);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_cache_counts_unread_threads_beyond_the_first_page() {
+    badge_counts_all_pages(Store::open_in_memory().unwrap()).await;
+}
+
+/// A cache from before this was counted gets them once.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_cache_counts_unread_threads_beyond_its_list() {
+    let store = Store::open_in_memory().unwrap();
+    let listed: Vec<_> = (0..60)
+        .map(|i| serde_json::from_value(numbered(i)).unwrap())
+        .collect();
+    posts::upsert_threads(store.conn(), "t1", &listed).unwrap();
+    posts::set_cursor(store.conn(), &posts::threads_since_key("t1"), "1000").unwrap();
+    posts::set_cursor(store.conn(), "me", ME).unwrap();
+    badge_counts_all_pages(store).await;
+}
+
+/// One of those was unfollowed on another device while Matty was closed. No
+/// answer says so, and it is not in the list to be seen.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unread_thread_unfollowed_elsewhere_stops_counting() {
+    let server = common::server_with_config(json!({"CollapsedThreads": "always_on"})).await;
+    let route = format!("users/{ME}/teams/t1/threads");
+    on(&server, "GET", format!("{route}?unread=true"))
+        .answer(json!({"threads": [numbered(5)], "total": 60}))
+        .await;
+    on(&server, "GET", route)
+        .answer(json!({"threads": [], "total": 60}))
+        .await;
+    let store = Store::open_in_memory().unwrap();
+    let thread = |i| serde_json::from_value(numbered(i)).unwrap();
+    let conn = store.conn();
+    posts::upsert_threads(conn, "t1", &[thread(5)]).unwrap();
+    posts::set_unlisted_threads(conn, "t1", &[thread(64)], true).unwrap();
+    posts::set_cursor(conn, &posts::threads_since_key("t1"), "1000").unwrap();
+    posts::set_cursor(conn, "me", ME).unwrap();
+    let (_sync, changes) = common::opened_over(store, &server);
+    for mentions in [2, 1] {
+        wait_for!(
+            changes, ChangeSet::Unreads { teams }
+                if teams.iter().any(|t| t.id == "t1" && t.mentions == mentions)
+        );
+    }
 }
 
 // #1917: a root can change without a separate thread_updated event.
@@ -310,9 +422,9 @@ async fn every_changed_thread_comes_however_many_there_are() {
     on(&server, "GET", format!("{route}?before=root59&since=500"))
         .answer(json!({"threads": changed(60..61), "total": 61}))
         .await;
-    let store = matty_store::Store::open_in_memory().unwrap();
-    let since = matty_store::posts::threads_since_key("t1");
-    matty_store::posts::set_cursor(store.conn(), &since, "500").unwrap();
+    let store = Store::open_in_memory().unwrap();
+    let since = posts::threads_since_key("t1");
+    posts::set_cursor(store.conn(), &since, "500").unwrap();
     let (sync, changes) = common::opened_over(store, &server);
     wait_for!(
         changes,
@@ -376,4 +488,62 @@ async fn a_cached_list_says_when_the_server_has_answered() {
         answers.push(answered);
     }
     assert!(!answers[0]);
+}
+
+/// A thread that is not listed stays so when it is read, for the next page to
+/// start where the list ends, and stops counting when it is unfollowed
+/// elsewhere (#2794).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unlisted_thread_is_read_and_unfollowed_without_being_listed() {
+    let server = common::server_with_config(json!({"CollapsedThreads": "always_on"})).await;
+    let route = format!("users/{ME}/teams/t1/threads");
+    let list = |ids: &[i64]| {
+        let threads: Vec<Value> = ids.iter().copied().map(numbered).collect();
+        json!({"threads": threads, "total": 70})
+    };
+    on(&server, "GET", format!("{route}?unread=true"))
+        .answer(list(&[5, 64]))
+        .await;
+    on(&server, "GET", route.as_str())
+        .answer(list(&[1, 2, 5]))
+        .await;
+    // A reply came as it was read.
+    Mock::given(method("PUT"))
+        .and(path_regex("threads/root64/read/"))
+        .respond_with(ok(numbered(64)))
+        .mount(&server)
+        .await;
+    let (sync, changes) = common::opened_over(Store::open_in_memory().unwrap(), &server);
+    sync.send(Command::OpenThreadList {
+        team_id: "t1".into(),
+    });
+    let follow = |following| {
+        sync.send(Command::Event(Box::new(WsEvent::ThreadFollowChanged {
+            thread_id: "root64".into(),
+            following,
+        })));
+    };
+    let unlisted = async |count| {
+        wait_for!(
+            changes, ChangeSet::ThreadList { threads, unlisted, .. }
+                if threads.len() == 3 && unlisted.len() == count
+        );
+    };
+    unlisted(1).await;
+    follow(false);
+    unlisted(0).await;
+    follow(true);
+    unlisted(1).await;
+    sync.send(Command::ReadThread {
+        team_id: "t1".into(),
+        root_id: "root64".into(),
+    });
+    unlisted(0).await;
+    unlisted(1).await;
+    // Unfollowed elsewhere while the connection was down.
+    on(&server, "GET", format!("{route}?unread=true"))
+        .instead(list(&[5]))
+        .await;
+    sync.send(Command::Resync);
+    unlisted(0).await;
 }

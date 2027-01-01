@@ -63,6 +63,8 @@ pub fn is_quiet(last_at: i64, now: i64) -> bool {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ThreadsModel {
     pub threads: Vec<ThreadRow>,
+    /// Unread threads that `threads` leaves out, and the mentions in them.
+    pub unlisted: (usize, usize),
     /// The server has not answered yet: `threads` is what was cached.
     pub loading: bool,
     /// The server follows more threads than `threads` lists; reaching the
@@ -75,18 +77,14 @@ pub struct ThreadsModel {
 impl ThreadsModel {
     /// Threads with replies the user has not read.
     pub fn unread(&self) -> usize {
-        self.threads
-            .iter()
-            .filter(|row| row.summary.unread())
-            .count()
+        let listed = self.threads.iter().filter(|row| row.summary.unread());
+        self.unlisted.0 + listed.count()
     }
 
     /// Mentions of the user in unread replies, across the threads (#124).
     pub fn mentions(&self) -> usize {
-        self.threads
-            .iter()
-            .map(|row| row.summary.unread_mentions)
-            .sum()
+        let listed = self.threads.iter().map(|row| row.summary.unread_mentions);
+        self.unlisted.1 + listed.sum::<usize>()
     }
 }
 
@@ -1065,6 +1063,7 @@ impl ThreadsView {
         for row in &mut self.model.threads {
             row.summary.mark_read();
         }
+        self.model.unlisted = (0, 0);
         cx.emit(ThreadsEvent::MarkAllRead);
         cx.notify();
     }
@@ -1072,6 +1071,9 @@ impl ThreadsView {
     /// Unread threads the header's button would mark: all of them, or
     /// with "Threads here" on, that channel's.
     fn markable(&self) -> usize {
+        if self.channel.is_none() {
+            return self.model.unread();
+        }
         let threads = self.model.threads.iter();
         threads
             .filter(|row| row.summary.unread() && self.is_here(row))
@@ -2439,6 +2441,7 @@ mod tests {
         cx.update(crate::init_for_tests);
         let model = ThreadsModel {
             threads: Vec::new(),
+            unlisted: (0, 0),
             loading: false,
             more: true,
             failed: true,
@@ -2562,6 +2565,25 @@ mod tests {
                 assert_eq!(focused(cx).as_ref(), Some(row), "Shift+Tab at {height}");
             }
         }
+    }
+
+    /// Unread threads beyond the list count, and "Mark all as read" reads
+    /// them too, also when every listed one is read (#2794).
+    #[gpui_kit::test]
+    fn unread_threads_beyond_the_list_count(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(crate::init_for_tests);
+        let mut model = crate::preview::threads();
+        for row in &mut model.threads {
+            row.summary.mark_read();
+        }
+        model.unlisted = (4, 7);
+        assert_eq!((model.unread(), model.mentions()), (4, 7));
+        let (view, cx) = cx.add_window_view(|window, cx| ThreadsView::new(model, "me", window, cx));
+        draw(cx);
+        assert_eq!(view.read_with(cx, |view, _| view.markable()), 4);
+        view.update(cx, |view, cx| view.mark_all_read(cx));
+        let model = view.read_with(cx, |view, _| view.model().clone());
+        assert_eq!((model.unread(), model.mentions()), (0, 0));
     }
 
     /// #124: a row counts its unread replies, not all of them, and shows

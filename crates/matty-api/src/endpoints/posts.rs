@@ -193,6 +193,8 @@ pub struct ThreadsQuery {
     pub per_page: u32,
     /// Include threads whose root post was deleted.
     pub deleted: bool,
+    /// Only threads with replies the user has not read.
+    pub unread: bool,
 }
 
 impl ThreadsQuery {
@@ -205,6 +207,7 @@ impl ThreadsQuery {
                 (self.per_page > 0).then(|| self.per_page.to_string()),
             ),
             ("deleted", self.deleted.then(|| "true".to_owned())),
+            ("unread", self.unread.then(|| "true".to_owned())),
         ]
         .into_iter()
         .filter_map(|(name, value)| Some((name, value?)))
