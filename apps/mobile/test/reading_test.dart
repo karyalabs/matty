@@ -667,17 +667,13 @@ void main() {
   testWidgets('nobody mentioned the user only once the server says so', (tester) async {
     await begin(tester);
     server.hasLab = true;
-    const search = 'POST teams/lab/posts/search';
+    const search = 'POST posts/search';
     server.breaks.add(search);
     await enter(tester);
     const none = 'Nobody has mentioned you yet.';
     await tester.tap(find.text('Activity'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Mentions'));
-    await waitFor(tester, () => shows(none));
-
-    // Nothing is known of another team yet.
-    core.showTeam('lab');
     await waitFor(tester, () => shows('Your mentions could not be loaded.'));
     server.breaks.clear();
     final held = server.holds[search] = Completer();
@@ -694,6 +690,11 @@ void main() {
     }
     held.complete();
     await waitFor(tester, () => shows(none));
+
+    // They are those of every team, so another one on screen changes nothing.
+    core.showTeam('lab');
+    await waitFor(tester, () => core.teamId == 'lab');
+    expect(shows(none), isTrue);
     await stop(tester);
   });
 

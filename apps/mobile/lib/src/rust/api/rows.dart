@@ -1533,7 +1533,8 @@ sealed class CoreEvent with _$CoreEvent {
     required bool olderFailed,
   }) = CoreEvent_Thread;
 
-  /// The open team's Activity.
+  /// What mentions the user, in every team, and the threads they follow in the
+  /// open one.
   const factory CoreEvent.activity({
     /// Mentions of the user and threads they follow, newest first.
     required List<ActivityRow> rows,
@@ -1548,8 +1549,7 @@ sealed class CoreEvent with _$CoreEvent {
     /// They could not be loaded, or without `mentions_known` none could.
     required bool mentionsFailed,
 
-    /// The server has said which mentions there are in this team, even if
-    /// none.
+    /// The server has said which mentions there are, even if none.
     required bool mentionsKnown,
 
     /// Between mentions and threads together, nothing is missing until

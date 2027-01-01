@@ -1902,15 +1902,10 @@ struct Followed {
     failed: bool,
 }
 
-/// The messages kept of a team that is not the open one.
-fn kept_posts((mentions, followed): &(Mentioned, Followed)) -> impl Iterator<Item = &Post> {
-    [
-        &mentions.posts[..],
-        &followed.roots[..],
-        &followed.newest[..],
-    ]
-    .into_iter()
-    .flatten()
+impl Followed {
+    fn posts(&self) -> impl Iterator<Item = &Post> {
+        self.roots.iter().chain(&self.newest[..])
+    }
 }
 
 /// The link the user tapped last, until it is known where it goes.
@@ -2118,11 +2113,11 @@ struct State {
     read_to: HashMap<String, i64>,
     /// The channel on screen, or the thread that a message starts there.
     seen: Option<(String, String)>,
-    /// The open team's messages that mention the user, newest first.
+    /// The messages that mention the user in any team, newest first.
     mentions: Mentioned,
     followed: Followed,
-    /// Both for the teams shown before, by team id.
-    left: HashMap<String, (Mentioned, Followed)>,
+    /// The threads followed in the teams shown before, by team id.
+    left: HashMap<String, Followed>,
     /// Custom emoji names by id.
     custom_emoji: HashMap<String, String>,
     /// The same with who added each.
@@ -2217,6 +2212,18 @@ impl State {
         self.channels()
             .chain(closed)
             .find(|channel| channel.id == id)
+    }
+
+    /// Whether `channel` is in another team, where nothing mentions the user
+    /// any more. That team's threads are not listed here, but count there.
+    fn nothing_waits(&self, channel: &SidebarChannel) -> bool {
+        let quiet = self.teams.iter().filter(|team| team.mentions == 0);
+        matches!(channel.kind.as_str(), "O" | "P")
+            && quiet
+                .filter(|team| team.id != self.team)
+                .filter_map(|team| self.sidebars.get(&team.id))
+                .flat_map(|sections| sections.iter())
+                .any(|section| section.channels.iter().any(|c| c.id == channel.id))
     }
 
     /// Reads what is new in the conversation on screen. Only when something came
@@ -2376,20 +2383,19 @@ impl State {
             });
         }
         // Shown again as they were until the server has answered.
-        let left = (
-            std::mem::take(&mut self.mentions),
-            std::mem::take(&mut self.followed),
-        );
+        let left = std::mem::take(&mut self.followed);
         self.left
             .insert(std::mem::replace(&mut self.team, team_id), left);
-        (self.mentions, self.followed) = self.left.remove(&self.team).unwrap_or_default();
-        self.mentions.asked = false;
+        self.followed = self.left.remove(&self.team).unwrap_or_default();
         // The names of its channels.
         self.drawn.take();
         self.sync.send(Command::OpenThreadList {
             team_id: self.team.clone(),
         });
-        self.ask_mentions();
+        // Otherwise they were asked for with the team before.
+        if !self.mentions.known {
+            self.ask_mentions();
+        }
         self.ask_roles();
         self.ask_flagging();
     }
@@ -2416,7 +2422,6 @@ impl State {
                 .posts
                 .truncate(matty_sync::LISTING_PAGE as usize);
             self.mentions.asked = false;
-            self.left.clear();
             self.ask_mentions();
         }
     }
@@ -2821,7 +2826,7 @@ impl State {
                     // A team that has it is asked for anew, or what was
                     // changed or deleted would come back with it.
                     self.left
-                        .retain(|_, left| kept_posts(left).all(|kept| kept.id != post.id));
+                        .retain(|_, left| left.posts().all(|kept| kept.id != post.id));
                     if let Some(posts) = patched(&self.mentions.posts, &post) {
                         self.mentions.posts = posts;
                         activity = true;
@@ -3524,7 +3529,7 @@ impl State {
                             page,
                         },
                     posts,
-                } if team_id == self.team && terms == self.keys.search_terms() => {
+                } if team_id.is_empty() && terms == self.keys.search_terms() => {
                     if page == 0 {
                         self.mentions.refresh(&posts);
                     } else {
@@ -4110,7 +4115,7 @@ impl State {
             .chain(found)
             .chain(followed)
             .flatten()
-            .chain(self.left.values().flat_map(kept_posts))
+            .chain(self.left.values().flat_map(Followed::posts))
             .chain(self.previews.values())
     }
 
@@ -4261,7 +4266,9 @@ impl State {
                 continue;
             };
             let read_until = thread.map_or(channel.last_viewed_at, |t| t.last_viewed_at);
-            let unread = post.create_at > read_until;
+            let in_thread = threads && thread.is_none() && !post.root_id.is_empty();
+            let read_there = in_thread && self.nothing_waits(&channel);
+            let unread = post.create_at > read_until && !read_there;
             let done = self.choices.mention_done(&post.id);
             let away = self.choices.away_until(Aside::Mention, &post.id);
             let away = away.filter(|_| !done);
