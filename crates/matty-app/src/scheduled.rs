@@ -25,6 +25,7 @@ use matty_model::scheduled::NotPosted;
 
 use crate::channel::outgoing::{hint, hint_link};
 use crate::fields::TextEntity as _;
+use crate::pointer_menu::popup_menu;
 use crate::priority::{Choice, Features};
 use crate::settings::ClockFormat;
 use crate::style::{
@@ -639,7 +640,7 @@ impl ScheduledView {
         Self {
             rows: Vec::new(),
             previews: Vec::new(),
-            actions: cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press()),
+            actions: popup_menu([], cx),
             dialog,
             editing: None,
             confirm: DialogHandle::new(false),

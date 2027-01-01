@@ -4,11 +4,11 @@
 //! what they were doing.
 
 use gpui_kit::{
-    AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Window, div,
+    Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render, SharedString,
+    Styled as _, Window, div,
 };
 
-use crate::fields::{TextEntity as _, focus_once};
+use crate::fields::{TextEntity as _, field_hinting, focus_once};
 use crate::style::{actions_row, cancel, col, primary};
 use crate::t;
 use crate::ui::{
@@ -51,8 +51,7 @@ impl EventEmitter<SelfNoteEvent> for SelfNote {}
 
 impl SelfNote {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(t!("self-note-placeholder")));
+        let input = field_hinting(t!("self-note-placeholder"), window, cx);
         let subscription =
             cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
                 match event {

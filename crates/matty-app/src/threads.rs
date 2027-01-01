@@ -12,8 +12,9 @@ use gpui_kit::{
 };
 
 use crate::channel::ReplySummary;
-use crate::fields::TextEntity as _;
+use crate::fields::{TextEntity as _, field_hinting};
 use crate::later::Later as _;
+use crate::pointer_menu::popup_menu;
 use crate::right_pane::{RightPaneContent, RightPaneEvent, RightPaneView, ThreadModel};
 use crate::settings::{ClockFormat, SettingsChanged, SettingsStore};
 use crate::style::{
@@ -272,8 +273,7 @@ impl ThreadsView {
             }
         })
         .detach();
-        let filter =
-            cx.new(|cx| InputState::new(window, cx).placeholder(t!("threads-filter-placeholder")));
+        let filter = field_hinting(t!("threads-filter-placeholder"), window, cx);
         cx.subscribe(&filter, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 cx.notify();
@@ -314,7 +314,7 @@ impl ThreadsView {
             row_focus: Default::default(),
             focused_row: None,
             loading_more: false,
-            row_menu: cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press()),
+            row_menu: popup_menu([], cx),
             middle_down: None,
             is_saved: None,
             filter,

@@ -5,8 +5,8 @@
 
 use gpui_icons::LucideIcon;
 use gpui_kit::{
-    AppContext as _, Context, Entity, IntoElement, ParentElement as _, SharedString, Styled as _,
-    Subscription, Window, div,
+    Context, Entity, IntoElement, ParentElement as _, SharedString, Styled as _, Subscription,
+    Window, div,
 };
 
 use gpui_kit::Focusable as _;
@@ -17,7 +17,7 @@ use gpui_kit::base::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 
 use crate::channel::{Burn, PostKind};
-use crate::fields::TextEntity as _;
+use crate::fields::{TextEntity as _, field_hinting};
 use crate::style::{self, TypeStyleExt as _, ghost_icon, id, metrics, scaled};
 use crate::surface::PostHost;
 use crate::t;
@@ -210,7 +210,7 @@ pub(crate) fn open<H: PostHost>(host: &mut H, window: &mut Window, cx: &mut Cont
         });
         return;
     }
-    let input = cx.new(|cx| InputState::new(window, cx).placeholder(t!("chan-find-placeholder")));
+    let input = field_hinting(t!("chan-find-placeholder"), window, cx);
     let subscription = cx.subscribe_in(
         &input,
         window,

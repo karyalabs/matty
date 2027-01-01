@@ -6,13 +6,15 @@
 use std::collections::VecDeque;
 
 use gpui_icons::LucideIcon;
-use gpui_kit::{AppContext as _, Context, EventEmitter, IntoElement, Render, Subscription, Window};
+use gpui_kit::{
+    AppContext as _, Context, EventEmitter, IntoElement, Render, SharedString, Subscription, Window,
+};
 
 use super::MainWindow;
 use crate::later::Later as _;
 use crate::palette::CommandList;
 use crate::sidebar::ChannelKind;
-use crate::ui::command::{CommandEvent, CommandItem};
+use crate::ui::command::CommandItem;
 use crate::{channel, settings, t};
 use matty_notify::{Clicked, Notification};
 
@@ -136,39 +138,26 @@ impl EventEmitter<RecentEvent> for RecentDialog {}
 impl RecentDialog {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let list = CommandList::new(t!("recent-notifications-placeholder"), window, cx);
-        let subscription = cx.subscribe_in(
-            &list.command,
-            window,
-            |this: &mut Self, _, event, window, cx| match event {
-                CommandEvent::Confirm(post) => {
-                    this.list.close(window, cx);
-                    if post.as_ref() == MARK_READ {
-                        return cx.emit(RecentEvent::MarkRead(channels(&this.recent)));
-                    }
-                    if post.as_ref() == CLEAR {
-                        return cx.emit(RecentEvent::Clear);
-                    }
-                    if let Some(recent) =
-                        this.recent.iter().find(|recent| *recent.post_id == **post)
-                    {
-                        cx.emit(RecentEvent::Open(Clicked {
-                            channel_id: recent.channel_id.clone(),
-                            post_id: recent.post_id.clone(),
-                            root_id: recent.root_id.clone(),
-                            activation_token: None,
-                        }));
-                    }
-                }
-                CommandEvent::Cancel => {
-                    this.list.close(window, cx);
-                }
-                CommandEvent::Query(_) => {}
-            },
-        );
+        let subscription = list.on_pick(|this: &Self| &this.list, Self::pick, window, cx);
         Self {
             list,
             recent: Vec::new(),
             _subscription: subscription,
+        }
+    }
+
+    fn pick(&mut self, post: &SharedString, _: &mut Window, cx: &mut Context<Self>) {
+        if post.as_ref() == MARK_READ {
+            cx.emit(RecentEvent::MarkRead(channels(&self.recent)));
+        } else if post.as_ref() == CLEAR {
+            cx.emit(RecentEvent::Clear);
+        } else if let Some(recent) = self.recent.iter().find(|recent| *recent.post_id == **post) {
+            cx.emit(RecentEvent::Open(Clicked {
+                channel_id: recent.channel_id.clone(),
+                post_id: recent.post_id.clone(),
+                root_id: recent.root_id.clone(),
+                activation_token: None,
+            }));
         }
     }
 
@@ -229,12 +218,9 @@ impl RecentDialog {
 impl Render for RecentDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let popup = self.list.popup("recent-notifications.popup", cx);
-        let element = self.list.element("recent-notifications", popup, window, cx);
-        if self.list.handle.is_open() {
-            element.accessibility_label(t!("palette-recent-notifications"))
-        } else {
-            element
-        }
+        let name = t!("palette-recent-notifications");
+        self.list
+            .element("recent-notifications", popup, name, window, cx)
     }
 }
 
