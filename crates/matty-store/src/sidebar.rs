@@ -177,9 +177,13 @@ pub fn upsert_channel_members(conn: &Connection, members: &[ChannelMember]) -> R
     // that of the post it did not know of, and the server's view of both has
     // the post's. But not when it has fewer mentions and a post came after
     // that view: the post can be a mention that the answer is from before.
+    // Between two views the server's mentions only grow, so more of them
+    // after the same view are newer, whatever its clock said of the change.
     let fresh = "(excluded.last_update_at = 0
                   OR excluded.last_update_at >= channel_members.last_update_at
                   OR excluded.last_viewed_at > channel_members.last_viewed_at
+                  OR (excluded.last_viewed_at = channel_members.last_viewed_at
+                      AND excluded.mention_count > channel_members.mention_count)
                   OR (excluded.msg_count > channel_members.msg_count
                       AND (excluded.mention_count >= channel_members.mention_count
                            OR excluded.last_viewed_at >= (SELECT last_post_at FROM channels
