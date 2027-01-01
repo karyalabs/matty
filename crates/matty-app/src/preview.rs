@@ -185,6 +185,7 @@ pub fn scheduled_rows() -> Vec<crate::scheduled::Row> {
 pub fn login() -> Option<LoginModel> {
     let value = value()?;
     let methods = SignInMethods {
+        ldap_login_name: None,
         sso_names: Vec::new(),
         brand: None,
         title: None,
@@ -1844,6 +1845,7 @@ fn activity(row: &ChannelRow) -> Vec<Post> {
         collapsed_threads: !preview_is("crt-off"),
         names: crate::settings::NameFormat::default(),
         join_leave: true,
+        channel_joins_off: false,
         guest_tags: true,
     };
     crate::transcript::channel_model(row, Some(&posts), &users, &viewer, None, &[]).posts

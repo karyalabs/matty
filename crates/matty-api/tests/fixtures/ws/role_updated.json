@@ -1,0 +1,15 @@
+{
+  "event": "role_updated",
+  "data": {
+    "role": "{\"id\":\"paxndk49wif19p8tnbstco73aw\",\"name\":\"channel_user\",\"display_name\":\"authentication.roles.channel_user.name\",\"description\":\"authentication.roles.channel_user.description\",\"create_at\":1798766426522,\"update_at\":1798769535460,\"delete_at\":0,\"permissions\":[\"add_bookmark_private_channel\",\"add_bookmark_public_channel\",\"create_post\",\"delete_bookmark_private_channel\",\"delete_bookmark_public_channel\",\"delete_post\",\"delete_private_channel\",\"delete_public_channel\",\"edit_bookmark_private_channel\",\"edit_bookmark_public_channel\",\"edit_file_attachment\",\"edit_post\",\"get_public_link\",\"manage_private_channel_members\",\"manage_private_channel_properties\",\"manage_public_channel_members\",\"manage_public_channel_properties\",\"order_bookmark_private_channel\",\"order_bookmark_public_channel\",\"read_channel\",\"read_channel_content\",\"read_private_channel_groups\",\"read_public_channel_groups\",\"remove_reaction\",\"upload_file\",\"use_channel_mentions\",\"use_group_mentions\"],\"scheme_managed\":true,\"built_in\":true,\"scheme_id\":null}"
+  },
+  "broadcast": {
+    "omit_users": null,
+    "user_id": "",
+    "channel_id": "",
+    "team_id": "",
+    "connection_id": "",
+    "omit_connection_id": ""
+  },
+  "seq": 2
+}

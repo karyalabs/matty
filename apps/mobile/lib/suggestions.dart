@@ -270,3 +270,32 @@ class const ChoiceRow({
     );
   }
 }
+
+/// The message to send once every question is answered, which an answer can
+/// change. Null when it is not to go.
+Future<String?> agreed(BuildContext context, List<rust.Question> questions, String message) async {
+  var settled = message;
+  for (final question in questions) {
+    final answer = await showAdaptiveDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog.adaptive(
+        scrollable: true,
+        title: Text(question.title),
+        content: Text(question.text),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(question.send == null ? 'OK' : 'Cancel'),
+          ),
+          if (question.send case final send?)
+            TextButton(onPressed: () => Navigator.pop(context, settled), child: Text(send)),
+          if (question.instead case rust.Correction(:final action, :final text))
+            TextButton(onPressed: () => Navigator.pop(context, text), child: Text(action)),
+        ],
+      ),
+    );
+    if (answer == null || !context.mounted) return null;
+    settled = answer;
+  }
+  return settled;
+}

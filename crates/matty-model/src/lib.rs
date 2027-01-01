@@ -46,6 +46,7 @@ pub mod slash;
 pub mod system;
 pub mod tasks;
 pub mod teams;
+pub mod text_rules;
 pub mod threads;
 pub mod tokens;
 pub mod usernames;

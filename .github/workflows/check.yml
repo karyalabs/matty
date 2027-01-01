@@ -17,8 +17,8 @@ name: Check
 # - check: green when all of them passed. This is the required check.
 #
 # Pull requests from this repository run the macOS job on Karya's own Mac, which
-# keeps its build output warm between jobs, or on one of GitHub's when three
-# others wait for ours. The rest runs on GitHub's machines.
+# keeps its build output warm between jobs, or on one of GitHub's when ours is
+# busy or away. The rest runs on GitHub's machines.
 # Pull requests from forks run every job on GitHub's machines, so outside code
 # never runs on ours. Nightly runs them there too (`hosted`), which fills the
 # build cache those jobs start from.
@@ -85,6 +85,7 @@ jobs:
       - uses: ./.github/actions/build-cache
         with:
           name: check-linux
+          vendored: all
       - run: python3 scripts/prepare-gpui.py
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -106,9 +107,8 @@ jobs:
   macos:
     needs: touched
     if: needs.touched.outputs.desktop == 'true'
-    # Our own Mac, unless others wait for it. Running the job again goes back to
-    # ours, for when GitHub has no Mac free.
-    runs-on: ${{ fromJSON(!inputs.hosted && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (needs.touched.outputs.mac != 'github' || github.run_attempt > 1) && '["karya-ci-macos"]' || '"macos-15"') }}
+    # Our own Mac, unless others wait for it (scripts/ci/pick-mac.py).
+    runs-on: ${{ fromJSON(!inputs.hosted && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.touched.outputs.mac != format('github-{0}', github.run_attempt) && '["karya-ci-macos"]' || '"macos-15"') }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -124,6 +124,7 @@ jobs:
       - uses: ./.github/actions/build-cache
         with:
           name: check-macos
+          vendored: all
       - run: python3 scripts/prepare-gpui.py
       - name: The app icon compiles with actool
         run: scripts/macos-icon "$RUNNER_TEMP/icon"
@@ -150,6 +151,7 @@ jobs:
       - run: python3 -B scripts/ci/test_test_programs.py
       - run: python3 -B scripts/ci/test_touches_phone.py
       - run: python3 -B scripts/ci/test_touches_desktop.py
+      - run: python3 -B scripts/ci/test_pick_mac.py
       - run: python3 -B scripts/ci/test_budgets.py
 
   # What only the browser compiles. It links nothing: after-merge.yml builds the
@@ -167,6 +169,7 @@ jobs:
       - uses: ./.github/actions/build-cache
         with:
           name: check-web
+          vendored: all
           target: target/web
       - run: scripts/web check
 
@@ -198,18 +201,15 @@ jobs:
           fi
           printf '%s\n' "phone=$phone" "desktop=$desktop" | tee -a "$GITHUB_OUTPUT"
 
-      # Our Mac takes 3 minutes and GitHub's 10, so a queue of three is where
-      # waiting for ours stops being quicker. No answer means our own.
+      # The number of the attempt goes with it: when only the Mac job runs again,
+      # because GitHub had no Mac free, it goes to ours.
       - id: queue
         if: github.event_name == 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          waiting=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/check.yml/runs?status=queued&per_page=1" --jq .total_count) ||
-            { echo "::warning::Could not ask how many checks wait for a machine"; waiting=0; }
-          echo "$waiting pull request checks wait for a machine"
-          if ((waiting >= 3)); then mac=github; else mac=ours; fi
-          echo "mac=$mac" | tee -a "$GITHUB_OUTPUT"
+          mac=$(scripts/ci/pick-mac.py)
+          echo "mac=$mac-$GITHUB_RUN_ATTEMPT" | tee -a "$GITHUB_OUTPUT"
 
   phone:
     needs: touched

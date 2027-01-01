@@ -62,7 +62,9 @@ Future<void> showChannelMenu(BuildContext context, ChannelRow row) {
     row.name,
     [
       if (row.unread || row.mentions > 0)
-        (LucideIcons.checkCheck, 'Mark as read', () => rust.markRead(channelIds: [row.id])),
+        (LucideIcons.checkCheck, 'Mark as read', () => rust.markRead(channelIds: [row.id]))
+      else
+        (LucideIcons.mail, 'Mark as unread', () => rust.markChannelUnread(channelId: row.id)),
       (
         row.favorite ? LucideIcons.starOff : LucideIcons.star,
         row.favorite ? 'Remove from Favorites' : 'Add to Favorites',

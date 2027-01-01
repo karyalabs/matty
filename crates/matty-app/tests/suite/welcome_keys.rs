@@ -44,3 +44,26 @@ fn enter_on_a_choice_makes_it(cx: &mut gpui_kit::TestAppContext) {
     let theme = cx.update(|_, cx| matty_app::settings::get(cx).theme);
     assert_eq!(theme, matty_app::settings::ThemeChoice::Light);
 }
+
+/// The card says to press Ctrl+K, so that goes on from it: the channel picked
+/// there is not left behind the card, and typing lands in its composer.
+#[gpui_kit::test]
+fn the_quick_switcher_takes_over_from_the_welcome(cx: &mut gpui_kit::TestAppContext) {
+    for (keys, channel) in [("enter", "design"), ("escape escape", "general")] {
+        let mut cx = common::main_window(cx, "1");
+        cx.click("Message");
+        cx.dispatch_action(matty_app::welcome::ShowWelcome);
+        cx.settle();
+        cx.press_and_settle("secondary-k");
+        assert!(!cx.has(BUTTON));
+        cx.write_and_settle("design");
+        cx.press_and_settle(keys);
+        assert_eq!(cx.open_row(), channel);
+        cx.write("hello");
+        assert!(
+            cx.message().ends_with("hello"),
+            "{keys}: {:?}",
+            reader::tree(&mut cx).focused().label()
+        );
+    }
+}

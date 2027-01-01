@@ -708,9 +708,10 @@ fn first_content(target: &Target, preview: bool, live: Option<&Live>) -> Option<
         Target::Listing(PoppedListing::Saved) => {
             Some(RightPaneContent::Saved(listed(preview::saved)))
         }
-        Target::Listing(PoppedListing::Mentions) => {
-            Some(RightPaneContent::Mentions(listed(preview::mentions)))
-        }
+        Target::Listing(PoppedListing::Mentions) => Some(RightPaneContent::Mentions {
+            posts: listed(preview::mentions),
+            more: None,
+        }),
         Target::Pinned(channel) | Target::Files(channel) => {
             let model = preview::channel(channel).filter(|_| preview);
             let (channel_name, direct) = match (live.and_then(|live| live.row(channel)), &model) {
@@ -1402,7 +1403,7 @@ impl PopOutView {
                         pane.read(cx).content(),
                         Some(
                             RightPaneContent::Saved(_)
-                                | RightPaneContent::Mentions(_)
+                                | RightPaneContent::Mentions { .. }
                                 | RightPaneContent::Pinned { .. }
                         )
                     )

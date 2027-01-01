@@ -941,6 +941,17 @@ impl Session {
         self.send(Command::MarkUnread { post_id });
     }
 
+    pub fn mark_channel_unread(&self, channel_id: String) {
+        // It stays unread while it is open beside the list.
+        let mut state = lock(&self.state);
+        state.read_to.insert(channel_id.clone(), ALL_READ);
+        drop(state);
+        self.send(Command::MarkChannelUnread {
+            channel_id,
+            after_ms: 0,
+        });
+    }
+
     pub fn set_presence(&self, presence: Presence, busy_until: Option<i64>) {
         let request = Request::SetStatus {
             status: match presence {
@@ -1137,6 +1148,7 @@ impl Session {
 
     pub fn create_channel(&self, name: &str, purpose: &str, private: bool) {
         self.send(Request::CreateChannel {
+            default_category: String::new(),
             team_id: lock(&self.state).team.clone(),
             name: channel_address(name),
             display_name: name.trim().to_owned(),
@@ -2749,6 +2761,7 @@ impl State {
                     }
                     self.max_file_size = server.max_file_size;
                     self.synced_profile = server.synced_profile;
+                    matty_markdown::set_text_rules(matty_model::text_rules::of(&server));
                     self.tags_guests = !server.hide_guest_tags;
                     self.team_rules.know_server(&server);
                     self.groups.can_create = server.custom_groups;
@@ -3030,7 +3043,11 @@ impl State {
                             team_id: self.team.clone(),
                         });
                     }
-                    self.open.insert(id.clone(), (channel, member));
+                    let off = channel.disable_join_leave_messages;
+                    let before = self.open.insert(id.clone(), (channel, member));
+                    if before.is_some_and(|(was, _)| was.disable_join_leave_messages != off) {
+                        channels.insert(id.clone());
+                    }
                     self.ask_roles();
                     about.insert(id);
                 }
@@ -3845,10 +3862,13 @@ impl State {
                 let with_private = with_ephemeral(Some(&posts), private, &id);
                 let posts = with_private.as_deref().unwrap_or(&posts);
                 let Display { joins, threads, .. } = self.me.display;
+                let joins_off = (self.open.get(&id))
+                    .is_some_and(|(channel, _)| channel.disable_join_leave_messages);
                 let shown: Vec<&Post> = posts
                     .iter()
                     .filter(|post| !threads || post.root_id.is_empty() || is_ephemeral(post))
                     .filter(|post| joins || !matty_model::joins::is_others(post, &self.me.id))
+                    .filter(|post| !joins_off || !matty_model::joins::is_membership(post))
                     .collect();
                 self.fill(&id, posts, &shown);
                 let mut rows = self.rows(shown.iter().copied(), read_until);
@@ -4173,7 +4193,7 @@ impl State {
 
     fn locks(&self, me: Option<&User>) -> ProfileLocks {
         let service = me.map_or("", |me| me.auth_service.as_str());
-        let locks = self.synced_profile.locks(service);
+        let locks = self.synced_profile.locks(me.unwrap_or(&User::default()));
         ProfileLocks {
             name: locks.name,
             nickname: locks.nickname,

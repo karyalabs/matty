@@ -38,8 +38,8 @@ use crate::confirm::Confirm;
 use crate::crash::CrashPrompt;
 use crate::dialog_layer::DialogLayer;
 use crate::directory::{
-    AddMembersView, BrowseView, CreateChannelView, DirectoryEvent, JoinTeamView, Like,
-    NewMessageView,
+    AddMembersView, BrowseView, ChannelDraft, CreateChannelView, DirectoryEvent, JoinTeamView,
+    Like, NewMessageView,
 };
 use crate::drafts::{DraftsEvent, DraftsModel, DraftsView};
 use crate::emoji_manager::EmojiManager;
@@ -515,6 +515,8 @@ pub struct MainWindow {
     settings_host: settings_view::SettingsHost,
     /// Something covered the transcripts last frame (#2164).
     was_covered: bool,
+    /// A dialog was open in the last frame.
+    dialog_shown: bool,
     /// This window, for what Settings' pages do in it.
     window_handle: gpui_kit::AnyWindowHandle,
     /// The cache limit last sent to sync.
@@ -1569,6 +1571,7 @@ impl MainWindow {
             dialogs: None,
             settings_host: Default::default(),
             was_covered: false,
+            dialog_shown: false,
             window_handle: window.window_handle(),
             cache_limit_sent: None,
             keywords,
@@ -4216,6 +4219,12 @@ impl MainWindow {
             cx.set_global(about);
             self.account.update(cx, |view, cx| view.refresh_items(cx));
         }
+        if let Some(rules) = update.text_rules.take()
+            && *matty_markdown::text_rules() != rules
+        {
+            matty_markdown::set_text_rules(rules);
+            cx.refresh_windows();
+        }
         if let Some(links) = update.help_links.take() {
             cx.set_global(crate::account::ServerHelp(links));
             self.account.update(cx, |view, cx| view.refresh_items(cx));
@@ -4975,22 +4984,10 @@ impl MainWindow {
             DirectoryEvent::OpenCreate => self.open_create_channel(window, cx),
             DirectoryEvent::Message(profile) => self.message(profile, window, cx),
             DirectoryEvent::MessageGroup(people) => self.message_group(people, window, cx),
-            DirectoryEvent::Create {
-                url,
-                name,
-                purpose,
-                private,
-                like,
-            } => {
-                self.pending_like = like.clone().map(|like| (url.clone(), like));
-                self.create_channel(
-                    name.clone(),
-                    url.clone(),
-                    purpose.clone(),
-                    *private,
-                    window,
-                    cx,
-                )
+            DirectoryEvent::Create(draft) => {
+                let like = draft.like.clone();
+                self.pending_like = like.map(|like| (draft.url.clone(), like));
+                self.create_channel(draft, window, cx)
             }
             DirectoryEvent::FindPeople(term) => self.ask_for_people(term, cx),
         }
@@ -5102,10 +5099,7 @@ impl MainWindow {
     /// preview the row appears under Channels and opens empty.
     fn create_channel(
         &mut self,
-        name: SharedString,
-        url: SharedString,
-        purpose: Option<SharedString>,
-        private: bool,
+        draft: &ChannelDraft,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -5113,10 +5107,11 @@ impl MainWindow {
             if let Some(team_id) = live.team() {
                 live.send(Request::CreateChannel {
                     team_id: team_id.to_string(),
-                    name: url.to_string(),
-                    display_name: name.to_string(),
-                    purpose: purpose.map(|p| p.to_string()).unwrap_or_default(),
-                    private,
+                    name: draft.url.to_string(),
+                    display_name: draft.name.to_string(),
+                    purpose: draft.purpose.as_deref().unwrap_or_default().into(),
+                    default_category: draft.category.to_string(),
+                    private: draft.private,
                 });
             }
             return;
@@ -5124,8 +5119,8 @@ impl MainWindow {
         if !preview::enabled() {
             return;
         }
-        let id = url;
-        let kind = if private {
+        let id = draft.url.clone();
+        let kind = if draft.private {
             crate::sidebar::ChannelKind::Private
         } else {
             crate::sidebar::ChannelKind::Public
@@ -5136,7 +5131,7 @@ impl MainWindow {
             id.clone(),
             id.clone(),
             kind,
-            purpose,
+            draft.purpose.clone(),
         ));
         self.open_channel(id, window, cx);
     }
@@ -5548,14 +5543,17 @@ impl MainWindow {
             purpose: model.purpose.clone(),
             private: model.kind == crate::sidebar::ChannelKind::Private,
             category,
+            default_category: model.default_category.clone(),
         };
         let prefix = self
             .live
             .as_ref()
             .and_then(|live| live.channels_prefix())
             .map(SharedString::from);
+        let categories = self.category_names(cx);
         self.create_channel.update(cx, |view, cx| {
-            view.open_like(prefix, rights, like, window, cx)
+            view.open_like(prefix, rights, like, window, cx);
+            view.set_categories(categories);
         });
     }
 
@@ -5599,6 +5597,15 @@ impl MainWindow {
         self.open_create_channel_named("", window, cx);
     }
 
+    /// The shown team's categories that a channel can go to by default.
+    fn category_names(&self, cx: &App) -> Vec<SharedString> {
+        let sidebar = self.sidebar.read(cx);
+        let categories = sidebar.model().categories.iter();
+        crate::channel_settings::category_names(
+            categories.map(|category| (category.kind, &category.name)),
+        )
+    }
+
     /// The create dialog with `name` typed, as the switcher's "Create
     /// channel" row opens it (#1658).
     pub(super) fn open_create_channel_named(
@@ -5617,8 +5624,11 @@ impl MainWindow {
             .as_ref()
             .and_then(|live| live.channels_prefix())
             .map(SharedString::from);
-        self.create_channel
-            .update(cx, |view, cx| view.open(prefix, rights, name, window, cx));
+        let categories = self.category_names(cx);
+        self.create_channel.update(cx, |view, cx| {
+            view.open(prefix, rights, name, window, cx);
+            view.set_categories(categories);
+        });
     }
 
     fn browse_channels(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -6255,7 +6265,7 @@ impl MainWindow {
 
     fn show_mentions(&mut self, cx: &mut Context<Self>) {
         let posts = in_preview(preview::mentions);
-        self.show_listing(RightPaneContent::Mentions(posts), cx);
+        self.show_listing(RightPaneContent::Mentions { posts, more: None }, cx);
         self.ask_listing(|live| live.show_mentions(), cx);
     }
 
@@ -10197,6 +10207,17 @@ impl Render for MainWindow {
         let covered = self.transcript_covered(cx);
         if std::mem::replace(&mut self.was_covered, covered) && !covered {
             self.view_later(window, cx);
+        }
+        // A shortcut pressed in the palette or the quick switcher may open a
+        // dialog. Both are drawn over dialogs, so they give way to it.
+        let dialog = self.dialog_open(cx);
+        if !std::mem::replace(&mut self.dialog_shown, dialog) && dialog {
+            // Before they are drawn below: focus goes back first, and the
+            // dialog takes it from there.
+            self.palette
+                .update(cx, |palette, cx| palette.give_way(window, cx));
+            self.switcher
+                .update(cx, |switcher, cx| switcher.give_way(window, cx));
         }
         self.file_preview
             .update(cx, |preview, cx| preview.open_pending(window, cx));
