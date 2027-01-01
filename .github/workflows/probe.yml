@@ -1,0 +1,44 @@
+name: Probe (explain-failure)
+on: push
+permissions:
+  contents: read
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          cargo new --lib a && cd a
+          printf 'pub fn a() -> u8 { 300 }\n#[test]\nfn b() { assert_eq!(a(), 1, "::error::not a command"); }\n' > src/lib.rs
+          cargo test
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          cargo new --lib a && cd a
+          printf 'pub fn a() -> u8 { 3 }\n#[test]\nfn b() { assert_eq!(a(), 1, "::error::not a command"); }\n' > src/lib.rs
+          cargo test
+  slow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - run: sleep 300
+  check:
+    if: ${{ !cancelled() }}
+    needs: [rust, tests, slow]
+    runs-on: ubuntu-latest
+    steps:
+      - run: '[ "${{ needs.rust.result }}" = success ]'
+      - if: ${{ failure() }}
+        uses: karyalabs/.github/actions/explain-failure@claude/project-thread-0wj5xt
+  check-with-permission:
+    if: ${{ !cancelled() }}
+    needs: [rust, tests, slow]
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    steps:
+      - run: '[ "${{ needs.rust.result }}" = success ]'
+      - if: ${{ failure() }}
+        uses: karyalabs/.github/actions/explain-failure@claude/project-thread-0wj5xt
