@@ -49,7 +49,7 @@ Fixes a message that could stop the web app. If you host Matty's web app yoursel
 - Damage in the middle of the cache file, as after a power cut or on a failing disk, no longer keeps some channels from loading at every start. Matty notices it, and at the next start begins a new cache with your unsent messages and drafts.
 - After signing in, the badges on Threads and on your teams count the mentions in all your unread threads. Those in threads further down the list, and in teams you had not opened yet, were left out.
 - When others write while Matty starts, a channel's unread number could end up one too high or too low, and a message that arrived just as its channel loaded could give no notification.
-- On a connection that drops often, unread numbers stay right. A message you had read could hide the next one's unread mark, a mention that came while Matty reconnected could go uncounted, and so could messages from before a slow first connection.
+- On a connection that drops often, unread numbers stay right. A message you had read could hide the next one's unread mark, and a mention that came while Matty reconnected could go uncounted.
 - A thread is no longer unread for a reply that was deleted. After a lost connection, Matty counted deleted replies too, and the last one's mark stayed until you opened the thread.
 - A channel's banner changes at once when someone else edits it. Before, you saw the new one after opening another channel and coming back.
 - Phone numbers written as `tel:+1555…`, `ftp://` and `mattermost://` addresses, and the link types your admin added, such as `zoommtg://`, are links.
