@@ -28,12 +28,17 @@ login-no-config = The Mattermost server at { $server } did not share its sign-in
 login-unreachable-web = Can't reach { $server } from this page. Check the address and your connection. If both are fine, the server's admin has to allow { $origin }.
 # In a browser, on an https page, for a server address that starts with http://.
 login-http-from-https = A browser won't let this page talk to { $server } over http. Enter the server's https:// address.
+# { $server } only answers over http. The button under it is login-plain-connect.
+login-plain = { $server } has no secure connection (https). Others on the network could read your password and messages.
+login-plain-connect = Connect anyway
 # The server accepted the name and password but the answer had no session.
 login-session-hidden = { $server } accepted the sign-in but sent no session. Try again, or ask the server's admin.
 # In a browser: "Token" and "CORS exposed headers" are the setting's names in Mattermost's System Console.
 login-session-hidden-web = { $server } accepted the sign-in, but this page isn't allowed to read the session. The server's admin has to add Token to the CORS exposed headers (System Console › Integrations › CORS) and restart the server.
 login-address-empty = Enter your server's address, like chat.example.com.
 login-address-invalid = That does not look like a server address.
+# One word, { $name }, was typed as the address.
+login-address-one-word = Enter the whole address, like { $name }.example.com. For a server on your own network, enter http://{ $name }.
 login-address-scheme = The address has to start with https://.
 login-password-missing = Enter your email or username and password.
 login-code-short = Enter the { $digits }-digit code from your authenticator app.

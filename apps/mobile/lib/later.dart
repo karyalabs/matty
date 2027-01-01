@@ -300,19 +300,13 @@ class const EditScheduledScreen(final ScheduledRow row, {super.key}) extends Sta
   State<EditScheduledScreen> createState() => _EditScheduledScreenState();
 }
 
-class _EditScheduledScreenState extends State<EditScheduledScreen> with ForAccount, Saves {
-  late final _text = TextEditingController(text: widget.row.text);
+class _EditScheduledScreenState extends State<EditScheduledScreen> with Owns, ForAccount, Saves {
+  late final _text = field(widget.row.text);
   late int _at = widget.row.at;
 
   bool _isSaved(MattyCore core) => core.scheduled.any(
     (row) => row.id == widget.row.id && row.text == _text.text && row.at == _at,
   );
-
-  @override
-  void dispose() {
-    _text.dispose();
-    super.dispose();
-  }
 
   Future<void> _pickTime() async {
     final at = await pickSendTime(context, start: .fromMillisecondsSinceEpoch(_at));

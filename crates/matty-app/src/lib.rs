@@ -268,6 +268,13 @@ pub fn run_demo(snapshot: &'static [u8]) {
 /// [`instance`] (#84).
 #[cfg(not(target_family = "wasm"))]
 pub fn run_with_links(links: Vec<String>) {
+    #[cfg(target_os = "linux")]
+    if !on_a_desktop() {
+        // No language is set up yet, and only a terminal shows this.
+        eprintln!("matty: no window can open: neither WAYLAND_DISPLAY nor DISPLAY is set."); // i18n-ignore
+        eprintln!("Start Matty on the desktop itself, not over ssh or in a container."); // i18n-ignore
+        std::process::exit(1);
+    }
     let (links_tx, links_rx) = async_channel::unbounded::<String>();
     for link in links {
         let _ = links_tx.try_send(link);
@@ -1278,9 +1285,45 @@ fn open_main_window(cx: &mut App) {
 fn expect_opened<V: 'static>(opened: Task<gpui_kit::Result<WindowHandle<V>>>, cx: &App) {
     cx.foreground_executor()
         .spawn(async move {
+            #[cfg(target_os = "linux")]
+            if let Err(error) = opened.await {
+                no_window(&format!("{error:#}")).await;
+            }
+            #[cfg(not(target_os = "linux"))]
             opened.await.expect("open the main window");
         })
         .detach();
+}
+
+/// Says that no window opens, and ends the app. On Linux that is nearly
+/// always a computer without a working Vulkan driver. Someone who started
+/// Matty from a menu sees no terminal, so the desktop says it too.
+#[cfg(target_os = "linux")]
+async fn no_window(error: &dyn std::fmt::Display) -> ! {
+    tracing::error!(%error, "the main window did not open");
+    eprintln!(
+        "matty: {}\n\n{}\n\n{error}",
+        t!("window-not-opened"),
+        t!("window-not-opened-detail")
+    );
+    let (clicked, _) = async_channel::unbounded();
+    let desktop = matty_notify::backend::platform(clicked);
+    desktop.show(&matty_notify::Notification {
+        title: t!("window-not-opened").to_string(),
+        body: t!("window-not-opened-detail").to_string(),
+        ..Default::default()
+    });
+    desktop.clear_on_quit().await;
+    std::process::exit(1);
+}
+
+/// Whether there is a desktop to open a window on. Without one, as over `ssh`
+/// or in a container, GPUI runs on without a window and without a word.
+#[cfg(target_os = "linux")]
+fn on_a_desktop() -> bool {
+    ["WAYLAND_DISPLAY", "DISPLAY"]
+        .into_iter()
+        .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
 }
 
 /// Minimizes the main window after its first frame when the system opened
