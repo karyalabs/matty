@@ -222,7 +222,7 @@ fn collect_entity_and_glyph_spans(
 }
 
 /// Runs Mattermost's full source rewrite pipeline (`close_fences_with_trailing_text`,
-/// `image_dimensions`, optional `emoticons_as_emoji_codes`, `mattermost_strong`,
+/// `mattermost_blocks`, `image_dimensions`, optional `emoticons_as_emoji_codes`, `mattermost_strong`,
 /// then a single `pulldown_cmark` pass for entities, emoji, issue-key links, and
 /// hard line breaks / numbered-list splits).
 ///
@@ -248,6 +248,7 @@ pub fn rewrite_source(
     key_rules: &[(&str, &str)],
 ) -> String {
     let body = crate::flavor::close_fences_with_trailing_text(text);
+    let body = crate::blocks::mattermost_blocks(&body);
     let (body, _) = crate::flavor::image_dimensions(&body);
     let body = if emoticons {
         emoticons_as_emoji_codes(&body)
@@ -259,8 +260,8 @@ pub fn rewrite_source(
     let entities = !text.is_ascii() || has_entity_trigger(text);
     let keys = has_key(text, key_rules);
     let breaks = text.contains(['\n', '\r']);
-    if !entities && !keys && !breaks {
-        return body;
+    if !entities && !keys && !breaks && !text.contains('~') {
+        return crate::flavor::strong_beside_words(body);
     }
     let emoji = Emoji {
         known: is_emoji,
@@ -281,7 +282,22 @@ pub fn rewrite_source(
     }
     edits.extend(scan.soft_breaks.iter().map(|&at| (at..at, "  ".to_owned())));
     edits.sort_by_key(|(range, _)| (range.start, range.end));
-    splice(text, edits)
+    // One that starts a channel link is not in the text any more.
+    let linked = |at: usize| {
+        let after = edits.partition_point(|(range, _)| range.end <= at);
+        edits
+            .get(after)
+            .is_some_and(|(range, _)| range.contains(&at))
+    };
+    let tildes: Vec<_> = scan
+        .single_tildes
+        .iter()
+        .filter(|&&at| !linked(at))
+        .map(|&at| (at..at, "\\".to_owned()))
+        .collect();
+    edits.extend(tildes);
+    edits.sort_by_key(|(range, _)| (range.start, range.end));
+    crate::flavor::strong_beside_words(splice(text, edits))
 }
 
 /// The links and emoji images to write into the plain text of `text`.
@@ -332,6 +348,9 @@ struct Scan {
     soft_breaks: Vec<usize>,
     /// The lines of a paragraph that start as a numbered list item does.
     numbered_lines: Vec<usize>,
+    /// The `~` around text that GitHub strikes through and Mattermost, which
+    /// wants two, does not.
+    single_tildes: Vec<usize>,
 }
 
 impl Scan {
@@ -357,6 +376,9 @@ impl Scan {
             }
             scan.end_run(text, current.take());
             match event {
+                Event::Start(Tag::Strikethrough) if !text[range.start..].starts_with("~~") => {
+                    scan.single_tildes.extend([range.start, range.end - 1]);
+                }
                 Event::Start(Tag::Image { .. }) => images += 1,
                 Event::End(TagEnd::Image) => images = images.saturating_sub(1),
                 Event::Start(Tag::Link { .. }) => links += 1,

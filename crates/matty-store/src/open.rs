@@ -18,6 +18,11 @@ use crate::sidebar_cache::SidebarCache;
 /// How long a connection waits for another's write lock before failing.
 pub const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// How long to wait for another Matty that rebuilds the same damaged file. On
+/// a slow disk that takes longer than any write, and without it there is no
+/// cache to open.
+const REBUILD_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// One account's cache: a SQLite connection with Matty's settings applied and
 /// the schema at [`LATEST_VERSION`].
 #[derive(Debug)]
@@ -95,7 +100,7 @@ impl Store {
             if let Some(dir) = path.parent() {
                 std::fs::create_dir_all(dir)?;
             }
-            RebuildLock::take(path).ok()
+            RebuildLock::take(path, BUSY_TIMEOUT).ok()
         };
         if lock.is_some() {
             finish_rebuild(path)?;
@@ -123,7 +128,16 @@ impl Store {
             },
             Ok(store) => return Ok((store, None)),
             Err(error) if error.is_damaged() && lock.is_some() => error,
-            Err(error) => return Err(error),
+            Err(error) => {
+                // Another Matty has the lock, and may be rebuilding it.
+                if error.is_damaged()
+                    && let Ok(lock) = RebuildLock::take(path, REBUILD_TIMEOUT)
+                {
+                    drop(lock);
+                    return Self::open_and_mend(path);
+                }
+                return Err(error);
+            }
         };
         // The new database is whole, with all that comes along, before the
         // damaged one moves: whenever Matty is killed, the next start finds
@@ -526,16 +540,16 @@ impl RebuildLock {
         with_suffix(database, ".rebuild-lock")
     }
 
-    /// Waits for the lock, as long as for a locked database: another Matty
-    /// that hangs must not keep this one from opening. An error then, and where there are no such locks, as on
-    /// some network disks and in the browser.
-    fn take(database: &Path) -> std::io::Result<Self> {
+    /// Waits for the lock, but not for good: another Matty that hangs must
+    /// not keep this one from opening. An error then, and where there are no
+    /// such locks, as on some network disks and in the browser.
+    fn take(database: &Path, wait: Duration) -> std::io::Result<Self> {
         let file = std::fs::OpenOptions::new()
             .create(true)
             .truncate(false)
             .write(true)
             .open(Self::path(database))?;
-        let deadline = web_time::Instant::now() + BUSY_TIMEOUT;
+        let deadline = web_time::Instant::now() + wait;
         loop {
             match file.try_lock() {
                 Ok(()) => return Ok(Self(file)),

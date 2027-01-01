@@ -1123,3 +1123,38 @@ fn my_post_counts_before_posts_read_elsewhere() {
     let m = sidebar::channel_member(conn, "c1", "me").unwrap().unwrap();
     assert_eq!((c.total_msg_count, m.msg_count), (7, 7));
 }
+
+/// A mention counted here has the post's time, which can be past the time the
+/// server gave its own change, when its clocks differ. Its membership still
+/// brings the mentions that were missed.
+#[test]
+fn a_membership_with_more_mentions_since_the_same_view_brings_them() {
+    let store = seeded();
+    let conn = store.conn();
+    let known = ChannelMember {
+        last_viewed_at: 50,
+        last_update_at: 50,
+        mention_count: 0,
+        ..member("town")
+    };
+    sidebar::upsert_channel_members(conn, std::slice::from_ref(&known)).unwrap();
+    let mention = NewPost {
+        create_at: 100,
+        is_root: true,
+        mentions_me: true,
+        ..NewPost::default()
+    };
+    sidebar::count_post(conn, "town", ME, &mention).unwrap();
+    let mentions = |count| {
+        let answer = ChannelMember {
+            last_update_at: 99,
+            mention_count: count,
+            ..known.clone()
+        };
+        sidebar::upsert_channel_members(conn, &[answer]).unwrap();
+        let member = sidebar::channel_member(conn, "town", ME).unwrap().unwrap();
+        member.mention_count
+    };
+    assert_eq!(mentions(0), 1, "from before the mention");
+    assert_eq!(mentions(2), 2, "one was missed");
+}

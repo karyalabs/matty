@@ -6,6 +6,7 @@
 
 mod ast;
 mod autolink;
+mod blocks;
 mod diff;
 mod entities;
 mod fence;

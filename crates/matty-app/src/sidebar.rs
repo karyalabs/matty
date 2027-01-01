@@ -2622,6 +2622,7 @@ impl SidebarView {
                             div()
                                 .text(style::UI, theme.colors.popover_foreground, &theme)
                                 .line_clamp(3)
+                                .text_ellipsis()
                                 // One paragraph: the clamp counts lines, not
                                 // the gaps between them.
                                 .child(

@@ -1172,6 +1172,7 @@ fn note_row(
         div()
             .whitespace_normal()
             .line_clamp(8)
+            .text_ellipsis()
             .text(style::META, theme.colors.popover_foreground, &theme)
             .child(note)
     });

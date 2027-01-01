@@ -1199,3 +1199,23 @@ fn a_flipped_bit_in_the_list_of_tables_costs_nothing_typed() {
     }
     assert!(readable > 10, "{readable}");
 }
+
+/// The other Matty can take longer over the damaged file than a locked
+/// database is waited for, as on a slow disk. This one then waits on.
+#[test]
+fn a_slow_rebuild_elsewhere_is_waited_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("account.sqlite");
+    with_unsent(&path);
+    drop_table(&path, "emoji");
+    let lock = std::fs::File::create(dir.path().join("account.sqlite.rebuild-lock")).unwrap();
+    lock.lock().unwrap();
+    let other = std::thread::spawn(move || {
+        std::thread::sleep(matty_store::BUSY_TIMEOUT + std::time::Duration::from_secs(1));
+        drop(lock);
+    });
+    let (store, rebuilt) = Store::open_or_rebuild(&path).unwrap();
+    other.join().unwrap();
+    assert!(rebuilt.is_some());
+    assert_eq!(outbox::for_channel(store.conn(), "c1").unwrap().len(), 1);
+}

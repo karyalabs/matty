@@ -3289,6 +3289,7 @@ impl Engine {
                     threads: Vec::new(),
                     asked,
                     total: None,
+                    counted: true,
                 });
             }
         });
@@ -5031,7 +5032,8 @@ impl Engine {
                 threads,
                 asked,
                 total,
-            } => self.threads_loaded(team_id, threads, asked, total, dirty)?,
+                counted,
+            } => self.threads_loaded(team_id, threads, asked, total, counted, dirty)?,
             Loaded::Sent {
                 pending_post_id,
                 post,
@@ -9440,6 +9442,7 @@ mod tests {
             threads: Vec::new(),
             asked: 0,
             total: Some(0),
+            counted: true,
         };
         let answered = |engine: &Engine| engine.thread_list_pages["t1"].answered;
         write(&mut engine, answer());

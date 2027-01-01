@@ -688,7 +688,6 @@ async fn a_message_from_before_the_first_socket_counts() {
     let (sync, changes) = town.start(&["c001"]);
     wait_for!(changes, ChangeSet::Connection(Connection::Resynced));
     town.add(post("missed", "c000", 100_000));
-    town.socket_late.store(false, Ordering::Relaxed);
 
     let store = Store::open(&town.cache()).unwrap();
     let count = || {
@@ -696,6 +695,7 @@ async fn a_message_from_before_the_first_socket_counts() {
         channel.unwrap().total_msg_count
     };
     assert_eq!(count(), 1);
+    town.socket_late.store(false, Ordering::Relaxed);
     assert!(until(async || count() == 2).await, "it is not unread");
     town.quit(sync, changes).await;
 }

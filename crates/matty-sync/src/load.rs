@@ -293,6 +293,8 @@ pub(crate) enum Loaded {
         /// The server's count of the team's followed threads, when the
         /// answer carried it.
         total: Option<i64>,
+        /// Its unread replies are right, so the cursor may move past it.
+        counted: bool,
     },
     /// A team's unread threads, for its badge, when the cache had none beyond
     /// the first page of its list.
@@ -1250,16 +1252,18 @@ pub(crate) async fn posts_around(
 
 /// A team's followed threads that changed since `since`, page after page, so
 /// that the cursor may move past all of them. Without `since`, the first
-/// page: the list loads the rest as it scrolls.
+/// page: the list loads the rest as it scrolls. `false` with the answer when
+/// its unread replies may count deleted ones.
 pub(crate) async fn threads_since(
     client: &Client,
     user_id: &str,
     team_id: &str,
     since: Option<i64>,
-) -> Result<UserThreads, ApiError> {
+) -> Result<(UserThreads, bool), ApiError> {
     let Some(since) = since else {
         let query = ThreadsQuery::default();
-        return client.user_threads(user_id, team_id, &query).await;
+        let page = client.user_threads(user_id, team_id, &query).await?;
+        return Ok((page, true));
     };
     let query = |deleted| ThreadsQuery {
         // The server follows a thread for the user a little after the reply
@@ -1279,9 +1283,9 @@ pub(crate) async fn threads_since(
         let counted = match all_threads(client, user_id, team_id, query(false)).await {
             Ok(counted) => counted,
             Err(error) => {
-                // Better a count too high than no thread at all.
+                // Better a count too high until the next time than no thread.
                 tracing::warn!(%team_id, %error, "could not count the unread replies");
-                return Ok(changed);
+                return Ok((changed, false));
             }
         };
         let mut counted: HashMap<_, _> = (counted.threads.into_iter())
@@ -1294,7 +1298,7 @@ pub(crate) async fn threads_since(
         }
         changed.threads.extend(counted.into_values());
     }
-    Ok(changed)
+    Ok((changed, true))
 }
 
 /// The threads of `query`, page after page.
@@ -1443,13 +1447,14 @@ pub(crate) async fn thread_list(
     asked: usize,
     results: &UnboundedSender<Loaded>,
 ) -> Result<(), ApiError> {
-    let page = threads_since(client, user_id, &team_id, since).await?;
+    let (page, counted) = threads_since(client, user_id, &team_id, since).await?;
     let all = since.is_none() && page.total <= page.threads.len() as i64;
     let _ = results.send(Loaded::Threads {
         team_id: team_id.clone(),
         threads: page.threads,
         asked,
         total: Some(page.total),
+        counted,
     });
     if !unread {
         return Ok(());

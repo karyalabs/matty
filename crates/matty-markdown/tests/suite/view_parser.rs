@@ -46,6 +46,11 @@ fn outline(node: &Node, out: &mut String) {
         Node::Break(_) => out.push('/'),
         Node::Text(text) => out.push_str(&text.value),
         Node::Link(_) => block("link", node, out),
+        Node::Strong(_) => block("b", node, out),
+        Node::Delete(_) => block("s", node, out),
+        Node::Heading(_) => block("h", node, out),
+        Node::Table(_) => block("table", node, out),
+        Node::TableRow(_) => block("row", node, out),
         _ => children(node, out),
     }
 }
@@ -162,19 +167,110 @@ fn a_long_fence_holds_shorter_ones_as_code() {
     }
 }
 
-/// `markdown` 1.0.0 panicked on these, which nothing can catch on the web.
-/// Now it gives an error, and the message shows as plain text.
+/// The blocks Mattermost's own web app makes of these, read off its page:
+/// its parser differs from CommonMark in where a list ends and what nests.
 #[test]
-fn a_mismatch_is_an_error_and_not_a_panic() {
+fn lists_end_and_nest_as_in_mattermost() {
+    for (text, shown) in [
+        ("- a\n- b\nThanks", "ul(p(a) p(b)) p(Thanks)"),
+        ("- a\n  more", "ul(p(a/more))"),
+        ("- a\n more", "ul(p(a/more))"),
+        ("1. a\nthen\n2. b", "ol1(p(a)) p(then) ol2(p(b))"),
+        ("- a\n**b**", "ul(p(a)) p(b(b))"),
+        ("1. a\n  - b\n  - c\n2. d", "ol1(p(a) ul(p(b) p(c)) p(d))"),
+        ("1. a\n - b\n2. c", "ol1(p(a) ul(p(b)) p(c))"),
+        ("10. a\n   - b\n11. c", "ol10(p(a) ul(p(b)) p(c))"),
+        ("1. a\n 1. b\n 2. c\n2. d", "ol1(p(a) ol1(p(b) p(c)) p(d))"),
+        (
+            "- a\n - b\n  - c\n   - d",
+            "ul(p(a) ul(p(b) p(c) ul(p(d))))",
+        ),
+        ("- a\n    - b\n    - c", "ul(p(a) ul(p(b) p(c)))"),
+        ("- a\n   1. b\n   2. c", "ul(p(a) ol1(p(b) p(c)))"),
+        ("   1. a\n   2. b", "ol1(p(a) p(b))"),
+        (
+            "1. a\n  ```\n  x\n    y\n  ```\n2. b",
+            "ol1(p(a) code(x\n  y) p(b))",
+        ),
+        ("- ```\nx\n```\n- b", "ul(code(x) p(b))"),
+        (
+            "| a | b |\n|--|--|\n| 1 | 2 |\nend",
+            "table(row(ab) row(12)) p(end)",
+        ),
+        // Code is left alone.
+        (
+            "```\n- a\n - b\n> c\n1) d\n#\n```",
+            "code(- a\n - b\n> c\n1) d\n#)",
+        ),
+    ] {
+        assert_eq!(read(text), shown, "{text:?}");
+    }
+}
+
+/// What only CommonMark reads as markup shows as it was typed.
+#[test]
+fn nothing_typed_goes_missing() {
+    for (text, shown) in [
+        ("-", "p(-)"),
+        ("#", "p(#)"),
+        (">", "p(>)"),
+        ("8)", "p(8))"),
+        ("a\n-", "p(a/-)"),
+        ("1) a\n2) b", "p(1) a/2) b)"),
+        ("- 1) a", "ul(p(1) a))"),
+        ("# #1 thing", "h(#1 thing)"),
+        ("~5 to 10~", "p(~5 to 10~)"),
+        ("~~5~~", "p(s(5))"),
+        ("[todo]: call", "p([todo]: call)"),
+        ("C:\\dir\\\nx", "p(C:\\dir\\/x)"),
+        ("```npm i", "p(```npm i)"),
+        ("- ```npm i", "ul(p(```npm i))"),
+        ("```one\ntwo```", "code(one\ntwo)"),
+        ("```one\ntwo``` three", "code(one\ntwo) p(three)"),
+        ("```js\none```", "code(one)"),
+        ("```\none", "code(one)"),
+    ] {
+        assert_eq!(read(text), shown, "{text:?}");
+    }
+}
+
+#[test]
+fn bold_may_touch_a_word() {
+    for (text, shown) in [
+        ("**Note:**read", "p(b(Note:)read)"),
+        ("- **Note:**read", "ul(p(b(Note:)read))"),
+        ("see**(here)**", "p(see b((here)))"),
+        ("**a:**b and **c**", "p(b(a:)b and b(c))"),
+        ("**a:**b @ana", "p(b(a:)b link(@ana))"),
+        (
+            "**Docs:**https://a.example",
+            "p(b(Docs:) link(https://a.example))",
+        ),
+    ] {
+        assert_eq!(read(text), shown, "{text:?}");
+    }
+}
+
+#[test]
+fn a_link_after_any_mark_stays_whole() {
+    assert_eq!(
+        read("Docs:https://a.example/#setup"),
+        "p(Docs: link(https://a.example/#setup))"
+    );
+}
+
+/// `markdown` 1.0.0 panicked on these, which nothing can catch on the web:
+/// the whole app stopped for everyone who saw the message.
+#[test]
+fn lists_with_an_open_code_block_are_read() {
     for text in [
         "- ```x\n1. y",
         "- ```x\n  z\n3. y",
         "- ```x\n    - z\n1. - y\n\n```\n   - z\n``` x",
         "| a | b |\n|--|---|\n| 1 | 2 |\n- > --",
     ] {
+        read(text);
+        // Nor does text that wasn't rewritten stop it.
         let _ = markdown::to_mdast(text, &markdown::ParseOptions::gfm());
-        let source =
-            matty_markdown::rewrite_source(text, true, &|_| true, &|_| None, &|_| None, &[]);
-        let _ = markdown::to_mdast(&source, &markdown::ParseOptions::gfm());
     }
 }
