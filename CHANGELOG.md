@@ -18,6 +18,8 @@ Fixed, Removed.
 - A thread is no longer unread for a reply that was deleted. After a lost connection, Matty counted deleted replies too, and the last one's mark stayed until you opened the thread.
 - When two Mattys start with the same damaged cache on a slow disk, the second waits until the first has repaired it. It used to give up after 5 seconds and run without a cache.
 - The quick switcher no longer lists a channel you have just read as unread.
+- Older messages that could not load because the connection dropped load by themselves once it is back. They waited for a press on "Retry".
+- When the server kept failing while a channel's older and newer messages were both missing, Matty asked for them again without end. Now it stops and offers "Retry".
 - **Next unread** at the end of a channel stays inside a narrow pane when it names a group message with many people. Both of its ends were cut off before.
 - In a form from an integration, a button that opens another form looks like a button again, and shows when the keyboard is on it.
 - In a narrow window, **Settings** explains each choice in full. Longer explanations were cut off after two lines.
