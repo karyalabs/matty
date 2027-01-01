@@ -2525,8 +2525,22 @@ fn header_line(
 
 /// Finds a shown post by id in one view, for a copy of whole messages:
 /// `None` once the view is gone, `Some(None)` for a post it doesn't show.
-type CopyLookup =
-    Rc<dyn Fn(&str, &App) -> Option<Option<(SharedString, Vec<crate::embeds::QuotedPost>)>>>;
+type CopyLookup = Rc<dyn Fn(&str, &App) -> Option<Option<CopiedPost>>>;
+
+/// A post's Markdown and the posts it quotes.
+type CopiedPost = (SharedString, Vec<crate::embeds::QuotedPost>);
+
+fn copied_post(post: &Post) -> CopiedPost {
+    let quoted = post
+        .embeds
+        .iter()
+        .filter_map(|embed| match embed {
+            crate::embeds::Embed::Permalink(quoted) => Some(quoted.clone()),
+            _ => None,
+        })
+        .collect();
+    (post.body.clone(), quoted)
+}
 
 thread_local! {
     /// The views that draw message rows, by entity id
@@ -2550,17 +2564,7 @@ pub(crate) fn register_copy_host<V: 'static>(
             host,
             Rc::new(move |id: &str, cx: &App| {
                 let view = view.upgrade()?;
-                Some(find(view.read(cx), id).map(|post| {
-                    let quoted = post
-                        .embeds
-                        .iter()
-                        .filter_map(|embed| match embed {
-                            crate::embeds::Embed::Permalink(quoted) => Some(quoted.clone()),
-                            _ => None,
-                        })
-                        .collect();
-                    (post.body.clone(), quoted)
-                }))
+                Some(find(view.read(cx), id).map(copied_post))
             }),
         );
     });
@@ -2584,19 +2588,43 @@ pub(crate) fn copy_source_key<H: 'static>(
 /// What a copy of the whole message under `key` takes, from the view that
 /// drew it; `None` when that view or post is gone.
 fn resolve_copy_source(key: &str, cx: &App) -> Option<crate::ui::message::CopySource> {
-    let (host, id) = key.split_once(':')?;
-    let host: u64 = host.parse().ok()?;
+    let (host, id) = copy_source_parts(key)?;
     let lookup = COPY_HOSTS.with_borrow(|hosts| hosts.get(&host).cloned())?;
-    let (body, quoted) = lookup(id, cx)??;
+    Some(copy_source_of(lookup(id, cx)??, cx))
+}
+
+/// The view and the post a [`copy_source_key`] names.
+fn copy_source_parts(key: &str) -> Option<(u64, &str)> {
+    let (host, id) = key.split_once(':')?;
+    Some((host.parse().ok()?, id))
+}
+
+fn copy_source_of((body, quoted): CopiedPost, cx: &App) -> crate::ui::message::CopySource {
     // The text as it reads, to tell a selection that reaches the last word:
     // the body, then the quoted posts drawn under it.
     let text = std::iter::once(plain_text(&body))
         .chain(quoted.iter().map(|quoted| plain_text(&quoted.message)))
         .collect::<Vec<_>>()
         .join("\n");
-    Some(crate::ui::message::CopySource {
+    crate::ui::message::CopySource {
         source: copy_source(&body, &quoted, cx),
         text,
+    }
+}
+
+/// What a copy of the selection takes, asked inside `host`'s own update:
+/// there [`resolve_copy_source`] can't look up the posts of `host`, as
+/// reading a view while it is updated panics.
+pub(crate) fn selected_text<H: PostHost>(
+    host: &H,
+    window: &mut Window,
+    cx: &mut Context<H>,
+) -> String {
+    let text = gpui_kit::base::TextSelection::selected_text(window, cx);
+    let own = cx.entity_id().as_u64();
+    crate::ui::message::apply_copy_prefixes_with(&text, |key| match copy_source_parts(key)? {
+        (view, id) if view == own => Some(copy_source_of(copied_post(host.shown_post(id)?), cx)),
+        _ => resolve_copy_source(key, cx),
     })
 }
 

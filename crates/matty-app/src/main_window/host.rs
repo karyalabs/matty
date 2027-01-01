@@ -468,7 +468,7 @@ impl WindowHost for MainWindow {
                     );
                 }
             }
-            ChannelEvent::WantChannels => self.want_channels(),
+            ChannelEvent::WantChannels => self.want_channels(cx),
             ChannelEvent::ToggleFavorite(favorite) => {
                 self.set_favorite(here, *favorite, cx);
                 self.refresh_channel_info(cx);

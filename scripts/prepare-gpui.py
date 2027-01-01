@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Materialize Matty's pinned GPUI in one shallow fetch, and the crates.io
-crates Matty patches (gpui-base, cosmic-text, fontdb, syntect, onig_sys and
-wgpu-hal), and unpack Karya PDF, which shows PDFs. Warm runs work
+crates Matty patches (gpui-base, cosmic-text, fontdb, syntect, onig_sys,
+wgpu-hal and markdown), and unpack Karya PDF, which shows PDFs. Warm runs work
 offline."""
 import hashlib
 import io
@@ -22,7 +22,7 @@ TARGET = ROOT / "vendor/gpui"
 # where Kit has no option for what Matty needs, the text library GPUI uses on
 # Linux and the web, what finds the fonts for it, the code highlighter, the
 # regular expression library it runs on, what talks to the graphics driver on
-# Linux and the web, and D-Bus on Linux. The [patch] in Cargo.toml drops each
+# Linux and the web, and what reads Markdown. The [patch] in Cargo.toml drops each
 # from Cargo.lock, so the checksum of the version Matty patches is kept here.
 CRATES = {
     "cosmic-text": {
@@ -33,6 +33,9 @@ CRATES = {
     },
     "gpui-base": {
         "1.1.0": "3de2f30a2c48143ede7656e7aab45684e39734f2f9eb087f4df2c71ac520c594",
+    },
+    "markdown": {
+        "1.0.0": "a5cab8f2cadc416a82d2e783a1946388b31654d391d1c7d92cc1f03e295b1deb",
     },
     "onig_sys": {
         "69.9.3": "1e68317604e77e53b85896388e1a803c1d21b74c899ec9e5e1112db90735edd7",

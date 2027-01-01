@@ -354,3 +354,42 @@ fn selected_words_offer_to_be_quoted(cx: &mut TestAppContext) {
     assert_eq!(draft(&mut cx).trim_end(), "> Here");
     assert!(!offered(&mut cx));
 }
+
+/// The menu and Quote read the selection while the view that draws the
+/// messages is updated, also when it takes in whole ones.
+#[gpui_kit::test]
+fn the_menu_opens_over_a_selection_of_whole_messages(cx: &mut TestAppContext) {
+    let mut cx = open(cx);
+    let first = message(&mut cx, "Here is the doc Jonas");
+    let last = message(&mut cx, "Sidebar mockups for the review");
+    let to = point(last.left() + px(120.), last.top() + px(8.));
+    press(
+        &mut cx,
+        point(first.left() + px(1.), first.top() + px(8.)),
+        1,
+    );
+    drag_to(&mut cx, to);
+    release(&mut cx, to, 1);
+
+    let whole = message(&mut cx, "On it. Code blocks");
+    let at = point(whole.left() + px(60.), whole.top() + px(8.));
+    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+    cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+    cx.settle();
+    assert!(cx.has("Copy link"), "the menu is open");
+    let below = cx.bounds("Copy link").bottom();
+    let more = cx
+        .all("More")
+        .into_iter()
+        .map(|item| item.bounds().center());
+    let more = more
+        .into_iter()
+        .find(|at| at.y > below)
+        .expect("the menu's More");
+    click(&mut cx, more, 1);
+    let quote = cx.center("Quote");
+    click(&mut cx, quote, 1);
+    let draft = draft(&mut cx);
+    assert!(draft.starts_with("> On it. Code blocks"), "{draft}");
+    assert!(draft.contains("> let theme"), "{draft}");
+}

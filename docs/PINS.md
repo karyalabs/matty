@@ -269,6 +269,16 @@ showed one letter on Linux and the web.
 text box to the left, from its right edge. The words after a tab were pushed
 right, over the ones before it. Matty's own fix, not yet proposed upstream.
 
+`10-unreadable-markdown-as-text.patch` shows a message as plain text when the
+Markdown parser gives an error, as it already did after a panic. It goes with
+`patches/markdown`.
+
+The script prepares `markdown`, which reads messages, from `patches/markdown`.
+`01-no-panic-on-a-mismatch.patch`: 1.0.0 panics on some lists that hold an open
+code block (wooorm/markdown-rs#275), and a panic ends the web app. It is an
+error now. 1.0.0 is its newest release; drop the patch with the one that fixes
+it.
+
 It also unpacks [Karya PDF](https://github.com/karyalabs/karya-pdf), which
 shows PDF attachments, in ignored `vendor/karya-pdf`. A release there holds
 the source of its Rust crates and of the hayro-interpret they change; the

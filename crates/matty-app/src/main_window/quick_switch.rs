@@ -131,7 +131,7 @@ impl MainWindow {
     }
 
     /// Asks for the team's public channels the user is not in, once a team.
-    pub(super) fn want_channels(&mut self) {
+    pub(super) fn want_channels(&mut self, cx: &mut Context<Self>) {
         if let Some(live) = &self.live
             && let Some(team) = live.team()
             && self.others_asked.as_deref() != Some(team)
@@ -140,6 +140,8 @@ impl MainWindow {
             live.send(matty_sync::Command::Browse {
                 team_id: team.to_string(),
             });
+            self.switcher
+                .update(cx, |switcher, cx| switcher.await_channels(cx));
         }
     }
 
@@ -327,7 +329,7 @@ impl MainWindow {
             SwitcherEvent::OpenInSplit(id) => self.open_in_split(id.clone(), window, cx),
             SwitcherEvent::Message(user) => self.message_picked(user.clone(), window, cx),
             SwitcherEvent::FindPeople(name) => self.find_people(name, cx),
-            SwitcherEvent::WantChannels => self.want_channels(),
+            SwitcherEvent::WantChannels => self.want_channels(cx),
             SwitcherEvent::Join(id) => {
                 self.picked_channel = Some(id.clone());
                 self.join_channel(id.clone(), window, cx);

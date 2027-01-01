@@ -209,6 +209,28 @@ fn someone_new_is_found_and_messaged(cx: &mut TestAppContext) {
     assert!(in_composer(cx));
 }
 
+/// The team's public channels, for the switcher to offer.
+fn directory() -> ChangeSet {
+    let public = |id: &str, name: &str, delete_at: i64| matty_api::models::Channel {
+        id: id.into(),
+        kind: "O".into(),
+        name: name.to_lowercase().replace(' ', "-"),
+        display_name: name.into(),
+        delete_at,
+        ..Default::default()
+    };
+    ChangeSet::Directory {
+        team_id: "t1".into(),
+        channels: Arc::from(vec![
+            public("zeppelin", "zeppelin", 0),
+            public("zephyr", "Zephyr Team", 0),
+            public("old", "Zep Old", 1),
+            public("random", "Random", 0),
+        ]),
+        members: Arc::default(),
+    }
+}
+
 /// A public channel the user is not in: typing finds it, Enter joins it, and
 /// the caret is in its box once it is there.
 #[gpui_kit::test]
@@ -223,24 +245,7 @@ fn a_channel_not_joined_is_found_and_joined(cx: &mut TestAppContext) {
     assert_eq!(asked(cx), 0, "still typing");
     pause(cx);
     assert_eq!(asked(cx), 1);
-    let public = |id: &str, name: &str, delete_at: i64| matty_api::models::Channel {
-        id: id.into(),
-        kind: "O".into(),
-        name: name.to_lowercase().replace(' ', "-"),
-        display_name: name.into(),
-        delete_at,
-        ..Default::default()
-    };
-    let directory = ChangeSet::Directory {
-        team_id: "t1".into(),
-        channels: Arc::from(vec![
-            public("zeppelin", "zeppelin", 0),
-            public("zephyr", "Zephyr Team", 0),
-            public("old", "Zep Old", 1),
-            public("random", "Random", 0),
-        ]),
-        members: Arc::default(),
-    };
+    let directory = directory();
     comes(&view, &directory, cx);
     comes(&view, &found("zep", &[]), cx);
     let listed = rows(cx);
@@ -269,6 +274,40 @@ fn a_channel_not_joined_is_found_and_joined(cx: &mut TestAppContext) {
     assert_eq!(selected(&view, cx).as_deref(), Some("zephyr"));
     assert!(in_composer(cx));
     assert_eq!(asked(cx), 1, "once a team");
+}
+
+/// The people can be answered before the channels: the list waits for both
+/// before its first row is the search.
+#[gpui_kit::test]
+fn a_channel_that_comes_after_the_people_is_first(cx: &mut TestAppContext) {
+    for typed in ["zephyr", "~zephyr"] {
+        let (view, cx) = launch(&[], cx);
+        cx.simulate_keystrokes("secondary-k");
+        types(typed, cx);
+        pause(cx);
+        comes(&view, &found("zephyr", &[]), cx);
+        let looking = rows(cx);
+        assert!(looking.len() == 1 && looking[0].starts_with("Looking for"));
+        comes(&view, &directory(), cx);
+        assert_eq!(rows(cx)[0], "Zephyr Team");
+        assert_eq!(highlighted(&view, cx).as_deref(), Some("Zephyr Team"));
+        cx.update(|_, cx| cx.set_global(crate::channel::OtherChannels::default()));
+    }
+}
+
+/// Channels that don't come are not waited for longer than a moment, nor
+/// again while the user types on.
+#[gpui_kit::test]
+fn the_channels_are_waited_for_a_moment(cx: &mut TestAppContext) {
+    let (view, cx) = launch(&[], cx);
+    cx.simulate_keystrokes("secondary-k");
+    types("~zephyr", cx);
+    assert_eq!(rows(cx), ["Looking for channels…"]);
+    cx.executor().advance_clock(Duration::from_millis(1010));
+    cx.run_until_parked();
+    assert_ne!(rows(cx)[0], "Looking for channels…");
+    types("x", cx);
+    assert!(highlighted(&view, cx).is_some());
 }
 
 /// Someone the user talks to is listed once, by their conversation and
@@ -328,6 +367,7 @@ fn scattered_letters_give_way_to_a_name(cx: &mut TestAppContext) {
     types("zed", cx);
     assert_eq!(rows(cx), ["Looking for people…"]);
     pause(cx);
+    comes(&view, &directory(), cx);
     let people = [("dm-zara-user", "Zara Edd"), ZED[0]];
     comes(&view, &found("zed", &people), cx);
     assert_eq!(rows(cx)[..3], ["Zara Edd", "Zed Last", SEARCH]);
@@ -437,6 +477,7 @@ fn nothing_found_is_said_after_the_answer(cx: &mut TestAppContext) {
     types("zed", cx);
     assert_eq!(rows(cx), ["Looking for people…"]);
     pause(cx);
+    comes(&view, &directory(), cx);
     comes(&view, &found("zed", &[]), cx);
     assert_eq!(rows(cx)[0], SEARCH);
     // Nobody called "zed" is called "zedx" either.

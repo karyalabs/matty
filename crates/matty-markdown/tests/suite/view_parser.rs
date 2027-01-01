@@ -161,3 +161,20 @@ fn a_long_fence_holds_shorter_ones_as_code() {
         assert_eq!(read(&text), shown, "{text:?}");
     }
 }
+
+/// `markdown` 1.0.0 panicked on these, which nothing can catch on the web.
+/// Now it gives an error, and the message shows as plain text.
+#[test]
+fn a_mismatch_is_an_error_and_not_a_panic() {
+    for text in [
+        "- ```x\n1. y",
+        "- ```x\n  z\n3. y",
+        "- ```x\n    - z\n1. - y\n\n```\n   - z\n``` x",
+        "| a | b |\n|--|---|\n| 1 | 2 |\n- > --",
+    ] {
+        let _ = markdown::to_mdast(text, &markdown::ParseOptions::gfm());
+        let source =
+            matty_markdown::rewrite_source(text, true, &|_| true, &|_| None, &|_| None, &[]);
+        let _ = markdown::to_mdast(&source, &markdown::ParseOptions::gfm());
+    }
+}
