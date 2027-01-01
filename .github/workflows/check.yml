@@ -84,6 +84,7 @@ jobs:
       - uses: ./.github/actions/build-cache
         with:
           name: check-linux
+          vendored: all
       - run: python3 scripts/prepare-gpui.py
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -122,6 +123,7 @@ jobs:
       - uses: ./.github/actions/build-cache
         with:
           name: check-macos
+          vendored: all
       - run: python3 scripts/prepare-gpui.py
       - name: The app icon compiles with actool
         run: scripts/macos-icon "$RUNNER_TEMP/icon"

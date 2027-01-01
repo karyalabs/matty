@@ -10,6 +10,11 @@ inputs:
   save:
     description: Whether this job saves the cache. Only master's caches reach other branches.
     default: ${{ github.ref == 'refs/heads/master' }}
+  vendored:
+    description: >-
+      "all" keeps every patched crate, not only GPUI's. GPUI is built on some of
+      the others, so without them it is built again whatever is kept.
+    default: gpui
 runs:
   using: composite
   steps:
@@ -33,16 +38,22 @@ runs:
         save-if: ${{ inputs.save }}
     # Before it saves, rust-cache deletes what was built from this checkout.
     # vendor/gpui is in the checkout too, and rebuilding it rebuilds every
-    # crate that uses it, so keep it here. This step comes after rust-cache,
-    # so it saves first.
+    # crate that uses it, so keep it here, and the other patched crates with it. This
+    # step comes after rust-cache, so it saves first.
     - if: runner.environment == 'github-hosted'
       id: gpui
       shell: bash
+      env:
+        VENDORED: ${{ inputs.vendored }}
       # Only crates from crates.io have a checksum, so a new version of Matty
       # does not change this.
       run: |
         crates=$(grep '^checksum' Cargo.lock | git hash-object --stdin)
-        echo "key=gpui-${{ inputs.name }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('patches/**', 'rust-toolchain.toml') }}-$crates" >> "$GITHUB_OUTPUT"
+        name="gpui-${{ inputs.name }}-${{ runner.os }}-${{ runner.arch }}-"
+        # Without a cache for just these crates, an older one still has most.
+        # Cargo builds again what differs.
+        if [[ "$VENDORED" == all ]]; then echo "older=$name" >> "$GITHUB_OUTPUT"; fi
+        echo "key=$name${{ hashFiles('patches/**', 'rust-toolchain.toml') }}-$crates" >> "$GITHUB_OUTPUT"
         {
           echo "paths<<END"
           echo "${{ runner.temp }}/vendor-times"
@@ -50,6 +61,15 @@ runs:
             echo "target/*/$part/*gpui*"
             echo "target/*/*/$part/*gpui*"
           done
+          if [[ "$VENDORED" == all ]]; then
+            # Cargo.lock gives no source for what is built from a folder. Cargo
+            # has one folder in build/ for each crate.
+            awk '/^name = /{name=$3} /^source = /{name=""} /^$/{if (name) print name; name=""} END{if (name) print name}' Cargo.lock |
+              tr -d '"' | grep -v '^matty' | while read -r crate; do
+                echo "target/*/build/$crate"
+                echo "target/*/*/build/$crate"
+              done
+          fi
           echo "END"
         } >> "$GITHUB_OUTPUT"
     - if: runner.environment == 'github-hosted' && inputs.save == 'true'
@@ -62,3 +82,4 @@ runs:
       with:
         path: ${{ steps.gpui.outputs.paths }}
         key: ${{ steps.gpui.outputs.key }}
+        restore-keys: ${{ steps.gpui.outputs.older }}
