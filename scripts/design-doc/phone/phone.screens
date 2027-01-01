@@ -60,6 +60,7 @@ writing-add-to-message | Add to message | demo | tap:Engineering; tap:~Add to me
 writing-saved-replies-empty | Saved replies, empty | demo | tap:Engineering; tap:~Add to message; tap:Saved replies
 writing-new-saved-reply | New saved reply | demo | tap:Engineering; tap:~Add to message; tap:Saved replies; tap:New | keyboard
 writing-message-written | Message written | demo | tap:Engineering; type:I can take that one. | typing
+writing-send-a-reply | Send a reply, other ways | demo | tap:Formatting Tour; tap:3 replies; type:Booked the room for Friday; hold:~Send
 writing-suggesting-people | Suggesting people | demo | tap:Engineering; type:@ | typing
 writing-suggesting-channels | Suggesting channels | demo | tap:Engineering; type:~ | typing
 writing-suggesting-emoji | Suggesting emoji | demo | tap:Engineering; type::ta | typing
