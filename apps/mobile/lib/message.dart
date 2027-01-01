@@ -32,6 +32,7 @@ import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/choices.dart' show OwnLink, newLinksIn;
 import 'src/rust/api/integrations.dart' as rust show dismiss;
 import 'src/rust/api/rows.dart';
+import 'src/rust/api/writing.dart' show tasksIn, tickTasks;
 import 'versions.dart';
 
 /// One message. Holding it opens its menu.
@@ -45,6 +46,9 @@ class const Message(
 
   /// Opens it ready to write in.
   required final VoidCallback? onReply,
+
+  /// Puts it in the box as a quote. Null where the user may not write.
+  required final VoidCallback? onQuote,
   required final VoidCallback onEdit,
   required final VoidCallback onDelete,
 }) extends StatelessWidget {
@@ -79,8 +83,14 @@ class const Message(
         Icon(LucideIcons.pin, size: 16, color: colors.onSurfaceVariant, semanticLabel: 'Pinned'),
     ];
     final sent = !post.sending && post.failed == null && !post.private;
-    void menu() =>
-        showMessageMenu(context, post, onReply: onReply, onEdit: onEdit, onDelete: onDelete);
+    void menu() => showMessageMenu(
+      context,
+      post,
+      onReply: onReply,
+      onQuote: onQuote,
+      onEdit: onEdit,
+      onDelete: onDelete,
+    );
     final message = InkWell(
       // As in Mattermost's own app.
       onTap: sent && !post.system && post.hidden == null ? onOpenThread : null,
@@ -1109,11 +1119,68 @@ Future<void> remind(BuildContext context, String postId) async {
   if (context.mounted) say(context, 'You will be reminded ${when.coming(context)}');
 }
 
+/// Lets the user tick the tasks in a message of theirs, which edits it.
+Future<void> _tickTasks(BuildContext context, PostRow post) async {
+  final core = Core.read(context);
+  final account = core.account;
+  final text = await openSheet<String>(context, (_) => _TasksSheet(post.source));
+  if (text == null || !core.goesTo(account, 'Tick it again.')) return;
+  rust.editMessage(
+    account: account,
+    postId: post.id,
+    message: text,
+    removed: const [],
+    added: const [],
+  );
+}
+
+/// The tasks in [source]. It closes with the text they make.
+class const _TasksSheet(final String source) extends StatefulWidget {
+  @override
+  State<_TasksSheet> createState() => _TasksSheetState();
+}
+
+class _TasksSheetState extends State<_TasksSheet> {
+  late final _tasks = tasksIn(text: widget.source);
+  late final _ticks = [for (final task in _tasks) task.ticked];
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = ColorScheme.of(context);
+    final text = tickTasks(text: widget.source, ticks: _ticks);
+    return SheetRows([
+      const SheetTitle('Tick tasks', about: 'This edits the message for everyone.'),
+      for (final (index, task) in _tasks.indexed)
+        Semantics(
+          checked: _ticks[index],
+          child: PickRow(
+            task.text,
+            chosen: false,
+            leading: Icon(
+              _ticks[index] ? LucideIcons.squareCheck : LucideIcons.square,
+              size: 20,
+              color: _ticks[index] ? colors.primary : colors.onSurfaceVariant,
+            ),
+            onTap: () => setState(() => _ticks[index] = !_ticks[index]),
+          ),
+        ),
+      Padding(
+        padding: const .fromLTRB(16, 12, 16, 16),
+        child: FilledButton(
+          onPressed: text == widget.source ? null : () => Navigator.pop(context, text),
+          child: const Text('Save'),
+        ),
+      ),
+    ]);
+  }
+}
+
 /// What can be done with a message.
 Future<void> showMessageMenu(
   BuildContext context,
   PostRow post, {
   required VoidCallback? onReply,
+  required VoidCallback? onQuote,
   required VoidCallback onEdit,
   required VoidCallback onDelete,
 }) {
@@ -1189,8 +1256,12 @@ Future<void> showMessageMenu(
           ),
         if (post.reactions.isNotEmpty)
           (LucideIcons.smile, 'See who reacted', () => showReactions(screen, post)),
+        if (onQuote != null && sent && !post.system && post.source.isNotEmpty)
+          (LucideIcons.textQuote, 'Quote', onQuote),
         if (sent) (LucideIcons.forwardDir, 'Forward', () => forwardMessage(screen, post.id)),
         if (post.canEdit) (LucideIcons.pencil, 'Edit message', onEdit),
+        if (post.canEdit && post.mine && tasksIn(text: post.source).isNotEmpty)
+          (LucideIcons.listChecks, 'Tick tasks', () => _tickTasks(screen, post)),
         if (post.moves case final what?)
           (
             LucideIcons.cornerUpRight,

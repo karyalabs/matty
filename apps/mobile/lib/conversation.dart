@@ -36,6 +36,7 @@ import 'src/rust/api/burn.dart' show burnsAfter;
 import 'src/rust/api/commands.dart' show isCommand;
 import 'src/rust/api/rows.dart';
 import 'src/rust/api/suggestions.dart' show Correction, Question, askBeforeSending;
+import 'src/rust/api/writing.dart' show withQuote;
 import 'suggestions.dart';
 import 'theme.dart';
 import 'transitions.dart';
@@ -345,9 +346,6 @@ class _ConversationState extends State<Conversation> with ForAccount {
   /// The message whose text is being changed, as it was before.
   PostRow? _editing;
 
-  /// What goes with it, less what the user has taken off.
-  List<Attachment> _keeps = const [];
-
   /// The new text is on its way to the server.
   bool _saving = false;
 
@@ -582,18 +580,30 @@ class _ConversationState extends State<Conversation> with ForAccount {
   void _edit(PostRow post) => setState(() {
     _stopEditing();
     _editing = post;
-    _keeps = [
+    _core.startEdit(widget.channel.id, post.id, [
       for (final image in post.images)
         Attachment(id: image.fileId, path: '', name: image.name, image: image)
           ..state = .done(result: image.fileId),
       for (final file in post.files)
         Attachment(id: file.id, path: '', name: file.name)..state = .done(result: file.id),
-    ];
+    ]);
   });
+
+  /// Whether the user may write here.
+  bool _writes = false;
+
+  /// Puts a message below what is written, as a quote to answer.
+  void _quote(PostRow post) {
+    if (_editing != null) setState(_stopEditing);
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) => _composer.currentState?.quote(post.source))
+      ..ensureVisualUpdate();
+  }
 
   /// Another box takes the place of the one there is.
   void _stopEditing() {
     _suggestions.close();
+    if (_editing case final post?) _core.endEdit(widget.channel.id, post.id);
     _editing = null;
     _saving = false;
   }
@@ -602,9 +612,14 @@ class _ConversationState extends State<Conversation> with ForAccount {
   bool _saveEdit(String text) {
     if (!mayGo('Edit it again.')) return false;
     final post = _editing!;
-    final kept = {for (final file in _keeps) file.id};
-    final removed = [..._files(post).where((id) => !kept.contains(id))];
-    if (text.trim() == post.source.trim() && removed.isEmpty) {
+    final before = _files(post);
+    final files = [
+      for (final file in _core.attached(widget.channel.id, MattyCore.edited(post.id)))
+        if (file.state case Transfer_Done(:final result)) result,
+    ];
+    final removed = [...before.where((id) => !files.contains(id))];
+    final added = [...files.where((id) => !before.contains(id))];
+    if (text.trim() == post.source.trim() && removed.isEmpty && added.isEmpty) {
       setState(_stopEditing);
       return false;
     }
@@ -613,6 +628,7 @@ class _ConversationState extends State<Conversation> with ForAccount {
       postId: post.id,
       message: text,
       removed: removed,
+      added: added,
     );
     if (sent) setState(() => _saving = true);
     return false;
@@ -709,15 +725,44 @@ class _ConversationState extends State<Conversation> with ForAccount {
     return true;
   }
 
+  /// What holding Send offers in a thread.
+  Future<void> _sendOtherwise(String text) {
+    final canSchedule = _core.me?.canSchedule ?? false;
+    final toChannel = text.trim().isNotEmpty;
+    if (canSchedule && !toChannel) return _sendLater(text);
+    return showActions(context, 'Send reply', [
+      if (canSchedule) (LucideIcons.clock, 'Send later', () => unawaited(_sendLater(text))),
+      if (toChannel)
+        (LucideIcons.cornerLeftUp, 'Send to the channel too', () => unawaited(_sendToBoth(text))),
+    ]);
+  }
+
+  /// Sends a reply, and its words as a message in the channel. Its files stay
+  /// in the thread, as on the desktop.
+  Future<void> _sendToBoth(String text) async {
+    final settled = await _agreed(_questions(text), text);
+    if (settled == null || !mayGo('Send it again.') || !mounted || !_send(settled)) return;
+    rust.sendMessage(
+      account: account,
+      channelId: widget.channel.id,
+      rootId: '',
+      message: settled,
+      fileIds: const [],
+      burn: false,
+    );
+    _composer.currentState?.clear(text.trim());
+    say(context, 'Sent to the channel too.');
+  }
+
   Future<void> _sendLater(String text) async {
     // As on the desktop, only what goes to the channel itself can repeat, and
     // then without its files.
     final times = _isThread || text.trim().isEmpty
-        ? switch (await pickSendTime(context)) {
+        ? switch (await pickSendTime(context, widget.channel)) {
             final at? => [at],
             null => null,
           }
-        : await pickSendTimes(context);
+        : await pickSendTimes(context, widget.channel);
     if (times == null || !mayGo('Send it again.') || !mounted) return;
     final settled = await _agreed(_questions(text, later: true), text);
     if (settled == null || !mayGo('Send it again.') || !mounted) return;
@@ -764,6 +809,7 @@ class _ConversationState extends State<Conversation> with ForAccount {
     _saying?.cancel();
     _commands.dispose();
     _suggestions.dispose();
+    if (_editing case final post?) _core.endEdit(widget.channel.id, post.id);
     _core.places.value = [..._core.places.value]..remove(_place);
     _close(_core, widget.channel, widget.rootId);
     super.dispose();
@@ -980,9 +1026,11 @@ class _ConversationState extends State<Conversation> with ForAccount {
     final deleted = _isThread && _shown && posts.isEmpty;
     // Something of the server's stands in for its first message.
     final gone = _isThread && (posts.firstOrNull?.system ?? false);
-    final writes =
+    final writes = _writes =
         !archived &&
         !(about?.deactivated ?? false) &&
+        !(about?.remote ?? false) &&
+        !(about?.noSharedTeam ?? false) &&
         (about?.canPost ?? true) &&
         !deleted &&
         !gone;
@@ -1136,6 +1184,7 @@ class _ConversationState extends State<Conversation> with ForAccount {
                 ),
               ),
               const OfflineNote(),
+              if (writes && !_isThread && channel.kind == .direct) LateNote(channel),
               if (_showsScheduled ?? false)
                 ScheduledLine(core.scheduledIn(channel.id, widget.rootId), isThread: _isThread),
             ],
@@ -1163,6 +1212,22 @@ class _ConversationState extends State<Conversation> with ForAccount {
             ArchivedNote(channel)
           else if (about?.deactivated ?? false)
             const DeactivatedNote()
+          else if (about?.remote ?? false)
+            const _NoWriting([
+              EmptyNote(
+                "Your server doesn't allow messages with people from other servers.",
+                padding: .all(16),
+              ),
+            ])
+          else if (about?.noSharedTeam ?? false)
+            _NoWriting([
+              EmptyNote(
+                'You no longer share a team with '
+                "${channel.kind == .direct ? 'this person' : 'these people'}. "
+                "New messages can't be sent.",
+                padding: const .all(16),
+              ),
+            ])
           else if (!(about?.canPost ?? true))
             const ReadOnlyNote()
           else if (gone)
@@ -1186,9 +1251,17 @@ class _ConversationState extends State<Conversation> with ForAccount {
                   onChanged: _suggestions.typed,
                   onSend: _saveEdit,
                   onCancelEdit: () => setState(_stopEditing),
-                  files: _keeps,
-                  onDetach: (file) =>
-                      setState(() => _keeps = [..._keeps.where((kept) => kept != file)]),
+                  files: core.attached(channel.id, MattyCore.edited(editing.id)),
+                  onAttach: !_saving && (core.me?.takesFiles ?? true)
+                      ? (extra) => _attach(MattyCore.edited(editing.id), extra)
+                      : null,
+                  onPicture: !_saving && (core.me?.takesFiles ?? true)
+                      ? (path) => addPasted(core, channel.id, MattyCore.edited(editing.id), path)
+                      : null,
+                  onRetry: (file) => core.upload(channel.id, file),
+                  onDetach: (file) => core.detach(channel.id, MattyCore.edited(editing.id), file),
+                  onRename: (file, name) =>
+                      core.rename(channel.id, MattyCore.edited(editing.id), file, name),
                   busy: _saving,
                 ),
               )
@@ -1211,20 +1284,7 @@ class _ConversationState extends State<Conversation> with ForAccount {
                         ],
                       ),
                 files: core.attached(channel.id, widget.rootId),
-                onAttach: (extra) {
-                  if (mayGo('Attach it again.')) {
-                    unawaited(
-                      attachFiles(
-                        context,
-                        channel.id,
-                        widget.rootId,
-                        extra: extra,
-                        onWords: _addWords,
-                        replies: _pickReply,
-                      ),
-                    );
-                  }
-                },
+                onAttach: (extra) => _attach(widget.rootId, extra),
                 onPicture: (core.me?.takesFiles ?? true)
                     ? (path) => addPasted(core, channel.id, widget.rootId, path)
                     : null,
@@ -1238,14 +1298,29 @@ class _ConversationState extends State<Conversation> with ForAccount {
                 busy: _commands.running || _scheduling,
                 problem: _commands.problem,
                 // What is sent later cannot be deleted once it is read.
-                onSendLater:
-                    (core.me?.canSchedule ?? false) &&
-                        (_isThread || !core.burning.contains(channel.id))
+                onSendLater: _isThread
+                    ? _sendOtherwise
+                    : (core.me?.canSchedule ?? false) && !core.burning.contains(channel.id)
                     ? _sendLater
                     : null,
+                laterLabel: _isThread ? 'More ways to send' : 'Send later',
                 onSend: (text) => mayGo('Send it again.') && _commands.send(context, text, _post),
               ),
         ],
+      ),
+    );
+  }
+
+  void _attach(String rootId, Extra? extra) {
+    if (!mayGo('Attach it again.')) return;
+    unawaited(
+      attachFiles(
+        context,
+        widget.channel.id,
+        rootId,
+        extra: extra,
+        onWords: _addWords,
+        replies: _pickReply,
       ),
     );
   }
@@ -1362,6 +1437,7 @@ class _ConversationState extends State<Conversation> with ForAccount {
       replies,
       failed,
       post.id == _lit,
+      _writes,
       colors,
     );
     if (_rowOf[post] case (final before, final row) when before == from) return row;
@@ -1376,6 +1452,7 @@ class _ConversationState extends State<Conversation> with ForAccount {
       showsAuthor: showsAuthor,
       onOpenThread: _isThread ? null : open,
       onReply: _isThread ? null : () => open(replying: true),
+      onQuote: _writes ? () => _quote(post) : null,
       onEdit: () => _edit(post),
       onDelete: () => _delete(post),
     );
@@ -1591,6 +1668,9 @@ class const Composer({
   /// it. Null where it cannot.
   final ValueChanged<String>? onSendLater,
 
+  /// What holding Send does, for a screen reader.
+  final String laterLabel = 'Send later',
+
   /// How it is marked, above it.
   final Widget? tag,
 
@@ -1624,13 +1704,14 @@ class const _SendButton({
   required final bool busy,
   required final VoidCallback? onSend,
   required final VoidCallback? onLater,
+  required final String laterLabel,
 }) extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = ColorScheme.of(context);
     return MergeSemantics(
       child: Semantics(
-        customSemanticsActions: {const CustomSemanticsAction(label: 'Send later'): ?onLater},
+        customSemanticsActions: {CustomSemanticsAction(label: laterLabel): ?onLater},
         // Its words show when it is held, unless that does something.
         child: TooltipTheme(
           data: TooltipThemeData(triggerMode: onLater == null ? null : .manual),
@@ -1782,6 +1863,12 @@ class _ComposerState extends State<Composer> {
     text: text,
     selection: .collapsed(offset: text.length),
   );
+
+  /// Puts [text] below what is written, as a quote.
+  void quote(String text) {
+    write(withQuote(written: _text.text, text: text));
+    _focus.requestFocus();
+  }
 
   /// Puts [text] where the cursor is, in place of what is selected.
   void insert(String text) {
@@ -1966,6 +2053,7 @@ class _ComposerState extends State<Composer> {
                       onLater: ready && widget.onSendLater != null && !isCommand(text: value.text)
                           ? () => widget.onSendLater!(value.text)
                           : null,
+                      laterLabel: widget.laterLabel,
                     );
                   },
                 ),
@@ -2015,14 +2103,15 @@ class _ComposerState extends State<Composer> {
                   tool('Emoji', LucideIcons.smile, _addEmoji),
                   tool('Mention someone', LucideIcons.atSign, () => addWord('@')),
                   if (attach != null) ...[
-                    ValueListenableBuilder(
-                      valueListenable: _text,
-                      builder: (context, value, _) => tool(
-                        'Commands',
-                        LucideIcons.squareSlash,
-                        value.text.isEmpty ? () => addWord('/') : null,
+                    if (widget.onCancelEdit == null)
+                      ValueListenableBuilder(
+                        valueListenable: _text,
+                        builder: (context, value, _) => tool(
+                          'Commands',
+                          LucideIcons.squareSlash,
+                          value.text.isEmpty ? () => addWord('/') : null,
+                        ),
                       ),
-                    ),
                     if (files) ...[
                       tool('Photos and videos', LucideIcons.image, () => attach(.photos)),
                       tool('Take a photo', LucideIcons.camera, () => attach(.camera)),

@@ -655,7 +655,8 @@ pub fn forward_message(
     )
 }
 
-/// Changes a message's text and takes the files with the ids `removed` off it.
+/// Changes a message's text and takes the files with the ids `removed` off it,
+/// and puts those uploaded as `added` with it.
 /// The row changes once the server has it. False when the open account is not
 /// the one with the key `account`.
 #[frb(sync)]
@@ -664,9 +665,10 @@ pub fn edit_message(
     post_id: String,
     message: String,
     removed: Vec<String>,
+    added: Vec<String>,
 ) -> bool {
     session::act_on(&account, |session| {
-        session.edit_message(post_id, message, &removed);
+        session.edit_message(post_id, message, &removed, added);
     })
 }
 

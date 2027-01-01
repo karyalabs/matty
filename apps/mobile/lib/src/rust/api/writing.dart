@@ -7,12 +7,30 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
+import 'rows.dart';
+
 // These functions are ignored because they are not marked as `pub`: `code_block`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `eq`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`
 
 /// Puts `format` on what is selected, or takes it off when it has it.
 Selected formatText({required Selected text, required TextFormat format}) =>
     RustLib.instance.api.crateApiWritingFormatText(text: text, format: format);
+
+/// The time where the other person of a direct message is, if anyone knows.
+TheirTime? theirTime({required String channelId}) =>
+    RustLib.instance.api.crateApiWritingTheirTime(channelId: channelId);
+
+/// The tasks in `text`, in order.
+List<Task> tasksIn({required String text}) =>
+    RustLib.instance.api.crateApiWritingTasksIn(text: text);
+
+/// `text` with its tasks done or not as `ticks` says, in order.
+String tickTasks({required String text, required List<bool> ticks}) =>
+    RustLib.instance.api.crateApiWritingTickTasks(text: text, ticks: ticks);
+
+/// What is written in the box, `written`, with `text` quoted below it.
+String withQuote({required String written, required String text}) =>
+    RustLib.instance.api.crateApiWritingWithQuote(written: written, text: text);
 
 /// What is written, around what is selected in it.
 class Selected {
@@ -42,6 +60,28 @@ class Selected {
           before == other.before &&
           selected == other.selected &&
           after == other.after;
+}
+
+/// A task of a checklist in a message.
+class Task {
+  /// It is done.
+  final bool ticked;
+
+  /// What it says.
+  final String text;
+
+  const Task({required this.ticked, required this.text});
+
+  @override
+  int get hashCode => ticked.hashCode ^ text.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Task &&
+          runtimeType == other.runtimeType &&
+          ticked == other.ticked &&
+          text == other.text;
 }
 
 /// A format for what is selected.
