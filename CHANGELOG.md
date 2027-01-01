@@ -1787,7 +1787,8 @@ karyalabs organization.
 The beta 3 review fixes (#612). Earlier betas: see the
 [GitHub releases](https://github.com/karyalabs/matty/releases).
 
-[Unreleased]: https://github.com/karyalabs/matty/compare/v1.8.0...HEAD
+[Unreleased]: https://github.com/karyalabs/matty/compare/v1.8.1...HEAD
+[1.8.1]: https://github.com/karyalabs/matty/releases/tag/v1.8.1
 [1.8.0]: https://github.com/karyalabs/matty/releases/tag/v1.8.0
 [1.7.0]: https://github.com/karyalabs/matty/releases/tag/v1.7.0
 [1.6.0]: https://github.com/karyalabs/matty/releases/tag/v1.6.0
