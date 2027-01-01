@@ -18,6 +18,7 @@ Fixed, Removed.
 
 - Screen readers call the reply box in a thread "Reply to thread", so it no longer sounds the same as the channel's message box.
 - Signing in to a server without https, such as `192.168.1.20:8065`, no longer needs `http://` in front. Matty says that the connection isn't secure and asks before it connects. On your own computer, `localhost:8065` just works.
+- Unread channels you never opened on this device open with their messages in them: Matty fetches them in the background after it starts, and the channel your pointer rests on, or that is picked in the quick switcher, too.
 - Web: the channel you were in shows its messages sooner when you open Matty. For people in more than one team, the sidebar is complete sooner too, in every app.
 - Screenshots, WebP pictures and GIFs in messages are ready sooner, and the desktop app does less work for each message that arrives.
 
@@ -36,6 +37,9 @@ Fixed, Removed.
 - The AD/LDAP field on the sign-in page has the name your admin gave it, such as "Employee number".
 - When an admin changes what you may do, such as making you a team admin or a channel read-only, Matty follows at once. Before, it took a restart.
 - A message that deletes itself opens and goes on all your devices together.
+- **Recent mentions** lists the messages that mention you in all your teams, newest first. It only looked at the team you were in, and stopped after 60.
+- **Saved** holds your 1,000 newest saved messages. It stopped after 60.
+- A shortcut that opens a dialog, such as Ctrl+Shift+N, closes the command palette or the quick switcher when pressed in one. The dialog used to open behind it.
 
 ## [1.8.0] - 2027-01-01
 
