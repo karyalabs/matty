@@ -323,6 +323,11 @@ and on a long line every one of those can be followed by thousands of steps
 forward. A search now stops after 20 million steps, about 0.2 seconds; the
 longest in those files takes 14 million, on a line of 400 KB.
 
+Cargo shows the warnings of a crate built from a folder, and hides those of one
+from crates.io. `02-no-warnings.patch`, in `patches/fontdb` and in
+`patches/onig_sys`, turns theirs off: 266 lines that hid Matty's own on every
+build.
+
 The script prepares `wgpu-hal`, the part of wgpu that talks to graphics drivers,
 from `patches/wgpu-hal`. Both patches are about OpenGL, which Matty uses on
 Linux where there is no Vulkan driver for the graphics card.

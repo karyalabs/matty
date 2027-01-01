@@ -1,0 +1,11 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 64a67b7..d3000ed 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -88,3 +88,6 @@ default-features = false
+ version = "0.5"
+ optional = true
+ default-features = false
++
++[lints.rust]
++warnings = "allow"
