@@ -615,20 +615,25 @@ impl Row {
     }
 
     fn render(self, theme: &UiTheme) -> Item {
-        // Where it is kept ends the description, which then wraps in full:
-        // an `Item` cuts its own after two lines.
-        let (description, kept) = match (self.description, self.kept.text()) {
-            (Some(detail), Some(kept)) => (None, Some(format!("{detail} {kept}").into())), // i18n-ignore
-            (detail, kept) => (detail, kept),
+        // Under the title as content of its own, which wraps in full in a
+        // narrow window: an `Item` cuts its description after two lines.
+        // Where it is kept ends it.
+        let detail = match (self.description, self.kept.text()) {
+            (Some(detail), Some(kept)) => Some(format!("{detail} {kept}").into()), // i18n-ignore
+            (detail, kept) => detail.or(kept),
         };
         Item::new(self.id)
             .title(self.title)
             .when_some(self.media, |item, media| item.media(media))
-            .when_some(description, |item, d| item.description(d))
             .when_some(self.control, |item, control| item.actions(control))
             .stacked(self.stacked)
             .when(self.small, |item| item.size(ItemSize::Sm))
-            .children(kept.map(|text: SharedString| div().muted(theme).child(text)))
+            .children(detail.map(|text: SharedString| {
+                div()
+                    .debug_selector(|| "settings.detail".into())
+                    .muted(theme)
+                    .child(text)
+            }))
     }
 }
 
@@ -6018,6 +6023,28 @@ mod tests {
         // Up from the first row wraps to the last.
         assert_eq!(press("home up enter"), Section::Advanced);
         assert_eq!(press("up up enter"), Section::Servers);
+    }
+
+    /// What a setting does can be read to its end in a narrow window.
+    #[gpui_kit::test]
+    fn a_settings_detail_is_never_cut(cx: &mut gpui_kit::TestAppContext) {
+        struct Narrow(f32);
+        impl gpui_kit::Render for Narrow {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let detail = "Centered keeps messages and the composer to a readable column.";
+                let row = Row::new("row", "Message width".into()).description(detail);
+                let row = row.render(UiTheme::read(cx));
+                div().flex().child(div().w(gpui_kit::px(self.0)).child(row))
+            }
+        }
+        cx.update(crate::init_for_tests);
+        let mut height = |width| {
+            let (_, cx) = cx.add_window_view(|_, _| Narrow(width));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.debug_bounds("settings.detail").unwrap().size.height
+        };
+        let line = height(900.);
+        assert!(height(150.) >= line * 3.);
     }
 
     /// Hosts a keyword editor the way the Notifications section does.

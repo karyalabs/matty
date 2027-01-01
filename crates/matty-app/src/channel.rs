@@ -5391,27 +5391,37 @@ impl ChannelView {
                 .justify_center()
                 .px(scaled(&theme, metrics::GUTTER))
                 .pt(theme.space(2.))
-                .child(style::tipped(
-                    // i18n-ignore: keymap action name
-                    actions::tooltip_text(&t!("chan-next-unread-tip"), "Next unread channel"),
-                    div()
-                        .debug_selector(|| "channel.next-unread".into())
-                        .relative()
-                        .when_some(beside, |row, pill| row.child(pill))
-                        .child(
-                            Button::new("channel.next-unread")
-                                .variant(ButtonVariant::Secondary)
-                                .size(ButtonSize::Sm)
-                                .aria_label(label.clone())
-                                .child(muted_icon(
-                                    LucideIcon::ArrowDown,
-                                    metrics::ICON_SMALL,
-                                    &theme,
-                                ))
-                                .child(label)
-                                .on_click(sends(ChannelEvent::OpenNextUnread, cx)),
-                        ),
-                ))
+                .child(
+                    style::tipped(
+                        // i18n-ignore: keymap action name
+                        actions::tooltip_text(&t!("chan-next-unread-tip"), "Next unread channel"),
+                        div()
+                            .debug_selector(|| "channel.next-unread".into())
+                            .relative()
+                            .min_w_0()
+                            .when_some(beside, |row, pill| row.child(pill))
+                            .child(
+                                Button::new("channel.next-unread")
+                                    .variant(ButtonVariant::Secondary)
+                                    .size(ButtonSize::Sm)
+                                    .max_w_full()
+                                    .aria_label(label.clone())
+                                    .child(
+                                        muted_icon(
+                                            LucideIcon::ArrowDown,
+                                            metrics::ICON_SMALL,
+                                            &theme,
+                                        )
+                                        .flex_shrink_0(),
+                                    )
+                                    // The names of a group message can be longer
+                                    // than a narrow pane is wide.
+                                    .child(div().min_w_0().truncate().child(label))
+                                    .on_click(sends(ChannelEvent::OpenNextUnread, cx)),
+                            ),
+                    )
+                    .max_w_full(),
+                )
                 .into_any_element();
         }
         let row = style::more_row(&theme).px(scaled(&theme, metrics::GUTTER));
@@ -11534,6 +11544,26 @@ mod tests {
         assert_eq!(end(cx), px(0.), "turned off, it takes no room");
         set(true, cx);
         assert!(end(cx) > px(20.), "and comes back");
+    }
+
+    /// The names of a group message are cut where the pane ends.
+    #[gpui_kit::test]
+    fn a_long_next_unread_stays_in_the_pane(cx: &mut TestAppContext) {
+        let mut general = crate::preview::channel("general").unwrap();
+        general.first_unread = None;
+        let (view, cx) = open(None, cx);
+        cx.simulate_resize(gpui_kit::size(px(420.), px(800.)));
+        view.update_in(cx, |view, window, cx| {
+            view.set_model(Some(general), window, cx);
+            let next = next_unread().unwrap();
+            let name = "ada.lovelace, grace.hopper, ".repeat(5).into();
+            view.set_next_unread(Some(NextUnread { name, ..next }), cx);
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        scroll_to_end(&view, cx);
+        draw(cx);
+        let next = cx.debug_bounds("channel.next-unread").expect("Next unread");
+        assert!(next.left() > px(0.) && next.right() < px(420.), "{next:?}");
     }
 
     /// At the newest message with an unread mention further up, the pill
