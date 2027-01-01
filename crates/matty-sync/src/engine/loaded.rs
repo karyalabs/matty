@@ -157,16 +157,15 @@ impl Engine {
             dirty.threads.insert(root_id.clone());
         }
         let Some(list) = list else {
-            // A failed first page leaves the cached thread as it
-            // is; with none cached, or for an older page, Retry shows.
+            // A failed first page leaves the cached thread as it is, and
+            // Retry shows where replies are missing.
             self.prepared_threads.remove(&root_id);
-            let nothing =
-                open && !older && !gone && posts::post(self.store.conn(), &root_id)?.is_none();
-            if nothing {
+            let first = open && !older && !gone;
+            if first {
                 self.thread_pages.entry(root_id.clone()).or_default();
             }
             let pages = self.thread_pages.get_mut(&root_id);
-            if let Some(pages) = pages.filter(|_| older || nothing) {
+            if let Some(pages) = pages.filter(|_| older || first) {
                 pages.loading = false;
                 pages.failed = true;
                 dirty.threads.insert(root_id);

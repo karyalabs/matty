@@ -3879,6 +3879,10 @@ impl MainWindow {
             self.right_pane
                 .update(cx, |pane, cx| pane.set_content(Some(listing), cx));
         }
+        if let Some((what, why)) = update.pane_failed.take() {
+            self.right_pane
+                .update(cx, |pane, cx| pane.load_failed(what, why, cx));
+        }
         if let Some(model) = update.search.take() {
             show_search(&self.right_pane, model, window, cx);
         }

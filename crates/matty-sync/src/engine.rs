@@ -5452,7 +5452,13 @@ impl Engine {
                         }
                         self.thread_channels.insert(root_id.clone(), id.clone());
                     }
-                    let tells = older.is_some() || thread.is_empty();
+                    // A first page that failed is told when the cache lacks
+                    // replies; with all of them here nothing is missing.
+                    let replies = i64::try_from(thread.len()).unwrap_or(i64::MAX) - 1;
+                    let short = thread
+                        .first()
+                        .is_none_or(|root| root.id == root_id && root.reply_count > replies);
+                    let tells = older.is_some() || short;
                     changes.push(ChangeSet::Thread {
                         root_id,
                         posts: Arc::from(thread),
@@ -6877,7 +6883,7 @@ struct ThreadPages {
     at_start: bool,
     /// An older page is on its way.
     loading: bool,
-    /// The last older page failed, or the first with nothing cached.
+    /// The last older page failed, or the first.
     failed: bool,
     /// The server has no root (404), as after a data retention policy
     /// removed it: the thread shows a stand-in root and takes no replies.

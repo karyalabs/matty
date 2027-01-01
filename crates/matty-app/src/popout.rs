@@ -1385,6 +1385,9 @@ impl PopOutView {
                 if let Some(files) = update.channel_files.take() {
                     show_files(pane, files, cx);
                 }
+                if let Some((what, why)) = update.pane_failed.take() {
+                    pane.update(cx, |pane, cx| pane.load_failed(what, why, cx));
+                }
                 if let Some(model) = update.search.take() {
                     show_search(pane, model, window, cx);
                 }

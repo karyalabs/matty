@@ -526,6 +526,8 @@ pub struct UploadTray {
     uploads: Vec<Upload>,
     max_file_size: u64,
     notice: Option<SharedString>,
+    /// Why files here did not upload, by id, in the order they failed.
+    failures: Vec<(SharedString, SharedString)>,
     queued: bool,
 }
 
@@ -548,6 +550,7 @@ impl UploadTray {
             uploads: Vec::new(),
             max_file_size: DEFAULT_MAX_FILE_SIZE,
             notice: None,
+            failures: Vec::new(),
             queued: false,
         }
     }
@@ -626,9 +629,39 @@ impl UploadTray {
         crate::web_files::allow_up_to(bytes);
     }
 
-    /// Why files were left out, or why a waiting send did not go.
-    pub fn notice(&self) -> Option<&SharedString> {
-        self.notice.as_ref()
+    /// Why files were left out or did not upload, or why a waiting send did
+    /// not go.
+    pub fn notice(&self) -> Option<SharedString> {
+        let failed = match self.failures.as_slice() {
+            [] => None,
+            [(id, why)] => {
+                let name = self.uploads.iter().find(|upload| upload.id == *id);
+                name.map(|upload| {
+                    t!(
+                        "attachments-upload-refused-one",
+                        name = upload.name.to_string(),
+                        reason = why.to_string()
+                    )
+                })
+            }
+            [(_, why), ..] => Some(t!(
+                "attachments-upload-refused-many",
+                count = self.failures.len(),
+                reason = why.to_string()
+            )),
+        };
+        match (failed, &self.notice) {
+            (Some(failed), Some(notice)) => Some(format!("{failed} {notice}").into()),
+            (failed, notice) => failed.or_else(|| notice.clone()),
+        }
+    }
+
+    /// Keeps why the file `id` did not upload, until it uploads or leaves.
+    pub fn set_failure(&mut self, id: &str, why: SharedString) {
+        self.failures.retain(|(failed, _)| failed != id);
+        if let Some(upload) = self.uploads.iter().find(|upload| upload.id == id) {
+            self.failures.push((upload.id.clone(), why));
+        }
     }
 
     /// Whether a send is waiting for uploads to finish.
@@ -737,6 +770,9 @@ impl UploadTray {
         };
         upload.status = status;
         upload.queued = false;
+        if status != AttachmentStatus::Failed {
+            self.failures.retain(|(failed, _)| failed != id);
+        }
         self.settle()
     }
 
@@ -769,6 +805,7 @@ impl UploadTray {
     /// to upload.
     pub fn rename(&mut self, id: &str, name: SharedString) -> Option<Upload> {
         let next = self.next_id();
+        self.failures.retain(|(failed, _)| failed != id);
         let upload = self.uploads.iter_mut().find(|upload| upload.id == id)?;
         upload.id = next;
         upload.name = name;
@@ -800,6 +837,7 @@ impl UploadTray {
     /// Takes a file out of the tray. True when a waiting send is now due.
     pub fn remove(&mut self, id: &str) -> bool {
         self.uploads.retain(|upload| upload.id != id);
+        self.failures.retain(|(failed, _)| failed != id);
         self.notice = None;
         self.settle()
     }
@@ -835,6 +873,7 @@ impl UploadTray {
     pub fn take(&mut self) -> Vec<Upload> {
         self.queued = false;
         self.notice = None;
+        self.failures.clear();
         std::mem::take(&mut self.uploads)
     }
 
@@ -1357,7 +1396,7 @@ pub fn upload_tray(
             .child(div().flex_shrink_0().mt(theme.space(0.5)).child(icon))
             .child(div().fill_w().child(text))
     };
-    let notice = tray.notice().cloned().map(|notice| {
+    let notice = tray.notice().map(|notice| {
         line(
             glyph(
                 LucideIcon::CircleExclamationPoint,
@@ -2235,12 +2274,12 @@ mod tests {
         let accepted = tray.admit(vec![file("blank.txt", 0), file("a.txt", 5)]);
         assert_eq!(accepted.len(), 2);
         assert_eq!(
-            tray.notice().map(|n| n.as_ref()),
+            tray.notice().as_deref(),
             Some("blank.txt is empty. It was added anyway.")
         );
         tray.admit(vec![file("b.txt", 0), file("c.txt", 0)]);
         assert_eq!(
-            tray.notice().map(|n| n.as_ref()),
+            tray.notice().as_deref(),
             Some("2 of the files are empty. They were added anyway.")
         );
     }
@@ -2253,7 +2292,7 @@ mod tests {
         assert_eq!(accepted.len(), 1);
         assert_eq!(accepted[0].name.as_ref(), "a.txt");
         assert_eq!(
-            tray.notice().map(|n| n.as_ref()),
+            tray.notice().as_deref(),
             Some("demo.mov is 120 MB. Files must be under 50 MB.")
         );
         // Exactly the limit is fine.
@@ -2261,7 +2300,7 @@ mod tests {
         assert_eq!(tray.notice(), None, "a clean add clears the line");
         tray.admit(vec![file("c.iso", u64::MAX), file("d.iso", u64::MAX)]);
         assert_eq!(
-            tray.notice().map(|n| n.as_ref()),
+            tray.notice().as_deref(),
             Some("2 files were not added. Files must be under 50 MB.")
         );
     }
@@ -2273,7 +2312,7 @@ mod tests {
         assert_eq!(accepted.len(), 1);
         assert_eq!(tray.uploads().len(), MAX_FILE_COUNT);
         assert_eq!(
-            tray.notice().map(|n| n.as_ref()),
+            tray.notice().as_deref(),
             Some("eleven.txt was not added: a message can carry 10 files.")
         );
         tray.admit(vec![
@@ -2282,7 +2321,7 @@ mod tests {
             file("y", 1),
         ]);
         assert_eq!(
-            tray.notice().map(|n| n.as_ref()),
+            tray.notice().as_deref(),
             Some(
                 "huge is 200 MB. Files must be under 100 MB. \
                  2 files were not added: a message can carry 10 files."
@@ -2324,8 +2363,17 @@ mod tests {
             "nothing goes by itself"
         );
         assert_eq!(tray.gate(true), SendGate::Blocked);
+        // Why, ahead of what to do about the send.
+        tray.set_failure(&ids[0], "The file is too big for this server.".into());
+        let notice = tray.notice().unwrap();
+        assert!(
+            notice.starts_with("Couldn't upload ")
+                && notice.contains("too big for this server. Not sent"),
+            "{notice}"
+        );
         // Removing the failed file leaves a ready tray.
         assert!(!tray.remove(&ids[0]), "no send was waiting");
+        assert_eq!(tray.notice(), None);
         assert_eq!(tray.gate(false), SendGate::Now);
     }
 
