@@ -127,6 +127,89 @@ fn open(dir: &Path) -> Store {
     Store::open(&dir.join("account.sqlite")).unwrap()
 }
 
+/// The user who goes through the unread channels waits for none of them: the
+/// ones the cache holds nothing of come after the load, one at a time.
+#[tokio::test(flavor = "multi_thread")]
+async fn unread_channels_come_before_they_open_one_at_a_time() {
+    let mut newest = channel("newest", "t1", 5);
+    newest["last_post_at"] = json!(20);
+    let mut muted = member("muted", 0, 1);
+    muted["notify_props"] = json!({"mark_unread": "mention"});
+    let server = server_with(
+        Duration::ZERO,
+        Some(get(
+            "users/me/teams/t1/channels",
+            json!([
+                channel("a", "t1", 10),
+                channel("b", "t1", 4),
+                newest,
+                channel("muted", "t1", 9)
+            ]),
+        )),
+    )
+    .await;
+    request("GET", format!("users/{ME}/teams/t1/channels/members"))
+        .respond_with(ok(json!([
+            member("a", 7, 2),
+            member("b", 4, 0),
+            member("newest", 1, 0),
+            muted
+        ])))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let wait = Duration::from_millis(300);
+    // The server refuses one, which holds up none of the others.
+    request("GET", format!("users/{ME}/channels/a/posts/unread"))
+        .respond_with(refused(500, "api.busy", "busy").set_delay(wait))
+        .mount(&server)
+        .await;
+    for id in ["c", "newest"] {
+        let post = json!({
+            "id": format!("{id}-post"), "channel_id": id, "user_id": ME,
+            "create_at": 5, "update_at": 5, "message": "hello"
+        });
+        let page = json!({"order": [format!("{id}-post")], "posts": {format!("{id}-post"): post}});
+        request("GET", format!("users/{ME}/channels/{id}/posts/unread"))
+            .respond_with(ok(page).set_delay(wait))
+            .mount(&server)
+            .await;
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let (sync, changes) = spawned_over(open(dir.path()), &server);
+    until(&changes, loaded).await;
+    let pages = async || {
+        let asked = crate::common::requested(&server).await;
+        let unread = asked.iter().filter(|path| path.ends_with("/posts/unread"));
+        unread
+            .map(|path| path.rsplit('/').nth(2).unwrap_or_default().to_owned())
+            // Its posts come once, for what its mention was.
+            .filter(|channel_id| channel_id != "muted")
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        pages().await.len() <= 1,
+        "the second waits for the first's answer"
+    );
+    assert!(crate::common::until(async || pages().await.len() == 3).await);
+    let asked = pages().await;
+    assert_eq!(asked[2], "newest", "those with a mention go first");
+    assert!(asked.contains(&"a".into()) && asked.contains(&"c".into()));
+    let whole = crate::common::times_asked(&server, "/channels/muted/posts/unread").await;
+    assert!(whole <= 1, "a muted one waits until it opens");
+
+    // Opening one asks for its page no more.
+    sync.send(Command::OpenChannel {
+        channel_id: "newest".into(),
+    });
+    wait_for!(
+        changes, ChangeSet::Posts { channel_id, posts, .. }
+            if channel_id == "newest" && posts.len() == 1
+    );
+    assert_eq!(pages().await.len(), 3);
+}
+
 /// Missed and waiting messages go once the account is loaded.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_long_list_of_emoji_does_not_hold_up_the_account() {

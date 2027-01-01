@@ -12,6 +12,7 @@ Fixed, Removed.
 ### Changed
 
 - Signing in to a server without https, such as `192.168.1.20:8065`, no longer needs `http://` in front. Matty says that the connection isn't secure and asks before it connects. On your own computer, `localhost:8065` just works.
+- Unread channels you never opened on this device open with their messages in them: Matty fetches them in the background after it starts, and the channel your pointer rests on, or that is picked in the quick switcher, too.
 - Screenshots, WebP pictures and GIFs in messages are ready sooner, and the desktop app does less work for each message that arrives.
 
 ### Fixed

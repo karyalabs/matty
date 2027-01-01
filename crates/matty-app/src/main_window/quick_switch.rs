@@ -288,6 +288,9 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) {
         match event {
+            SwitcherEvent::Prepare(id) => self.send(matty_sync::Command::Prefetch {
+                channel_id: id.to_string(),
+            }),
             // Another team's channel shows its team first (`show_channel`);
             // with split view it opens in the focused pane. Either way the
             // caret lands in its composer, as in the official clients: left
