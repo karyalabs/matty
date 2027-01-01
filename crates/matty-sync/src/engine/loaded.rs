@@ -610,6 +610,9 @@ impl Engine {
             // the requests theirs. A dial that fails says
             // nothing about them.
             let dropped = std::mem::replace(&mut session.online, online) && !online;
+            if dropped {
+                dirty.channels.extend(session.awaited.iter().cloned());
+            }
             if dropped && !std::mem::take(&mut session.moved) {
                 session.client.fresh_connections();
             }
