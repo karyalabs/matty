@@ -208,6 +208,15 @@
           const token = localStorage.getItem(`Matty session ${session}`);
           if (!token) return;
           const channel = opens_on?.[account.data_key];
+          // The channel's messages too, and its place in the sidebar, without
+          // which the app doesn't show it. Both go by the last launch: how
+          // the app asked for messages (page sizes, threads) and the team.
+          const KEPT = "Matty/early";
+          const kept = JSON.parse(localStorage.getItem(KEPT)) ?? {};
+          const keep = (change) => localStorage.setItem(KEPT, JSON.stringify(Object.assign(kept, change)));
+          const POSTS = /\/posts\/unread(\?[^#]*)$/;
+          const PLACES = /\/channels\/categories$/;
+          const places = (team) => `users/me/teams/${team}/channels/categories`;
           const paths = [
             "users/me",
             "users/me/preferences",
@@ -215,6 +224,8 @@
             "config/client?format=old",
             "license/client?format=old",
             ...(channel ? [`channels/${channel}`, `channels/${channel}/members/me`] : []),
+            ...(channel && kept.posts ? [`users/${account.user_id}/channels/${channel}/posts/unread${kept.posts}`] : []),
+            ...(channel && kept.team ? [places(kept.team)] : []),
           ];
           const api = new URL("api/v4/", account.server.replace(/\/*$/, "/"));
           // Signed in by single sign-on at the server's own address, there
@@ -235,7 +246,8 @@
           const credentials = own ? "same-origin" : "omit";
           const ask = window.fetch;
           const LIMIT = 15000;
-          const early = new Map(paths.map((path) => {
+          const early = new Map();
+          const askNow = (path) => {
             const { href } = new URL(path, api);
             // The limit is for the answer to begin; it mustn't cut off one
             // the app is already reading.
@@ -244,20 +256,49 @@
             const answer = ask(href, { headers, credentials, signal: stop.signal })
               .finally(() => clearTimeout(timer))
               .catch(() => null);
-            return [href, answer];
-          }));
+            early.set(href, answer);
+            return answer;
+          };
+          paths.forEach(askNow);
+          if (channel) {
+            early.get(new URL(`channels/${channel}`, api).href)
+              .then((answer) => (answer?.ok ? answer.clone().json() : null))
+              .then((its) => {
+                if (!its?.team_id || its.team_id === kept.team) return;
+                keep({ team: its.team_id });
+                askNow(places(its.team_id));
+              })
+              .catch(() => {});
+          }
+          // Sync catches up on what came between an answer and its connection
+          // to the server, but takes what it asks for once connected to be
+          // complete. So from then on it gets new answers.
+          const Socket = window.WebSocket;
+          window.WebSocket = class extends Socket {
+            constructor(...args) {
+              super(...args);
+              this.addEventListener("open", () => early.clear());
+            }
+          };
           let fresh = true;
-          setTimeout(() => { fresh = false; window.fetch = ask; }, LIMIT);
+          setTimeout(() => {
+            fresh = false;
+            window.fetch = ask;
+            window.WebSocket = Socket;
+          }, LIMIT);
           window.fetch = async (request, options) => {
+            const posts = POSTS.exec(request.url)?.[1];
+            if (posts && posts !== kept.posts) keep({ posts });
             const answer =
               request instanceof Request &&
               request.method === "GET" &&
               request.headers.get("Authorization") === (headers.Authorization ?? null) &&
               early.get(request.url);
             if (!answer) return ask(request, options);
-            early.delete(request.url);
+            // Asked for twice: for the channel, and with the other teams'.
+            if (!PLACES.test(request.url)) early.delete(request.url);
             const response = await answer;
-            return response?.ok && fresh ? response : ask(request);
+            return response?.ok && fresh ? response.clone() : ask(request);
           };
         };
         if (!params.has("preview")) {

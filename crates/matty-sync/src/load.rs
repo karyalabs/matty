@@ -839,14 +839,27 @@ pub(crate) async fn teams(
 ) {
     use futures_util::StreamExt as _;
 
+    // Asked for beside the channels, which the sidebar needs as well.
+    let categories =
+        futures_util::stream::iter(team_ids.clone().into_iter().map(|team_id| async {
+            let categories = whole(client.sidebar_categories(&team_id)).await;
+            (team_id, categories)
+        }))
+        .buffer_unordered(TEAMS_AT_ONCE);
+    let mut categories = std::pin::pin!(categories);
+    let mut early = Vec::new();
     let together = if team_ids.len() > 1 {
-        match every_team(client, user_id).await {
-            Ok(together) => together,
-            Err(error) => {
-                tracing::warn!(%error, "could not load the teams in one go");
-                None
+        let mut every_team = std::pin::pin!(every_team(client, user_id));
+        let together = loop {
+            tokio::select! {
+                together = &mut every_team => break together,
+                Some(team) = categories.next() => early.push(team),
             }
-        }
+        };
+        together.unwrap_or_else(|error| {
+            tracing::warn!(%error, "could not load the teams in one go");
+            None
+        })
     } else {
         None
     };
@@ -861,11 +874,7 @@ pub(crate) async fn teams(
         }
         return;
     };
-    let mut categories = futures_util::stream::iter(team_ids.into_iter().map(|team_id| async {
-        let categories = whole(client.sidebar_categories(&team_id)).await;
-        (team_id, categories)
-    }))
-    .buffer_unordered(TEAMS_AT_ONCE);
+    let mut categories = futures_util::stream::iter(early).chain(categories);
     while let Some((team_id, categories)) = categories.next().await {
         loaded(match categories {
             Ok((categories, whole)) => together.team(team_id, categories, whole),
@@ -914,11 +923,14 @@ impl Together {
 /// the two lists don't match: a membership missed because the user left a
 /// channel between two pages would take its channel out of the sidebar.
 async fn every_team(client: &Client, user_id: &str) -> Result<Option<Together>, ApiError> {
-    let (mut listed, all_listed) = whole(client.my_channels_everywhere()).await?;
-    let count = listed.len();
-    let ((all_members, all_joined), (users, group_users)) = tokio::try_join!(
-        whole(client.my_channel_members_everywhere(user_id, count)),
-        people(client, user_id, &mut listed),
+    let channels = async {
+        let (mut listed, all_listed) = whole(client.my_channels_everywhere()).await?;
+        let people = people(client, user_id, &mut listed).await?;
+        Ok((listed, all_listed, people))
+    };
+    let ((all_members, all_joined), (listed, all_listed, (users, group_users))) = tokio::try_join!(
+        whole(client.my_channel_members_everywhere(user_id)),
+        channels,
     )?;
     let team_of: HashMap<&str, &str> = listed
         .iter()
