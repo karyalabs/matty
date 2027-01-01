@@ -16,8 +16,8 @@ python3 scripts/prepare-gpui.py   # always first, and again after pulling
 ```
 
 `prepare-gpui.py` writes the patched GPUI and a few patched crates into the
-ignored `vendor/`. Until it has run, every Cargo command fails. If it says
-GPUI changed, move `vendor/gpui` aside and run it again.
+ignored `vendor/`. Until it has run, every Cargo command fails. It stops if
+`vendor/gpui` holds edits of yours, and says what to do with them.
 On macOS without Xcode's Metal toolchain, add `--features matty/runtime_shaders`.
 
 ## Commands

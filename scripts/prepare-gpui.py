@@ -84,6 +84,19 @@ def keep_times(folder, name, content):
                 os.utime(file, ns=(time, time))
 
 
+def shipped(tree):
+    """Whether `tree` is one a commit of Matty asked for, on any branch. A
+    clean vendor/gpui that holds it has nothing of its own to lose."""
+    return bool(git(ROOT, "log", "--all", "-1", "--format=%h", f"-S{tree}", "--",
+                    "patches/gpui/series.json"))
+
+
+def edits(repo):
+    """The files in vendor/gpui that differ from its index."""
+    changed = git(repo, "diff", "--name-only").splitlines()
+    return changed + git(repo, "ls-files", "--others", "--exclude-standard").splitlines()
+
+
 def prepare():
     spec = json.loads((PATCHES / "series.json").read_text())
     files = [PATCHES / name for name in spec["patches"]]
@@ -93,14 +106,12 @@ def prepare():
         if repo == TARGET:
             if repo.is_symlink() or not (repo / ".git").is_dir():
                 raise SystemExit(f"Move the existing {repo} aside before preparing GPUI")
-            if subprocess.run(["git", "-C", repo, "cat-file", "-e", spec["commit"]],
-                              stderr=subprocess.DEVNULL).returncode:
-                raise SystemExit(f"GPUI's pinned commit changed. Move {repo} aside and run this script again.")
         else:
             repo.mkdir()
             git(repo, "init", "-q")
-            git(repo, "fetch", "--depth=1", "--no-tags", spec["upstream"], spec["commit"])
-            git(repo, "update-ref", "HEAD", spec["commit"])
+        if subprocess.run(["git", "-C", repo, "cat-file", "-e", spec["commit"]],
+                          stderr=subprocess.DEVNULL).returncode:
+            git(repo, "fetch", "-q", "--depth=1", "--no-tags", spec["upstream"], spec["commit"])
         # Use a private index, including on warm runs. Never patch a developer's edits.
         env = dict(os.environ, GIT_INDEX_FILE=str(Path(tmp) / "index"))
         git(repo, "read-tree", spec["commit"], env=env)
@@ -109,10 +120,25 @@ def prepare():
         if tree != spec["tree"]:
             raise SystemExit(f"Unexpected patched GPUI tree {tree}, expected {spec['tree']}")
         if repo == TARGET:
-            if (git(repo, "write-tree") != tree or git(repo, "diff", "--name-only") or
-                    git(repo, "ls-files", "--others", "--exclude-standard")):
-                raise SystemExit(f"GPUI changed. Move {repo} aside and run this script again.")
+            held = git(repo, "write-tree")
+            if changed := edits(repo):
+                raise SystemExit(
+                    f"GPUI changed: {repo} has edits in {', '.join(changed[:5])}"
+                    f"{' and more' if len(changed) > 5 else ''}.\n"
+                    "Save them as a patch (.agents/skills/patch-gpui/SKILL.md), or undo them with\n"
+                    f"  git -C {repo} checkout . && git -C {repo} clean -fd\n"
+                    "and run this script again.")
+            if held != tree:
+                if not shipped(held):
+                    raise SystemExit(f"GPUI changed: {repo} holds patches that no commit here has. "
+                                     "Move it aside and run this script again.")
+                # A pull or another branch moved the pin or the patches. Only
+                # the files that differ are written, so Cargo builds only them.
+                git(repo, "read-tree", "-m", "-u", held, tree)
+                git(repo, "update-ref", "HEAD", spec["commit"])
+                print("GPUI moved from", held)
         else:
+            git(repo, "update-ref", "HEAD", spec["commit"])
             git(repo, "read-tree", tree)
             git(repo, "checkout-index", "--all", "--index")
             keep_times(repo, "gpui", tree)

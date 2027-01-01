@@ -36,8 +36,9 @@ commit from zed-industries/gpui, applies [the series](../patches/gpui/series.jso
 in a private Git index and checks the resulting Git tree before installing
 it in ignored `vendor/gpui`. Repeat runs work offline. Writing the same
 code again keeps its file times (`target/gpui.times`), so cargo doesn't
-build GPUI again. If the checkout has
-changed, move that directory aside to preserve any edits and run again.
+build GPUI again. When a pull moves the pin or the patches, it writes only the
+files that differ. It never touches a checkout with edits: it stops and names
+them.
 
 The first five patches preserve Apple video surface formats, scoped redraws
 (including Matty’s `App::set_nested_view_caching` call), Linux fallback
