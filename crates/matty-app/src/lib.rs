@@ -1165,7 +1165,7 @@ pub const APP_ID: &str = "dev.karyalabs.Matty";
 /// display ID it checks the primary monitor and discards positions saved
 /// on other monitors.
 #[cfg(target_os = "windows")]
-pub(crate) fn display_of(bounds: WindowBounds, cx: &App) -> Option<gpui_kit::DisplayId> {
+fn display_of(bounds: WindowBounds, cx: &App) -> Option<gpui_kit::DisplayId> {
     let center = bounds.get_bounds().center();
     cx.displays()
         .into_iter()
@@ -1175,15 +1175,27 @@ pub(crate) fn display_of(bounds: WindowBounds, cx: &App) -> Option<gpui_kit::Dis
 
 fn window_options(cx: &App) -> WindowOptions {
     let saved = crate::settings::get(cx).window;
+    window_at(saved, MIN_WINDOW, DEFAULT_WINDOW, |bounds| bounds, cx)
+}
+
+/// A window, no smaller than `min`, where it was when `saved`, which `fit`
+/// may move, or `default` large in the middle of the screen.
+pub(crate) fn window_at(
+    saved: Option<settings::WindowGeometry>,
+    min: (f32, f32),
+    default: (f32, f32),
+    fit: impl FnOnce(Bounds<gpui_kit::Pixels>) -> Bounds<gpui_kit::Pixels>,
+    cx: &App,
+) -> WindowOptions {
     let bounds = match saved {
         Some(geometry) => {
-            let bounds = Bounds::new(
+            let bounds = fit(Bounds::new(
                 point(px(geometry.x), px(geometry.y)),
                 size(
-                    px(geometry.width.max(MIN_WINDOW.0)),
-                    px(geometry.height.max(MIN_WINDOW.1)),
+                    px(geometry.width.max(min.0)),
+                    px(geometry.height.max(min.1)),
                 ),
-            );
+            ));
             if geometry.maximized {
                 WindowBounds::Maximized(bounds)
             } else {
@@ -1192,7 +1204,7 @@ fn window_options(cx: &App) -> WindowOptions {
         }
         None => WindowBounds::Windowed(Bounds::centered(
             None,
-            size(px(DEFAULT_WINDOW.0), px(DEFAULT_WINDOW.1)),
+            size(px(default.0), px(default.1)),
             cx,
         )),
     };
@@ -1200,7 +1212,7 @@ fn window_options(cx: &App) -> WindowOptions {
     let display_id = saved.and_then(|_| display_of(bounds, cx));
     WindowOptions {
         window_bounds: Some(bounds),
-        window_min_size: Some(size(px(MIN_WINDOW.0), px(MIN_WINDOW.1))),
+        window_min_size: Some(size(px(min.0), px(min.1))),
         #[cfg(target_os = "windows")]
         display_id,
         app_id: Some(APP_ID.into()),

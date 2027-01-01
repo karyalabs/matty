@@ -180,23 +180,28 @@ jobs:
     timeout-minutes: 5
     outputs:
       phone: ${{ steps.files.outputs.phone }}
+      libraries: ${{ steps.files.outputs.libraries }}
       desktop: ${{ steps.files.outputs.desktop }}
       mac: ${{ steps.queue.outputs.mac }}
     steps:
       - uses: actions/checkout@v4
         with:
-          # The pull request merged into its base, and that base.
+          # The pull request merged into its base, and that base. In a queue,
+          # the squashed commit and the one before it.
           fetch-depth: 2
       - id: files
         run: |
           set -eo pipefail
-          phone=false desktop=true
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+          phone=false libraries=true desktop=true
+          if [[ "$GITHUB_EVENT_NAME" == pull_request || "$GITHUB_EVENT_NAME" == merge_group ]]; then
             git -c core.quotePath=false diff --name-only --no-renames HEAD^1 HEAD | tee "$RUNNER_TEMP/files"
             phone=$(scripts/ci/touches-phone.py < "$RUNNER_TEMP/files")
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            libraries=$(scripts/ci/touches-phone.py --libraries < "$RUNNER_TEMP/files")
             desktop=$(scripts/ci/touches-desktop.py < "$RUNNER_TEMP/files")
           fi
-          printf '%s\n' "phone=$phone" "desktop=$desktop" | tee -a "$GITHUB_OUTPUT"
+          printf '%s\n' "phone=$phone" "libraries=$libraries" "desktop=$desktop" | tee -a "$GITHUB_OUTPUT"
 
       # The number of the attempt goes with it: when only the Mac job runs again,
       # because GitHub had no Mac free, it goes to ours.
@@ -212,6 +217,8 @@ jobs:
     needs: touched
     if: needs.touched.outputs.phone == 'true'
     uses: ./.github/workflows/phone-check.yml
+    with:
+      libraries: ${{ needs.touched.outputs.libraries }}
 
   # A release-train PR (docs/releasing.md) may only carry the one generated
   # commit the active plan approved, on the plan's base. No checkout and no
@@ -266,10 +273,11 @@ jobs:
           TRAIN: ${{ needs.release-train.result }}
           TOUCHED: ${{ needs.touched.result }}
           PHONE: ${{ needs.touched.outputs.phone }} ${{ needs.phone.result }}
+          LIBRARIES: ${{ needs.touched.outputs.libraries }}
           MACOS: ${{ needs.touched.outputs.desktop }} ${{ needs.macos.result }}
         run: |
           echo "$RESULTS release-train=$TRAIN" | tr ' ' '\n'
-          echo "touched=$TOUCHED; touched and result: phone $PHONE, macos $MACOS"
+          echo "touched=$TOUCHED; touched and result: phone $PHONE (its libraries $LIBRARIES), macos $MACOS"
           # Only success passes: a job no machine picked up ends as "abandoned".
           [[ "$RESULTS" == "linux=success deny=success web=success" ]]
           [[ "$TRAIN" == success || "$TRAIN" == skipped ]]

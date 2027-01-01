@@ -14,12 +14,12 @@ use super::{ChannelCommand, ChannelEvent, ChannelView};
 use crate::style::{self, TypeStyleExt as _, actions_row, cancel, ghost};
 use crate::t;
 use crate::ui::{
-    calendar::{Calendar, CalendarDate, CalendarState},
+    calendar::{CalendarDate, CalendarState},
     composer::ComposerState,
     dialog::{DialogHandle, dialog, dialog_description, dialog_popup, dialog_title},
     theme::UiTheme,
 };
-use crate::when::today;
+use crate::when;
 
 /// How many days from the one picked a jump looks through for messages.
 pub const DAYS: i64 = 7;
@@ -65,28 +65,12 @@ impl JumpDateDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let today = today();
-        let latest = into.is_none().then_some(today);
+        let latest = into.is_none().then(when::today);
         self.into = into;
-        self.calendar.update(cx, |calendar, cx| {
-            calendar.set_today(today, cx);
-            calendar.set_first_weekday(
-                crate::settings::WeekStart::current(cx).calendar_weekday(),
-                cx,
-            );
-            calendar.set_selected(None, cx);
-            calendar.set_cursor(today, cx);
-            calendar.set_limits(None, latest, cx);
-        });
+        when::reset_calendar(&self.calendar, None, latest, cx);
         self.status = Status::Picking;
         self.handle.open(window, cx);
-        // Once the dialog has been drawn, which takes the focus as it opens:
-        // the next frame is the one that draws it.
-        let calendar = self.calendar.clone();
-        window.on_next_frame(move |window, _| {
-            window
-                .on_next_frame(move |window, cx| calendar.read(cx).focus.clone().focus(window, cx))
-        });
+        when::focus_calendar(&self.calendar, window);
         cx.notify();
     }
 
@@ -187,8 +171,6 @@ impl Render for JumpDateDialog {
             )),
             Status::Nothing(None) => Some((t!("chan-jump-date-empty"), true)),
         };
-        let view = cx.weak_entity();
-        let cancelled = view.clone();
         let jumping = self.into.is_none();
         let title = if jumping {
             t!("chan-jump-date-title")
@@ -203,22 +185,12 @@ impl Render for JumpDateDialog {
                         .child(t!("chan-jump-date-description")),
                 )
             })
-            .child(
-                div().pt(theme.space(2.)).flex().justify_center().child(
-                    Calendar::new(&self.calendar)
-                        .on_select(move |day, window, cx| {
-                            let day = *day;
-                            view.update(cx, |this, cx| this.pick(Some(day), window, cx))
-                                .ok();
-                        })
-                        // The calendar keeps Escape to itself.
-                        .on_cancel(move |window, cx| {
-                            cancelled
-                                .update(cx, |this, cx| this.handle.close(window, cx))
-                                .ok();
-                        }),
-                ),
-            )
+            .child(when::day_picker(
+                &self.calendar,
+                &self.handle,
+                |this, day, window, cx| this.pick(Some(day), window, cx),
+                cx,
+            ))
             .when_some(status, |popup, (text, nothing)| {
                 popup.child(
                     div()

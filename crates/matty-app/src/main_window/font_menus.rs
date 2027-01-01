@@ -201,10 +201,9 @@ impl MainWindow {
         let theme = UiTheme::read(cx).clone();
         let families = fonts::families(cx);
         if families.mono().is_none() && !families.scanning() {
-            let view = cx.entity().downgrade();
             let handle = window.window_handle();
-            cx.defer(move |cx| {
-                view.update(cx, |this, cx| this.scan_fonts(handle, cx)).ok();
+            crate::later::soon(&cx.weak_entity(), cx, move |this, cx| {
+                this.scan_fonts(handle, cx)
             });
         }
         let settings = crate::settings::get(cx).clone();

@@ -33,13 +33,14 @@ use crate::file_rename::{FileMoved, FileRename, FileRenamed};
 use crate::gifs::{ComposerGifs, ComposerGifsEvent};
 use crate::later::Later as _;
 use crate::pdf_viewer::{self, PdfViewer, PdfViewerEvent};
+use crate::pointer_menu::popup_menu;
 use crate::post_menu::{self, Act};
 use crate::post_row;
 use crate::profile::{ProfileAction, ProfileActions, UserProfile, profile_card};
 use crate::saved_replies;
 use crate::scheduled::{ScheduleDialog, ScheduleDialogEvent};
 use crate::settings::{ClockFormat, SettingsChanged, SettingsStore};
-use crate::sidebar::ChannelRow;
+use crate::sidebar::{ChannelRow, Presence};
 use crate::slash::{Change, Line, Local, Place, Request};
 use crate::style::{self, TypeStyleExt as _, ghost_sm, glyph, id, metrics, outline, outline_sm};
 use crate::t;
@@ -52,11 +53,12 @@ use crate::ui::{
     emoji_picker::{EmojiPickerEvent, EmojiPickerState},
     lightbox::{LightboxImage, LightboxState, lightbox},
     menu::{MenuItem, MenuState},
-    message_list::{MessageList, MessageListState},
+    message_list::{MessageList, MessageListScrollbar, MessageListState},
     popover::hover_popover,
     spinner::Spinner,
     theme::UiTheme,
 };
+use gpui_kit::base::ScrollbarHandle as _;
 
 /// A fixed set of choices, each with the `id` a menu or setting keeps it
 /// by and the `label` people read: the enum, and `ALL` of it in order.
@@ -335,6 +337,8 @@ pub struct Surface {
     /// are refused before anything changes here (#163).
     pub(crate) offline: bool,
     pub(crate) list: Entity<MessageListState>,
+    /// Where `list` is in the whole conversation, in pixels.
+    pub(crate) scrollbar: MessageListScrollbar,
     /// Focus of the posts while a row is keyboard-selected.
     pub(crate) list_focus: FocusHandle,
     /// The posts that just came in, for a screen reader.
@@ -524,7 +528,7 @@ impl Surface {
         // A copy of a whole message looks its post up here.
         channel::register_copy_host(H::shown_post, cx);
         let composer = Self::composer(rows, window, cx);
-        let menu = cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press());
+        let menu = popup_menu([], cx);
         let picker = cx.new(|cx| crate::emoji::new_picker(window, cx));
         let gifs = cx.new(|cx| ComposerGifs::new(window, cx));
         let file_rename = cx.new(|cx| FileRename::new(window, cx));
@@ -636,6 +640,7 @@ impl Surface {
             away: connection != crate::main_window::ConnectionState::Online,
             offline: connection == crate::main_window::ConnectionState::Offline,
             list,
+            scrollbar: MessageListScrollbar::new(),
             list_focus: cx.focus_handle(),
             news: Default::default(),
             selection: None,
@@ -729,7 +734,7 @@ impl Surface {
                 if let Some(composer) = keys.upgrade().map(|view| view.read(cx).composer.clone())
                     && (format_bar::indent_key(&composer, &input, keystroke, window, cx)
                         || format_bar::wrap_typed_mark(&composer, &input, keystroke, window, cx)
-                        || channel::apply_format(&composer, keystroke, window, cx))
+                        || channel::apply_format(&composer, &input, keystroke, window, cx))
                 {
                     return true;
                 }
@@ -1671,14 +1676,23 @@ pub(crate) trait PostHost:
 
     /// Quote: the post's Markdown, quoted, at the end of the composer.
     fn quote(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(body) = self.quote_of(id, window, cx) else {
-            return;
-        };
+        if let Some(body) = self.quote_of(id, window, cx) {
+            self.add_to_end(|draft| channel::quoted(draft, &body), window, cx);
+        }
+    }
+
+    /// Puts what `text` makes of the draft after it, and focuses the
+    /// composer.
+    fn add_to_end(
+        &mut self,
+        text: impl FnOnce(&str) -> String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.composer.update(cx, |composer, cx| {
-            let existing = composer.value(cx).to_string();
-            let end = existing.len();
-            composer.set_selection(end..end, cx);
-            composer.insert(channel::quoted(&existing, &body), window, cx);
+            let draft = composer.value(cx).to_string();
+            composer.set_selection(draft.len()..draft.len(), cx);
+            composer.insert(text(&draft), window, cx);
             composer.focus(window, cx);
         });
     }
@@ -1724,11 +1738,8 @@ pub(crate) trait PostHost:
     /// Asks for the rest of `profile` when its card opens without it.
     fn ask_profile(view: &WeakEntity<Self>, profile: &UserProfile, cx: &mut App) {
         if profile.attributes.is_none() {
-            let (view, user_id) = (view.clone(), profile.user_id.clone());
-            cx.defer(move |cx| {
-                view.update(cx, |_, cx| cx.emit(PostEvent::ProfileShown(user_id).into()))
-                    .ok();
-            });
+            let shown = PostEvent::ProfileShown(profile.user_id.clone());
+            crate::later::soon(view, cx, |_, cx| cx.emit(shown.into()));
         }
     }
 
@@ -1767,6 +1778,36 @@ pub(crate) trait PostHost:
             on_close: closing(Box::new(|_, _, _| {})),
             channel: Some(Box::new(move |cx| view.upgrade()?.read(cx).card_channel())),
         }
+    }
+
+    /// The picture of `post`'s author with their `presence` on it, and the
+    /// card of their `profile` on `slot` when that is known.
+    fn author_avatar(
+        view: &WeakEntity<Self>,
+        (id, slot): (&str, &str),
+        post: &Post,
+        presence: Option<Presence>,
+        profile: Option<(UserProfile, usize)>,
+        cx: &mut App,
+    ) -> AnyElement {
+        let avatar = crate::avatars::with_picture(
+            crate::ui::avatar::Avatar::new(id!("{}.{id}.avatar", Self::PREFIX))
+                .initials(post.author.to_string()),
+            &post.author_id,
+            cx,
+        );
+        let presence = style::transcript_presence(presence, cx);
+        let surface = UiTheme::read(cx).colors.background;
+        let avatar = avatar.aria_label(post.author.clone());
+        let avatar = style::with_presence(avatar, 32., presence, surface, cx);
+        let Some((profile, card)) = profile else {
+            return avatar.into_any_element();
+        };
+        let label = match presence {
+            Some(presence) => style::presence_name(&post.author, presence),
+            None => post.author.clone(),
+        };
+        Self::profile_popover(view, id, slot, card, label, avatar, profile)
     }
 
     /// `trigger` with the profile card of `profile`, on `slot` of post
@@ -2596,6 +2637,15 @@ pub(crate) trait PostHost:
         cx: &mut Context<Self>,
     ) -> bool {
         let mods = &keystroke.modifiers;
+        // Page Up and Page Down read on without leaving the text, as in
+        // Mattermost.
+        if !mods.modified() && matches!(keystroke.key.as_str(), "pageup" | "pagedown") {
+            let up = keystroke.key == "pageup";
+            // A little of the last page stays in sight.
+            let page = self.scrollbar.viewport_bounds().size.height * 0.875;
+            self.scroll_posts(up, page, window, cx);
+            return true;
+        }
         // Ctrl+Enter (Cmd+Enter on macOS) always sends, which is the only
         // way when the preference puts a newline on Enter.
         if keystroke.key == "enter" && (mods.control || mods.platform) {
@@ -2643,6 +2693,34 @@ pub(crate) trait PostHost:
         }
         self.edit_last(window, cx);
         true
+    }
+
+    /// Moves the posts by `distance`, in steps that stay within the rows the
+    /// list has measured around the ones it shows. Past those it only knows
+    /// an average height, and a tall message could be skipped.
+    fn scroll_posts(
+        &mut self,
+        up: bool,
+        distance: Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        const STEP: Pixels = px(360.);
+        let step = distance.min(STEP);
+        let by = if up { step } else { -step };
+        let at = self.scrollbar.offset();
+        self.scrollbar.set_offset(gpui_kit::point(at.x, at.y + by));
+        self.notify_posts(cx);
+        let rest = distance - step;
+        if rest > px(0.) {
+            // A frame's callbacks come before it is drawn: after the second
+            // one, this step is on screen and the rows past it measured.
+            cx.on_next_frame(window, move |_, window, cx| {
+                cx.on_next_frame(window, move |this, window, cx| {
+                    this.scroll_posts(up, rest, window, cx)
+                });
+            });
+        }
     }
 
     /// Ctrl+Up and Ctrl+Down from the keymap: the sent messages (#1023).
@@ -2959,7 +3037,8 @@ pub(crate) trait PostHost:
     /// `list` with the selected row, and what a click or a key does there.
     fn selecting(&self, list: MessageList, cx: &mut Context<Self>) -> MessageList {
         let view = cx.entity().downgrade();
-        list.track_focus(&self.list_focus)
+        list.scrollbar_handle(&self.scrollbar)
+            .track_focus(&self.list_focus)
             .selected(self.selection)
             .on_select(cx.listener(|this, &index, window, cx| this.select_row(index, window, cx)))
             .on_key(move |event, selected, window, cx| {

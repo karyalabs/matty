@@ -1,7 +1,9 @@
 //! What the dialogs and panels do with their text fields: read what was
 //! typed, replace it, and put the cursor there once drawn.
 
-use gpui_kit::{App, Context, Entity, Focusable, SharedString, Subscription, Window};
+use gpui_kit::{
+    App, AppContext as _, Context, Entity, Focusable, SharedString, Subscription, Window,
+};
 
 use crate::ui::composer::ComposerState;
 use crate::ui::input::{InputEvent, InputState, TextareaState};
@@ -44,6 +46,15 @@ impl TextEntity for Entity<ComposerState> {
         let text = text.into();
         self.update(cx, |field, cx| field.set_value(text, window, cx));
     }
+}
+
+/// An empty field that says `hint` until something is typed.
+pub fn field_hinting(
+    hint: impl Into<SharedString>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<InputState> {
+    cx.new(|cx| InputState::new(window, cx).placeholder(hint))
 }
 
 /// Enter in `input` runs `save`. Every change redraws the view, whose

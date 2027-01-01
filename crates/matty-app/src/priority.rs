@@ -543,23 +543,18 @@ pub fn composer_button(
         Level::Standard if !choice.is_set() => theme.colors.muted_foreground,
         _ => theme.colors.primary,
     };
-    Some(
-        style::tipped(
-            t!("priority-heading"),
-            ghost_icon(id, t!("priority-heading"))
-                .child(glyph(
-                    LucideIcon::CircleExclamationPoint,
-                    metrics::ICON_SMALL,
-                    color,
-                    theme,
-                ))
-                .opens_menu()
-                .on_click(move |event: &gpui_kit::ClickEvent, window, cx| {
-                    on_open(event.position(), window, cx)
-                }),
-        )
-        .into_any_element(),
-    )
+    let icon = glyph(
+        LucideIcon::CircleExclamationPoint,
+        metrics::ICON_SMALL,
+        color,
+        theme,
+    );
+    let button = ghost_icon(id, t!("priority-heading")).child(icon);
+    Some(crate::scheduled::menu_button(
+        button,
+        t!("priority-heading"),
+        on_open,
+    ))
 }
 
 /// Above the composer while a priority is chosen: a tag naming it, whose

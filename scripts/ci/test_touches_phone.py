@@ -48,6 +48,25 @@ class TouchesPhone(unittest.TestCase):
         for file in ("crates/matty-app/src/channel.rs", "site/build.mjs", "README.md", ""):
             self.assertFalse(touches([file]), file)
 
+    def test_says_what_changes_the_android_libraries(self):
+        touches = SCRIPT["touches_libraries"]
+        for file in (
+            "apps/mobile/pubspec.yaml", "apps/mobile/pubspec.lock", "scripts/mobile",
+            ".github/actions/flutter/action.yml", "apps/mobile/pubspec_overrides.yaml",
+            "Cargo.lock",
+        ):
+            self.assertTrue(touches(["docs/CI.md", file]), file)
+            self.assertTrue(SCRIPT["touches"]([file]), file)
+        for file in ("apps/mobile/lib/main.dart", "crates/matty-sync/src/load.rs", ""):
+            self.assertFalse(touches([file]), file)
+        # Every Gradle file and every list of plugins, also one added later.
+        files = subprocess.run(
+            ["git", "ls-files"], cwd=SCRIPT["ROOT"], check=True, capture_output=True, text=True,
+        ).stdout.split("\n")
+        for file in files:
+            if re.search(r"gradle|(^|/)pubspec", file, re.I):
+                self.assertTrue(touches([file]), file)
+
     def test_a_merge_runs_them_for_the_same_files(self):
         text = (SCRIPT["ROOT"] / ".github/workflows/mobile.yml").read_text()
         block = re.search(r"    paths:\n((?:      - '.*'\n)+)", text).group(1)

@@ -48,35 +48,24 @@ fn x11() -> Option<Duration> {
 }
 
 async fn mutter() -> Option<Duration> {
-    session_bus()
-        .await?
-        .call_method(
-            Some("org.gnome.Mutter.IdleMonitor"),
-            "/org/gnome/Mutter/IdleMonitor/Core",
-            Some("org.gnome.Mutter.IdleMonitor"),
-            "GetIdletime",
-            &(),
-        )
-        .await
-        .ok()
-        .and_then(|reply| reply.body().deserialize::<u64>().ok())
-        .map(Duration::from_millis)
+    let path = "/org/gnome/Mutter/IdleMonitor/Core";
+    let idle = ask("org.gnome.Mutter.IdleMonitor", path, "GetIdletime").await?;
+    idle.body().deserialize().ok().map(Duration::from_millis)
 }
 
 async fn screen_saver() -> Option<Duration> {
-    session_bus()
-        .await?
-        .call_method(
-            Some("org.freedesktop.ScreenSaver"),
-            "/org/freedesktop/ScreenSaver",
-            Some("org.freedesktop.ScreenSaver"),
-            "GetSessionIdleTime",
-            &(),
-        )
+    let path = "/org/freedesktop/ScreenSaver";
+    let idle = ask("org.freedesktop.ScreenSaver", path, "GetSessionIdleTime").await?;
+    let milliseconds: u32 = idle.body().deserialize().ok()?;
+    Some(Duration::from_millis(u64::from(milliseconds)))
+}
+
+/// What `method` of the session's `service` answers.
+async fn ask(service: &str, path: &str, method: &str) -> Option<zbus::Message> {
+    let bus = session_bus().await?;
+    bus.call_method(Some(service), path, Some(service), method, &())
         .await
         .ok()
-        .and_then(|reply| reply.body().deserialize::<u32>().ok())
-        .map(|milliseconds| Duration::from_millis(u64::from(milliseconds)))
 }
 
 async fn session_bus() -> Option<zbus::Connection> {

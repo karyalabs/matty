@@ -2,12 +2,12 @@
 //! category, rename one, or confirm deleting one.
 
 use gpui_kit::{
-    AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Subscription, Window, div,
+    Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render, SharedString,
+    Styled as _, Subscription, Window, div,
 };
 
 use crate::confirm::Confirm;
-use crate::fields::{FocusSoon as _, TextEntity as _, save_on_enter};
+use crate::fields::{FocusSoon as _, TextEntity as _, field_hinting, save_on_enter};
 use crate::style::{actions_row, cancel, primary};
 use crate::t;
 use crate::ui::{
@@ -58,8 +58,7 @@ impl EventEmitter<CategoryEvent> for CategoryDialogs {}
 
 impl CategoryDialogs {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(t!("category-name-placeholder")));
+        let input = field_hinting(t!("category-name-placeholder"), window, cx);
         let subscriptions = vec![save_on_enter(&input, Self::save, window, cx)];
         Self {
             name: DialogHandle::new(false),

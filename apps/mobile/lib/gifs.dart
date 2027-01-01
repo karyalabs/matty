@@ -100,7 +100,7 @@ class _GifPickerState extends State<GifPicker> {
                 child: const Text('Couldn’t load GIFs. Try again'),
               ),
             )
-          : const Center(child: CircularProgressIndicator.adaptive());
+          : const Waiting();
     }
     if (gifs.isEmpty) return const EmptyNote('No GIFs for that.');
     final rows = (gifs.length + 1) ~/ 2;

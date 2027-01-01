@@ -105,6 +105,39 @@ void main() {
     await stop(tester);
   });
 
+  testWidgets('a message in a channel is answered privately', (tester) async {
+    await begin(tester);
+    await enter(tester, 'Town Square');
+    await tester.tap(find.text('Town Square'));
+    await waitFor(tester, () => shows('Lunch is at one today.'));
+    await tester.pumpAndSettle();
+    final lunch = core.channels['town']!.firstWhere((post) => post.source.startsWith('Lunch'));
+
+    Future<void> answer() async {
+      await tester.longPress(
+        find.textContaining('Lunch is at one today.', findRichText: true).last,
+      );
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Reply privately'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Reply privately'));
+    }
+
+    final quote =
+        '> Lunch is at one today.\n> [Original message](${rust.linkTo(postId: lunch.id)})\n\n';
+    // Chosen twice, it is there once.
+    for (var times = 0; times < 2; times++) {
+      await answer();
+      await waitFor(tester, () => shows('Message ${lunch.author}'));
+      await tester.pumpAndSettle();
+      final box = find.byType(TextField).hitTestable();
+      expect(tester.widget<TextField>(box).controller!.text, quote);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+    }
+    await stop(tester);
+  });
+
   testWidgets('a reply goes to the channel too', (tester) async {
     await begin(tester);
     await enter(tester, 'Town Square');
@@ -377,6 +410,25 @@ void main() {
     );
     await tester.tap(find.widgetWithText(FilledButton, 'Forward'));
     await waitFor(tester, () => server.message(server.last) == server.linkTo('note200'));
+    await stop(tester);
+  });
+
+  testWidgets('a picture that was sent shows at once', (tester) async {
+    await begin(tester);
+    await enter(tester, 'Town Square');
+    final picture = File('${folder.path}/plan.png');
+    await tester.runAsync(() => picture.writeAsBytes(red));
+    core.attach('town', '', path: picture.path, name: 'plan.png');
+    final file = core.attached('town', '').single;
+    await waitFor(tester, () => file.state is Transfer_Done);
+    final id = (file.state as Transfer_Done).result;
+    for (var tries = 0; tries < 15; tries++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump();
+    }
+    // The first to ask would have to wait for the server.
+    final tile = ImageTile(fileId: id, name: 'plan.png', width: 800, height: 600, animated: false);
+    expect(core.image(tile), red);
     await stop(tester);
   });
 

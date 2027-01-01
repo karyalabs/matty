@@ -138,81 +138,25 @@ fn worded(line: &Line) -> String {
             let names: Vec<_> = names.iter().map(name).collect();
             let names = marked(&name_list(&names));
             let by = by.as_ref().map(|by| marked(&name(by))).unwrap_or_default();
-            match verb {
-                Verb::JoinChannel => {
-                    t!(
-                        "system-join-channel",
-                        names = names,
-                        who = who,
-                        count = count
-                    )
-                }
-                Verb::JoinChannelAsGuest => {
-                    t!(
-                        "system-guest-join-channel",
-                        names = names,
-                        who = who,
-                        count = count
-                    )
-                }
-                Verb::LeaveChannel => {
-                    t!(
-                        "system-leave-channel",
-                        names = names,
-                        who = who,
-                        count = count
-                    )
-                }
-                Verb::JoinTeam => {
-                    t!("system-join-team", names = names, who = who, count = count)
-                }
-                Verb::LeaveTeam => {
-                    t!("system-leave-team", names = names, who = who, count = count)
-                }
-                Verb::AddToChannel => {
-                    t!(
-                        "system-add-to-channel",
-                        names = names,
-                        who = who,
-                        count = count,
-                        by = by
-                    )
-                }
-                Verb::AddGuestToChannel => {
-                    t!(
-                        "system-add-guest-to-channel",
-                        names = names,
-                        who = who,
-                        count = count,
-                        by = by
-                    )
-                }
-                Verb::AddToTeam => {
-                    t!(
-                        "system-add-to-team",
-                        names = names,
-                        who = who,
-                        count = count,
-                        by = by
-                    )
-                }
-                Verb::RemoveFromChannel => {
-                    t!(
-                        "system-remove-from-channel",
-                        names = names,
-                        who = who,
-                        count = count
-                    )
-                }
-                Verb::RemoveFromTeam => {
-                    t!(
-                        "system-remove-from-team",
-                        names = names,
-                        who = who,
-                        count = count
-                    )
-                }
-            }
+            let id = match verb {
+                Verb::JoinChannel => "system-join-channel",
+                Verb::JoinChannelAsGuest => "system-guest-join-channel",
+                Verb::LeaveChannel => "system-leave-channel",
+                Verb::JoinTeam => "system-join-team",
+                Verb::LeaveTeam => "system-leave-team",
+                Verb::AddToChannel => "system-add-to-channel",
+                Verb::AddGuestToChannel => "system-add-guest-to-channel",
+                Verb::AddToTeam => "system-add-to-team",
+                Verb::RemoveFromChannel => "system-remove-from-channel",
+                Verb::RemoveFromTeam => "system-remove-from-team",
+            };
+            let values = [
+                ("names", names.into()),
+                ("who", who.into()),
+                ("count", count.into()),
+                ("by", by.into()),
+            ];
+            crate::i18n::text(id, &values)
         }
         Line::Changed { what, by, old, new } => {
             let by = marked(&name(by));

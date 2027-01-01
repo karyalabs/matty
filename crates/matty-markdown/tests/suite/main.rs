@@ -7,6 +7,7 @@
 mod ast;
 mod broken_text;
 mod entities;
+mod from_html;
 mod hostile;
 mod view_parser;
 mod webapp;

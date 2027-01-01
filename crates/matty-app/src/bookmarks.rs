@@ -21,7 +21,8 @@ use matty_model::bookmarks::{MAX_BOOKMARK_NAME as MAX_NAME, bookmark_link};
 
 use crate::attachments::Upload;
 use crate::confirm::Confirm;
-use crate::fields::{FocusSoon as _, TextEntity as _, save_on_enter};
+use crate::fields::{FocusSoon as _, TextEntity as _, field_hinting, save_on_enter};
+use crate::pointer_menu::popup_menu;
 use crate::style::{
     self, TypeStyleExt as _, actions_row, cancel, col, id, metrics, muted_icon, primary, row,
     scaled,
@@ -161,12 +162,9 @@ impl EventEmitter<EditorSave> for BookmarkEditor {}
 
 impl BookmarkEditor {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = |placeholder: SharedString, window: &mut Window, cx: &mut Context<Self>| {
-            cx.new(|cx| InputState::new(window, cx).placeholder(placeholder))
-        };
-        let name = input(t!("bookmark-name-placeholder"), window, cx);
-        let link = input("https://example.com".into(), window, cx);
-        let emoji = input(t!("bookmark-emoji-placeholder"), window, cx);
+        let name = field_hinting(t!("bookmark-name-placeholder"), window, cx);
+        let link = field_hinting("https://example.com", window, cx);
+        let emoji = field_hinting(t!("bookmark-emoji-placeholder"), window, cx);
         let subscriptions = [&name, &link, &emoji]
             .map(|input| save_on_enter(input, Self::save, window, cx))
             .into();
@@ -395,14 +393,14 @@ impl BookmarksBar {
         let subscription = cx.subscribe(&editor, |this, _, save: &EditorSave, cx| {
             this.saved(save.clone(), cx);
         });
-        let add_menu = cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press());
+        let add_menu = popup_menu([], cx);
         let items = Self::add_items("bookmarks.add", cx);
         add_menu.update(cx, |menu, cx| menu.set_items(items, cx));
         Self {
             model: None,
             stored: None,
-            menu: cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press()),
-            more: cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press()),
+            menu: popup_menu([], cx),
+            more: popup_menu([], cx),
             add_menu,
             editor,
             delete: DialogHandle::new(false),

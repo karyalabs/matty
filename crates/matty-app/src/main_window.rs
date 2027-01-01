@@ -43,14 +43,14 @@ use crate::directory::{
 };
 use crate::drafts::{DraftsEvent, DraftsModel, DraftsView};
 use crate::emoji_manager::EmojiManager;
-use crate::fields::TextEntity as _;
+use crate::fields::{TextEntity as _, field_hinting};
 use crate::file_preview::FilePreviewView;
 use crate::flag::{FlagEvent, FlagView};
 use crate::forward::ForwardView;
 use crate::hidden_users::HiddenUsers;
 use crate::integrations::IntegrationsView;
 use crate::interactive_dialog::InteractiveDialogView;
-use crate::later::Later as _;
+use crate::later::{Later as _, soon};
 use crate::links::{JoinOffer, LinkedPost};
 use crate::live::{
     AccessTokens, Arrival, ChannelUpdate, CheckFailure, CheckedServer, Live, RefusedIn,
@@ -66,6 +66,7 @@ use crate::nudges::{Nudge, Nudges};
 use crate::palette::{CommandGroup, Palette, PaletteEvent};
 use crate::paused_summary::Tally;
 use crate::people_lists::{DndAllowed, OnlineWatch, Vips};
+use crate::pointer_menu::popup_menu;
 use crate::priority::Features;
 use crate::profile::{FindMessages, UserProfile};
 use crate::profile_editor::ProfileEditor;
@@ -1314,10 +1315,7 @@ impl MainWindow {
                 let unread = threads.read(cx).model().unread();
                 let mentions = threads.read(cx).model().mentions();
                 this.sidebar.update(cx, |sidebar, cx| {
-                    let mut model = sidebar.model().clone();
-                    model.unread_threads = unread;
-                    model.thread_mentions = mentions;
-                    sidebar.set_model(model, cx);
+                    sidebar.count_threads(unread, mentions, cx)
                 });
                 match event {
                     ThreadsEvent::Search(query) => return this.search(query.clone(), window, cx),
@@ -1677,7 +1675,7 @@ impl MainWindow {
             pdf_waiters: Vec::new(),
             queued: preview::queued(),
             outbox: Vec::new(),
-            outbox_menu: cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press()),
+            outbox_menu: popup_menu([], cx),
             history,
             history_at: 0,
             live: None,
@@ -1943,7 +1941,7 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<InputState> {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        let input = field_hinting(placeholder, window, cx);
         cx.subscribe_in(
             &input,
             window,
@@ -2157,11 +2155,7 @@ impl MainWindow {
         }
         // Input can arrive while the window is being updated, as from a
         // keystroke it simulates; tell the servers once that is done.
-        let this = this.clone();
-        cx.defer(move |cx| {
-            this.update(cx, |this, cx| this.report_activity(true, cx))
-                .ok();
-        });
+        soon(this, cx, |this, cx| this.report_activity(true, cx));
     }
 
     /// Applies what `started` sync publishes, for `account`.
@@ -2184,10 +2178,7 @@ impl MainWindow {
         // Deferred: these change from inside this window's own update too.
         let window_view = cx.weak_entity();
         let send: crate::held_deletes::Send = Rc::new(move |command, cx| {
-            let window_view = window_view.clone();
-            cx.defer(move |cx| {
-                window_view.update(cx, |this, _| this.send(command)).ok();
-            });
+            soon(&window_view, cx, |this, _| this.send(command));
         });
         let save: crate::people_lists::Save = Rc::new({
             let send = send.clone();
@@ -2222,65 +2213,34 @@ impl MainWindow {
         held_deletes::install(send, cx);
         // A link in a profile field goes the way of a link in a message,
         // from a card in a pop-out too (#2458).
-        let link_view = cx.weak_entity();
-        let main_handle = window.window_handle();
-        cx.set_global(crate::profile::OpenLink(Some(Rc::new(
+        let front = Front(cx.weak_entity(), window.window_handle());
+        cx.set_global(crate::profile::OpenLink(Some(Rc::new({
+            let front = front.clone();
             move |link: SharedString, cx: &mut App| {
-                let link_view = link_view.clone();
-                cx.defer(move |cx| {
-                    main_handle
-                        .update(cx, |_, window, cx| {
-                            window.activate_window();
-                            link_view
-                                .update(cx, |this, cx| this.open_link(link, window, cx))
-                                .ok();
-                        })
-                        .ok();
-                });
-            },
-        ))));
-        let editor_view = cx.weak_entity();
-        let main_handle = window.window_handle();
+                front.run(cx, |this, window, cx| this.open_link(link, window, cx))
+            }
+        }))));
         cx.set_global(UserNotes::new(
             save,
             // The editor is this window's dialog, also for a card in a
             // pop-out, so it opens here and comes forward.
-            Rc::new(move |user_id, name, _, cx: &mut App| {
-                let editor_view = editor_view.clone();
-                cx.defer(move |cx| {
-                    main_handle
-                        .update(cx, |_, window, cx| {
-                            window.activate_window();
-                            editor_view
-                                .update(cx, |this, cx| {
-                                    this.note_editor.update(cx, |editor, cx| {
-                                        editor.open(user_id, name, window, cx)
-                                    })
-                                })
-                                .ok();
-                        })
-                        .ok();
-                });
+            Rc::new({
+                let front = front.clone();
+                move |user_id, name, _, cx: &mut App| {
+                    front.run(cx, |this, window, cx| {
+                        this.note_editor
+                            .update(cx, |editor, cx| editor.open(user_id, name, window, cx))
+                    })
+                }
             }),
         ));
         // "Find their messages" (#1528) searches here, also from a card in
         // a pop-out, and brings this window forward.
-        let find_view = cx.weak_entity();
         cx.set_global(FindMessages(Some(Rc::new(
             move |username, channel, cx: &mut App| {
-                let find_view = find_view.clone();
-                cx.defer(move |cx| {
-                    main_handle
-                        .update(cx, |_, window, cx| {
-                            window.activate_window();
-                            find_view
-                                .update(cx, |this, cx| {
-                                    this.find_messages_of(&username, channel, window, cx)
-                                })
-                                .ok();
-                        })
-                        .ok();
-                });
+                front.run(cx, move |this, window, cx| {
+                    this.find_messages_of(&username, channel, window, cx)
+                })
             },
         ))));
         self.live = Some(live);
@@ -2603,6 +2563,16 @@ impl MainWindow {
     /// The panes a thread shows in: the right pane's and the Threads view's.
     fn thread_panes<'a>(&'a self, cx: &'a App) -> [&'a Entity<RightPaneView>; 2] {
         [&self.right_pane, self.threads.read(cx).detail()]
+    }
+
+    fn update_threads(
+        &self,
+        cx: &mut App,
+        mut change: impl FnMut(&mut RightPaneView, &mut Context<RightPaneView>),
+    ) {
+        for pane in self.thread_panes(cx).map(Entity::clone) {
+            pane.update(cx, &mut change);
+        }
     }
 
     /// The channel's real name, as others know it, for the dialogs that
@@ -3830,11 +3800,9 @@ impl MainWindow {
             self.channel.update(cx, |channel, cx| {
                 channel.set_suggested(term.clone(), people.clone(), cx)
             });
-            for pane in self.thread_panes(cx).map(Entity::clone) {
-                pane.update(cx, |pane, cx| {
-                    pane.set_suggested(term.clone(), people.clone(), cx)
-                });
-            }
+            self.update_threads(cx, |pane, cx| {
+                pane.set_suggested(term.clone(), people.clone(), cx)
+            });
             self.new_message
                 .update(cx, |view, cx| view.add_found(people, cx));
         }
@@ -3963,9 +3931,7 @@ impl MainWindow {
                 self.refresh_drafts(cx);
                 // `~` completes from the sidebar's channels in both composers.
                 let directory: Arc<[_]> = model.rows().cloned().collect();
-                for pane in self.thread_panes(cx).map(Entity::clone) {
-                    pane.update(cx, |pane, _| pane.set_directory(directory.clone()));
-                }
+                self.update_threads(cx, |pane, _| pane.set_directory(directory.clone()));
                 self.channel
                     .update(cx, |channel, _| channel.set_directory(directory));
             }
@@ -4072,9 +4038,7 @@ impl MainWindow {
             }
         }
         if let Some((id, image)) = update.full_image.take() {
-            for pane in self.thread_panes(cx).map(Entity::clone) {
-                pane.update(cx, |pane, cx| pane.set_full_image(&id, image.clone(), cx));
-            }
+            self.update_threads(cx, |pane, cx| pane.set_full_image(&id, image.clone(), cx));
             self.channel
                 .update(cx, |view, cx| view.set_full_image(&id, image, cx));
         }
@@ -4084,9 +4048,7 @@ impl MainWindow {
         if let Some(bytes) = update.max_file_size.take() {
             self.channel
                 .update(cx, |view, _| view.set_max_file_size(bytes));
-            for pane in self.thread_panes(cx).map(Entity::clone) {
-                pane.update(cx, |pane, _| pane.set_max_file_size(bytes));
-            }
+            self.update_threads(cx, |pane, _| pane.set_max_file_size(bytes));
         }
         let mut someone_typing = false;
         if let Some(names) = update.typing.take().filter(|_| !pending) {
@@ -4202,16 +4164,11 @@ impl MainWindow {
                 view.set_model(model, cx)
             });
             self.sidebar.update(cx, |sidebar, cx| {
-                let mut model = sidebar.model().clone();
-                model.unread_threads = unread;
-                model.thread_mentions = mentions;
-                sidebar.set_model(model, cx);
+                sidebar.count_threads(unread, mentions, cx)
             });
         }
         if let Some((url, card)) = update.link_preview.take() {
-            for pane in self.thread_panes(cx).map(Entity::clone) {
-                pane.update(cx, |pane, cx| pane.set_link_preview(&url, card.clone(), cx));
-            }
+            self.update_threads(cx, |pane, cx| pane.set_link_preview(&url, card.clone(), cx));
             self.channel
                 .update(cx, |view, cx| view.set_link_preview(&url, card, cx));
         }
@@ -4359,9 +4316,7 @@ impl MainWindow {
             let name = SharedString::from(name);
             self.channel
                 .update(cx, |view, _| view.set_my_name(name.clone()));
-            for pane in self.thread_panes(cx).map(Entity::clone) {
-                pane.update(cx, |pane, _| pane.set_my_name(name.clone()));
-            }
+            self.update_threads(cx, |pane, _| pane.set_my_name(name.clone()));
         }
         self.send_device_zone();
     }
@@ -5502,9 +5457,8 @@ impl MainWindow {
             .update(cx, |sidebar, cx| sidebar.set_model(model, cx));
     }
 
-    /// Opens the New message people picker, asking sync for the team's
-    /// people first when connected.
-    fn new_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Asks sync for the team's people.
+    fn find_team_people(&self) {
         if let Some(live) = &self.live
             && let Some(team_id) = live.team()
         {
@@ -5512,6 +5466,12 @@ impl MainWindow {
                 team_id: team_id.to_string(),
             });
         }
+    }
+
+    /// Opens the New message people picker, asking sync for the team's
+    /// people first when connected.
+    fn new_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.find_team_people();
         self.new_message
             .update(cx, |view, cx| view.open(window, cx));
     }
@@ -6197,7 +6157,12 @@ impl MainWindow {
     }
 
     fn show_pinned(&mut self, cx: &mut Context<Self>) {
-        let Some(channel) = self.channel.read(cx).model().cloned() else {
+        self.show_pinned_of(&self.channel.clone(), cx);
+    }
+
+    /// Lists the pinned messages of the channel `view` shows.
+    fn show_pinned_of(&mut self, view: &Entity<ChannelView>, cx: &mut Context<Self>) {
+        let Some(channel) = view.read(cx).model().cloned() else {
             return;
         };
         let posts = in_preview(|| preview::pinned(&channel));
@@ -6511,7 +6476,7 @@ impl MainWindow {
                 return false;
             }
             self.right_pane
-                .update(cx, |pane, cx| pane.type_reply(text, window, cx));
+                .update(cx, |pane, cx| pane.insert_text(text, window, cx));
             return true;
         }
         // With split view's second pane focused, its own composer (#906).
@@ -7104,9 +7069,7 @@ impl MainWindow {
 
     /// Who is typing in the open thread, wherever it shows.
     fn set_thread_typing(&mut self, names: &[SharedString], cx: &mut Context<Self>) {
-        for pane in self.thread_panes(cx).map(Entity::clone) {
-            pane.update(cx, |pane, cx| pane.set_typing(names.to_vec(), cx));
-        }
+        self.update_threads(cx, |pane, cx| pane.set_typing(names.to_vec(), cx));
     }
 
     /// Replaces the connection state; sync calls this as it goes.
@@ -7122,12 +7085,10 @@ impl MainWindow {
                 view.set_away(away, cx);
                 view.set_offline(offline);
             });
-            for pane in self.thread_panes(cx).map(Entity::clone) {
-                pane.update(cx, |pane, cx| {
-                    pane.set_away(away, cx);
-                    pane.set_offline(offline, cx);
-                });
-            }
+            self.update_threads(cx, |pane, cx| {
+                pane.set_away(away, cx);
+                pane.set_offline(offline, cx);
+            });
             self.update_banner(cx);
             cx.notify();
         }
@@ -7779,19 +7740,13 @@ impl MainWindow {
             title: t!("mark-all-read-title"),
             detail: t!("mark-all-read-detail", shortcut = shortcut.to_string()),
             action: t!("mark-all-read-confirm"),
-            body: Some(
-                Field::from_control(
-                    "mark-all-read.quiet",
-                    Checkbox::new("mark-all-read.quiet.box")
-                        .checked(self.mark_all_quiet)
-                        .on_change(cx.listener(|this, &next, _, cx| {
-                            this.mark_all_quiet = next;
-                            cx.notify();
-                        })),
-                )
-                .label(t!("mark-all-read-quiet"))
-                .into_any_element(),
-            ),
+            body: Some(tick(
+                "mark-all-read.quiet",
+                t!("mark-all-read-quiet"),
+                self.mark_all_quiet,
+                |this| &mut this.mark_all_quiet,
+                cx,
+            )),
             ..Default::default()
         }
         .ask(&self.mark_all_dialog, window, cx, move |this, _, cx| {
@@ -7901,19 +7856,13 @@ impl MainWindow {
             detail: t!("reset-status-detail", status = online.to_string()),
             cancel: Some(t!("reset-status-keep", status = from.to_string())),
             action: t!("reset-status-confirm", status = online.to_string()),
-            body: Some(
-                Field::from_control(
-                    "reset-status.quiet",
-                    Checkbox::new("reset-status.quiet.box")
-                        .checked(self.reset_quiet)
-                        .on_change(cx.listener(|this, &next, _, cx| {
-                            this.reset_quiet = next;
-                            cx.notify();
-                        })),
-                )
-                .label(t!("reset-status-quiet"))
-                .into_any_element(),
-            ),
+            body: Some(tick(
+                "reset-status.quiet",
+                t!("reset-status-quiet"),
+                self.reset_quiet,
+                |this| &mut this.reset_quiet,
+                cx,
+            )),
             ..Default::default()
         }
         .ask(&self.reset_dialog, window, cx, move |this, _, cx| {
@@ -8272,12 +8221,7 @@ impl MainWindow {
         let window_view = cx.weak_entity();
         cx.set_global(Nudges::new(Rc::new(move |request, cx: &mut App| {
             // A menu's click can come from inside this window's update.
-            let window_view = window_view.clone();
-            cx.defer(move |cx| {
-                window_view
-                    .update(cx, |this, cx| this.arm_nudge(request, cx))
-                    .ok();
-            });
+            soon(&window_view, cx, |this, cx| this.arm_nudge(request, cx));
         })));
         self.time_nudges(cx);
         self.time_memos(cx);
@@ -9558,12 +9502,7 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> LinkOutcome {
-        let team_id = teams
-            .iter()
-            .find(|(_, name)| name.eq_ignore_ascii_case(named))
-            .map(|(id, _)| id.clone())
-            .or_else(|| current.map(str::to_owned));
-        let Some(team_id) = team_id else {
+        let Some(team_id) = team_named(named, teams, current) else {
             self.push_error(t!("link-group-team"), cx);
             return LinkOutcome::Dropped("a team you are not on");
         };
@@ -9647,12 +9586,7 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> LinkOutcome {
-        let team_id = teams
-            .iter()
-            .find(|(_, name)| name.eq_ignore_ascii_case(named))
-            .map(|(id, _)| id.clone())
-            .or_else(|| current.map(str::to_owned));
-        let Some(team_id) = team_id else {
+        let Some(team_id) = team_named(named, teams, current) else {
             return LinkOutcome::Dropped("a team you are not on");
         };
         // As choosing the team in its rail: where the user last was in
@@ -9680,13 +9614,7 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(live) = &self.live
-            && let Some(team_id) = live.team()
-        {
-            live.send(Command::FindPeople {
-                team_id: team_id.to_string(),
-            });
-        }
+        self.find_team_people();
         self.group_editor
             .update(cx, |view, cx| view.open(group, people, window, cx));
     }
@@ -10007,6 +9935,36 @@ impl MainWindow {
     }
 }
 
+/// A dialog's checkbox for the choice `field` finds.
+fn tick(
+    id: &'static str,
+    label: SharedString,
+    checked: bool,
+    field: fn(&mut MainWindow) -> &mut bool,
+    cx: &mut Context<MainWindow>,
+) -> AnyElement {
+    let change = cx.listener(move |this, &next, _, cx| {
+        *field(this) = next;
+        cx.notify();
+    });
+    let check = Checkbox::new(style::id!("{id}.box"))
+        .checked(checked)
+        .on_change(change);
+    Field::from_control(id, check)
+        .label(label)
+        .into_any_element()
+}
+
+/// The id of the team a link calls `named`, or the one on screen.
+fn team_named(named: &str, teams: &[(String, String)], current: Option<&str>) -> Option<String> {
+    let team = teams
+        .iter()
+        .find(|(_, name)| name.eq_ignore_ascii_case(named));
+    team.map(|(id, _)| id.as_str())
+        .or(current)
+        .map(str::to_owned)
+}
+
 /// What the preview shows; nothing with a server.
 fn in_preview<T: Default>(fixture: impl FnOnce() -> T) -> T {
     if preview::enabled() {
@@ -10142,6 +10100,30 @@ impl MainWindow {
             .child(self.crash_prompt.clone())
             .child(self.move_thread_dialog(window, cx))
             .into_any_element()
+    }
+}
+
+/// The main window and its view, for what a pop-out asks of them.
+#[derive(Clone)]
+struct Front(WeakEntity<MainWindow>, gpui_kit::AnyWindowHandle);
+
+impl Front {
+    /// Brings the window forward and runs `act` on it, once whatever is
+    /// being updated now is done.
+    fn run(
+        &self,
+        cx: &mut App,
+        act: impl FnOnce(&mut MainWindow, &mut Window, &mut Context<MainWindow>) + 'static,
+    ) {
+        let Self(view, window) = self.clone();
+        cx.defer(move |cx| {
+            window
+                .update(cx, |_, window, cx| {
+                    window.activate_window();
+                    view.update(cx, |this, cx| act(this, window, cx)).ok();
+                })
+                .ok();
+        });
     }
 }
 

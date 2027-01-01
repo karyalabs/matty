@@ -9,7 +9,7 @@ use gpui_kit::{
 use std::collections::HashMap;
 
 use matty_api::ProfilePatch;
-use matty_api::models::ProfileField;
+use matty_api::models::{ProfileField, profile_fields};
 use matty_model::usernames::{self, UsernameProblem};
 use serde_json::Value;
 
@@ -324,28 +324,12 @@ impl ProfileEditor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut fields: Vec<&ProfileField> = fields
-            .iter()
-            .filter(|field| field.delete_at == 0 && field.attrs.visibility != "hidden")
-            .collect();
-        fields.sort_by(|a, b| a.attrs.sort_order.total_cmp(&b.attrs.sort_order));
         self.attributes.clear();
         self._attribute_subscriptions.clear();
-        for field in fields {
+        for field in profile_fields(fields) {
             let before = values.get(&field.id).cloned().unwrap_or(Value::Null);
-            let label: SharedString = if field.attrs.display_name.is_empty() {
-                field.name.clone().into()
-            } else {
-                field.attrs.display_name.clone().into()
-            };
-            let attrs = &field.attrs;
-            let synced =
-                !attrs.ldap.is_empty() || !attrs.saml.is_empty() || !attrs.openid.is_empty();
-            let locked = synced
-                || !attrs.managed.is_empty()
-                || attrs.protected
-                || attrs.options_omitted
-                || attrs.access_mode == "source_only";
+            let synced = field.is_synced();
+            let locked = synced || field.is_locked();
             let multiple = field.kind == "multiselect";
             let control = match field.kind.as_str() {
                 "text" if !locked => {
@@ -387,7 +371,7 @@ impl ProfileEditor {
             };
             self.attributes.push(Attribute {
                 field_id: field.id.clone(),
-                label,
+                label: field.label().into(),
                 before,
                 multiple,
                 control,

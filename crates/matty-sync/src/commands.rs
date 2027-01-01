@@ -552,66 +552,16 @@ pub(crate) async fn run(
                 channel_id,
                 seen,
                 collapsed_threads,
-            } => {
-                let first = first_after(&client, &channel_id, seen, collapsed_threads).await?;
-                // Read further since, here or on another device: that stays.
-                let member = client.my_channel_member(&channel_id).await?;
-                if member.last_viewed_at > seen {
-                    return Ok(None);
-                }
-                match first {
-                    Some(post_id) => {
-                        let unread = client
-                            .set_post_unread(&user_id, &post_id, collapsed_threads)
-                            .await?;
-                        Some(Loaded::Unread(Box::new(unread)))
-                    }
-                    None => {
-                        client.view_channel(&channel_id, "").await?;
-                        None
-                    }
-                }
-            }
+            } => read_up_to(&client, &user_id, channel_id, seen, collapsed_threads).await?,
             Write::Unread {
                 post_id,
                 collapsed_threads,
-            } => {
-                let unread = client
-                    .set_post_unread(&user_id, &post_id, collapsed_threads)
-                    .await?;
-                Some(Loaded::Unread(Box::new(unread)))
-            }
+            } => unread_from(&client, &user_id, &post_id, collapsed_threads).await?,
             Write::UnreadChannel {
                 channel_id,
                 collapsed_threads,
                 after_ms,
-            } => {
-                let first = if after_ms > 0 {
-                    first_after(&client, &channel_id, after_ms, collapsed_threads).await?
-                } else {
-                    None
-                };
-                let post_id = match first {
-                    Some(post_id) => post_id,
-                    None => {
-                        let mut query = matty_api::PostsQuery::latest(30);
-                        query.collapsed_threads = collapsed_threads;
-                        let page = client.channel_posts(&channel_id, &query).await?;
-                        let Some(post_id) = page.order.iter().find(|id| {
-                            let post = page.posts.get(*id);
-                            post.is_some_and(|post| counts(post, collapsed_threads))
-                        }) else {
-                            return Ok(None);
-                        };
-                        post_id.clone()
-                    }
-                };
-                let post_id = &post_id;
-                let unread = client
-                    .set_post_unread(&user_id, post_id, collapsed_threads)
-                    .await?;
-                Some(Loaded::Unread(Box::new(unread)))
-            }
+            } => unread_channel(&client, &user_id, channel_id, collapsed_threads, after_ms).await?,
             Write::React { reaction, add } => {
                 let result = if add {
                     client
@@ -645,70 +595,7 @@ pub(crate) async fn run(
                 client.delete_draft(&user_id, &channel_id, &root_id).await?;
                 None
             }
-            Write::Browse { team_id } => {
-                let public = pages(BROWSE_PAGES, |page| {
-                    client.public_channels(&team_id, page, PAGE)
-                });
-                // Archived channels follow, marked by `delete_at`. A server
-                // that hides them from users refuses the call, which leaves
-                // the rest of the list.
-                let archived = async {
-                    let mut channels = Vec::new();
-                    for page in 0..BROWSE_PAGES {
-                        let archived = client.archived_channels(&team_id, page, PAGE);
-                        let (batch, left_out) = matty_api::lenient::counted(archived).await;
-                        let batch = match batch {
-                            Ok(batch) => batch,
-                            Err(error) => {
-                                tracing::info!("no archived channels to browse: {error}");
-                                break;
-                            }
-                        };
-                        let last = batch.len() + left_out < PAGE as usize;
-                        channels.extend(batch);
-                        if last {
-                            break;
-                        }
-                    }
-                    channels
-                };
-                let (public, archived, mine) =
-                    futures_util::future::join3(public, archived, client.my_channels(&team_id))
-                        .await;
-                let mut channels = public?;
-                channels.extend(archived);
-                // The private channels the user is in, for the Private
-                // filter (#1010); public ones are listed above already.
-                channels.extend(
-                    mine?
-                        .into_iter()
-                        .filter(|channel| channel.kind == "P" && channel.delete_at == 0),
-                );
-                // The server refuses the whole count when one channel in it
-                // is archived and the user isn't in it, and a list without
-                // counts beats no list.
-                let ids: Vec<String> = channels
-                    .iter()
-                    .filter(|channel| channel.delete_at == 0)
-                    .map(|channel| channel.id.clone())
-                    .collect();
-                let members = if ids.is_empty() {
-                    std::collections::HashMap::new()
-                } else {
-                    client
-                        .channel_member_counts(&ids)
-                        .await
-                        .unwrap_or_else(|error| {
-                            tracing::warn!(%error, "could not count channel members to browse");
-                            std::collections::HashMap::new()
-                        })
-                };
-                Some(Loaded::change(ChangeSet::Directory {
-                    team_id,
-                    channels: channels.into(),
-                    members: Arc::new(members),
-                }))
-            }
+            Write::Browse { team_id } => Some(browse(&client, team_id).await?),
             Write::People { team_id, everyone } => {
                 let users = if everyone {
                     pages(PEOPLE_PAGES, |page| client.active_users(page, PAGE)).await?
@@ -727,77 +614,7 @@ pub(crate) async fn run(
                 query,
                 all_teams,
                 cached,
-            } => {
-                use futures_util::StreamExt as _;
-
-                let posts_fut = async {
-                    if all_teams {
-                        client.search_posts_everywhere(&query).await
-                    } else {
-                        client.search_posts(&team_id, &query).await
-                    }
-                };
-                // The first page also finds files (#207); a server that
-                // cannot search them still answers with its posts.
-                let files_fut = async {
-                    if query.page == 0 {
-                        let found = if all_teams {
-                            client.search_files_everywhere(&query).await
-                        } else {
-                            client.search_files(&team_id, &query).await
-                        };
-                        match found {
-                            Ok(found) => found
-                                .ordered()
-                                .filter(|file| file.delete_at == 0)
-                                .cloned()
-                                .collect(),
-                            Err(error) => {
-                                tracing::warn!(%error, "file search failed");
-                                Vec::new()
-                            }
-                        }
-                    } else {
-                        Vec::new()
-                    }
-                };
-                let (results, files) = tokio::join!(posts_fut, files_fut);
-                let results = match results {
-                    Ok(results) => results,
-                    Err(error) => {
-                        let error = told(action, &error);
-                        return Ok(Some(Loaded::SearchFailed { id, error }));
-                    }
-                };
-                let posts: Vec<_> = results.list.ordered().cloned().collect();
-                let missing: std::collections::HashSet<_> = posts
-                    .iter()
-                    .map(|post| &post.channel_id)
-                    .filter(|id| !cached.contains(*id))
-                    .cloned()
-                    .collect();
-                let mut channels: Vec<matty_api::models::Channel> = Vec::new();
-                let mut fetched = futures_util::stream::iter(missing.into_iter().map(|id| {
-                    let client = client.clone();
-                    async move { client.channel(&id).await }
-                }))
-                .buffer_unordered(6);
-                while let Some(outcome) = fetched.next().await {
-                    match outcome {
-                        Ok(channel) => channels.push(channel),
-                        Err(error) => tracing::warn!(%error, "result's channel failed"),
-                    }
-                }
-                Some(Loaded::Search {
-                    id,
-                    channels,
-                    more: posts.len() >= query.per_page as usize,
-                    posts,
-                    terms: asked,
-                    page: query.page,
-                    files,
-                })
-            }
+            } => Some(search(&client, id, team_id, asked, &query, all_teams, &cached).await),
             Write::CreateCategory { team_id, category } => {
                 client.create_category(&team_id, &category).await?;
                 categories(&client, team_id).await?
@@ -841,116 +658,14 @@ pub(crate) async fn run(
                 categories(&client, team_id).await?
             }
             Write::Preferences(preferences) => {
-                let saved = client.save_preferences(&user_id, &preferences).await;
-                match saved {
-                    // What waited goes together, and one the server does not
-                    // take is no reason to lose the rest.
-                    Err(error) if refused(&error) && preferences.len() > 1 => {
-                        let mut refusal = None;
-                        for one in preferences {
-                            let one = vec![one];
-                            let saved = client.save_preferences(&user_id, &one).await;
-                            match later(saved, one, false, &results) {
-                                Ok(Some(unsent)) => drop(results.send(unsent)),
-                                Ok(None) => {}
-                                Err(error) => refusal = Some(error),
-                            }
-                        }
-                        match refusal {
-                            Some(error) => return Err(error),
-                            None => None,
-                        }
-                    }
-                    saved => later(saved, preferences, false, &results)?,
-                }
+                save_preferences(&client, &user_id, preferences, &results).await?
             }
             Write::DeletePreferences(preferences) => {
                 let removed = client.delete_preferences(&user_id, &preferences).await;
                 later(removed, preferences, true, &results)?
             }
             Write::Listing(listing) => {
-                let found: Result<_, ApiError> = async {
-                    let list = match &listing {
-                        crate::Listing::Saved => {
-                            let (client, user_id) = (&client, &user_id);
-                            let mut posts = pages(SAVED_PAGES, |page| async move {
-                                let list = client.saved_posts(user_id, page, PAGE).await?;
-                                Ok(list.ordered().cloned().collect())
-                            })
-                            .await?;
-                            posts.sort_by_key(|post: &matty_api::models::Post| {
-                                std::cmp::Reverse(post.create_at)
-                            });
-                            return Ok(posts);
-                        }
-                        crate::Listing::Pinned { channel_id } => {
-                            client.pinned_posts(channel_id).await?
-                        }
-                        crate::Listing::EditHistory { post_id } => {
-                            let versions = client.edit_history(post_id).await?;
-                            let current = client.get_post(post_id).await?;
-                            // The server lists the versions newest first.
-                            return Ok(std::iter::once(current).chain(versions).collect());
-                        }
-                        crate::Listing::Mentions {
-                            team_id,
-                            terms,
-                            page,
-                        } => {
-                            let mut query = SearchQuery::new(terms.clone());
-                            query.is_or_search = true;
-                            query.page = *page;
-                            query.per_page = LISTING_PAGE;
-                            let found = if team_id.is_empty() {
-                                client.search_posts_everywhere(&query).await
-                            } else {
-                                client.search_posts(team_id, &query).await
-                            };
-                            found?.list
-                        }
-                        crate::Listing::Unreads {
-                            channel_ids,
-                            collapsed_threads,
-                        } => {
-                            use futures_util::StreamExt as _;
-
-                            // In the digest's order: each channel's first few
-                            // unread posts, oldest first.
-                            let collapsed = *collapsed_threads;
-                            let ids: Vec<String> =
-                                channel_ids.iter().take(DIGEST_CHANNELS).cloned().collect();
-                            let mut fetched =
-                                futures_util::stream::iter(ids.into_iter().map(|channel_id| {
-                                    let client = client.clone();
-                                    let user_id = user_id.clone();
-                                    async move {
-                                        client
-                                            .posts_around_unread(
-                                                &user_id,
-                                                &channel_id,
-                                                0,
-                                                DIGEST_POSTS,
-                                                collapsed,
-                                            )
-                                            .await
-                                    }
-                                }))
-                                .buffered(6);
-                            let mut posts = Vec::new();
-                            while let Some(result) = fetched.next().await {
-                                let mut found: Vec<_> = result?.ordered().cloned().collect();
-                                found.sort_by_key(|post| post.create_at);
-                                posts.extend(found.into_iter().take(DIGEST_POSTS as usize));
-                            }
-                            return Ok(posts);
-                        }
-                    };
-                    let mut posts: Vec<_> = list.ordered().cloned().collect();
-                    posts.sort_by_key(|post| std::cmp::Reverse(post.create_at));
-                    Ok(posts)
-                }
-                .await;
-                Some(match found {
+                Some(match posts_listed(&client, &user_id, &listing).await {
                     Ok(posts) => Loaded::Listing { listing, posts },
                     // Unreachable: the cache answers what it can.
                     Err(error) if unreachable(&error) && !listing.is_later_page() => {
@@ -993,6 +708,324 @@ pub(crate) async fn run(
         }
     };
     let _ = results.send(message);
+}
+
+/// Marks a channel unread from a post on.
+async fn unread_from(
+    client: &Client,
+    user_id: &str,
+    post_id: &str,
+    collapsed_threads: bool,
+) -> Result<Option<Loaded>, ApiError> {
+    let unread = client
+        .set_post_unread(user_id, post_id, collapsed_threads)
+        .await?;
+    Ok(Some(Loaded::Unread(Box::new(unread))))
+}
+
+/// Marks a channel read up to `seen`, leaving what came since unread.
+async fn read_up_to(
+    client: &Client,
+    user_id: &str,
+    channel_id: String,
+    seen: i64,
+    collapsed_threads: bool,
+) -> Result<Option<Loaded>, ApiError> {
+    let first = first_after(client, &channel_id, seen, collapsed_threads).await?;
+    // Read further since, here or on another device: that stays.
+    let member = client.my_channel_member(&channel_id).await?;
+    if member.last_viewed_at > seen {
+        return Ok(None);
+    }
+    match first {
+        Some(post_id) => unread_from(client, user_id, &post_id, collapsed_threads).await,
+        None => {
+            client.view_channel(&channel_id, "").await?;
+            Ok(None)
+        }
+    }
+}
+
+/// Marks a channel unread from its first post after `after_ms`, or from its
+/// newest one.
+async fn unread_channel(
+    client: &Client,
+    user_id: &str,
+    channel_id: String,
+    collapsed_threads: bool,
+    after_ms: i64,
+) -> Result<Option<Loaded>, ApiError> {
+    let first = if after_ms > 0 {
+        first_after(client, &channel_id, after_ms, collapsed_threads).await?
+    } else {
+        None
+    };
+    let post_id = match first {
+        Some(post_id) => post_id,
+        None => {
+            let mut query = matty_api::PostsQuery::latest(30);
+            query.collapsed_threads = collapsed_threads;
+            let page = client.channel_posts(&channel_id, &query).await?;
+            let Some(post_id) = page.order.iter().find(|id| {
+                let post = page.posts.get(*id);
+                post.is_some_and(|post| counts(post, collapsed_threads))
+            }) else {
+                return Ok(None);
+            };
+            post_id.clone()
+        }
+    };
+    unread_from(client, user_id, &post_id, collapsed_threads).await
+}
+
+/// A team's channels to browse, with their member counts.
+async fn browse(client: &Client, team_id: String) -> Result<Loaded, ApiError> {
+    let public = pages(BROWSE_PAGES, |page| {
+        client.public_channels(&team_id, page, PAGE)
+    });
+    // Archived channels follow, marked by `delete_at`. A server
+    // that hides them from users refuses the call, which leaves
+    // the rest of the list.
+    let archived = async {
+        let mut channels = Vec::new();
+        for page in 0..BROWSE_PAGES {
+            let archived = client.archived_channels(&team_id, page, PAGE);
+            let (batch, left_out) = matty_api::lenient::counted(archived).await;
+            let batch = match batch {
+                Ok(batch) => batch,
+                Err(error) => {
+                    tracing::info!("no archived channels to browse: {error}");
+                    break;
+                }
+            };
+            let last = batch.len() + left_out < PAGE as usize;
+            channels.extend(batch);
+            if last {
+                break;
+            }
+        }
+        channels
+    };
+    let (public, archived, mine) =
+        futures_util::future::join3(public, archived, client.my_channels(&team_id)).await;
+    let mut channels = public?;
+    channels.extend(archived);
+    // The private channels the user is in, for the Private
+    // filter (#1010); public ones are listed above already.
+    channels.extend(
+        mine?
+            .into_iter()
+            .filter(|channel| channel.kind == "P" && channel.delete_at == 0),
+    );
+    // The server refuses the whole count when one channel in it
+    // is archived and the user isn't in it, and a list without
+    // counts beats no list.
+    let ids: Vec<String> = channels
+        .iter()
+        .filter(|channel| channel.delete_at == 0)
+        .map(|channel| channel.id.clone())
+        .collect();
+    let members = if ids.is_empty() {
+        std::collections::HashMap::new()
+    } else {
+        client
+            .channel_member_counts(&ids)
+            .await
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, "could not count channel members to browse");
+                std::collections::HashMap::new()
+            })
+    };
+    Ok(Loaded::change(ChangeSet::Directory {
+        team_id,
+        channels: channels.into(),
+        members: Arc::new(members),
+    }))
+}
+
+/// Saves preferences, one at a time when the server refuses them together.
+async fn save_preferences(
+    client: &Client,
+    user_id: &str,
+    preferences: Vec<matty_api::models::Preference>,
+    results: &UnboundedSender<Loaded>,
+) -> Result<Option<Loaded>, ApiError> {
+    let saved = client.save_preferences(user_id, &preferences).await;
+    Ok(match saved {
+        // What waited goes together, and one the server does not
+        // take is no reason to lose the rest.
+        Err(error) if refused(&error) && preferences.len() > 1 => {
+            let mut refusal = None;
+            for one in preferences {
+                let one = vec![one];
+                let saved = client.save_preferences(user_id, &one).await;
+                match later(saved, one, false, results) {
+                    Ok(Some(unsent)) => drop(results.send(unsent)),
+                    Ok(None) => {}
+                    Err(error) => refusal = Some(error),
+                }
+            }
+            match refusal {
+                Some(error) => return Err(error),
+                None => None,
+            }
+        }
+        saved => later(saved, preferences, false, results)?,
+    })
+}
+
+/// The posts of a listing, in its order.
+async fn posts_listed(
+    client: &Client,
+    user_id: &str,
+    listing: &crate::Listing,
+) -> Result<Vec<matty_api::models::Post>, ApiError> {
+    let list = match listing {
+        crate::Listing::Saved => {
+            let mut posts = pages(SAVED_PAGES, |page| async move {
+                let list = client.saved_posts(user_id, page, PAGE).await?;
+                Ok(list.ordered().cloned().collect())
+            })
+            .await?;
+            posts.sort_by_key(|post: &matty_api::models::Post| std::cmp::Reverse(post.create_at));
+            return Ok(posts);
+        }
+        crate::Listing::Pinned { channel_id } => client.pinned_posts(channel_id).await?,
+        crate::Listing::EditHistory { post_id } => {
+            let versions = client.edit_history(post_id).await?;
+            let current = client.get_post(post_id).await?;
+            // The server lists the versions newest first.
+            return Ok(std::iter::once(current).chain(versions).collect());
+        }
+        crate::Listing::Mentions {
+            team_id,
+            terms,
+            page,
+        } => {
+            let mut query = SearchQuery::new(terms.clone());
+            query.is_or_search = true;
+            query.page = *page;
+            query.per_page = LISTING_PAGE;
+            let found = if team_id.is_empty() {
+                client.search_posts_everywhere(&query).await
+            } else {
+                client.search_posts(team_id, &query).await
+            };
+            found?.list
+        }
+        crate::Listing::Unreads {
+            channel_ids,
+            collapsed_threads,
+        } => {
+            use futures_util::StreamExt as _;
+
+            // In the digest's order: each channel's first few
+            // unread posts, oldest first.
+            let collapsed = *collapsed_threads;
+            let ids: Vec<String> = channel_ids.iter().take(DIGEST_CHANNELS).cloned().collect();
+            let mut fetched = futures_util::stream::iter(ids.into_iter().map(|channel_id| {
+                let client = client.clone();
+                async move {
+                    client
+                        .posts_around_unread(user_id, &channel_id, 0, DIGEST_POSTS, collapsed)
+                        .await
+                }
+            }))
+            .buffered(6);
+            let mut posts = Vec::new();
+            while let Some(result) = fetched.next().await {
+                let mut found: Vec<_> = result?.ordered().cloned().collect();
+                found.sort_by_key(|post| post.create_at);
+                posts.extend(found.into_iter().take(DIGEST_POSTS as usize));
+            }
+            return Ok(posts);
+        }
+    };
+    let mut posts: Vec<_> = list.ordered().cloned().collect();
+    posts.sort_by_key(|post| std::cmp::Reverse(post.create_at));
+    Ok(posts)
+}
+
+/// Searches messages, and with the first page files too. Of the channels found
+/// in, those the app has not `cached` come along.
+async fn search(
+    client: &Client,
+    id: u64,
+    team_id: String,
+    asked: String,
+    query: &SearchQuery,
+    all_teams: bool,
+    cached: &std::collections::HashSet<String>,
+) -> Loaded {
+    use futures_util::StreamExt as _;
+
+    let posts_fut = async {
+        if all_teams {
+            client.search_posts_everywhere(query).await
+        } else {
+            client.search_posts(&team_id, query).await
+        }
+    };
+    // The first page also finds files (#207); a server that
+    // cannot search them still answers with its posts.
+    let files_fut = async {
+        if query.page == 0 {
+            let found = if all_teams {
+                client.search_files_everywhere(query).await
+            } else {
+                client.search_files(&team_id, query).await
+            };
+            match found {
+                Ok(found) => found
+                    .ordered()
+                    .filter(|file| file.delete_at == 0)
+                    .cloned()
+                    .collect(),
+                Err(error) => {
+                    tracing::warn!(%error, "file search failed");
+                    Vec::new()
+                }
+            }
+        } else {
+            Vec::new()
+        }
+    };
+    let (results, files) = tokio::join!(posts_fut, files_fut);
+    let results = match results {
+        Ok(results) => results,
+        Err(error) => {
+            let error = told("search", &error);
+            return Loaded::SearchFailed { id, error };
+        }
+    };
+    let posts: Vec<_> = results.list.ordered().cloned().collect();
+    let missing: std::collections::HashSet<_> = posts
+        .iter()
+        .map(|post| &post.channel_id)
+        .filter(|id| !cached.contains(*id))
+        .cloned()
+        .collect();
+    let mut channels: Vec<matty_api::models::Channel> = Vec::new();
+    let mut fetched = futures_util::stream::iter(missing.into_iter().map(|id| {
+        let client = client.clone();
+        async move { client.channel(&id).await }
+    }))
+    .buffer_unordered(6);
+    while let Some(outcome) = fetched.next().await {
+        match outcome {
+            Ok(channel) => channels.push(channel),
+            Err(error) => tracing::warn!(%error, "result's channel failed"),
+        }
+    }
+    Loaded::Search {
+        id,
+        channels,
+        more: posts.len() >= query.per_page as usize,
+        posts,
+        terms: asked,
+        page: query.page,
+        files,
+    }
 }
 
 /// Whether a post counts as unread. System messages such as joins do not,

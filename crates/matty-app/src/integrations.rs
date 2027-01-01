@@ -21,7 +21,7 @@ use matty_model::integrations::{
 use matty_sync::{IntegrationChange, Request};
 
 use crate::directory::{KeptList, kept_list, short_list};
-use crate::fields::{FocusSoon as _, TextEntity as _};
+use crate::fields::{FocusSoon as _, TextEntity as _, field_hinting};
 use crate::priority::Features;
 use crate::right_pane::list_for;
 use crate::style::{
@@ -30,7 +30,6 @@ use crate::style::{
 };
 use crate::t;
 use crate::ui::{
-    button::{Button, ButtonSize, ButtonVariant},
     checkbox::Checkbox,
     dialog::DialogHandle,
     field::{Field, FieldControl},
@@ -276,25 +275,22 @@ impl EventEmitter<Request> for IntegrationsView {}
 
 impl IntegrationsView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = |placeholder: SharedString, window: &mut Window, cx: &mut Context<Self>| {
-            cx.new(|cx| InputState::new(window, cx).placeholder(placeholder))
-        };
-        let name = input(t!("integrations-name-placeholder"), window, cx);
-        let description = input(t!("integrations-description-placeholder"), window, cx);
-        let trigger = input(t!("integrations-trigger-placeholder"), window, cx);
-        let url = input(t!("integrations-url-placeholder"), window, cx);
-        let hint = input(t!("integrations-hint-placeholder"), window, cx);
-        let words = input(t!("integrations-words-placeholder"), window, cx);
-        let callbacks = input(t!("integrations-callbacks-placeholder"), window, cx);
-        let username = input(t!("integrations-username-placeholder"), window, cx);
-        let homepage = input(t!("integrations-homepage-placeholder"), window, cx);
-        let icon = input(t!("integrations-icon-placeholder"), window, cx);
-        let client_id = input(SharedString::default(), window, cx);
+        let name = field_hinting(t!("integrations-name-placeholder"), window, cx);
+        let description = field_hinting(t!("integrations-description-placeholder"), window, cx);
+        let trigger = field_hinting(t!("integrations-trigger-placeholder"), window, cx);
+        let url = field_hinting(t!("integrations-url-placeholder"), window, cx);
+        let hint = field_hinting(t!("integrations-hint-placeholder"), window, cx);
+        let words = field_hinting(t!("integrations-words-placeholder"), window, cx);
+        let callbacks = field_hinting(t!("integrations-callbacks-placeholder"), window, cx);
+        let username = field_hinting(t!("integrations-username-placeholder"), window, cx);
+        let homepage = field_hinting(t!("integrations-homepage-placeholder"), window, cx);
+        let icon = field_hinting(t!("integrations-icon-placeholder"), window, cx);
+        let client_id = field_hinting("", window, cx);
         let client_secret = cx.new(|cx| InputState::new(window, cx).masked(true));
-        let token_url = input(t!("integrations-token-url-placeholder"), window, cx);
-        let grant_user = input(SharedString::default(), window, cx);
+        let token_url = field_hinting(t!("integrations-token-url-placeholder"), window, cx);
+        let grant_user = field_hinting("", window, cx);
         let grant_password = cx.new(|cx| InputState::new(window, cx).masked(true));
-        let audiences = input(t!("integrations-audiences-placeholder"), window, cx);
+        let audiences = field_hinting(t!("integrations-audiences-placeholder"), window, cx);
         let select = |items: Vec<SelectItem>, window: &mut Window, cx: &mut Context<Self>| {
             cx.new(|cx| SelectState::new(items, window, cx))
         };
@@ -1098,13 +1094,7 @@ impl IntegrationsView {
             })
             .when(app && !confirming, |row| {
                 row.child(
-                    Button::new(id!("integrations.secret.{id}"))
-                        .variant(if renewing {
-                            ButtonVariant::Destructive
-                        } else {
-                            ButtonVariant::Ghost
-                        })
-                        .size(ButtonSize::Sm)
+                    style::ask_twice(id!("integrations.secret.{id}"), renewing)
                         .label(if renewing {
                             t!("integrations-new-secret-confirm")
                         } else {
@@ -1136,13 +1126,7 @@ impl IntegrationsView {
             })
             .when(!disabled && !renewing, |row| {
                 row.child(
-                    Button::new(id!("integrations.delete.{id}"))
-                        .variant(if confirming {
-                            ButtonVariant::Destructive
-                        } else {
-                            ButtonVariant::Ghost
-                        })
-                        .size(ButtonSize::Sm)
+                    style::ask_twice(id!("integrations.delete.{id}"), confirming)
                         .label(match (confirming, bot) {
                             (true, true) => t!("integrations-disable-confirm"),
                             (true, false) => t!("integrations-delete-confirm"),

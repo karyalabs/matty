@@ -10,6 +10,8 @@ use gpui_kit::{
     div, prelude::FluentBuilder as _,
 };
 
+use crate::fields::field_hinting;
+use crate::pointer_menu::popup_menu;
 use crate::style::{
     self, TypeStyleExt as _, ghost_icon, glyph, metrics, muted_icon, one_line, scaled,
 };
@@ -231,8 +233,7 @@ impl DraftsView {
             cx.notify();
             return;
         }
-        let input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(t!("drafts-filter-placeholder")));
+        let input = field_hinting(t!("drafts-filter-placeholder"), window, cx);
         let subscription = cx.subscribe(&input, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 cx.notify();
@@ -809,9 +810,7 @@ impl Render for DraftsView {
         let theme = UiTheme::read(cx).clone();
         let actions = self
             .actions
-            .get_or_insert_with(|| {
-                cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press())
-            })
+            .get_or_insert_with(|| popup_menu([], cx))
             .clone();
         let scheduled = self.scheduled_tab(cx).filter(|_| self.scheduled_tab);
         if self.model.drafts.is_empty() {

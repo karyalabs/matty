@@ -6,18 +6,17 @@
 use std::sync::Arc;
 
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, EventEmitter, Image, ImageSource,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    Subscription, UniformListScrollHandle, Window, div,
+    App, Context, Entity, EventEmitter, Image, ImageSource, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Subscription, UniformListScrollHandle,
+    Window, div,
 };
 
-use crate::fields::{FocusSoon as _, TextEntity as _, save_on_enter};
+use crate::fields::{FocusSoon as _, TextEntity as _, field_hinting, save_on_enter};
 use crate::style::{
     self, TypeStyleExt as _, actions_row, closes, col, outline, outline_sm, primary, row, scaled,
 };
 use crate::t;
 use crate::ui::{
-    button::{Button, ButtonSize, ButtonVariant},
     dialog::{DialogHandle, dialog, dialog_description, dialog_popup, dialog_title},
     field::Field,
     input::InputState,
@@ -84,7 +83,7 @@ impl EventEmitter<Request> for EmojiManager {}
 
 impl EmojiManager {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("party-parrot"));
+        let name = field_hinting("party-parrot", window, cx);
         let subscriptions = vec![save_on_enter(&name, Self::add, window, cx)];
         Self {
             dialog: DialogHandle::new(false),
@@ -328,16 +327,10 @@ impl EmojiManager {
                             .child(image)
                             .child(div().flex_1().truncate().child(format!(":{}:", emoji.name)))
                             .children((emoji.mine || this.admin).then(|| {
-                                Button::new(SharedString::from(format!(
-                                    "emoji.manage.delete.{}",
-                                    emoji.id
-                                )))
-                                .variant(if confirming {
-                                    ButtonVariant::Destructive
-                                } else {
-                                    ButtonVariant::Ghost
-                                })
-                                .size(ButtonSize::Sm)
+                                crate::style::ask_twice(
+                                    crate::style::id!("emoji.manage.delete.{}", emoji.id),
+                                    confirming,
+                                )
                                 .label(if confirming {
                                     t!("emoji-manager-delete-confirm")
                                 } else {

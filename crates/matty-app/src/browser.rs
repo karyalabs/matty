@@ -32,11 +32,7 @@ pub fn set_chosen(id: Option<String>) {
 /// The browser other links open in while Matty is the default one: the
 /// chosen, else Safari, else the first by name.
 pub fn other_links() -> Option<&'static Browser> {
-    let chosen = CHOSEN
-        .read()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone();
-    pick(chosen.as_deref(), installed())
+    pick(chosen().as_deref(), installed())
 }
 
 /// [`other_links`] over a given list, for tests.
@@ -136,40 +132,26 @@ fn host_of(url: &str) -> &str {
     rest.split(['/', '?', '#']).next().unwrap_or(rest)
 }
 
-#[cfg(not(target_os = "macos"))]
-#[inline]
-pub fn matty_is_default() -> bool {
-    false
-}
-
-/// Whether the system can hand Matty a web address at all: this build
-/// registered as a browser, its bundle declaring `http` and `https`.
-#[cfg(not(target_os = "macos"))]
-#[inline]
-pub fn matty_takes_web_links() -> bool {
-    false
-}
-
 #[cfg(target_os = "macos")]
-pub fn matty_takes_web_links() -> bool {
-    platform::own_app().is_some_and(|own| platform::apps().iter().any(|app| app.path == own))
-}
-
-#[cfg(not(target_os = "macos"))]
-#[inline]
-pub fn installed() -> &'static [Browser] {
-    &[]
-}
-/// Asks the system again which browsers are installed; nothing to ask
-/// elsewhere.
-#[cfg(not(target_os = "macos"))]
-#[inline]
-pub fn refresh() {}
+pub use platform::default_browser;
+pub use platform::{installed, matty_is_default, matty_takes_web_links, refresh};
 
 /// Only macOS hands Matty web addresses, so nothing here names a browser.
 #[cfg(not(target_os = "macos"))]
 mod platform {
-    pub(super) fn open_in(_: &super::Browser, _: &str) -> bool {
+    use super::Browser;
+
+    pub fn matty_is_default() -> bool {
+        false
+    }
+    pub fn matty_takes_web_links() -> bool {
+        false
+    }
+    pub fn installed() -> &'static [Browser] {
+        &[]
+    }
+    pub fn refresh() {}
+    pub(super) fn open_in(_: &Browser, _: &str) -> bool {
         false
     }
 }
@@ -214,8 +196,18 @@ mod platform {
         }
     }
 
-    /// The app that opens a web address system-wide.
-    pub(super) fn default_browser() -> Option<Browser> {
+    pub fn matty_is_default() -> bool {
+        own_app().is_some_and(|own| default_browser().is_some_and(|default| default.path == own))
+    }
+
+    /// Whether the system can hand Matty a web address at all: this build
+    /// registered as a browser, its bundle declaring `http` and `https`.
+    pub fn matty_takes_web_links() -> bool {
+        own_app().is_some_and(|own| apps().iter().any(|app| app.path == own))
+    }
+
+    /// The app that opens a web address system-wide, with its name.
+    pub fn default_browser() -> Option<Browser> {
         let url = workspace().URLForApplicationToOpenURL(&probe())?;
         Some(browser_at(&url))
     }
@@ -228,7 +220,7 @@ mod platform {
     /// one is left behind, a few hundred bytes at most per change.
     static APPS: RwLock<&'static [Browser]> = RwLock::new(&[]);
 
-    pub(super) fn apps() -> &'static [Browser] {
+    fn apps() -> &'static [Browser] {
         if apps_stored().is_empty() {
             refresh();
         }
@@ -239,8 +231,9 @@ mod platform {
         *APPS.read().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Asks the system again which apps open web addresses.
-    pub(super) fn refresh() {
+    /// Asks the system again which apps open web addresses: the window's
+    /// activation calls it, so one installed or removed meanwhile shows.
+    pub fn refresh() {
         let fresh: Vec<Browser> = workspace()
             .URLsForApplicationsToOpenURL(&probe())
             .iter()
@@ -256,7 +249,7 @@ mod platform {
     /// Every app that can open a web address, Matty left out, by name.
     /// Read from the system's last answer, so it changes with
     /// [`refresh`](Self::refresh) and not before.
-    pub(super) fn installed() -> &'static [Browser] {
+    pub fn installed() -> &'static [Browser] {
         static INSTALLED: RwLock<&'static [Browser]> = RwLock::new(&[]);
         let mut browsers: Vec<Browser> = apps()
             .iter()
@@ -275,32 +268,13 @@ mod platform {
         *current
     }
     /// The bundle identifier of the app at `url`, living as long as the
-    /// process: the known ones from a table, any other kept once.
+    /// process, each kept once.
     fn id_of(url: &NSURL) -> &'static str {
-        const KNOWN: &[&str] = &[
-            "com.apple.Safari",
-            "com.google.Chrome",
-            "com.google.Chrome.canary",
-            "org.mozilla.firefox",
-            "org.mozilla.firefoxdeveloperedition",
-            "com.brave.Browser",
-            "com.microsoft.edgemac",
-            "com.operasoftware.Opera",
-            "com.vivaldi.Vivaldi",
-            "company.thebrowser.Browser",
-            "com.kagi.kagi",
-            "org.zen-browser.zen",
-            "app.zen-browser.zen",
-            "com.duckduckgo.macos.browser",
-        ];
         let Some(id) = NSBundle::bundleWithURL(url).and_then(|bundle| bundle.bundleIdentifier())
         else {
             return "";
         };
         let id = id.to_string();
-        if let Some(known) = KNOWN.iter().find(|known| **known == id) {
-            return known;
-        }
         static SEEN: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
         let mut seen = SEEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(seen) = seen.iter().find(|seen| **seen == id) {
@@ -334,30 +308,6 @@ mod platform {
             Err(_) => false,
         }
     }
-}
-
-#[cfg(target_os = "macos")]
-pub fn matty_is_default() -> bool {
-    platform::own_app()
-        .is_some_and(|own| platform::default_browser().is_some_and(|default| default.path == own))
-}
-
-/// Every app that can open a web address, Matty left out, by name.
-#[cfg(target_os = "macos")]
-pub fn installed() -> &'static [Browser] {
-    platform::installed()
-}
-/// Asks the system again which browsers are installed: the window's
-/// activation calls it, so one installed or removed meanwhile shows.
-#[cfg(target_os = "macos")]
-pub fn refresh() {
-    platform::refresh()
-}
-
-/// The app that opens a web address system-wide, with its name.
-#[cfg(target_os = "macos")]
-pub fn default_browser() -> Option<Browser> {
-    platform::default_browser()
 }
 
 #[cfg(all(test, target_os = "macos"))]

@@ -22,16 +22,20 @@ Fixed, Removed.
 - Unread channels you never opened on this device open with their messages in them: Matty fetches them in the background after it starts, and the channel your pointer rests on, or that is picked in the quick switcher, too.
 - Web: the channel you were in shows its messages sooner when you open Matty. For people in more than one team, the sidebar is complete sooner too, in every app.
 - Screenshots, WebP pictures and GIFs in messages are ready sooner, and the desktop app does less work for each message that arrives.
+- In the message box, Page Up and Page Down move the messages without leaving what you write, Ctrl+K or Cmd+K with text selected makes it a link, and Shift+Alt+X strikes it through, as in Mattermost. With nothing selected, Ctrl+K or Cmd+K still opens the quick switcher.
 
 ### Fixed
 
 - On Linux, when Matty can't open its window, which usually means that the graphics driver is missing, it now says so and names the package to install. It ended without a word. Started without a desktop, as over `ssh`, it says that too and ends.
 - When the server has a problem, Matty says so where it used to look as if there was nothing: saved messages, recent mentions, pinned messages, a channel's files and its members, and the replies of a thread each say why they didn't load, with **Retry**. A file that didn't upload says why as well. Before, saved messages and mentions looked empty, and the files kept loading.
 - Web: Matty says that you're offline a few seconds after the connection to your server is lost, as the desktop app does. It could stay silent for half a minute, and asked the server for your channels again with every try to reconnect.
+- A channel that you open for the first time no longer shows "Welcome to" and its name, as if nobody had written in it, until its messages come.
 - Enter closes the welcome that shows after the first sign-in, and Ctrl+K or Cmd+K, which it tells you about, goes on from it. Before, the welcome stayed over the channel you picked.
 - A page copied from the browser works as the server address, such as the `/login` page you get when you are signed out. Matty said that it was not a Mattermost server.
 - A message, reply or edit that was sent at the moment the connection dropped could stay missing. It now comes when the connection is back.
+- Damage in the middle of the cache file, as after a power cut or on a failing disk, no longer keeps some channels from loading at every start. Matty notices it, and at the next start begins a new cache with your unsent messages and drafts.
 - After signing in, the badges on Threads and on your teams count the mentions in all your unread threads. Those in threads further down the list, and in teams you had not opened yet, were left out.
+- When others write while Matty starts, a channel's unread number could end up one too high or too low, and a message that arrived just as its channel loaded could give no notification.
 - A channel's banner changes at once when someone else edits it. Before, you saw the new one after opening another channel and coming back.
 - Phone numbers written as `tel:+1555…`, `ftp://` and `mattermost://` addresses, and the link types your admin added, such as `zoommtg://`, are links.
 - Hashtags can be as short as your admin allows. Matty always asked for three letters.
@@ -43,6 +47,7 @@ Fixed, Removed.
 - **Recent mentions** lists the messages that mention you in all your teams, newest first. It only looked at the team you were in, and stopped after 60.
 - **Saved** holds your 1,000 newest saved messages. It stopped after 60.
 - A shortcut that opens a dialog, such as Ctrl+Shift+N, closes the command palette or the quick switcher when pressed in one. The dialog used to open behind it.
+- Text copied from a web page or a document keeps its links, lists, tables, bold and code when you paste it into a message, written as Markdown, as in Mattermost. **Ctrl+Shift+V** (**Cmd+Shift+V** on a Mac) still pastes the words alone.
 
 ## [1.8.0] - 2027-01-01
 

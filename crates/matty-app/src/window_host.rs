@@ -888,11 +888,17 @@ pub(crate) trait WindowHost: Sized + 'static {
         }
     }
 
-    fn patch_channel(&self, channel: &Option<SharedString>, patch: ChannelPatch) {
+    fn change_channel(
+        &mut self,
+        channel: &Option<SharedString>,
+        patch: ChannelPatch,
+        cx: &mut Context<Self>,
+    ) {
         self.send_for(channel, |channel_id| Request::PatchChannel {
             channel_id,
             patch,
         });
+        self.channel_changed(cx);
     }
 
     /// What the last change means for the uploads, copies and links this
@@ -1138,53 +1144,65 @@ pub(crate) trait WindowHost: Sized + 'static {
                 }
             }
             ChannelEvent::Rename { name, url } => {
-                let patch = ChannelPatch {
-                    display_name: Some(name.to_string()),
-                    name: url.as_ref().map(ToString::to_string),
-                    ..Default::default()
-                };
-                self.patch_channel(&here, patch);
-                self.channel_changed(cx);
+                self.change_channel(
+                    &here,
+                    ChannelPatch {
+                        display_name: Some(name.to_string()),
+                        name: url.as_ref().map(ToString::to_string),
+                        ..Default::default()
+                    },
+                    cx,
+                );
             }
             ChannelEvent::SetHeader(text) => {
-                let patch = ChannelPatch {
-                    header: Some(text.to_string()),
-                    ..Default::default()
-                };
-                self.patch_channel(&here, patch);
-                self.channel_changed(cx);
+                self.change_channel(
+                    &here,
+                    ChannelPatch {
+                        header: Some(text.to_string()),
+                        ..Default::default()
+                    },
+                    cx,
+                );
             }
             ChannelEvent::SetPurpose(text) => {
-                let patch = ChannelPatch {
-                    purpose: Some(text.to_string()),
-                    ..Default::default()
-                };
-                self.patch_channel(&here, patch);
-                self.channel_changed(cx);
+                self.change_channel(
+                    &here,
+                    ChannelPatch {
+                        purpose: Some(text.to_string()),
+                        ..Default::default()
+                    },
+                    cx,
+                );
             }
             ChannelEvent::SetJoinsOff(off) => {
-                let patch = ChannelPatch {
-                    disable_join_leave_messages: Some(*off),
-                    ..Default::default()
-                };
-                self.patch_channel(&here, patch);
-                self.channel_changed(cx);
+                self.change_channel(
+                    &here,
+                    ChannelPatch {
+                        disable_join_leave_messages: Some(*off),
+                        ..Default::default()
+                    },
+                    cx,
+                );
             }
             ChannelEvent::SetDefaultCategory(name) => {
-                let patch = ChannelPatch {
-                    default_category_name: Some(name.to_string()),
-                    ..Default::default()
-                };
-                self.patch_channel(&here, patch);
-                self.channel_changed(cx);
+                self.change_channel(
+                    &here,
+                    ChannelPatch {
+                        default_category_name: Some(name.to_string()),
+                        ..Default::default()
+                    },
+                    cx,
+                );
             }
             ChannelEvent::SetBanner(banner) => {
-                let patch = ChannelPatch {
-                    banner_info: Some(banner.clone()),
-                    ..Default::default()
-                };
-                self.patch_channel(&here, patch);
-                self.channel_changed(cx);
+                self.change_channel(
+                    &here,
+                    ChannelPatch {
+                        banner_info: Some(banner.clone()),
+                        ..Default::default()
+                    },
+                    cx,
+                );
             }
             ChannelEvent::SetNotifications {
                 muted,

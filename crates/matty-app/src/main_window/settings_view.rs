@@ -22,7 +22,7 @@ use gpui_kit::{
 use super::MainWindow;
 use super::settings_pages::{Section, section_list};
 use crate::actions::{self, CloseWindow, FocusSearch};
-use crate::fields::TextEntity as _;
+use crate::fields::{TextEntity as _, field_hinting};
 use crate::later::Later as _;
 use crate::settings::{SettingsChanged, SettingsStore};
 use crate::style::{self, TypeStyleExt as _, col, glyph, metrics, muted_icon, row, scaled};
@@ -273,7 +273,7 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(t!("settings-search")));
+        let search = field_hinting(t!("settings-search"), window, cx);
         let subscriptions = vec![
             // A setting changed here or anywhere else redraws the page.
             cx.observe(main, |_, _, cx| cx.notify()),

@@ -28,7 +28,7 @@ use crate::channel::{
 };
 use crate::channel_settings::ChannelField;
 use crate::confirm::Confirm;
-use crate::fields::{FocusSoon as _, TextEntity as _};
+use crate::fields::{FocusSoon as _, TextEntity as _, field_hinting};
 use crate::later::Later as _;
 use crate::live::PaneLoad;
 use crate::post_menu::{self, Act, At, Place, ThreadAct};
@@ -1215,7 +1215,7 @@ pub struct RightPaneView {
     /// ... or those snoozed till later (#1825), and the timer that brings
     /// the next one back, with when.
     mentions_later_tab: bool,
-    mention_wake: Option<(i64, gpui_kit::Task<()>)>,
+    mention_wake: crate::later::Redraw,
     /// Each listed post's lowercased searchable text, by post id, made once
     /// per listing rather than every frame.
     listed_text: std::collections::HashMap<SharedString, String>,
@@ -1772,9 +1772,25 @@ impl PostHost for RightPaneView {
                 #[cfg(not(target_family = "wasm"))]
                 ThreadAct::SaveFile => return self.save_thread(cx),
                 ThreadAct::Links => return self.open_links(window, cx),
-                ThreadAct::MentionEveryone => return self.mention_everyone(cx),
-                ThreadAct::MentionList => return self.save_thread_people(cx),
-                ThreadAct::Emails => return self.copy_thread_emails(cx),
+                ThreadAct::MentionEveryone => {
+                    return self.with_thread_people(cx, |ids, partial| {
+                        RightPaneEvent::MentionPeople { ids, partial }
+                    });
+                }
+                ThreadAct::MentionList => {
+                    return self.with_thread_people(cx, |ids, partial| {
+                        RightPaneEvent::SaveMentionList {
+                            name: "thread".to_string(), // i18n-ignore
+                            ids,
+                            partial,
+                        }
+                    });
+                }
+                ThreadAct::Emails => {
+                    return self.with_thread_people(cx, |ids, partial| {
+                        RightPaneEvent::CopyThreadEmails { ids, partial }
+                    });
+                }
             },
             // The channel's, or done alike in both.
             _ => return,
@@ -1865,55 +1881,25 @@ impl RightPaneView {
         matches!(&self.content, Some(RightPaneContent::Thread(thread)) if thread.closed.is_none())
     }
 
-    /// Asks the window to mention who wrote in the open thread.
-    fn mention_everyone(&mut self, cx: &mut Context<Self>) {
-        let Some(RightPaneContent::Thread(thread)) = self.content.as_ref() else {
-            return;
-        };
-        cx.emit(RightPaneEvent::MentionPeople {
-            ids: thread_people(thread),
-            partial: thread.older,
-        });
-    }
-
-    /// Offers who wrote in the open thread as a mention list (#1751).
-    fn save_thread_people(&mut self, cx: &mut Context<Self>) {
-        let Some(RightPaneContent::Thread(thread)) = self.content.as_ref() else {
-            return;
-        };
-        cx.emit(RightPaneEvent::SaveMentionList {
-            name: "thread".to_string(), // i18n-ignore
-            ids: thread_people(thread),
-            partial: thread.older,
-        });
-    }
-
-    /// Asks the window to copy the e-mail addresses of who wrote in the
-    /// open thread (#1719).
-    fn copy_thread_emails(&mut self, cx: &mut Context<Self>) {
-        let Some(RightPaneContent::Thread(thread)) = self.content.as_ref() else {
-            return;
-        };
-        cx.emit(RightPaneEvent::CopyThreadEmails {
-            ids: thread_people(thread),
-            partial: thread.older,
-        });
+    /// Asks the window for what `event` makes of who wrote in the open
+    /// thread, and of whether older replies may add to them.
+    fn with_thread_people(
+        &mut self,
+        cx: &mut Context<Self>,
+        event: fn(Vec<SharedString>, bool) -> RightPaneEvent,
+    ) {
+        if let Some(RightPaneContent::Thread(thread)) = &self.content {
+            cx.emit(event(thread_people(thread), thread.older));
+        }
     }
 
     /// Adds `text` to the end of the reply draft and focuses it.
     pub fn append_to_reply(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.composer.update(cx, |composer, cx| {
-            let existing = composer.value(cx).to_string();
-            let end = existing.len();
-            let lead = if existing.is_empty() || existing.ends_with(char::is_whitespace) {
-                ""
-            } else {
-                " "
-            };
-            composer.set_selection(end..end, cx);
-            composer.insert(format!("{lead}{text} "), window, cx);
-            composer.focus(window, cx);
-        });
+        let apart = |draft: &str| match draft.chars().last() {
+            Some(last) if !last.is_whitespace() => format!(" {text} "),
+            _ => format!("{text} "),
+        };
+        self.add_to_end(apart, window, cx);
     }
 
     pub fn new(me: impl Into<SharedString>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -1947,12 +1933,9 @@ impl RightPaneView {
             // A screen reader tells it from the channel's message box.
             composer.set_aria_label(t!("pane-reply-box"), cx);
         });
-        let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder(t!("pane-search-placeholder")));
-        let member_filter =
-            cx.new(|cx| InputState::new(window, cx).placeholder(t!("pane-search-members")));
-        let list_filter =
-            cx.new(|cx| InputState::new(window, cx).placeholder(t!("pane-filter-placeholder")));
+        let search = field_hinting(t!("pane-search-placeholder"), window, cx);
+        let member_filter = field_hinting(t!("pane-search-members"), window, cx);
+        let list_filter = field_hinting(t!("pane-filter-placeholder"), window, cx);
         let file_kind = picker(
             FileKind::ALL.map(|pick| (pick.id(), pick.label())),
             window,
@@ -2530,21 +2513,6 @@ impl RightPaneView {
     pub fn focus_reply(&mut self, cx: &mut Context<Self>) {
         self.focus_reply = true;
         cx.notify();
-    }
-
-    /// Puts text at the reply box's caret and focuses it, for a character
-    /// typed with focus resting on the thread's pane.
-    pub fn type_reply(
-        &mut self,
-        text: impl Into<SharedString>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let text = text.into();
-        self.composer.update(cx, |composer, cx| {
-            composer.insert(text, window, cx);
-            composer.focus(window, cx);
-        });
     }
 
     /// The thread under `root` did not load and there is nothing of it to
@@ -3182,15 +3150,11 @@ impl RightPaneView {
         cx.emit(RightPaneEvent::LoadOlderReplies(thread.root.id.clone()));
         // This runs while the list lays out the row, so the remeasure
         // waits until the list has let go of its state.
-        let view = cx.entity().downgrade();
-        cx.defer(move |cx| {
-            view.update(cx, |this, cx| {
-                this.list.update(cx, |list, cx| {
-                    list.remeasure_items(THREAD_HEAD - 1..THREAD_HEAD, cx)
-                });
-                this.notify_posts(cx);
-            })
-            .ok();
+        crate::later::soon(&cx.weak_entity(), cx, |this, cx| {
+            this.list.update(cx, |list, cx| {
+                list.remeasure_items(THREAD_HEAD - 1..THREAD_HEAD, cx)
+            });
+            this.notify_posts(cx);
         });
     }
 
@@ -3646,7 +3610,6 @@ impl RightPaneView {
         id: &str,
         post: &Post,
         presence: Option<Presence>,
-        initial: String,
         profile: Option<(UserProfile, usize)>,
         cx: &mut App,
     ) -> gpui_kit::AnyElement {
@@ -3654,30 +3617,7 @@ impl RightPaneView {
             let id = format!("thread.{id}.avatar").into();
             return crate::webhooks::avatar(id, webhook, &post.author, cx);
         }
-        let avatar = crate::avatars::with_picture(
-            Avatar::new(id!("thread.{id}.avatar"))
-                .size(AvatarSize::Default)
-                .initials(initial),
-            &post.author_id,
-            cx,
-        );
-        let presence = style::transcript_presence(presence, cx);
-        let avatar = style::with_presence(
-            avatar.aria_label(post.author.clone()),
-            32.,
-            presence,
-            UiTheme::read(cx).colors.background,
-            cx,
-        )
-        .into_any_element();
-        let Some((profile, card)) = profile else {
-            return avatar;
-        };
-        let label = match presence {
-            Some(presence) => style::presence_name(&post.author, presence),
-            None => post.author.clone(),
-        };
-        Self::profile_popover(view, id, "avatar", card, label, avatar, profile)
+        Self::author_avatar(view, (id, "avatar"), post, presence, profile, cx)
     }
 
     /// The author's name as a trigger for the same profile card as the
@@ -3747,7 +3687,6 @@ impl RightPaneView {
         let (presence, zone) = (presence.flatten(), zone.flatten());
         let theme = UiTheme::read(cx).clone();
         let id = post.id.clone();
-        let initial = post.author.to_string();
         // The thread's posts get the hover toolbar, as in the channel
         // (#620). Listings' don't: their posts are not the pane's thread.
         // Both show cards when given menus.
@@ -3763,7 +3702,7 @@ impl RightPaneView {
                 away,
                 highlight,
                 continuation: post.continues && !root,
-                avatar: Self::avatar(view, &id, post, presence, initial, profile.clone(), cx),
+                avatar: Self::avatar(view, &id, post, presence, profile.clone(), cx),
                 author: Self::author_name(view, &id, post, profile, cx),
                 editor,
                 above_body: None,
@@ -5939,26 +5878,10 @@ impl RightPaneView {
     }
 
     /// Draws Recent mentions again when the next snoozed mention comes
-    /// back (#1825), checking at least every minute since the executor's
-    /// clock stops while the computer sleeps.
+    /// back (#1825).
     fn time_mention_wake(&mut self, now: i64, cx: &mut Context<Self>) {
-        let Some(next) = crate::thread_snooze::next_mention_wake(now, cx) else {
-            self.mention_wake = None;
-            return;
-        };
-        if self
-            .mention_wake
-            .as_ref()
-            .is_some_and(|(at, _)| *at == next)
-        {
-            return;
-        }
-        let wait = std::time::Duration::from_millis((next - now).clamp(0, 60_000) as u64);
-        let task = cx.after(wait, |this, cx| {
-            this.mention_wake = None;
-            cx.notify();
-        });
-        self.mention_wake = Some((next, task));
+        let next = crate::thread_snooze::next_mention_wake(now, cx);
+        crate::later::redraw_at(self, |this| &mut this.mention_wake, next, now, cx);
     }
 
     /// Mark handled, or Undo on the Handled tab, beside a mention's Jump
@@ -6517,45 +6440,27 @@ impl RightPaneView {
         };
         let has_note = note.is_some();
         let name = channel.name.clone();
-        div()
-            .w_full()
+        let note = note.map(|note| {
+            div()
+                .whitespace_normal()
+                .type_style(style::META, theme)
+                .child(note)
+        });
+        let edit = link_sm("info.note", label)
+            .h_auto()
+            .px_0()
+            .on_click(move |_, window, cx| {
+                crate::user_notes::edit(key.clone().into(), name.clone(), window, cx)
+            });
+        let buttons = div()
             .flex()
-            .when(has_note, |row| row.items_start())
-            .when(!has_note, |row| row.items_center())
-            .gap(theme.space(2.))
-            .child(muted_icon(
-                LucideIcon::StickyNote,
-                metrics::ICON_SMALL,
-                theme,
-            ))
-            .child(
-                col(theme, 0.5)
-                    .fill_w()
-                    .children(note.map(|note| {
-                        div()
-                            .whitespace_normal()
-                            .type_style(style::META, theme)
-                            .child(note)
-                    }))
-                    .child(
-                        div()
-                            .flex()
-                            .gap(theme.space(3.))
-                            .child(link_sm("info.note", label).h_auto().px_0().on_click(
-                                move |_, window, cx| {
-                                    crate::user_notes::edit(
-                                        key.clone().into(),
-                                        name.clone(),
-                                        window,
-                                        cx,
-                                    )
-                                },
-                            ))
-                            .when(has_note, |row| {
-                                row.child(Self::note_on_composer_button(&channel.id, cx))
-                            }),
-                    ),
-            )
+            .gap(theme.space(3.))
+            .child(edit)
+            .when(has_note, |row| {
+                row.child(Self::note_on_composer_button(&channel.id, cx))
+            });
+        crate::profile::noted(metrics::ICON_SMALL, note, buttons, theme)
+            .w_full()
             .into_any_element()
     }
 

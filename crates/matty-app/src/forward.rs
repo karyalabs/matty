@@ -2,13 +2,12 @@
 //! an optional comment to send above the quoted card, as the webapp asks.
 
 use gpui_kit::{
-    AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render,
-    SharedString, Window,
+    Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render, SharedString, Window,
 };
 
 pub use matty_model::forward::message;
 
-use crate::fields::{TextEntity as _, focus_once, save_on_enter};
+use crate::fields::{TextEntity as _, field_hinting, focus_once, save_on_enter};
 use crate::style::{actions_row, cancel, col, primary};
 use crate::t;
 use crate::ui::{
@@ -56,8 +55,7 @@ impl EventEmitter<ForwardEvent> for ForwardView {}
 
 impl ForwardView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let comment =
-            cx.new(|cx| InputState::new(window, cx).placeholder(t!("forward-comment-placeholder")));
+        let comment = field_hinting(t!("forward-comment-placeholder"), window, cx);
         let subscription = save_on_enter(&comment, Self::send, window, cx);
         Self {
             comment,

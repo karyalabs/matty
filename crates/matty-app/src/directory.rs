@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 
 use crate::channel_settings::category_choice;
-use crate::fields::{TextEntity as _, focus_once, save_on_enter, toggle};
+use crate::fields::{TextEntity as _, field_hinting, focus_once, save_on_enter, toggle};
 use crate::profile::UserProfile;
 use crate::right_pane::list_for;
 use crate::style::{
@@ -237,8 +237,7 @@ impl BrowseView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder(t!("directory-search-channels")));
+        let search = field_hinting(t!("directory-search-channels"), window, cx);
         let subscription = cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify());
         let sort_select = cx.new(|cx| {
             let items = BrowseSort::ALL.map(|(id, sort)| SelectItem::new(id, sort.label()));
@@ -659,6 +658,33 @@ pub(crate) fn short_list(
     )
 }
 
+/// What a search in a dialog found, in a [`short_list`] about ten rows high.
+/// `row` draws each, at least as tall as it is told; the words `empty` stand
+/// there instead when there are any.
+pub(crate) fn found_list<V: 'static, T: 'static>(
+    id: &'static str,
+    state: &gpui_kit::ListState,
+    empty: Option<SharedString>,
+    found: Vec<T>,
+    row: fn(&V, &T, Pixels, &mut Context<V>) -> gpui_kit::Stateful<gpui_kit::Div>,
+    cx: &Context<V>,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let theme = UiTheme::read(cx);
+    if let Some(empty) = empty {
+        return div().id(id).child(style::empty_list(empty, theme));
+    }
+    let (count, gap) = (found.len(), theme.space(0.5));
+    let max_h = scaled(theme, metrics::ROW_HEIGHT * 10.);
+    let height = scaled(theme, metrics::ROW_HEIGHT + 8.);
+    let height = row_height(height, count, max_h, gap);
+    let row = cx.processor(move |view: &mut V, index: usize, _, cx| {
+        let row = row(view, found.get(index)?, height, cx);
+        let row = row.aria_position_in_set(index + 1).aria_size_of_set(count);
+        Some(row.into_any_element())
+    });
+    short_list(id, state, max_h, gap, row)
+}
+
 /// How tall each of `count` rows is in a [`short_list`] of at most `max_h`:
 /// `height`, or their share of `max_h` where they don't all fit. Taken as the
 /// least a row is, a long list's rows are as tall as what they hold.
@@ -950,8 +976,7 @@ impl EventEmitter<DirectoryEvent> for NewMessageView {}
 
 impl NewMessageView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder(t!("directory-search-people")));
+        let search = field_hinting(t!("directory-search-people"), window, cx);
         let subscription = cx.subscribe_in(
             &search,
             window,
@@ -1142,18 +1167,7 @@ impl NewMessageView {
                     ))
                     .on_change(cx.listener(move |this, _, _, cx| this.toggle(ticked.clone(), cx))),
             ))
-            .child(style::with_presence(
-                crate::avatars::small(
-                    id!("new-message.{username}.avatar"),
-                    &profile.display_name,
-                    &profile.user_id,
-                    cx,
-                ),
-                24.,
-                style::shown_presence(profile.presence, profile.tag),
-                theme.colors.popover,
-                cx,
-            ))
+            .child(profile.small_avatar(id!("new-message.{username}.avatar"), cx))
             .child(
                 v_flex()
                     .fill_w()
@@ -1312,15 +1326,9 @@ impl CreateChannelView {
     }
 
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let name = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(t!("create-channel-name-placeholder"))
-        });
-        let purpose = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(t!("create-channel-purpose-placeholder"))
-        });
-        let category = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(t!("channel-default-category-placeholder"))
-        });
+        let name = field_hinting(t!("create-channel-name-placeholder"), window, cx);
+        let purpose = field_hinting(t!("create-channel-purpose-placeholder"), window, cx);
+        let category = field_hinting(t!("channel-default-category-placeholder"), window, cx);
         let url = cx.new(|cx| InputState::new(window, cx));
         let subscriptions = vec![
             cx.subscribe(&category, |_, _, _: &InputEvent, cx| cx.notify()),
@@ -1727,8 +1735,7 @@ fn handle_list(
 
 impl AddMembersView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder(t!("directory-search-people")));
+        let search = field_hinting(t!("directory-search-people"), window, cx);
         let subscription = cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify());
         Self {
             channel: SharedString::default(),
@@ -1759,8 +1766,7 @@ impl AddMembersView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let emails =
-            cx.new(|cx| InputState::new(window, cx).placeholder(t!("invite-emails-placeholder")));
+        let emails = field_hinting(t!("invite-emails-placeholder"), window, cx);
         self._emails_subscription =
             Some(cx.subscribe(&emails, |_, _, _: &InputEvent, cx| cx.notify()));
         self.open(team, profiles, window, cx);
@@ -2550,11 +2556,9 @@ impl EventEmitter<JoinTeamEvent> for JoinTeamView {}
 
 impl JoinTeamView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(t!("teams-join-search")));
-        let invite =
-            cx.new(|cx| InputState::new(window, cx).placeholder(t!("teams-invite-placeholder")));
-        let create =
-            cx.new(|cx| InputState::new(window, cx).placeholder(t!("teams-create-placeholder")));
+        let search = field_hinting(t!("teams-join-search"), window, cx);
+        let invite = field_hinting(t!("teams-invite-placeholder"), window, cx);
+        let create = field_hinting(t!("teams-create-placeholder"), window, cx);
         let subscriptions = vec![
             cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()),
             save_on_enter(&create, Self::create_team, window, cx),

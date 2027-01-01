@@ -12,7 +12,7 @@ use gpui_kit::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::fields::{TextEntity as _, focus_once, save_on_enter};
+use crate::fields::{TextEntity as _, field_hinting, focus_once, save_on_enter};
 use crate::style::{self, TypeStyleExt as _, closes, col, ghost, ghost_sm, id, outline, primary};
 use crate::t;
 use crate::ui::{
@@ -142,7 +142,7 @@ impl EventEmitter<MemosChanged> for MemoDialog {}
 
 impl MemoDialog {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(t!("memo-placeholder")));
+        let input = field_hinting(t!("memo-placeholder"), window, cx);
         let subscription = save_on_enter(&input, Self::set, window, cx);
         let when = cx.new(crate::ui::date_time_picker::DateTimeState::new);
         let when_subscription = cx.subscribe(

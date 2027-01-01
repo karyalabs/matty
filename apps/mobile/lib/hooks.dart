@@ -410,7 +410,7 @@ class _NewSecretScreenState extends State<NewSecretScreen> with ForAccount {
     return Screen(
       appBar: topBar(bot ? 'Create token' : 'New secret'),
       body: switch (_secret) {
-        null => const Center(child: CircularProgressIndicator.adaptive()),
+        null => const Waiting(),
         final secret => SingleChildScrollView(
           padding: pagePadding(context),
           child: ShownOnce(

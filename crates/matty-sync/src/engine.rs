@@ -28,6 +28,9 @@ use rusqlite::Connection as Db;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
+mod categories;
+mod loaded;
+
 use crate::catch_up::CatchUps;
 use crate::change::{
     Answered, ChangeSet, CommandError, Connection, DownloadState, ImageSize, POSTS_WINDOW, Picture,
@@ -877,6 +880,8 @@ struct Session {
     collapsed_threads: bool,
     /// Open channels fetched over this session.
     fetched: BTreeSet<String>,
+    /// Those of them whose posts are still on their way.
+    awaited: BTreeSet<String>,
     /// Those of them fetched before they opened, whose bookmarks are still
     /// to be asked for.
     prefetched: HashMap<String, Prefetched>,
@@ -947,6 +952,12 @@ impl Session {
 }
 
 impl Session {
+    /// Whether the channel's first posts are on their way, over a connection
+    /// that is up. Without one the app says so rather than wait.
+    fn awaits(&self, channel_id: &str) -> bool {
+        self.online && self.awaited.contains(channel_id)
+    }
+
     /// Gives up the connection unless the server answers on it `within` a
     /// while. False without one.
     fn check(&self, within: Duration) -> bool {
@@ -1252,6 +1263,11 @@ impl Engine {
             }
             holds_pages = true;
             self.publish(dirty);
+            match self.store.note_damage() {
+                Ok(false) => {}
+                Ok(true) => tracing::error!("the cache is damaged; the next start reads it whole"),
+                Err(error) => tracing::error!(%error, "could not note that the cache is damaged"),
+            }
         }
         if let Some(session) = self.session.take() {
             session.load.abort();
@@ -1492,6 +1508,7 @@ impl Engine {
                         user_id: String::new(),
                         collapsed_threads: cached_crt(&tx)?,
                         fetched: BTreeSet::new(),
+                        awaited: BTreeSet::new(),
                         prefetched: HashMap::new(),
                         prefetch: Vec::new(),
                         early: HashMap::new(),
@@ -1571,51 +1588,7 @@ impl Engine {
                         dirty.direct.push(ChangeSet::AccountPreferences(kept));
                     }
                 }
-                Command::SignOut => {
-                    // Nothing queued in this session may go out under the
-                    // next, even if the cache outlives the sign out (#194).
-                    let dropped = queue::clear(&tx)?;
-                    if dropped > 0 {
-                        tracing::info!(dropped, "dropped queued sends at sign out");
-                    }
-                    // A held delete is one the user asked for: it goes
-                    // before the session ends, not under the next (#1542).
-                    // Each hold ends only when its delete went through, so
-                    // one that fails waits for this user's next sign in
-                    // (the store is the user's own).
-                    let held: Vec<String> = queue::held_deletes(&tx)?
-                        .into_iter()
-                        .map(|(post_id, _)| post_id)
-                        .collect();
-                    match self.session.take() {
-                        Some(old) => {
-                            old.load.abort();
-                            // Dropping the session closes the WebSocket.
-                            let client = old.client.clone();
-                            drop(old);
-                            let loaded = self.loaded.clone();
-                            matty_api::rt::spawn(async move {
-                                for post_id in held {
-                                    match client.delete_post(&post_id).await {
-                                        Ok(()) => {
-                                            let _ = loaded.send(Loaded::Deleted { post_id });
-                                        }
-                                        Err(error) => {
-                                            tracing::warn!(%error, "a held delete failed at sign out");
-                                        }
-                                    }
-                                }
-                                if let Err(error) = client.logout().await {
-                                    tracing::warn!(%error, "the server did not end the session");
-                                }
-                                let _ = loaded.send(Loaded::change(ChangeSet::Connection(
-                                    Connection::SignedOut,
-                                )));
-                            });
-                        }
-                        None => dirty.connection(Connection::SignedOut),
-                    }
-                }
+                Command::SignOut => sign_out(&tx, &mut self.session, &self.loaded, dirty)?,
                 Command::Bookmark(command) => {
                     let session = self.session.as_ref().filter(|s| !s.user_id.is_empty());
                     let client = session.map(|session| session.client.clone());
@@ -2159,47 +2132,12 @@ impl Engine {
                     message,
                     file_ids,
                 } => {
-                    // Always newer than the stored copy, which may carry a
-                    // server time ahead of this computer's clock: the store
-                    // keeps the newer one, and what was typed last wins.
-                    let stored = posts::draft(&tx, &channel_id, &root_id)?;
-                    let before = unsent::kept_draft(&tx, &channel_id, &root_id)?;
-                    let now = [
-                        stored.as_ref().map(|stored| stored.update_at),
-                        before.as_ref().map(|before| before.at),
-                    ]
-                    .into_iter()
-                    .flatten()
-                    .map(|at| at.saturating_add(1))
-                    .fold(posts::now_ms(), i64::max);
-                    let draft = Draft {
-                        create_at: now,
-                        update_at: now,
-                        user_id: self.me.clone().unwrap_or_default(),
-                        channel_id,
-                        root_id,
-                        message,
-                        file_ids,
-                        ..Draft::default()
-                    };
-                    let kept = KeptDraft::new(&draft, before, stored.as_ref());
-                    posts::upsert_draft(&tx, &draft)?;
-                    let stored = posts::draft(&tx, &draft.channel_id, &draft.root_id)?;
-                    dirty.direct.push(ChangeSet::Draft {
-                        channel_id: draft.channel_id.clone(),
-                        root_id: draft.root_id.clone(),
-                        draft: stored.map(Arc::new),
-                        saved_here: true,
-                    });
-                    // The server allows it, which is not known before it
-                    // answers, and the user did not turn it off.
+                    let me = self.me.as_deref();
                     let allowed = self.capabilities.as_ref().map(|c| c.synced_drafts);
-                    let wanted = drafts_wanted(&tx)?;
-                    if wanted && allowed != Some(false) {
-                        unsent::keep_draft(&tx, &kept)?;
-                    }
-                    let synced = wanted && allowed == Some(true);
-                    writes.extend(commands::draft_write(synced, draft));
+                    let place = (channel_id, root_id);
+                    writes.extend(save_draft(
+                        &tx, me, allowed, place, message, file_ids, dirty,
+                    )?);
                 }
                 Command::Typing {
                     channel_id,
@@ -2291,7 +2229,7 @@ impl Engine {
                     favorite,
                 } => {
                     if let Some(channel) = sidebar::channel(&tx, &channel_id)? {
-                        writes.extend(favorite_writes(
+                        writes.extend(categories::favorite_writes(
                             &tx,
                             self.me.as_deref(),
                             &channel,
@@ -2401,148 +2339,20 @@ impl Engine {
                         task.abort();
                     }
                 }
-                Command::CreateCategory {
-                    team_id,
-                    name,
-                    channel_id,
-                } => {
-                    let category = SidebarCategory {
-                        user_id: self.me.clone().unwrap_or_default(),
-                        team_id: team_id.clone(),
-                        kind: "custom".into(),
-                        display_name: name,
-                        channel_ids: channel_id.into_iter().collect(),
-                        ..Default::default()
-                    };
-                    writes.push(Write::CreateCategory {
-                        team_id,
-                        category: Box::new(category),
-                    });
-                }
-                Command::RenameCategory { category_id, name } => {
-                    if let Some(mut category) = sidebar::category(&tx, &category_id)? {
-                        category.display_name = name;
-                        writes.push(category_write(self.me.as_deref(), category));
-                    }
-                }
-                Command::MoveToCategory {
-                    channel_ids,
-                    category_id,
-                } => {
-                    // Several move in one write per category: separate
-                    // moves would each start from the same cached
-                    // categories and undo one another.
-                    if let Some(category) = sidebar::category(&tx, &category_id)? {
-                        writes.extend(move_writes(
-                            &tx,
-                            self.me.as_deref(),
-                            category,
-                            &channel_ids,
-                        )?);
-                    }
-                }
-                Command::MoveCategory { category_id, up } => {
-                    if let Some(category) = sidebar::category(&tx, &category_id)? {
-                        let mut order = sidebar::category_order(&tx, &category.team_id)?;
-                        if step(&mut order, &category_id, up) {
-                            writes.push(Write::CategoryOrder {
-                                team_id: category.team_id,
-                                order,
-                            });
-                        }
-                    }
-                }
-                Command::MoveChannel {
-                    category_id,
-                    channel_id,
-                    up,
-                } => {
-                    if let Some(mut category) = sidebar::category(&tx, &category_id)?
-                        && step(&mut category.channel_ids, &channel_id, up)
-                    {
-                        category.sorting = "manual".into();
-                        writes.push(category_write(self.me.as_deref(), category));
-                    }
-                }
-                Command::SortCategory {
-                    category_id,
-                    sorting,
-                } => {
-                    if let Some(mut category) = sidebar::category(&tx, &category_id)?
-                        && category.sorting != sorting
-                    {
-                        category.sorting = sorting;
-                        writes.push(category_write(self.me.as_deref(), category));
-                    }
-                }
-                Command::MuteCategory { category_id, muted } => {
-                    if let Some(mut category) = sidebar::category(&tx, &category_id)?
-                        && category.muted != muted
-                    {
-                        category.muted = muted;
-                        writes.push(category_write(self.me.as_deref(), category));
-                    }
-                }
-                Command::CollapseCategory {
-                    category_id,
-                    collapsed,
-                } => {
-                    if let Some(category) = sidebar::category(&tx, &category_id)? {
-                        // Shown at once, so that closing one and opening it
-                        // again does not wait for the server. One the server
-                        // does not get goes with the next load.
-                        let fold = sidebar::fold_category(&tx, &category_id, collapsed)?;
-                        dirty.teams.insert(category.team_id.clone());
-                        if connected(self.session.as_ref()) {
-                            writes.push(Write::Fold {
-                                team_id: category.team_id,
-                                fold,
-                            });
-                        }
-                    }
-                }
-                Command::PlaceCategory { category_id, index } => {
-                    if let Some(category) = sidebar::category(&tx, &category_id)? {
-                        let mut order = sidebar::category_order(&tx, &category.team_id)?;
-                        if place(&mut order, category_id, index) {
-                            writes.push(Write::CategoryOrder {
-                                team_id: category.team_id,
-                                order,
-                            });
-                        }
-                    }
-                }
-                Command::PlaceChannel {
-                    source_id,
-                    channel_id,
-                    category_id,
-                    index,
-                } => {
-                    if let Some(mut target) = sidebar::category(&tx, &category_id)? {
-                        let team_id = target.team_id.clone();
-                        if place(&mut target.channel_ids, channel_id.clone(), index) {
-                            target.sorting = "manual".into();
-                            writes.push(category_write(self.me.as_deref(), target));
-                        }
-                        // The server can leave a row dropped into Favorites in
-                        // its folder too, even if it already sits at `index`.
-                        if source_id != category_id
-                            && let Some(mut source) = sidebar::category(&tx, &source_id)?
-                            && source.team_id == team_id
-                            && source.channel_ids.contains(&channel_id)
-                        {
-                            source.channel_ids.retain(|id| id != &channel_id);
-                            writes.push(category_write(self.me.as_deref(), source));
-                        }
-                    }
-                }
-                Command::DeleteCategory { category_id } => {
-                    if let Some(category) = sidebar::category(&tx, &category_id)? {
-                        writes.push(Write::DeleteCategory {
-                            team_id: category.team_id,
-                            category_id,
-                        });
-                    }
+                command @ (Command::CreateCategory { .. }
+                | Command::RenameCategory { .. }
+                | Command::MoveToCategory { .. }
+                | Command::MoveCategory { .. }
+                | Command::MoveChannel { .. }
+                | Command::SortCategory { .. }
+                | Command::MuteCategory { .. }
+                | Command::CollapseCategory { .. }
+                | Command::PlaceCategory { .. }
+                | Command::PlaceChannel { .. }
+                | Command::DeleteCategory { .. }) => {
+                    let connected = connected(self.session.as_ref());
+                    let me = self.me.as_deref();
+                    writes.extend(categories::command(&tx, me, connected, command, dirty)?);
                 }
                 Command::Search {
                     id,
@@ -2968,6 +2778,7 @@ impl Engine {
                 &post,
                 self.me.as_deref(),
                 dirty,
+                &mut self.read_asks.totals,
             )?;
         }
         Ok(())
@@ -2976,6 +2787,9 @@ impl Engine {
     /// A channel's posts came. An open one says so, so the app takes its
     /// "couldn't load" line away and knows an empty channel from a new one.
     fn channel_loaded(&mut self, channel_id: &str, dirty: &mut Dirty) {
+        if let Some(session) = &mut self.session {
+            session.awaited.remove(channel_id);
+        }
         if self.failed_channels.remove(channel_id) || self.open_channels.contains(channel_id) {
             dirty.connection(Connection::ChannelLoaded {
                 channel_id: channel_id.to_owned(),
@@ -4044,6 +3858,7 @@ impl Engine {
             gap: session.catch_ups.gap,
         };
         session.prefetched.insert(channel_id.to_owned(), asked);
+        session.awaited.insert(channel_id.to_owned());
         first_page(self.store.conn(), &mut session.catch_ups, channel_id);
         matty_api::rt::spawn(load::open_channel(
             session.client.clone(),
@@ -4603,7 +4418,7 @@ impl Engine {
             }
             Loaded::Team {
                 team_id,
-                channels,
+                mut channels,
                 members,
                 categories,
                 users,
@@ -4614,6 +4429,9 @@ impl Engine {
                 let tx = self.store.write()?;
                 sidebar::upsert_users(&tx, &users)?;
                 sidebar::upsert_users(&tx, &group_users)?;
+                for channel in &mut channels {
+                    self.read_asks.totals.complete(&tx, channel)?;
+                }
                 sidebar::upsert_channels(&tx, &channels)?;
                 // A membership that did not decode is not a channel left.
                 if let Some(me) = self.me.as_ref().filter(|_| whole) {
@@ -4725,71 +4543,16 @@ impl Engine {
             Loaded::UsersFailed(ids) => self.asked_users.retain(|id| !ids.contains(id)),
             Loaded::Drafts {
                 team_id,
-                mut drafts,
+                drafts,
                 all,
-            } => {
-                drafts.retain(|draft| draft.delete_at == 0);
-                let tx = self.store.write()?;
-                let me = self.me.as_deref().unwrap_or_default();
-                // One on its way to the server is settled by its answer.
-                let going = |channel_id: &str, root_id: &str| {
-                    let key = commands::draft_key(channel_id, root_id);
-                    self.writing.get(&key).is_some_and(|done| !done.is_closed())
-                };
-                // From before a change that the server got since.
-                let stale = |draft: &Draft| {
-                    let key = (draft.channel_id.clone(), draft.root_id.clone());
-                    let told = self.drafts_told.get(&key);
-                    told.is_some_and(|told| !told.is_older_than(draft))
-                };
-                // Turned off since the load asked, they stay here.
-                let (tell, mut taken) = if drafts_wanted(&tx)? {
-                    unsent_drafts(&tx, me, &team_id, &mut drafts, !all, going, stale)?
-                } else {
-                    (Vec::new(), Vec::new())
-                };
-                if all {
-                    drafts.retain(|draft| !stale(draft));
-                    taken.append(&mut drafts);
-                }
-                // The newer copy wins, so a draft typed here while the load
-                // ran stays.
-                for draft in taken {
-                    posts::upsert_draft(&tx, &draft)?;
-                    let stored = posts::draft(&tx, &draft.channel_id, &draft.root_id)?;
-                    dirty.direct.push(ChangeSet::Draft {
-                        channel_id: draft.channel_id,
-                        root_id: draft.root_id,
-                        draft: stored.map(Arc::new),
-                        saved_here: false,
-                    });
-                }
-                tx.commit()?;
-                for write in tell {
-                    self.write(write, dirty);
-                }
-            }
+            } => self.drafts_loaded(team_id, drafts, all, dirty)?,
             Loaded::DraftTold {
                 channel_id,
                 root_id,
                 at,
                 done,
                 saved_at,
-            } => {
-                let tx = self.store.write()?;
-                match unsent::kept_draft(&tx, &channel_id, &root_id)? {
-                    Some(mut kept) if done && kept.at == at => {
-                        unsent::forget_draft(&tx, &channel_id, &root_id)?;
-                        kept.at = kept.saved_as(saved_at);
-                        posts::draft_saved(&tx, &channel_id, &root_id, at, kept.at)?;
-                        self.drafts_told.insert((channel_id, root_id), kept);
-                    }
-                    // Changed since: that change follows this one.
-                    Some(kept) if done => unsent::keep_draft(&tx, &kept.based_on(saved_at))?,
-                    _ => {}
-                }
-                tx.commit()?;
-            }
+            } => self.draft_told(channel_id, root_id, at, done, saved_at)?,
             Loaded::StatusesDue => self.fetch_statuses(),
             Loaded::StatusesPoll { poll } if poll == self.status_poll => {
                 if self.session.is_some() {
@@ -4832,133 +4595,13 @@ impl Engine {
             Loaded::Newer { channel_id, posts } => {
                 self.write_page(channel_id, posts, Page::Newer, dirty)?;
             }
-            Loaded::Around { channel_id, posts } => {
-                let Some(history) = self.history.get_mut(&channel_id) else {
-                    return Ok(());
-                };
-                history.loading = false;
-                let Some(around) = posts else {
-                    dirty.direct.push(history.change(&channel_id, true));
-                    return Ok(());
-                };
-                let crate::load::Around {
-                    reply,
-                    post,
-                    before,
-                    after,
-                } = *around;
-                if let Some((post_id, root_id)) = reply {
-                    dirty.direct.push(ChangeSet::InThread {
-                        channel_id: channel_id.clone(),
-                        post_id,
-                        root_id,
-                    });
-                }
-                let page = before.ordered().chain(after.ordered());
-                let from = page.map(|p| p.create_at).fold(post.create_at, i64::min);
-                let mut fetched = vec![post];
-                fetched.extend(before.posts.into_values());
-                fetched.extend(after.posts.into_values());
-                let to = fetched.iter().map(|p| p.create_at).max().unwrap_or(0);
-                history.at_start = before.prev_post_id.is_empty();
-                history.anchor = Some((from, to));
-                // A window somewhere else: what was dropped around the old
-                // one is no longer next to it.
-                history.stored_older = None;
-                history.stored_newer = None;
-                self.store_posts(&fetched, dirty)?;
-                if after.next_post_id.is_empty() {
-                    self.reach_latest(&channel_id);
-                    self.bound(&channel_id, false);
-                }
-                let history = &self.history[&channel_id];
-                dirty.direct.push(history.change(&channel_id, false));
-                dirty.channels.insert(channel_id);
-            }
+            Loaded::Around { channel_id, posts } => self.around_loaded(channel_id, posts, dirty)?,
             Loaded::Thread {
                 root_id,
-                posts: list,
+                posts,
                 older,
                 gone,
-            } => {
-                self.fetching.remove(&format!("thread/{root_id}"));
-                let open = self.open_threads.contains(&root_id);
-                let prepared = !open && self.prepared_threads.contains_key(&root_id);
-                if gone && open {
-                    self.thread_pages
-                        .entry(root_id.clone())
-                        .or_default()
-                        .root_gone = true;
-                    dirty.threads.insert(root_id.clone());
-                }
-                let Some(list) = list else {
-                    // A failed first page leaves the cached thread as it
-                    // is, and Retry shows where replies are missing.
-                    self.prepared_threads.remove(&root_id);
-                    let nothing = open && !older && !gone;
-                    if nothing {
-                        self.thread_pages.entry(root_id.clone()).or_default();
-                    }
-                    let pages = self.thread_pages.get_mut(&root_id);
-                    if let Some(pages) = pages.filter(|_| older || nothing) {
-                        pages.loading = false;
-                        pages.failed = true;
-                        dirty.threads.insert(root_id);
-                    }
-                    return Ok(());
-                };
-                let pages = if open {
-                    Some(self.thread_pages.entry(root_id.clone()).or_default())
-                } else {
-                    let thread = self.prepared_threads.get_mut(&root_id);
-                    thread.map(|thread| thread.pages.get_or_insert_default())
-                };
-                if let Some(pages) = pages {
-                    pages.loading = false;
-                    pages.failed = false;
-                    pages.at_start = !list.has_next;
-                    let oldest = list
-                        .posts
-                        .values()
-                        .filter(|post| post.id != root_id)
-                        .map(|post| (post.create_at, post.id.clone()))
-                        .min();
-                    if let Some(oldest) = oldest {
-                        pages.floor = Some(match pages.floor.take() {
-                            Some(floor) if older => floor.min(oldest),
-                            _ => oldest,
-                        });
-                    }
-                    dirty.threads.insert(root_id.clone());
-                }
-                if prepared {
-                    dirty.prepared.insert(root_id.clone());
-                }
-                if !list.posts.is_empty() {
-                    let tx = self.store.write()?;
-                    let fetched: Vec<_> = list.posts.into_values().collect();
-                    posts::insert_posts(&tx, &fetched)?;
-                    tx.commit()?;
-                    dirty.threads.insert(root_id);
-                    // Its reply box says when guests read the channel,
-                    // whose counts come only when it opens (#1812).
-                    let channel_id = &fetched[0].channel_id;
-                    let shown = open || prepared;
-                    if shown && let Some(stats) = self.early_stats.remove(channel_id) {
-                        dirty.direct.push(ChangeSet::Stats(stats));
-                    } else if shown
-                        && !self.member_counts.contains_key(channel_id)
-                        && let Some(session) = &self.session
-                    {
-                        matty_api::rt::spawn(load::fetch(
-                            session.client.clone(),
-                            session.user_id.clone(),
-                            Fetch::Stats(channel_id.clone()),
-                            self.loaded.clone(),
-                        ));
-                    }
-                }
-            }
+            } => self.thread_loaded(root_id, posts, older, gone, dirty)?,
             Loaded::Posts {
                 channel_id,
                 posts: list,
@@ -5259,35 +4902,7 @@ impl Engine {
                     self.fetch(Fetch::Membership(member.channel_id.clone()));
                 }
             }
-            Loaded::Channel {
-                mut channel,
-                member,
-            } => {
-                let tx = self.store.write()?;
-                events::keep_counts(&tx, &mut channel)?;
-                // A group message made a channel leaves every team's
-                // messages section.
-                let was_direct = sidebar::upsert_channels(&tx, std::slice::from_ref(&*channel))?;
-                if let Some(member) = member {
-                    sidebar::upsert_channel_members(&tx, std::slice::from_ref(&*member))?;
-                }
-                tx.commit()?;
-                // A new channel lands in a category the server picked: for
-                // a direct or group message, the messages category of
-                // every team.
-                dirty.thread_lists.insert(channel.team_id.clone());
-                if channel.team_id.is_empty() || was_direct {
-                    for team_id in cached_team_ids(self.store.conn())? {
-                        self.fetch(Fetch::Categories(team_id));
-                    }
-                    dirty.all_teams = true;
-                } else {
-                    self.fetch(Fetch::Categories(channel.team_id.clone()));
-                    dirty.teams.insert(channel.team_id.clone());
-                }
-                dirty.unreads = true;
-                dirty.channels.insert(channel.id);
-            }
+            Loaded::Channel { channel, member } => self.keep_channel(channel, member, dirty)?,
             Loaded::JoinableTeams(teams) => {
                 let mine = cached_team_ids(self.store.conn())?;
                 let mut teams: Vec<_> = teams
@@ -5345,166 +4960,14 @@ impl Engine {
                     self.fetch_replies();
                 }
             }
-            Loaded::Ws(signal) => match signal {
-                WsSignal::State(state) => {
-                    let online = matches!(state, ConnectionState::Connected { .. });
-                    // Writes name the connection, so the server doesn't send
-                    // their echo back to it (`Client::with_connection_id`).
-                    if let ConnectionState::Connected { connection_id } = &state
-                        && let Some(session) = &mut self.session
-                    {
-                        session.client = session.client.with_connection_id(connection_id.as_str());
-                    }
-                    // When the server cannot resume, a socket that is up
-                    // says `Connected` again, with a new id, next to
-                    // `ResyncRequired`, which catches up. A browser signs in
-                    // only after its socket opened.
-                    let mut missed = false;
-                    if let Some(session) = &mut self.session
-                        && (online || session.was_connected)
-                        && !matches!(state, ConnectionState::Connecting)
-                    {
-                        let up = session.online && session.was_connected;
-                        missed = online && (!up || cfg!(target_family = "wasm"));
-                        // What cost the socket its connection likely cost
-                        // the requests theirs. A dial that fails says
-                        // nothing about them.
-                        let dropped = std::mem::replace(&mut session.online, online) && !online;
-                        if dropped && !std::mem::take(&mut session.moved) {
-                            session.client.fresh_connections();
-                        }
-                    }
-                    if missed && let Some(session) = &mut self.session {
-                        session.catch_ups.missed();
-                        if session.was_connected {
-                            // Even a resumed stream can miss channel events,
-                            // so every reconnect catches up (WsSignal docs).
-                            dirty.resync = true;
-                        } else {
-                            // What was read before the first connection.
-                            dirty.catch_up.extend(self.on_screen()?);
-                        }
-                    }
-                    if !online {
-                        // Faults on either side of a restart don't add up.
-                        self.server_faults.clear();
-                        // The catch-up after a lost connection answers again.
-                        if self.session.as_ref().is_some_and(|s| s.was_connected) {
-                            for pages in self.thread_list_pages.values_mut() {
-                                pages.answered = false;
-                            }
-                        }
-                    }
-                    // A failed outbox write must not leave the UI reconnecting
-                    // after the socket has already come back.
-                    dirty.connection(Connection::Socket(state));
-                    if online && let Some(session) = &mut self.session {
-                        session.was_connected = true;
-                        // The server answers now, so an account that did
-                        // not load does not wait out its pause, nor a try
-                        // still hanging from before.
-                        if session.load_failures > 0 && !session.mfa_blocked {
-                            session.load_waiting = true;
-                        }
-                        session.load_again(&self.loaded);
-                        self.refresh_statuses();
-                        self.poll_statuses();
-                        // A request that waits since before the connection
-                        // was lost may be on a network the phone or laptop
-                        // left, and would wait out its whole timeout.
-                        self.send_tasks.retain(|channel_id, (started, task)| {
-                            let stuck = started.elapsed() > SLOW_SEND && !task.is_finished();
-                            if stuck {
-                                task.abort();
-                                self.sending.remove(channel_id);
-                            }
-                            !stuck
-                        });
-                        // Nor would a file from before get any further.
-                        self.uploads.retain(|upload_id, upload| {
-                            let stuck = upload.is_still();
-                            if stuck {
-                                upload.task.abort();
-                                let reason = matty_api::ApiError::Timeout.user_reason();
-                                dirty.direct.push(ChangeSet::Upload {
-                                    upload_id: upload_id.clone(),
-                                    state: UploadState::Failed(reason),
-                                });
-                            }
-                            !stuck
-                        });
-                        // What was written while offline, or before a
-                        // restart, goes now, channel by channel.
-                        for channel_id in queue::channels(self.store.conn())? {
-                            self.drain(&channel_id, dirty)?;
-                        }
-                        self.send_held_deletes(dirty)?;
-                        self.send_held_preferences(dirty);
-                    }
-                }
-                // After the server could not resume, `Connected` may have
-                // caught up already, before the server sent the new
-                // connection's events: what came between is in neither.
-                WsSignal::Gap { .. } | WsSignal::ResyncRequired => {
-                    if let Some(session) = &mut self.session {
-                        session.catch_ups.missed();
-                    }
-                    dirty.resync = true;
-                }
-                WsSignal::Event(raw) => self.apply_events(vec![WsEvent::decode(&raw)], dirty)?,
-            },
+            Loaded::Ws(signal) => self.socket_signal(signal, dirty)?,
             Loaded::Since {
                 channel_id,
-                posts: list,
+                posts,
                 since,
                 newest,
                 gap,
-            } => {
-                self.channel_loaded(&channel_id, dirty);
-                let tx = self.store.write()?;
-                count_missed_replies(&tx, &list, since)?;
-                for change in list.changes() {
-                    match change {
-                        PostChange::Upsert(post) if post.update_at <= since => {
-                            if let Some(post) = missed(&tx, post, since)? {
-                                events::touch_thread_list(&tx, &post.id, &post.root_id, dirty)?;
-                                posts::insert_posts(&tx, &[post])?;
-                            }
-                        }
-                        PostChange::Upsert(post) => {
-                            events::touch_thread_list(&tx, &post.id, &post.root_id, dirty)?;
-                            posts::insert_posts(&tx, std::slice::from_ref(post))?;
-                            posts::note_seen(&tx, post)?;
-                        }
-                        PostChange::Deleted { id, root_id, .. } => {
-                            if let Some(post) = list.posts.get(id) {
-                                // Kept as deleted even when the cache never
-                                // had it: an older answer still on its way
-                                // may bring it.
-                                posts::insert_posts(&tx, std::slice::from_ref(post))?;
-                                posts::note_seen(&tx, post)?;
-                            }
-                            events::touch_thread_list(&tx, id, root_id, dirty)?;
-                            let delete_at = list.posts.get(id).map_or(1, |p| p.delete_at);
-                            posts::mark_deleted(&tx, id, delete_at)?;
-                        }
-                    }
-                }
-                if newest > 0 {
-                    // The channel's time can be past its newest post's, and
-                    // every resync would ask again.
-                    posts::advance_since(&tx, &posts::channel_since_key(&channel_id), newest)?;
-                }
-                tx.commit()?;
-                if let Some(session) = &mut self.session {
-                    session.catch_ups.answered(&channel_id, gap);
-                }
-                self.peek_again(&channel_id);
-                // A thread an unsent reply answers may be among the deleted.
-                dirty.outbox.insert(channel_id.clone());
-                dirty.channels.insert(channel_id);
-                dirty.threads.extend(self.open_threads.iter().cloned());
-            }
+            } => self.caught_up(channel_id, posts, since, newest, gap, dirty)?,
             Loaded::UnreadPosts {
                 channel_id,
                 posts: list,
@@ -5515,78 +4978,11 @@ impl Engine {
             }
             Loaded::Reset {
                 channel_id,
-                posts: list,
-                since: asked,
+                posts,
+                since,
                 newest,
                 gap,
-            } => {
-                self.channel_loaded(&channel_id, dirty);
-                let caught_up = |s: &Session| s.catch_ups.caught_up(&channel_id);
-                if self.session.as_ref().is_some_and(caught_up) {
-                    // It did meanwhile, as it opened.
-                    return Ok(());
-                }
-                let key = posts::channel_since_key(&channel_id);
-                if since(self.store.conn(), &key)? != asked {
-                    // The cache has moved on. In place of its posts, this
-                    // page would undo what the cursor says is there, and
-                    // nothing would ask for it again.
-                    if let Some(session) = &mut self.session
-                        && gap == session.catch_ups.gap
-                    {
-                        session.catch_ups.failed(&channel_id);
-                        dirty.catch_up.insert(channel_id);
-                    }
-                    return Ok(());
-                }
-                // Roots older than the page are cached too: those of its
-                // replies, which `order` leaves out, and those of followed
-                // threads. They wait for older pages, as nothing between
-                // them and the page is cached.
-                let page = list.order.iter().filter_map(|id| list.posts.get(id));
-                let mut oldest = page.clone().map(|post| post.create_at).min();
-                // With collapsed threads a page of replies alone shows
-                // nothing, and nothing to ask older pages from. It then
-                // starts at the newest first message it answers.
-                let no_root = || page.clone().all(|post| !post.root_id.is_empty());
-                if cached_crt(self.store.conn())? && no_root() {
-                    let roots = list.posts.values().filter(|post| post.root_id.is_empty());
-                    oldest = roots.map(|root| root.create_at).max().or(oldest);
-                }
-                let floor = oldest.filter(|_| !list.prev_post_id.is_empty());
-                let tx = self.store.write()?;
-                posts::clear_channel(&tx, &channel_id)?;
-                let fresh: Vec<_> = list.posts.into_values().collect();
-                posts::insert_posts(&tx, &fresh)?;
-                for post in &fresh {
-                    posts::note_seen(&tx, post)?;
-                }
-                if newest > 0 {
-                    posts::advance_since(&tx, &key, newest)?;
-                }
-                tx.commit()?;
-                if let Some(session) = &mut self.session
-                    && session.catch_ups.replaced(&channel_id, gap)
-                {
-                    dirty.catch_up.insert(channel_id.clone());
-                }
-                self.peek_again(&channel_id);
-                self.floors.remove(&channel_id);
-                if let Some(oldest) = floor {
-                    self.floors.insert(channel_id.clone(), oldest - 1);
-                }
-                // The history on screen was made of posts that are gone.
-                if self.history.remove(&channel_id).is_some() {
-                    dirty.direct.push(ChangeSet::History {
-                        channel_id: channel_id.clone(),
-                        at_start: false,
-                        at_end: true,
-                        failed: false,
-                    });
-                }
-                dirty.channels.insert(channel_id);
-                dirty.threads.extend(self.open_threads.iter().cloned());
-            }
+            } => self.start_over(channel_id, posts, since, newest, gap, dirty)?,
             Loaded::MoreThreads {
                 team_id,
                 threads,
@@ -5628,56 +5024,7 @@ impl Engine {
                 threads,
                 asked,
                 total,
-            } => {
-                self.fetching.remove(&format!("threads/{team_id}"));
-                let pages = self.thread_list_pages.entry(team_id.clone()).or_default();
-                // A failed refresh leaves the cached list as it is; with
-                // nothing cached the list offers Retry.
-                pages.failed = total.is_none()
-                    && posts::threads(self.store.conn(), &team_id, false, 1)?.is_empty();
-                pages.total = total.or(pages.total);
-                pages.answered |= total.is_some();
-                let tx = self.store.write()?;
-                let mut shown = threads.clone();
-                if total.is_some() {
-                    self.thread_words.keep(&tx, &team_id, asked, &mut shown)?;
-                } else {
-                    // The answer to a read does not follow what the user
-                    // unfollowed meanwhile.
-                    shown = following(&tx, shown)?;
-                    // Listed, it would be where the next page starts.
-                    let mut listed = Vec::with_capacity(shown.len());
-                    for thread in shown {
-                        if !posts::update_unlisted_thread(&tx, &thread)? {
-                            listed.push(thread);
-                        }
-                    }
-                    shown = listed;
-                }
-                posts::upsert_threads(&tx, &team_id, &shown)?;
-                let newest = threads
-                    .iter()
-                    .map(|t| t.last_reply_at.max(t.last_viewed_at))
-                    .max()
-                    .unwrap_or(0);
-                if newest > 0 {
-                    posts::advance_since(&tx, &posts::threads_since_key(&team_id), newest)?;
-                }
-                let reads = if total.is_some() {
-                    unsent_thread_reads(&tx, &team_id, &threads)?
-                } else {
-                    Vec::new()
-                };
-                tx.commit()?;
-                for read in reads {
-                    // Another team's list may hold a direct message's too.
-                    if let Write::ReadThread { thread_id, .. } = &read {
-                        self.thread_words.said(thread_id);
-                    }
-                    self.write(read, dirty);
-                }
-                dirty.thread_lists.insert(team_id);
-            }
+            } => self.threads_loaded(team_id, threads, asked, total, dirty)?,
             Loaded::Sent {
                 pending_post_id,
                 post,
@@ -5686,7 +5033,14 @@ impl Engine {
                 self.sent(&pending_post_id);
                 self.server_faults.remove(&pending_post_id);
                 let tx = self.store.write()?;
-                outbox::confirm(&tx, &pending_post_id, &post, self.me.as_deref(), dirty)?;
+                outbox::confirm(
+                    &tx,
+                    &pending_post_id,
+                    &post,
+                    self.me.as_deref(),
+                    dirty,
+                    &mut self.read_asks.totals,
+                )?;
                 tx.commit()?;
                 self.drain(&post.channel_id, dirty)?;
             }
@@ -5702,45 +5056,7 @@ impl Engine {
                 error,
                 transient,
                 server_fault,
-            } => {
-                tracing::warn!(%pending_post_id, %error, transient, "a send failed");
-                let channel_id = self.sent(&pending_post_id);
-                // A restarting server also answers with faults, but it
-                // drops the socket, and then nothing gives up.
-                let connected = self
-                    .session
-                    .as_ref()
-                    .is_some_and(|session| session.online && session.was_connected);
-                let transient = if server_fault && connected {
-                    let (faults, since) = self
-                        .server_faults
-                        .entry(pending_post_id.clone())
-                        .or_insert_with(|| (0, Instant::now()));
-                    *faults += 1;
-                    *faults < outbox::SERVER_FAULT_TRIES
-                        || since.elapsed() < outbox::SERVER_FAULT_FOR
-                } else {
-                    transient
-                };
-                if !(transient && server_fault) {
-                    self.server_faults.remove(&pending_post_id);
-                }
-                let queued = queue::get(self.store.conn(), &pending_post_id)?;
-                match (queued, channel_id) {
-                    // Still queued, first in line: it goes again after a
-                    // pause, or when the socket is back.
-                    (Some(outgoing), Some(channel_id)) if transient => {
-                        let wait = outbox::backoff(outgoing.attempts);
-                        send_after(&self.loaded, wait, Loaded::Drain { channel_id });
-                    }
-                    (_, channel_id) => {
-                        outbox::fail(self.store.conn(), &pending_post_id, &error, dirty)?;
-                        if let Some(channel_id) = channel_id {
-                            self.drain(&channel_id, dirty)?;
-                        }
-                    }
-                }
-            }
+            } => self.send_failed(pending_post_id, error, transient, server_fault, dirty)?,
             Loaded::Drain { channel_id } => self.drain(&channel_id, dirty)?,
             Loaded::SendIsSlow { pending_post_id } => {
                 if in_flight(&self.sending, &pending_post_id)
@@ -5861,69 +5177,7 @@ impl Engine {
                 action,
                 target,
                 error,
-            } => {
-                if action == "delete scheduled message" {
-                    match self.sent_early.remove(&target) {
-                        Some(Early::Goes(post)) if error.is_none() => {
-                            self.sent_early.insert(target, Early::Waits(post));
-                            self.wake_for_deletes(15_000);
-                            return Ok(());
-                        }
-                        // It is still there, for the user to delete.
-                        Some(Early::Goes(post) | Early::Waits(post)) => {
-                            dirty.scheduled.push(ScheduledChange::Upsert(post));
-                        }
-                        None => {}
-                    }
-                    self.cancelling.remove(&target);
-                }
-                // A held delete the server refused is not tried again; one
-                // that did not reach it waits for the next connection
-                // (#1542).
-                if action == "delete" && self.deleting.remove(&target) {
-                    if error.is_some() {
-                        queue::release_delete(self.store.conn(), &target)?;
-                        publish_held_deletes(self.store.conn(), dirty)?;
-                    } else {
-                        self.wake_for_deletes(15_000);
-                    }
-                }
-                // Saved shows at once, so a refusal takes it back.
-                if matches!(action, "save message" | "unsave message") {
-                    let preference = Preference {
-                        user_id: self.me.clone().unwrap_or_default(),
-                        category: SAVED_CATEGORY.into(),
-                        name: target.clone(),
-                        value: "true".into(),
-                    };
-                    if action == "save message" {
-                        sidebar::delete_preferences(self.store.conn(), &[preference])?;
-                    } else {
-                        sidebar::upsert_preferences(self.store.conn(), &[preference])?;
-                    }
-                    dirty.saved = true;
-                }
-                // So does following a thread.
-                if matches!(action, "follow thread" | "unfollow thread") {
-                    posts::set_following(self.store.conn(), &target, action == "unfollow thread")?;
-                    dirty
-                        .thread_lists
-                        .extend(self.open_thread_lists.iter().cloned());
-                }
-                // An edit or delete the view already showed goes back to
-                // what the cache holds.
-                if matches!(action, "edit" | "delete")
-                    && let Some(post) = posts::post(self.store.conn(), &target)?
-                {
-                    dirty.channels.insert(post.channel_id);
-                    if self.open_threads.contains(&post.root_id) {
-                        dirty.threads.insert(post.root_id);
-                    } else if self.open_threads.contains(&post.id) {
-                        dirty.threads.insert(post.id);
-                    }
-                }
-                dirty.refused(action, target, error);
-            }
+            } => self.write_failed(action, target, error, dirty)?,
             Loaded::Scheduled(mut change) => {
                 match &mut change {
                     ScheduledChange::Remove(id) => {
@@ -5981,9 +5235,11 @@ impl Engine {
             Loaded::PostsFailed { channel_id, error } => {
                 if let Some(session) = &mut self.session {
                     session.fetched.remove(&channel_id);
+                    session.awaited.remove(&channel_id);
                     session.catch_ups.failed(&channel_id);
                 }
                 self.ahead_answered(&channel_id);
+                dirty.channels.insert(channel_id.clone());
                 self.failed_channels.insert(channel_id.clone());
                 dirty.connection(Connection::ChannelFailed { channel_id, error });
             }
@@ -6294,6 +5550,24 @@ impl Engine {
                 floor,
                 roots_only,
             ) {
+                // The messages are on their way. Without them the channel
+                // would look empty, or as if the one that a thread or a
+                // mention brought along were all of it.
+                Ok(window)
+                    if self
+                        .session
+                        .as_ref()
+                        .is_some_and(|session| session.awaits(&channel_id))
+                        && self
+                            .history
+                            .get(&channel_id)
+                            .is_none_or(|history| history.anchor.is_none())
+                        && window.iter().all(|post| post.id != post.pending_post_id)
+                        && (window.is_empty()
+                            || matches!(
+                                since(conn, &posts::channel_since_key(&channel_id)),
+                                Ok(None)
+                            )) => {}
                 Ok(window) => {
                     if !roots_only {
                         match reply_roots(conn, &window) {
@@ -7871,156 +7145,6 @@ fn snapshot(
     }
 }
 
-/// Swaps `id` with its neighbor above (`up`) or below; false when it is
-/// missing or already at that end.
-fn step(ids: &mut [String], id: &str, up: bool) -> bool {
-    let Some(at) = ids.iter().position(|other| other == id) else {
-        return false;
-    };
-    let to = if up { at.checked_sub(1) } else { Some(at + 1) };
-    match to {
-        Some(to) if to < ids.len() => {
-            ids.swap(at, to);
-            true
-        }
-        _ => false,
-    }
-}
-
-/// Puts `id` at `index` in `ids` (clamped to the end), taking it out of
-/// wherever it was; false when it is already there.
-fn place(ids: &mut Vec<String>, id: String, index: usize) -> bool {
-    let before = ids.clone();
-    ids.retain(|other| *other != id);
-    let index = index.min(ids.len());
-    ids.insert(index, id);
-    *ids != before
-}
-
-/// The writes that move `channel_ids` to the top of `target`: the category
-/// with them first, and every other category of its team that holds one
-/// of them without it, as the web app moves a channel
-/// (`addChannelToCategory`).
-fn move_writes(
-    tx: &Db,
-    me: Option<&str>,
-    mut target: SidebarCategory,
-    channel_ids: &[String],
-) -> Result<Vec<Write>, StoreError> {
-    let target_id = target.id.clone();
-    let team_id = target.team_id.clone();
-    let mut writes = Vec::new();
-    target.channel_ids.retain(|id| !channel_ids.contains(id));
-    target.channel_ids.splice(0..0, channel_ids.iter().cloned());
-    writes.push(category_write(me, target));
-    // The server leaves the channel where it was too when it moves into a
-    // built-in category, so the one it leaves is written without it, as
-    // the web app does.
-    for id in sidebar::category_order(tx, &team_id)? {
-        if id == target_id {
-            continue;
-        }
-        if let Some(mut other) = sidebar::category(tx, &id)?
-            && other.channel_ids.iter().any(|id| channel_ids.contains(id))
-        {
-            other.channel_ids.retain(|id| !channel_ids.contains(id));
-            writes.push(category_write(me, other));
-        }
-    }
-    Ok(writes)
-}
-
-/// The writes that put `channel` in Favorites, or take it out, in each
-/// team that lists it: one for a channel, every one for a direct or group
-/// message, which shows under them all.
-fn favorite_writes(
-    tx: &Db,
-    me: Option<&str>,
-    channel: &Channel,
-    favorite: bool,
-) -> Result<Vec<Write>, StoreError> {
-    let mut writes = Vec::new();
-    for team_id in teams_of(tx, channel)? {
-        writes.extend(team_favorite_writes(tx, me, &team_id, channel, favorite)?);
-    }
-    Ok(writes)
-}
-
-/// [`favorite_writes`] for one team.
-/// In: first in Favorites and out of the folder it sat in. Out: Favorites
-/// is written without it, and it goes to the end of the category its kind
-/// lives in only when no other category holds it, so one a folder holds
-/// as well, as favoriting used to leave it, stays there (#2463).
-fn team_favorite_writes(
-    tx: &Db,
-    me: Option<&str>,
-    team_id: &str,
-    channel: &Channel,
-    favorite: bool,
-) -> Result<Vec<Write>, StoreError> {
-    let home_kind = if matches!(channel.kind.as_str(), "D" | "G") {
-        "direct_messages"
-    } else {
-        "channels"
-    };
-    let mut favorites = None;
-    let mut home = None;
-    let mut others = Vec::new();
-    for id in sidebar::category_order(tx, team_id)? {
-        let Some(category) = sidebar::category(tx, &id)? else {
-            continue;
-        };
-        if category.kind != "favorites" && category.channel_ids.contains(&channel.id) {
-            others.push(category.id.clone());
-        }
-        match category.kind.as_str() {
-            "favorites" => favorites = Some(category),
-            kind if kind == home_kind => home = Some(category),
-            _ => {}
-        }
-    }
-    if favorite {
-        let Some(favorites) = favorites else {
-            return Ok(Vec::new());
-        };
-        // Already first in Favorites and nowhere else: nothing to write.
-        if favorites.channel_ids.first() == Some(&channel.id) && others.is_empty() {
-            return Ok(Vec::new());
-        }
-        return move_writes(tx, me, favorites, std::slice::from_ref(&channel.id));
-    }
-    let mut writes = Vec::new();
-    if let Some(mut favorites) = favorites
-        && favorites.channel_ids.contains(&channel.id)
-    {
-        favorites.channel_ids.retain(|id| id != &channel.id);
-        writes.push(category_write(me, favorites));
-    }
-    if others.is_empty()
-        && let Some(mut home) = home
-    {
-        home.channel_ids.retain(|id| id != &channel.id);
-        home.channel_ids.push(channel.id.clone());
-        writes.push(category_write(me, home));
-    }
-    Ok(writes)
-}
-
-/// The teams whose categories hold `channel`: its own, or for a direct or
-/// group message, which has none, each team with a category that lists it.
-fn teams_of(tx: &Db, channel: &Channel) -> Result<Vec<String>, StoreError> {
-    if !channel.team_id.is_empty() {
-        return Ok(vec![channel.team_id.clone()]);
-    }
-    let mut teams = Vec::new();
-    for category in sidebar::categories_with_channel(tx, &channel.id)? {
-        if !teams.contains(&category.team_id) {
-            teams.push(category.team_id);
-        }
-    }
-    Ok(teams)
-}
-
 /// Logs what a server did that Mattermost does not: how many elements of an
 /// answer did not decode and where it came from, never what they held.
 fn log_oddity(oddity: matty_api::lenient::Oddity<'_>) {
@@ -8335,15 +7459,6 @@ fn unsent_drafts(
     Ok((writes, taken))
 }
 
-/// Saves `category` back to the server as the user's (`me`).
-fn category_write(me: Option<&str>, mut category: SidebarCategory) -> Write {
-    category.user_id = me.unwrap_or_default().to_owned();
-    Write::UpdateCategory {
-        team_id: category.team_id.clone(),
-        category: Box::new(category),
-    }
-}
-
 /// The cached roots of the replies in `window` that it does not hold.
 fn reply_roots(conn: &rusqlite::Connection, window: &[Post]) -> Result<Vec<Post>, StoreError> {
     let shown: BTreeSet<&str> = window.iter().map(|post| post.id.as_str()).collect();
@@ -8355,6 +7470,108 @@ fn reply_roots(conn: &rusqlite::Connection, window: &[Post]) -> Result<Vec<Post>
         .into_iter()
         .collect();
     posts::posts_by_ids(conn, &missing)
+}
+
+/// Ends `session`. Nothing it still had to send goes out under the next one.
+fn sign_out(
+    tx: &Db,
+    session: &mut Option<Session>,
+    loaded: &mpsc::UnboundedSender<Loaded>,
+    dirty: &mut Dirty,
+) -> Result<(), StoreError> {
+    // Nothing queued in this session may go out under the
+    // next, even if the cache outlives the sign out (#194).
+    let dropped = queue::clear(tx)?;
+    if dropped > 0 {
+        tracing::info!(dropped, "dropped queued sends at sign out");
+    }
+    // A held delete is one the user asked for: it goes
+    // before the session ends, not under the next (#1542).
+    // Each hold ends only when its delete went through, so
+    // one that fails waits for this user's next sign in
+    // (the store is the user's own).
+    let held: Vec<String> = queue::held_deletes(tx)?
+        .into_iter()
+        .map(|(post_id, _)| post_id)
+        .collect();
+    match session.take() {
+        Some(old) => {
+            old.load.abort();
+            // Dropping the session closes the WebSocket.
+            let client = old.client.clone();
+            drop(old);
+            let loaded = loaded.clone();
+            matty_api::rt::spawn(async move {
+                for post_id in held {
+                    match client.delete_post(&post_id).await {
+                        Ok(()) => {
+                            let _ = loaded.send(Loaded::Deleted { post_id });
+                        }
+                        Err(error) => {
+                            tracing::warn!(%error, "a held delete failed at sign out");
+                        }
+                    }
+                }
+                if let Err(error) = client.logout().await {
+                    tracing::warn!(%error, "the server did not end the session");
+                }
+                let _ = loaded.send(Loaded::change(ChangeSet::Connection(Connection::SignedOut)));
+            });
+        }
+        None => dirty.connection(Connection::SignedOut),
+    }
+    Ok(())
+}
+
+/// Keeps what was typed, and says what the server hears of it. `allowed` is
+/// whether the server takes drafts, which is not known before it answers.
+fn save_draft(
+    tx: &Db,
+    me: Option<&str>,
+    allowed: Option<bool>,
+    (channel_id, root_id): (String, String),
+    message: String,
+    file_ids: Vec<String>,
+    dirty: &mut Dirty,
+) -> Result<Option<Write>, StoreError> {
+    // Always newer than the stored copy, which may carry a
+    // server time ahead of this computer's clock: the store
+    // keeps the newer one, and what was typed last wins.
+    let stored = posts::draft(tx, &channel_id, &root_id)?;
+    let before = unsent::kept_draft(tx, &channel_id, &root_id)?;
+    let now = [
+        stored.as_ref().map(|stored| stored.update_at),
+        before.as_ref().map(|before| before.at),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|at| at.saturating_add(1))
+    .fold(posts::now_ms(), i64::max);
+    let draft = Draft {
+        create_at: now,
+        update_at: now,
+        user_id: me.unwrap_or_default().to_owned(),
+        channel_id,
+        root_id,
+        message,
+        file_ids,
+        ..Draft::default()
+    };
+    let kept = KeptDraft::new(&draft, before, stored.as_ref());
+    posts::upsert_draft(tx, &draft)?;
+    let stored = posts::draft(tx, &draft.channel_id, &draft.root_id)?;
+    dirty.direct.push(ChangeSet::Draft {
+        channel_id: draft.channel_id.clone(),
+        root_id: draft.root_id.clone(),
+        draft: stored.map(Arc::new),
+        saved_here: true,
+    });
+    let wanted = drafts_wanted(tx)?;
+    if wanted && allowed != Some(false) {
+        unsent::keep_draft(tx, &kept)?;
+    }
+    let synced = wanted && allowed == Some(true);
+    Ok(commands::draft_write(synced, draft))
 }
 
 fn owned_by(user_id: &str, preferences: Vec<Preference>) -> Vec<Preference> {
@@ -9360,6 +8577,42 @@ mod tests {
         );
     }
 
+    /// A read that meets damage is only logged where it happens. The mark it
+    /// leaves has the next start heal the cache.
+    #[tokio::test]
+    async fn a_damaged_page_met_by_any_read_marks_the_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("account.sqlite");
+        let store = Store::open(&path).unwrap();
+        let made = (0..500).map(|n| Post {
+            id: format!("p{n}"),
+            channel_id: "c1".into(),
+            message: format!("{n} {}", "word ".repeat(100)),
+            create_at: n,
+            ..Post::default()
+        });
+        posts::insert_posts(store.conn(), &made.collect::<Vec<_>>()).unwrap();
+        drop(store);
+        let mut bytes = std::fs::read(&path).unwrap();
+        let newest = |page: &[u8]| page.windows(8).any(|part| part == b"499 word");
+        let page = bytes.chunks(4096).position(newest).unwrap();
+        bytes[page * 4096..(page + 1) * 4096].fill(0xA5);
+        std::fs::write(&path, bytes).unwrap();
+
+        let (store, rebuilt) = Store::open_or_rebuild(&path).unwrap();
+        assert_eq!(rebuilt, None, "opening does not read so far");
+        let (commands, inbox) = mpsc::unbounded_channel();
+        let engine = tokio::spawn(Engine::new(store).run(inbox));
+        let open = Command::OpenChannel {
+            channel_id: "c1".into(),
+        };
+        commands.send(Message::Command(open)).unwrap();
+        drop(commands);
+        engine.await.unwrap();
+        let (_, rebuilt) = Store::open_or_rebuild(&path).unwrap();
+        assert!(rebuilt.is_some());
+    }
+
     /// A damaged search index refuses every post: it goes, what the failed
     /// write held is fetched again, and the next posts are stored.
     #[tokio::test]
@@ -9727,6 +8980,7 @@ mod tests {
             kind: "O".into(),
             total_msg_count: 3,
             total_msg_count_root: 3,
+            last_post_at: 90,
             ..Channel::default()
         };
         let unread = ChannelMember {
@@ -9756,6 +9010,7 @@ mod tests {
         let older = Channel {
             total_msg_count: 2,
             total_msg_count_root: 2,
+            last_post_at: 50,
             ..channel
         };
         let fetched = Loaded::Channel {
@@ -10227,226 +9482,6 @@ mod tests {
         // A retry that hangs on a dead network does not outlive it.
         engine.write_loaded(connected(), &mut dirty).unwrap();
         assert_ne!(task(&engine), fourth);
-    }
-
-    /// A store with the team's categories in `order` and one public
-    /// channel, `c1`.
-    fn store_with(categories: &[(&str, &str, &[&str])]) -> Store {
-        let store = Store::open_in_memory().unwrap();
-        let tx = store.conn();
-        sidebar::upsert_channels(
-            tx,
-            &[Channel {
-                id: "c1".into(),
-                team_id: "t1".into(),
-                kind: "O".into(),
-                ..Channel::default()
-            }],
-        )
-        .unwrap();
-        for (index, (id, kind, channel_ids)) in categories.iter().enumerate() {
-            sidebar::upsert_category(
-                tx,
-                "t1",
-                &SidebarCategory {
-                    id: (*id).to_owned(),
-                    team_id: "t1".into(),
-                    kind: (*kind).to_owned(),
-                    display_name: (*id).to_owned(),
-                    channel_ids: channel_ids.iter().map(|id| (*id).to_owned()).collect(),
-                    ..SidebarCategory::default()
-                },
-                index as i64,
-            )
-            .unwrap();
-        }
-        store
-    }
-
-    /// The categories the writes carry, as (id, channel ids), in order;
-    /// every write must be one.
-    fn carried(writes: &[Write]) -> Vec<(String, Vec<String>)> {
-        let carried: Vec<_> = writes
-            .iter()
-            .filter_map(|write| match write {
-                Write::UpdateCategory { category, .. } => {
-                    Some((category.id.clone(), category.channel_ids.clone()))
-                }
-                _ => None,
-            })
-            .collect();
-        assert_eq!(
-            carried.len(),
-            writes.len(),
-            "a write that is not a category"
-        );
-        carried
-    }
-
-    #[test]
-    fn favoriting_a_channel_in_a_folder_takes_it_out_of_the_folder() {
-        let store = store_with(&[
-            ("fav", "favorites", &["c2"]),
-            ("mine", "custom", &["c1"]),
-            ("cat", "channels", &[]),
-        ]);
-        let tx = store.conn();
-        let channel = sidebar::channel(tx, "c1").unwrap().unwrap();
-        let writes = favorite_writes(tx, Some("me"), &channel, true).unwrap();
-        assert_eq!(
-            carried(&writes),
-            [
-                ("fav".to_owned(), vec!["c1".to_owned(), "c2".to_owned()]),
-                ("mine".to_owned(), vec![]),
-            ]
-        );
-        // A preference is not what moves it.
-        assert_eq!(
-            sidebar::preference(tx, "favorite_channel", "c1").unwrap(),
-            None
-        );
-    }
-
-    #[test]
-    fn favoriting_a_favorite_writes_nothing() {
-        let store = store_with(&[("fav", "favorites", &["c1"])]);
-        let tx = store.conn();
-        let channel = sidebar::channel(tx, "c1").unwrap().unwrap();
-        assert!(
-            favorite_writes(tx, Some("me"), &channel, true)
-                .unwrap()
-                .is_empty()
-        );
-    }
-
-    #[test]
-    fn unfavoriting_a_channel_puts_it_back_at_the_end_of_its_category() {
-        let store = store_with(&[("fav", "favorites", &["c1"]), ("cat", "channels", &["c2"])]);
-        let tx = store.conn();
-        let channel = sidebar::channel(tx, "c1").unwrap().unwrap();
-        let writes = favorite_writes(tx, Some("me"), &channel, false).unwrap();
-        assert_eq!(
-            carried(&writes),
-            [
-                ("fav".to_owned(), vec![]),
-                ("cat".to_owned(), vec!["c2".to_owned(), "c1".to_owned()]),
-            ]
-        );
-    }
-
-    #[test]
-    fn unfavoriting_a_channel_a_folder_holds_too_leaves_it_in_the_folder() {
-        // The folder comes first, so the first category holding the
-        // channel is not the one it leaves.
-        let store = store_with(&[
-            ("mine", "custom", &["c1"]),
-            ("fav", "favorites", &["c1"]),
-            ("cat", "channels", &["c2"]),
-        ]);
-        let tx = store.conn();
-        let channel = sidebar::channel(tx, "c1").unwrap().unwrap();
-        let writes = favorite_writes(tx, Some("me"), &channel, false).unwrap();
-        assert_eq!(carried(&writes), [("fav".to_owned(), vec![])]);
-    }
-
-    #[test]
-    fn a_direct_message_without_a_team_is_favorited_in_the_team_of_its_category() {
-        let store = Store::open_in_memory().unwrap();
-        let tx = store.conn();
-        sidebar::upsert_channels(
-            tx,
-            &[Channel {
-                id: "d1".into(),
-                kind: "D".into(),
-                ..Channel::default()
-            }],
-        )
-        .unwrap();
-        let dms = SidebarCategory {
-            id: "dms".into(),
-            team_id: "t1".into(),
-            kind: "direct_messages".into(),
-            display_name: "Direct messages".into(),
-            channel_ids: vec!["d1".into()],
-            ..SidebarCategory::default()
-        };
-        sidebar::upsert_category(tx, "t1", &dms, 1).unwrap();
-        let favorites = SidebarCategory {
-            id: "fav".into(),
-            team_id: "t1".into(),
-            kind: "favorites".into(),
-            display_name: "Favorites".into(),
-            ..SidebarCategory::default()
-        };
-        sidebar::upsert_category(tx, "t1", &favorites, 0).unwrap();
-        let channel = sidebar::channel(tx, "d1").unwrap().unwrap();
-        assert!(channel.team_id.is_empty());
-        let writes = favorite_writes(tx, Some("me"), &channel, true).unwrap();
-        assert_eq!(
-            carried(&writes),
-            [
-                ("fav".to_owned(), vec!["d1".to_owned()]),
-                ("dms".to_owned(), vec![]),
-            ]
-        );
-    }
-
-    #[test]
-    fn a_direct_message_is_favorited_in_every_team() {
-        let store = Store::open_in_memory().unwrap();
-        let tx = store.conn();
-        let channel = Channel {
-            id: "d1".into(),
-            kind: "D".into(),
-            ..Channel::default()
-        };
-        sidebar::upsert_channels(tx, std::slice::from_ref(&channel)).unwrap();
-        for team in ["t1", "t2"] {
-            for (order, kind) in ["favorites", "direct_messages"].into_iter().enumerate() {
-                let category = SidebarCategory {
-                    id: format!("{kind}-{team}"),
-                    team_id: team.into(),
-                    kind: kind.into(),
-                    channel_ids: (kind == "direct_messages")
-                        .then(|| "d1".to_owned())
-                        .into_iter()
-                        .collect(),
-                    ..SidebarCategory::default()
-                };
-                sidebar::upsert_category(tx, team, &category, order as i64).unwrap();
-            }
-        }
-        let writes = favorite_writes(tx, Some("me"), &channel, true).unwrap();
-        let mut carried = carried(&writes);
-        carried.sort();
-        let with = |id: &str| (id.to_owned(), vec!["d1".to_owned()]);
-        let without = |id: &str| (id.to_owned(), vec![]);
-        assert_eq!(
-            carried,
-            [
-                without("direct_messages-t1"),
-                without("direct_messages-t2"),
-                with("favorites-t1"),
-                with("favorites-t2"),
-            ]
-        );
-    }
-
-    #[test]
-    fn a_channel_no_category_knows_writes_nothing() {
-        let store = store_with(&[]);
-        let tx = store.conn();
-        let channel = sidebar::channel(tx, "c1").unwrap().unwrap();
-        assert!(
-            favorite_writes(tx, Some("me"), &channel, true)
-                .unwrap()
-                .is_empty()
-        );
-        assert!(
-            favorite_writes(tx, Some("me"), &channel, false)
-                .unwrap()
-                .is_empty()
-        );
     }
 
     /// What a cached search did before it stopped copying each post: the
