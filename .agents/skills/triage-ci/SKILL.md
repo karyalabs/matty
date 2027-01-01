@@ -15,8 +15,8 @@ gh api 'repos/karyalabs/matty/actions/runs/<run>/jobs?per_page=100' \
 gh api repos/karyalabs/matty/actions/jobs/<job>/logs | grep -nE 'error|panicked|FAILED|##\[error\]' | head -40
 ```
 
-The issues get a comment for each failed run, with a link. Read the newest: the
-oldest may be fixed.
+The issues get a comment for each failed run, with the errors of each job and a
+link. Read the newest: the oldest may be fixed. A green run closes the issue.
 
 ## Which kind
 

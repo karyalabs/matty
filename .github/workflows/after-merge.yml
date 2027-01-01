@@ -123,23 +123,15 @@ jobs:
 
   report:
     needs: [check, web, integration]
-    if: failure()
+    if: ${{ !cancelled() && github.ref == 'refs/heads/master' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      actions: read
+      checks: read
       issues: write
     steps:
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          RESULTS: check=${{ needs.check.result }}, web=${{ needs.web.result }}, integration=${{ needs.integration.result }}
-        run: |
-          title="Master is failing"
-          body="After merge failed on ${GITHUB_SHA::7} ($RESULTS): $RUN_URL"
-          open=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number')
-          if [ -n "$open" ]; then
-            gh issue comment "$open" --body "$body"
-          else
-            gh issue create --title "$title" --body "$body"
-          fi
+      - uses: karyalabs/.github/actions/report-failure@main
+        with:
+          title: Master is failing
+          needs: ${{ toJSON(needs) }}

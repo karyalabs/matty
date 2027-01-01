@@ -28,6 +28,18 @@ about 15 minutes, GitHub cancels `build (iphone)`. That says nothing about the
 change; run the job again. It does not move to our own Mac, which the required
 check needs.
 
+## When master is red
+
+After merge, Nightly, Mobile, Server plugin and Site each keep one issue
+("Master is failing", "Nightly is failing" and so on) through
+the shared action
+[`report-failure`](https://github.com/karyalabs/.github/tree/main/actions/report-failure). A failure opens it or comments on it, with the errors of
+each job. A job that no machine took or that ran out of time is a failure too.
+The next run that is all green closes it, so an open one means red now. Two
+jobs may go without a machine, because GitHub's Macs often are short: `build
+(iphone)` and the Mac of Nightly's `fork check`. Their run says so in a
+warning, and does not close an issue.
+
 ## From pull request to master
 
 1. Open the pull request, and turn on auto-merge (`gh pr merge --auto

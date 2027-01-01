@@ -203,6 +203,10 @@ jobs:
   # The required check: one name to wait on, green only when every job passed
   # (release-train runs only for release-train PRs).
   check:
+    # Another name for a hosted run, which skips it: GitHub takes a skipped
+    # job for a passed one, and a run started by hand on a pull request's
+    # branch would stand in for the real check.
+    name: ${{ inputs.hosted && 'hosted check' || 'check' }}
     # A hosted run only fills the cache. GitHub drops its Mac job when no Mac
     # is free, and that must not report Nightly as failing.
     if: ${{ !cancelled() && !inputs.hosted }}
