@@ -696,6 +696,8 @@ void main() {
     core.showTeam('lab');
     await waitFor(tester, () => core.teamId == 'lab');
     expect(shows(none), isTrue);
+    server.say('bea', 'town', 'Have a look, @ada.', mentions: const ['ada']);
+    await waitFor(tester, () => shows('Bea mentioned you in Town Square (Example)'));
     await stop(tester);
   });
 

@@ -132,6 +132,9 @@ class ActivityRow {
   /// Where it is.
   final ChannelRow channel;
 
+  /// The name of its team, when that is not the open one.
+  final String? team;
+
   /// Who wrote it, for their picture.
   final String userId;
 
@@ -202,6 +205,7 @@ class ActivityRow {
     required this.postId,
     required this.rootId,
     required this.channel,
+    this.team,
     required this.userId,
     this.webhook,
     required this.author,
@@ -231,6 +235,7 @@ class ActivityRow {
       postId.hashCode ^
       rootId.hashCode ^
       channel.hashCode ^
+      team.hashCode ^
       userId.hashCode ^
       webhook.hashCode ^
       author.hashCode ^
@@ -262,6 +267,7 @@ class ActivityRow {
           postId == other.postId &&
           rootId == other.rootId &&
           channel == other.channel &&
+          team == other.team &&
           userId == other.userId &&
           webhook == other.webhook &&
           author == other.author &&

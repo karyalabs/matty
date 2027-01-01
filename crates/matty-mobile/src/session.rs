@@ -2214,16 +2214,19 @@ impl State {
             .find(|channel| channel.id == id)
     }
 
-    /// Whether `channel` is in another team, where nothing mentions the user
-    /// any more. That team's threads are not listed here, but count there.
-    fn nothing_waits(&self, channel: &SidebarChannel) -> bool {
-        let quiet = self.teams.iter().filter(|team| team.mentions == 0);
-        matches!(channel.kind.as_str(), "O" | "P")
-            && quiet
-                .filter(|team| team.id != self.team)
-                .filter_map(|team| self.sidebars.get(&team.id))
-                .flat_map(|sections| sections.iter())
-                .any(|section| section.channels.iter().any(|c| c.id == channel.id))
+    /// The team of a channel that is not in the open one.
+    fn other_team(&self, channel_id: &str) -> Option<&TeamTab> {
+        let listed = |team_id: &str| {
+            let sections = self.sidebars.get(team_id).into_iter().flat_map(|s| &s[..]);
+            let closed = self.closed.get(team_id).into_iter().flat_map(|c| &c[..]);
+            (sections.flat_map(|section| &section.channels).chain(closed))
+                .any(|channel| channel.id == channel_id)
+        };
+        // Every team lists the direct messages.
+        if listed(&self.team) {
+            return None;
+        }
+        self.teams.iter().find(|team| listed(&team.id))
     }
 
     /// Reads what is new in the conversation on screen. Only when something came
@@ -4267,7 +4270,10 @@ impl State {
             };
             let read_until = thread.map_or(channel.last_viewed_at, |t| t.last_viewed_at);
             let in_thread = threads && thread.is_none() && !post.root_id.is_empty();
-            let read_there = in_thread && self.nothing_waits(&channel);
+            // The threads of other teams are not listed here. Once nothing in
+            // such a team mentions the user, its replies were read too.
+            let read_there =
+                in_thread && (self.other_team(&channel.id)).is_some_and(|team| team.mentions == 0);
             let unread = post.create_at > read_until && !read_there;
             let done = self.choices.mention_done(&post.id);
             let away = self.choices.away_until(Aside::Mention, &post.id);
@@ -5005,6 +5011,7 @@ impl State {
             kind,
             post_id: post.id.clone(),
             root_id: post.root_id.clone(),
+            team: self.other_team(&channel.id).map(|team| team.name.clone()),
             channel,
             user_id: post.user_id.clone(),
             webhook: self.webhook(post),

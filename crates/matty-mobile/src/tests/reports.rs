@@ -227,7 +227,7 @@ fn mentions_come_from_every_team() {
             });
         let rows = rows.unwrap().into_iter();
         rows.filter(|row| row.kind == ActivityKind::Mention)
-            .map(|row| (row.post_id, row.unread))
+            .map(|row| (row.post_id, row.team, row.unread))
             .collect::<Vec<_>>()
     };
     let waiting = |mentions: i64| {
@@ -256,12 +256,14 @@ fn mentions_come_from_every_team() {
         },
         posts: Arc::new([reply]),
     };
-    assert_eq!(listed(found), [("reply".into(), true)]);
+    // Its team is not known yet.
+    assert_eq!(listed(found), [("reply".into(), None, true)]);
     // Once the thread was read, its team says that nothing waits there.
-    assert_eq!(waiting(0), [("reply".into(), false)]);
-    // Another team on screen does not change the list.
+    let other = Some("other".to_owned());
+    assert_eq!(waiting(0), [("reply".into(), other, false)]);
+    // With that team on screen it is still there.
     session().show_team("other".into());
-    assert_eq!(waiting(1), [("reply".into(), true)]);
+    assert_eq!(waiting(1), [("reply".into(), None, true)]);
 }
 
 #[test]

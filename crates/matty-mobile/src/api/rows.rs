@@ -1541,6 +1541,8 @@ pub struct ActivityRow {
     pub root_id: String,
     /// Where it is.
     pub channel: ChannelRow,
+    /// The name of its team, when that is not the open one.
+    pub team: Option<String>,
     /// Who wrote it, for their picture.
     pub user_id: String,
     /// The integration that posted it for them, which `author` then names.
