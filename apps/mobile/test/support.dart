@@ -34,20 +34,39 @@ late Directory folder;
 late FakeServer server;
 late MattyCore core;
 
+/// How long an answer may take. Later the app or the engine may have repaired
+/// by itself what this test should have found.
+const _soon = Duration(seconds: 8);
+
+/// How long the first answers may take, which come while CI still compiles other
+/// tests on the same processors.
+const _atStart = Duration(seconds: 30);
+
 /// Rust and the server answer on their own time. This waits for [ready] and,
-/// where it is to [settle], for what still loads or moves. An answer may take
-/// 30 seconds, since CI builds other tests on the same processors.
-Future<void> waitFor(WidgetTester tester, bool Function() ready, {bool settle = true}) async {
+/// where it is to [settle], for what still loads or moves.
+Future<void> waitFor(
+  WidgetTester tester,
+  bool Function() ready, {
+  bool settle = true,
+  Duration within = _soon,
+}) async {
+  const pause = Duration(milliseconds: 20);
   bool waiting() =>
       !ready() || settle && find.byType(CircularProgressIndicator).evaluate().isNotEmpty;
   bool moving() => settle && tester.binding.hasScheduledFrame;
-  for (var waits = 0, moves = 0; waits < 1500 && moves < 400;) {
+  var waited = Duration.zero;
+  for (var moves = 0; waited < within && moves < 400;) {
     final answer = waiting();
     if (!answer && !moving()) break;
-    answer ? waits++ : moves++;
-    if (answer) await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-    await tester.pump(Duration(milliseconds: answer ? 20 : 100));
+    if (answer) {
+      await tester.runAsync(() => Future<void>.delayed(pause));
+      waited += pause;
+    } else {
+      moves++;
+    }
+    await tester.pump(answer ? pause : const Duration(milliseconds: 100));
   }
+  if (waited > _soon) debugPrint('A test waited ${waited.inSeconds} seconds for an answer');
   if (!ready()) fail('This did not come. On screen: ${_words()}');
   if (waiting()) fail('This loads without end: ${_words()}');
 }
@@ -134,7 +153,7 @@ Future<void> findServer(WidgetTester tester) async {
   await tester.ensureVisible(find.text('Continue'));
   await tester.pump();
   await tester.tap(find.text('Continue'));
-  await waitFor(tester, () => find.byType(SignInScreen).evaluate().isNotEmpty);
+  await waitFor(tester, () => find.byType(SignInScreen).evaluate().isNotEmpty, within: _atStart);
 }
 
 Future<void> signIn(WidgetTester tester, String name, String password) async {
@@ -147,7 +166,7 @@ Future<void> signIn(WidgetTester tester, String name, String password) async {
 Future<void> enter(WidgetTester tester, [String text = 'Design']) async {
   await findServer(tester);
   await signIn(tester, 'ada', 'right');
-  await waitFor(tester, () => shows(text) && core.loaded);
+  await waitFor(tester, () => shows(text) && core.loaded, within: _atStart);
 }
 
 /// Taps [what] once it is on screen.
