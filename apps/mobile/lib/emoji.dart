@@ -279,6 +279,9 @@ class const EmojiPicture(
   super.key,
   required final double size,
   final String? label,
+
+  /// The text around it has its name for a screen reader.
+  final bool said = false,
 }) extends StatefulWidget {
   @override
   State<EmojiPicture> createState() => _EmojiPictureState();
@@ -310,9 +313,10 @@ class _EmojiPictureState extends State<EmojiPicture> {
           picture,
           width: widget.size,
           height: widget.size,
+          excludeFromSemantics: widget.said,
           semanticLabel: widget.label ?? widget.name.replaceAll('_', ' '),
         ),
-        null when _late => Text(':${widget.name}:'),
+        null when _late => Text(':${widget.name}:', semanticsLabel: widget.said ? '' : null),
         null => SizedBox.square(dimension: widget.size),
       };
 }

@@ -193,11 +193,16 @@ class const ChoiceBox(
 
 /// Something to know, in quiet text.
 class const Note(final String text, {super.key}) extends StatelessWidget {
+  // A stop of its own for a screen reader, which would read it before all of
+  // the form otherwise.
   @override
-  Widget build(BuildContext context) => Text(
-    text,
-    style: TextTheme.of(context).bodySmall!
-        .copyWith(color: ColorScheme.of(context).onSurfaceVariant),
+  Widget build(BuildContext context) => Semantics(
+    container: true,
+    child: Text(
+      text,
+      style: TextTheme.of(context).bodySmall!
+          .copyWith(color: ColorScheme.of(context).onSurfaceVariant),
+    ),
   );
 }
 

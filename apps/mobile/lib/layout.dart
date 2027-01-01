@@ -1,6 +1,6 @@
 // What an integration lays a message out in, below its text.
 
-import 'dart:math' show max;
+import 'dart:math' show max, min;
 
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
@@ -172,6 +172,17 @@ Color _color(ActionLook look, ColorScheme colors) => switch (look) {
   _ => edgeOf(look, colors),
 };
 
+/// [color] for words: nearer to that of other text until it can be read.
+Color _ink(Color color, ColorScheme colors) {
+  final behind = colors.surfaceContainer.computeLuminance();
+  for (var mix = 0.0; mix < 1; mix += 0.1) {
+    final ink = Color.lerp(color, colors.onSurface, mix)!;
+    final light = ink.computeLuminance();
+    if ((max(light, behind) + 0.05) / (min(light, behind) + 0.05) >= 4.5) return ink;
+  }
+  return colors.onSurface;
+}
+
 class const _Facts(final List<PartFact> facts) extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
@@ -211,7 +222,7 @@ class const _Fact(final PartFact fact) extends StatelessWidget {
         color: switch ((fact.url, fact.look)) {
           (_?, _) => colors.primary,
           (_, ActionLook_Plain()) => null,
-          (_, final look) => _color(look, colors),
+          (_, final look) => _ink(_color(look, colors), colors),
         },
       ),
       child: Blocks(fact.value),

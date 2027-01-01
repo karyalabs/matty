@@ -2,6 +2,7 @@
 // input method, and what a screen reader says of messages.
 
 import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter/semantics.dart' show SemanticsNode;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:matty/conversation.dart';
@@ -22,14 +23,17 @@ void main() {
     await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
   }
 
-  Finder said(String text) => find.textContaining(text, findRichText: true);
+  Finder said(String text) => written(text);
 
   /// Where the words that [text] is part of are drawn, first to last line.
   Rect drawn(WidgetTester tester, String text) {
     final words = tester.renderObject<RenderParagraph>(
       find.descendant(of: said(text).last, matching: find.byType(RichText), matchRoot: true),
     );
-    final whole = TextSelection(baseOffset: 0, extentOffset: words.text.toPlainText().length);
+    final whole = TextSelection(
+      baseOffset: 0,
+      extentOffset: words.text.toPlainText(includeSemanticsLabels: false).length,
+    );
     final boxes = words.getBoxesForSelection(whole).map((box) => box.toRect());
     return boxes.reduce((a, b) => a.expandToInclude(b)).shift(words.localToGlobal(.zero));
   }
@@ -65,7 +69,7 @@ void main() {
     await waitFor(tester, () => said('مرحبا').evaluate().isNotEmpty);
     final greeting = tester.renderObject<RenderParagraph>(said('مرحبا').last);
     double where(String sign) {
-      final at = greeting.text.toPlainText().indexOf(sign);
+      final at = greeting.text.toPlainText(includeSemanticsLabels: false).indexOf(sign);
       final box = TextSelection(baseOffset: at, extentOffset: at + 1);
       return greeting.getBoxesForSelection(box).single.left;
     }
@@ -88,7 +92,7 @@ void main() {
     await waitFor(tester, () => said('ראו').evaluate().isNotEmpty);
     double left(String of, String sign) {
       final words = tester.renderObject<RenderParagraph>(said(of).last);
-      final at = words.text.toPlainText().indexOf(sign);
+      final at = words.text.toPlainText(includeSemanticsLabels: false).indexOf(sign);
       final box = TextSelection(baseOffset: at, extentOffset: at + 1);
       return words.localToGlobal(words.getBoxesForSelection(box).single.toRect().topLeft).dx;
     }
@@ -196,6 +200,50 @@ void main() {
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
     await comes('Not to be heard', 'Message from someone you hid', user: 'cyd');
     expect(heard(), [('Message from someone you hid.', TextDirection.ltr)]);
+  });
+
+  testWidgets('a new message is said on Android, which has no announcements', (tester) async {
+    final handle = tester.ensureSemantics();
+    tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(
+      supportsAnnounce: false,
+    );
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await begin(tester);
+    await openTown(tester);
+    FinderBase<SemanticsNode> live(String text) => find.semantics.byPredicate(
+      (node) => node.flagsCollection.isLiveRegion && node.label == text,
+    );
+    server.say('bea', 'town', 'Lunch?');
+    await waitFor(tester, () => said('Lunch?').evaluate().isNotEmpty);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    expect(live('Bea Ortiz: Lunch?'), findsOne);
+    expect(tester.takeAnnouncements(), isEmpty);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump();
+    expect(live('Bea Ortiz: Lunch?'), findsNothing);
+    handle.dispose();
+  });
+
+  testWidgets('a message with links is read whole, and then its links', (tester) async {
+    final handle = tester.ensureSemantics();
+    await begin(tester);
+    await openTown(tester);
+    server.say('bea', 'town', 'See [the plan](https://example.com/plan) and ask @cyd today');
+    await waitFor(tester, () => said('See the plan').evaluate().isNotEmpty);
+    await tester.pumpAndSettle();
+    final message = find.ancestor(of: said('See the plan'), matching: find.byType(Message));
+    final node = tester.getSemantics(message);
+    expect(node.label, endsWith('See the plan and ask @cyd today'));
+    final inside = <String>[];
+    void visit(SemanticsNode at) => at.visitChildren((child) {
+      if (child.label.isNotEmpty) inside.add(child.label);
+      visit(child);
+      return true;
+    });
+    visit(node);
+    expect(inside, ['the plan', '@cyd']);
+    handle.dispose();
   });
 
   test('names and lines keep their order', () {

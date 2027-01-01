@@ -16,8 +16,22 @@ minutes a phone.
 | "every screen can be mirrored" | The same screens from the right, with arrows that point the other way |
 | `languages_test.dart` | Hebrew and Arabic beside English, words an input method has not finished, what is said when a message comes |
 
-They cannot tell what a screen reader says in the end, where its cursor goes,
-or what a real keyboard sends.
+On 1 January 2027 all 180 screens of the phone app were also gone through with a
+program that reads the tree a screen reader gets, in both looks:
+
+- Every control has a name and is at least 44 high.
+- Every text and icon stands out enough from what is behind it, light and dark
+  (4.5 to 1, and 3 to 1 for icons and large text).
+- Each screen was turned to landscape (874 by 402, with the camera's edge), and
+  opened on a tablet upright, on its side and in a narrow split. Everything fits
+  or scrolls, and nothing lies under the camera.
+
+- On an emulator with Android 16, TalkBack went through Home and a channel in the
+  order of the screen, and said a new message once. `scripts/android-walk`'s
+  `talkback` does it again ([mobile.md](../mobile.md)).
+
+None of this can tell how VoiceOver goes through the app, how a finger on
+the glass does with TalkBack, or what a real keyboard sends.
 
 ## Set up
 
@@ -41,9 +55,9 @@ differ, and record the screen for a step that fails.
 | A2 | Swipe to a section's name and double-tap | It says it is a heading, and whether it is open or closed | | |
 | A3 | Open Launch v2 | The cursor goes to the new screen. A message reads as name, time, text, in that order | | |
 | A4 | On a message, open the actions (swipe up or down; TalkBack's menu, Actions) | "Message actions" opens the menu. Closing it puts the cursor back on the message | | |
-| A5 | Swipe into a message with a link and a name | Each is a stop of its own, called a link, and opens with a double tap | | |
+| A5 | Swipe into a message with a link and a name | The message is read whole first. Then each is a stop of its own, called a link, and opens with a double tap | | |
 | A6 | Type in the message box, then move away and back | It is called "Message Launch v2" both empty and with text in it | | |
-| A7 | Have the other person send a message while the channel is open | Name and text are said once, without asterisks or addresses | | |
+| A7 | Have the other person send a message while the channel is open | Name and text are said once, without asterisks or addresses. On Android nothing is left to swipe to afterwards | | |
 | A8 | Hide that person, and have them write again | Only "Message from someone you hid." is said | | |
 | A9 | Send a message without a connection | "Not sent" and why can be found, and "Try again" works | | |
 | A10 | Open a picture, then close it | Its file name is said, "Close" is there, and the cursor comes back | | |
@@ -59,6 +73,14 @@ differ, and record the screen for a step that fails.
 | B3 | Turn on Bold Text | Everything is bolder, and nothing moves out of place | | |
 | B4 | Turn on Reduce Motion (Android: Remove animations) and open a channel, a sheet and a picture | Nothing slides or grows | | |
 | B5 | Look at Home and a channel outside in the sun, light and dark | Grey text can be read | | |
+
+## Turned on its side
+
+| Step | Do | Expect | iPhone | Android |
+| --- | --- | --- | --- | --- |
+| E1 | Turn the phone with a channel open, both ways | The same messages stay in sight, and nothing lies under the camera | | |
+| E2 | Write in the message box on its side | The box, Send and at least one message stay above the keyboard | | |
+| E3 | On a tablet, open a channel and a thread, then turn it | The list and the conversation are beside each other when there is room, and what was open and typed is still there | | |
 
 ## Input methods
 

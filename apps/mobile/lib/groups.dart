@@ -127,7 +127,9 @@ class const _GroupTile(final rust.GroupRow group, {required final VoidCallback o
       subtitle: Text('@${group.handle}'),
       trailing: Text(
         group.archived ? 'Restore' : '${group.people}',
-        semanticsLabel: group.archived ? null : '${group.people} people',
+        semanticsLabel: group.archived
+            ? null
+            : '${group.people} ${group.people == 1 ? 'person' : 'people'}',
         style: group.archived
             ? text.labelLarge!.copyWith(color: ColorScheme.of(context).primary)
             : text.bodyMedium!.copyWith(color: ColorScheme.of(context).onSurfaceVariant),
