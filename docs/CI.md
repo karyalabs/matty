@@ -135,6 +135,17 @@ request in a few minutes, and the slower or platform-specific suites run
 after merge or nightly, where a failure costs a fix-forward instead of
 everyone's wait.
 
+### If everything should pass before the merge
+
+Nothing here stops a merge that only After merge would catch. A merge queue would:
+`after-merge.yml` also starts for one (`merge_group`), and ends in a `check`
+that needs every suite. It has not run that way yet. To turn it on, a maintainer opens
+Settings, Rules, Rulesets, "default branches", ticks "Require merge queue" with
+the method "Squash and merge" and a status check timeout of 60 minutes, and saves. A
+merge then waits for After merge, 5 minutes as a rule and 10 on a busy day, and
+`gh pr merge --auto` enters the queue. Unticking it undoes it. The push to
+`after-merge.yml` can go then: it would test the same commit twice.
+
 ## Not in CI
 
 The GPUI app's iPhone simulator build (#1153) runs on no workflow. Check it
