@@ -1773,3 +1773,14 @@ async fn an_answer_that_is_not_stored_forgets_no_post() {
     let got = unreads(&store, "c1", UnreadMode::AllPosts);
     assert_eq!(got, (2, 0));
 }
+
+/// The server tells of two posts made at once in any order. The older one,
+/// which a page brought already, is not a duplicate for coming second.
+#[tokio::test]
+async fn a_loaded_post_counts_when_its_event_comes_after_a_newer_ones() {
+    // The cache has `r1`, made at 10, and no count has it.
+    let r1 = || posted(post("r1", "c1", "", "u2", 10), &[ME]);
+    let q = || posted(post("q", "c1", "", "u2", 11), &[ME]);
+    let (seen, store, _d) = run(vec![channel_updated(2, 5, 0), q(), r1(), r1(), q()]).await;
+    assert_eq!(told(&seen, &store), ((2, 2), 2));
+}

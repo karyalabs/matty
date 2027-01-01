@@ -86,6 +86,7 @@ pub(crate) fn confirm(
             posts::note_reply(conn, &post.root_id, &post.user_id, post.create_at)?;
         }
         if let Some(me) = me {
+            totals.counted(post);
             sidebar::count_post(
                 conn,
                 &post.channel_id,

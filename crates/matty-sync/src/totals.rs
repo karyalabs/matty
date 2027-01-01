@@ -4,10 +4,10 @@
 //! first. The server moves a channel's last post time together with its
 //! count, so that time says which posts an answer holds.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
-use matty_api::models::Channel;
+use matty_api::models::{Channel, Post};
 use matty_store::{StoreError, sidebar};
 use rusqlite::Connection;
 use web_time::Instant;
@@ -17,6 +17,9 @@ const CROSSING: Duration = Duration::from_secs(60);
 
 /// How much later than an answer that holds its post an event may come.
 const LATE: Duration = Duration::from_secs(10);
+
+/// How many of a channel's newest posts are remembered as counted.
+const COUNTED: usize = 64;
 
 /// A post that an event brought.
 struct Arrived {
@@ -33,9 +36,34 @@ pub(crate) struct Totals {
     answered: HashMap<String, (i64, Instant)>,
     /// The posts that count and that an answer still on its way may miss.
     arrived: HashMap<String, Vec<Arrived>>,
+    /// Each channel's latest posts that went through the counts, with their
+    /// times.
+    counted: HashMap<String, VecDeque<(String, i64)>>,
 }
 
 impl Totals {
+    /// A post goes through the counts, whatever it adds to them.
+    pub(crate) fn counted(&mut self, post: &Post) {
+        let posts = self.counted.entry(post.channel_id.clone()).or_default();
+        if posts.len() == COUNTED {
+            posts.pop_front();
+        }
+        posts.push_back((post.id.clone(), post.create_at));
+    }
+
+    /// Whether a post that the store has never went through the counts,
+    /// though its channel has a newer one: the server tells of posts made
+    /// at once in any order. Only when that is certain.
+    pub(crate) fn missed(&self, post: &Post) -> bool {
+        let Some(posts) = self.counted.get(&post.channel_id) else {
+            return false;
+        };
+        let answered = self.answered.get(&post.channel_id);
+        answered.is_some_and(|(last, _)| *last < post.create_at)
+            && posts.iter().all(|(id, _)| *id != post.id)
+            && (posts.len() < COUNTED || posts.iter().any(|(_, at)| *at < post.create_at))
+    }
+
     /// An event brought a post that counts. Whether the count already has it,
     /// from an answer.
     pub(crate) fn arrived(&mut self, channel_id: &str, create_at: i64, is_root: bool) -> bool {
