@@ -739,13 +739,7 @@ pub mod test_support {
     /// to the tray.
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     pub fn tray_up(cx: &mut App) -> std::rc::Rc<std::cell::Cell<usize>> {
-        cx.set_global(crate::Shown {
-            up: true,
-            tray: None,
-            _follow: None,
-            badge: matty_notify::Badge::Clear,
-            detail: String::new(),
-        });
+        cx.default_global::<crate::Shown>().up = true;
         let sent_to_tray = std::rc::Rc::new(std::cell::Cell::new(0));
         let count = sent_to_tray.clone();
         cx.set_global(crate::TrayClose(std::rc::Rc::new(move || {
@@ -909,6 +903,7 @@ fn follow_launch_at_login(settings: &Entity<SettingsStore>, cx: &mut App) {
 
 /// The tray icon while "close to tray" has one up.
 #[cfg(any(target_os = "linux", target_os = "windows"))]
+#[derive(Default)]
 struct Shown {
     /// Whether an icon is up: the tray's, or a test's stand-in.
     up: bool,
@@ -934,17 +929,7 @@ pub(crate) fn badge_tray(badge: matty_notify::Badge, detail: String, cx: &mut Ap
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     {
         // The icon may come up after the first badge.
-        if !cx.has_global::<Shown>() {
-            cx.set_global(Shown {
-                up: false,
-                tray: None,
-                _follow: None,
-                badge,
-                detail,
-            });
-            return;
-        }
-        let shown = cx.global_mut::<Shown>();
+        let shown = cx.default_global::<Shown>();
         shown.badge = badge;
         shown.detail.clone_from(&detail);
         let Some(tray) = shown.tray.clone() else {
@@ -1104,10 +1089,6 @@ fn follow_close_to_tray(settings: &Entity<SettingsStore>, cx: &mut App) {
 
     let apply = move |wanted: bool, cx: &mut App| {
         if !wanted {
-            let (badge, detail) = cx
-                .try_global::<Shown>()
-                .map(|shown| (shown.badge, shown.detail.clone()))
-                .unwrap_or_default();
             // Don't leave the main window hidden when its tray icon goes:
             // nothing would bring it back.
             #[cfg(target_os = "linux")]
@@ -1116,13 +1097,10 @@ fn follow_close_to_tray(settings: &Entity<SettingsStore>, cx: &mut App) {
             if let Some(handle) = cx.try_global::<MainHandle>().map(|main| main.window) {
                 let _ = handle.update(cx, |_, window, _| tray_window::show_if_hidden(window));
             }
-            cx.set_global(Shown {
-                up: false,
-                tray: None,
-                _follow: None,
-                badge,
-                detail,
-            });
+            let shown = cx.default_global::<Shown>();
+            shown.up = false;
+            shown.tray = None;
+            shown._follow = None;
             cx.set_quit_mode(gpui_kit::QuitMode::Default);
             return;
         }
@@ -1147,18 +1125,11 @@ fn follow_close_to_tray(settings: &Entity<SettingsStore>, cx: &mut App) {
                 if !settings.read(cx).get().close_to_tray {
                     return;
                 }
-                let (badge, detail) = cx
-                    .try_global::<Shown>()
-                    .map(|shown| (shown.badge, shown.detail.clone()))
-                    .unwrap_or_default();
-                cx.set_global(Shown {
-                    up: false,
-                    tray: Some(tray),
-                    _follow: Some(follow),
-                    badge,
-                    detail: detail.clone(),
-                });
-                let tray = this.clone();
+                let shown = cx.default_global::<Shown>();
+                shown.up = false;
+                shown.tray = Some(tray.clone());
+                shown._follow = Some(follow);
+                let (badge, detail) = (shown.badge, shown.detail.clone());
                 cx.spawn(async move |_| tray.set_badge(badge, detail).await)
                     .detach();
             });
