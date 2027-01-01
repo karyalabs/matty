@@ -413,11 +413,7 @@ impl WindowHost for MainWindow {
             ChannelEvent::CreateLike => self.create_like(view, window, cx),
             ChannelEvent::PickAlsoSend => {
                 self.also_from = Some(view.downgrade());
-                let switcher = self.switcher.clone();
-                window.on_next_frame(move |window, cx| {
-                    let pick = crate::switcher::Pick::AlsoSend(here);
-                    switcher.update(cx, |switcher, cx| switcher.open_to(pick, window, cx));
-                });
+                self.pick_in_switcher(crate::switcher::Pick::AlsoSend(here), window);
             }
             ChannelEvent::AlsoSend {
                 channel,
@@ -741,7 +737,10 @@ impl MainWindow {
                 quote,
             } => self.reply_privately(user_id.clone(), post, quote, window, cx),
             PostEvent::ViewProfile(profile) => self.view_profile(profile, cx),
-            PostEvent::AddToChannel(profile) => self.pick_channel_for(profile, window),
+            PostEvent::AddToChannel(profile) => self.pick_in_switcher(
+                crate::switcher::Pick::AddTo(Box::new(profile.clone())),
+                window,
+            ),
             PostEvent::Slash(request) => self.slash(request, window, cx),
             PostEvent::Forward(post) => self.start_forward(post.clone(), window, cx),
             PostEvent::MoveThread(post) => self.start_move_thread(post.clone(), window, cx),

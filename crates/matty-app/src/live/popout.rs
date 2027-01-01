@@ -218,15 +218,7 @@ impl Live {
     /// list stop, unless another window still shows them.
     pub fn close_view(&mut self) {
         self.views.left();
-        if let Some(row) = self.view.open.take() {
-            self.send(Command::CloseChannel {
-                channel_id: row.id.to_string(),
-            });
-        }
-        self.close_thread();
-        if let Some(team_id) = self.team.take() {
-            self.send(Command::CloseThreadList { team_id });
-        }
+        self.release();
     }
 
     /// The main window did what this one asked: a refusal shows here.

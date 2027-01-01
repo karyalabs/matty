@@ -103,6 +103,7 @@ fn thread_list(replies: i64) -> ChangeSet {
         }]),
         roots: Arc::from(vec![post(3, "bob")]),
         newest: Arc::from(vec![]),
+        unlisted: Arc::from(vec![]),
         more: false,
         failed: false,
         answered: true,

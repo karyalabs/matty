@@ -9,8 +9,13 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+### Added
+
+- Personal access tokens show when they expire, and you choose that when you create one. On a server that limits how long a token may last, creating one failed before. "Regenerate" gives a token a new secret without making a new one (needs Mattermost 11.10).
+
 ### Changed
 
+- Screen readers call the reply box in a thread "Reply to thread", so it no longer sounds the same as the channel's message box.
 - Signing in to a server without https, such as `192.168.1.20:8065`, no longer needs `http://` in front. Matty says that the connection isn't secure and asks before it connects. On your own computer, `localhost:8065` just works.
 - Screenshots, WebP pictures and GIFs in messages are ready sooner, and the desktop app does less work for each message that arrives.
 
@@ -20,6 +25,7 @@ Fixed, Removed.
 - Enter closes the welcome that shows after the first sign-in.
 - A page copied from the browser works as the server address, such as the `/login` page you get when you are signed out. Matty said that it was not a Mattermost server.
 - A message, reply or edit that was sent at the moment the connection dropped could stay missing. It now comes when the connection is back.
+- After signing in, the badges on Threads and on your teams count the mentions in all your unread threads. Those in threads further down the list, and in teams you had not opened yet, were left out.
 
 ## [1.8.0] - 2027-01-01
 

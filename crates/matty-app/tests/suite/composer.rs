@@ -411,7 +411,8 @@ fn the_reply_box_and_an_edit_box_have_the_menu(cx: &mut TestAppContext) {
     choose(cx, true, "Code block");
     assert_eq!(text(cx).as_deref(), Some("the \n```\nplan\n```"));
     let written = |cx: &mut VisualTestContext| {
-        let boxes = cx.all("Message");
+        let mut boxes = cx.all("Message");
+        boxes.extend(cx.all("Reply to thread"));
         boxes
             .iter()
             .filter(|text| text.value().is_some_and(|value| !value.is_empty()))
@@ -537,15 +538,7 @@ fn short_lines_in_the_narrow_reply_box_stay_beside_its_buttons(cx: &mut TestAppC
     let mut cx = open(cx, 1400.);
     click(&mut cx, "Message");
     cx.press_and_settle("shift-up");
-    let reply = |cx: &mut VisualTestContext| {
-        let text = cx
-            .all("Message")
-            .into_iter()
-            .map(|element| element.bounds())
-            .max_by(|a, b| f32::from(a.left()).total_cmp(&f32::from(b.left())))
-            .unwrap();
-        (text, cx.bounds("Reply"))
-    };
+    let reply = |cx: &mut VisualTestContext| (cx.bounds("Reply to thread"), cx.bounds("Reply"));
     let insets = |cx: &mut VisualTestContext| {
         let frame = cx.debug_bounds("right-pane.box").expect("the reply box");
         let (text, send) = reply(cx);

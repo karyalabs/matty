@@ -249,20 +249,26 @@ pub fn mentions_channel_wide(text: &str) -> bool {
 /// group mentions are written: letters, digits, `.`, `-` and `_`, and the
 /// `:` before a connected server's name, less a sentence's dot or colon.
 pub fn mentioned_handles(text: &str) -> Vec<String> {
-    let word = |c: char| c.is_alphanumeric() || c == '_';
+    // A word or path runs into it: mail@host, medium.com/@name.
+    at_names(outside_code(text), |c| {
+        c.is_alphanumeric() || matches!(c, '_' | '/')
+    })
+}
+
+/// The `@names` in `parts`, as [`mentioned_handles`] reads them, less those
+/// with a character before the `@` that `joins` it.
+pub(crate) fn at_names<'a>(
+    parts: impl Iterator<Item = &'a str>,
+    joins: impl Fn(char) -> bool,
+) -> Vec<String> {
     let handle = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':');
     let mut found: Vec<String> = Vec::new();
     // A message can name thousands: looking each up among the ones before
     // it took the square of their number.
     let mut seen: HashSet<String> = HashSet::new();
-    for part in outside_code(text) {
+    for part in parts {
         for (at, _) in part.match_indices('@') {
-            // A word or path runs into it: mail@host, medium.com/@name.
-            if part[..at]
-                .chars()
-                .next_back()
-                .is_some_and(|c| word(c) || c == '/')
-            {
+            if part[..at].chars().next_back().is_some_and(&joins) {
                 continue;
             }
             let rest = &part[at + 1..];

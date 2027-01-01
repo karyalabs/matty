@@ -122,11 +122,19 @@ pub fn apply(enabled: bool) {
     }
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn remove(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod platform {
     use std::io;
 
-    use super::{LABEL, is_transient, launch_agent};
+    use super::{LABEL, is_transient, launch_agent, remove};
 
     pub fn apply(enabled: bool) -> io::Result<()> {
         let home = dirs::home_dir().ok_or_else(|| io::Error::other("no home folder"))?;
@@ -144,20 +152,13 @@ mod platform {
         std::fs::create_dir_all(&dir)?;
         std::fs::write(&plist, launch_agent(&exe))
     }
-
-    fn remove(path: &std::path::Path) -> io::Result<()> {
-        match std::fs::remove_file(path) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            other => other,
-        }
-    }
 }
 
 #[cfg(target_os = "linux")]
 mod platform {
     use std::io;
 
-    use super::{LINUX_ID, autostart_entry, this_exec};
+    use super::{LINUX_ID, autostart_entry, remove, this_exec};
 
     /// The autostart file releases before the Linux app id changed wrote.
     const OLD_LINUX_ID: &str = "dev.arya.matty";
@@ -175,13 +176,6 @@ mod platform {
         let exec = this_exec()?;
         std::fs::create_dir_all(&dir)?;
         std::fs::write(&entry, autostart_entry(&exec))
-    }
-
-    fn remove(path: &std::path::Path) -> io::Result<()> {
-        match std::fs::remove_file(path) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            other => other,
-        }
     }
 }
 

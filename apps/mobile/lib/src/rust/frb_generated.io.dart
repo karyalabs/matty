@@ -282,6 +282,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TextFile dco_decode_box_autoadd_text_file(dynamic raw);
 
   @protected
+  TheirTime dco_decode_box_autoadd_their_time(dynamic raw);
+
+  @protected
   Transfer dco_decode_box_autoadd_transfer(dynamic raw);
 
   @protected
@@ -722,6 +725,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<Suggestion> dco_decode_list_suggestion(dynamic raw);
 
   @protected
+  List<Task> dco_decode_list_task(dynamic raw);
+
+  @protected
   List<TeamTab> dco_decode_list_team_tab(dynamic raw);
 
   @protected
@@ -902,6 +908,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TextFile? dco_decode_opt_box_autoadd_text_file(dynamic raw);
 
   @protected
+  TheirTime? dco_decode_opt_box_autoadd_their_time(dynamic raw);
+
+  @protected
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
 
   @protected
@@ -1067,6 +1076,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SuggestionMark dco_decode_suggestion_mark(dynamic raw);
 
   @protected
+  Task dco_decode_task(dynamic raw);
+
+  @protected
   TeamAbout dco_decode_team_about(dynamic raw);
 
   @protected
@@ -1083,6 +1095,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TextInput dco_decode_text_input(dynamic raw);
+
+  @protected
+  TheirTime dco_decode_their_time(dynamic raw);
 
   @protected
   Transfer dco_decode_transfer(dynamic raw);
@@ -1383,6 +1398,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TextFile sse_decode_box_autoadd_text_file(SseDeserializer deserializer);
+
+  @protected
+  TheirTime sse_decode_box_autoadd_their_time(SseDeserializer deserializer);
 
   @protected
   Transfer sse_decode_box_autoadd_transfer(SseDeserializer deserializer);
@@ -1853,6 +1871,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<Suggestion> sse_decode_list_suggestion(SseDeserializer deserializer);
 
   @protected
+  List<Task> sse_decode_list_task(SseDeserializer deserializer);
+
+  @protected
   List<TeamTab> sse_decode_list_team_tab(SseDeserializer deserializer);
 
   @protected
@@ -2077,6 +2098,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TextFile? sse_decode_opt_box_autoadd_text_file(SseDeserializer deserializer);
 
   @protected
+  TheirTime? sse_decode_opt_box_autoadd_their_time(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
@@ -2252,6 +2278,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SuggestionMark sse_decode_suggestion_mark(SseDeserializer deserializer);
 
   @protected
+  Task sse_decode_task(SseDeserializer deserializer);
+
+  @protected
   TeamAbout sse_decode_team_about(SseDeserializer deserializer);
 
   @protected
@@ -2268,6 +2297,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TextInput sse_decode_text_input(SseDeserializer deserializer);
+
+  @protected
+  TheirTime sse_decode_their_time(SseDeserializer deserializer);
 
   @protected
   Transfer sse_decode_transfer(SseDeserializer deserializer);
@@ -2680,6 +2712,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_text_file(
     TextFile self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_their_time(
+    TheirTime self,
     SseSerializer serializer,
   );
 
@@ -3278,6 +3316,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_task(List<Task> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_team_tab(List<TeamTab> self, SseSerializer serializer);
 
   @protected
@@ -3569,6 +3610,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_their_time(
+    TheirTime? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
 
   @protected
@@ -3770,6 +3817,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_task(Task self, SseSerializer serializer);
+
+  @protected
   void sse_encode_team_about(TeamAbout self, SseSerializer serializer);
 
   @protected
@@ -3786,6 +3836,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_text_input(TextInput self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_their_time(TheirTime self, SseSerializer serializer);
 
   @protected
   void sse_encode_transfer(Transfer self, SseSerializer serializer);

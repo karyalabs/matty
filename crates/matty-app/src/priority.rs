@@ -127,6 +127,8 @@ impl Features {
                 automatic_replies: true,
                 mfa: true,
                 access_tokens: true,
+                token_lifetime_days: Some(0),
+                token_rotation: true,
                 last_active: true,
                 incoming_webhooks: true,
                 outgoing_webhooks: true,

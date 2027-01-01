@@ -121,7 +121,7 @@ def main():
     print(f"{len(boards)} artboards on {len(canvas['pages'])} pages")
     if len(canvas["pages"]) > MOST_PAGES:
         raise SystemExit(f"A canvas has {MOST_PAGES} pages at most: let a page of phone.json hold another.")
-    if len(boards) > MOST_FILES - 45:  # the rest is the index, the tokens, the fonts and the pictures
+    if len(boards) > MOST_FILES - 40:  # the rest is the index, the tokens, the fonts and the pictures
         raise SystemExit(f"A canvas has {MOST_FILES} files at most, pictures and fonts included.")
 
 

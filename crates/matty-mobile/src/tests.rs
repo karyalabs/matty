@@ -248,7 +248,13 @@ fn the_users_own_message_is_edited_and_deleted() {
     let post = app.posts(&channel, sent).pop().unwrap();
     assert!(post.can_edit && post.can_delete && !post.edited);
 
-    actions::edit_message(DEMO_KEY.into(), post.id.clone(), "First".into(), Vec::new());
+    actions::edit_message(
+        DEMO_KEY.into(),
+        post.id.clone(),
+        "First".into(),
+        Vec::new(),
+        Vec::new(),
+    );
     let posts = app.posts(&channel, |posts| posts.iter().any(|p| p.source == "First"));
     assert!(posts.iter().any(|p| p.id == post.id && p.edited));
 
@@ -1134,6 +1140,7 @@ fn lists_are_sent_when_they_change() {
         threads: Vec::new().into(),
         roots: Vec::new().into(),
         newest: Vec::new().into(),
+        unlisted: Vec::new().into(),
         more: true,
         failed,
         answered: true,
