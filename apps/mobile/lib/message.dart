@@ -339,7 +339,8 @@ class const Message(
     return Semantics(
       container: true,
       label: switch (showsAuthor) {
-        true when post.system => time,
+        // Its time is under its words.
+        _ when post.system => null,
         true => null,
         false when post.author.isEmpty => time,
         false => '${post.author}, $time',

@@ -1050,6 +1050,8 @@ class _ConversationState extends State<Conversation> with ForAccount {
             final members => '$members members',
           };
     final typing = core.typingIn(channel.id, widget.rootId);
+    // What is above and below the messages would leave none of them in sight.
+    final cramped = _inBox && isLow(context);
     final posts = _posts ?? const <PostRow>[];
     final deleted = _isThread && _shown && posts.isEmpty;
     // Something of the server's stands in for its first message.
@@ -1145,8 +1147,8 @@ class _ConversationState extends State<Conversation> with ForAccount {
           ),
           Column(
             children: [
-              if (_banner case final banner?) BannerLine(banner),
-              if (_hasBookmarks!) BookmarksBar(channel.id),
+              if (_banner case final banner? when !cramped) BannerLine(banner),
+              if (_hasBookmarks! && !cramped) BookmarksBar(channel.id),
               Expanded(
                 child: Stack(
                   fit: .expand,
@@ -1226,8 +1228,8 @@ class _ConversationState extends State<Conversation> with ForAccount {
                 ),
               ),
               const OfflineNote(),
-              if (writes && !_isThread && channel.kind == .direct) LateNote(channel),
-              if (_showsScheduled ?? false)
+              if (writes && !cramped && !_isThread && channel.kind == .direct) LateNote(channel),
+              if ((_showsScheduled ?? false) && !cramped)
                 ScheduledLine(core.scheduledIn(channel.id, widget.rootId), isThread: _isThread),
             ],
           ),
@@ -1279,78 +1281,95 @@ class _ConversationState extends State<Conversation> with ForAccount {
           else if (writes)
             if (_editing case final editing?)
               // Android's back gives up the change before it leaves.
-              PopScope(
-                canPop: defaultTargetPlatform == .iOS,
-                onPopInvokedWithResult: (popped, _) {
-                  if (!popped) setState(_stopEditing);
-                },
-                child: Composer(
-                  key: ValueKey(editing.id),
-                  draft: editing.source,
-                  hint: 'Message',
-                  longest: core.longestMessage,
-                  onLeave: (_) {},
-                  onChanged: _suggestions.typed,
-                  onSend: _saveEdit,
-                  onCancelEdit: () => setState(_stopEditing),
-                  files: core.attached(channel.id, MattyCore.edited(editing.id)),
-                  onAttach: !_saving && (core.me?.takesFiles ?? true)
-                      ? (extra) => _attach(MattyCore.edited(editing.id), extra)
-                      : null,
-                  onPicture: !_saving && (core.me?.takesFiles ?? true)
-                      ? (path) => addPasted(core, channel.id, MattyCore.edited(editing.id), path)
-                      : null,
-                  onRetry: (file) => core.upload(channel.id, file),
-                  onDetach: (file) => core.detach(channel.id, MattyCore.edited(editing.id), file),
-                  onRename: (file, name) =>
-                      core.rename(channel.id, MattyCore.edited(editing.id), file, name),
-                  busy: _saving,
+              Flexible(
+                child: PopScope(
+                  canPop: defaultTargetPlatform == .iOS,
+                  onPopInvokedWithResult: (popped, _) {
+                    if (!popped) setState(_stopEditing);
+                  },
+                  child: Composer(
+                    key: ValueKey(editing.id),
+                    draft: editing.source,
+                    hint: 'Message',
+                    longest: core.longestMessage,
+                    onLeave: (_) {},
+                    onChanged: (box) {
+                      _writesIn(box);
+                      _suggestions.typed(box);
+                    },
+                    onSend: _saveEdit,
+                    onCancelEdit: () => setState(_stopEditing),
+                    files: core.attached(channel.id, MattyCore.edited(editing.id)),
+                    onAttach: !_saving && (core.me?.takesFiles ?? true)
+                        ? (extra) => _attach(MattyCore.edited(editing.id), extra)
+                        : null,
+                    onPicture: !_saving && (core.me?.takesFiles ?? true)
+                        ? (path) => addPasted(core, channel.id, MattyCore.edited(editing.id), path)
+                        : null,
+                    onRetry: (file) => core.upload(channel.id, file),
+                    onDetach: (file) => core.detach(channel.id, MattyCore.edited(editing.id), file),
+                    onRename: (file, name) =>
+                        core.rename(channel.id, MattyCore.edited(editing.id), file, name),
+                    busy: _saving,
+                  ),
                 ),
               )
             else
-              Composer(
-                key: _composer,
-                autofocus: widget.replying,
-                longest: core.longestMessage,
-                draft: core.draft(channel.id, widget.rootId)?.text,
-                onLeave: _keep,
-                onTyping: () => rust.typing(channelId: channel.id, rootId: widget.rootId),
-                hint: _isThread ? 'Reply' : 'Message ${isolated(widget.channel.name)}',
-                tag: _isThread
-                    ? null
-                    : Column(
-                        children: [
-                          if (core.priorities[channel.id] case final priority?)
-                            ChosenPriority(channel.id, priority),
-                          if (core.burning.contains(channel.id)) ChosenBurn(channel.id),
-                        ],
-                      ),
-                files: core.attached(channel.id, widget.rootId),
-                onAttach: (extra) => _attach(widget.rootId, extra),
-                onPicture: (core.me?.takesFiles ?? true)
-                    ? (path) => addPasted(core, channel.id, widget.rootId, path)
-                    : null,
-                onRetry: (file) => core.upload(channel.id, file),
-                onDetach: (file) => core.detach(channel.id, widget.rootId, file),
-                onRename: (file, name) => core.rename(channel.id, widget.rootId, file, name),
-                onChanged: (box) {
-                  _typed(box?.text);
-                  _suggestions.typed(box);
-                },
-                busy: _commands.running || _scheduling,
-                problem: _commands.problem,
-                // What is sent later cannot be deleted once it is read.
-                onSendLater: _isThread
-                    ? _sendOtherwise
-                    : (core.me?.canSchedule ?? false) && !core.burning.contains(channel.id)
-                    ? _sendLater
-                    : null,
-                laterLabel: _isThread ? 'More ways to send' : 'Send later',
-                onSend: (text) => mayGo('Send it again.') && _commands.send(context, text, _post),
+              Flexible(
+                child: Composer(
+                  key: _composer,
+                  autofocus: widget.replying,
+                  longest: core.longestMessage,
+                  draft: core.draft(channel.id, widget.rootId)?.text,
+                  onLeave: _keep,
+                  onTyping: () => rust.typing(channelId: channel.id, rootId: widget.rootId),
+                  hint: _isThread ? 'Reply' : 'Message ${isolated(widget.channel.name)}',
+                  tag: _isThread
+                      ? null
+                      : Column(
+                          children: [
+                            if (core.priorities[channel.id] case final priority?)
+                              ChosenPriority(channel.id, priority),
+                            if (core.burning.contains(channel.id)) ChosenBurn(channel.id),
+                          ],
+                        ),
+                  files: core.attached(channel.id, widget.rootId),
+                  onAttach: (extra) => _attach(widget.rootId, extra),
+                  onPicture: (core.me?.takesFiles ?? true)
+                      ? (path) => addPasted(core, channel.id, widget.rootId, path)
+                      : null,
+                  onRetry: (file) => core.upload(channel.id, file),
+                  onDetach: (file) => core.detach(channel.id, widget.rootId, file),
+                  onRename: (file, name) => core.rename(channel.id, widget.rootId, file, name),
+                  onChanged: (box) {
+                    _writesIn(box);
+                    _typed(box?.text);
+                    _suggestions.typed(box);
+                  },
+                  busy: _commands.running || _scheduling,
+                  problem: _commands.problem,
+                  // What is sent later cannot be deleted once it is read.
+                  onSendLater: _isThread
+                      ? _sendOtherwise
+                      : (core.me?.canSchedule ?? false) && !core.burning.contains(channel.id)
+                      ? _sendLater
+                      : null,
+                  laterLabel: _isThread ? 'More ways to send' : 'Send later',
+                  onSend: (text) => mayGo('Send it again.') && _commands.send(context, text, _post),
+                ),
               ),
         ],
       ),
     );
+  }
+
+  /// Whether the cursor is in the message box.
+  bool _inBox = false;
+
+  void _writesIn(TextEditingController? box) {
+    if (_inBox == (box != null)) return;
+    _inBox = box != null;
+    if (mounted && isLow(context)) setState(() {});
   }
 
   void _attach(String rootId, Extra? extra) {
@@ -1959,169 +1978,189 @@ class _ComposerState extends State<Composer> {
       widget.files.every((file) => file.state is Transfer_Done);
 
   @override
-  Widget build(BuildContext context) => DecoratedBox(
-    decoration: BoxDecoration(
-      border: Border(top: BorderSide(color: ColorScheme.of(context).outlineVariant)),
-    ),
-    child: SafeArea(
-      top: false,
-      child: Padding(
-        // Off the scale: a button's icon is 16 from the side.
-        padding: const .directional(start: 6, top: 8, end: 4, bottom: 8),
-        child: Column(
-          children: [
-            // What is above the text comes and goes with the box growing, not at once.
-            AnimatedSize(
-              duration: MediaQuery.reduceMotionOf(context) ? .zero : Durations.short4,
-              curve: Easing.standard,
-              alignment: .bottomCenter,
-              child: Column(
-                children: [
-                  const SizedBox(width: .infinity),
-                  ?widget.tag,
-                  if (widget.onCancelEdit case final cancel?)
-                    Row(
+  Widget build(BuildContext context) {
+    final low = isLow(context);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: ColorScheme.of(context).outlineVariant)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          // Off the scale: a button's icon is 16 from the side.
+          padding: const .directional(start: 6, top: 8, end: 4, bottom: 8),
+          child: Column(
+            mainAxisSize: .min,
+            children: [
+              // What is above the text comes and goes with the box growing, not at once.
+              Flexible(
+                child: AnimatedSize(
+                  duration: MediaQuery.reduceMotionOf(context) ? .zero : Durations.short4,
+                  curve: Easing.standard,
+                  alignment: .bottomCenter,
+                  child: SingleChildScrollView(
+                    reverse: true,
+                    primary: false,
+                    child: Column(
                       children: [
-                        const SizedBox(width: besideButton),
-                        Expanded(
-                          child: Text('Edit message', style: TextTheme.of(context).labelLarge),
-                        ),
-                        IconButton(
-                          tooltip: 'Cancel',
-                          onPressed: cancel,
-                          icon: Icon(
-                            LucideIcons.x,
-                            size: 20,
-                            color: ColorScheme.of(context).onSurfaceVariant,
+                        const SizedBox(width: .infinity),
+                        ?widget.tag,
+                        if (widget.onCancelEdit case final cancel? when !low)
+                          Row(
+                            children: [
+                              const SizedBox(width: besideButton),
+                              Expanded(
+                                child: Text(
+                                  'Edit message',
+                                  style: TextTheme.of(context).labelLarge,
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: 'Cancel',
+                                onPressed: cancel,
+                                icon: Icon(
+                                  LucideIcons.x,
+                                  size: 20,
+                                  color: ColorScheme.of(context).onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        if (widget.files.isNotEmpty)
+                          AttachedFiles(
+                            widget.files,
+                            onRetry: widget.onRetry,
+                            onDetach: widget.onDetach!,
+                            onRename: widget.onRename,
+                          ),
+                        ValueListenableBuilder(
+                          valueListenable: _text,
+                          builder: (context, value, _) => LengthCounter(
+                            length: messageLength(value.text),
+                            longest: widget.longest,
                           ),
                         ),
+                        if (widget.problem case final problem?)
+                          Container(
+                            padding: const .fromLTRB(besideButton, 0, besideButton, 8),
+                            // The server can say a lot, and the box has to stay on screen.
+                            constraints: const BoxConstraints(maxHeight: 96),
+                            child: Align(
+                              alignment: .centerStart,
+                              heightFactor: 1,
+                              child: SingleChildScrollView(child: Problem(problem)),
+                            ),
+                          ),
                       ],
                     ),
-                  if (widget.files.isNotEmpty)
-                    AttachedFiles(
-                      widget.files,
-                      onRetry: widget.onRetry,
-                      onDetach: widget.onDetach!,
-                      onRename: widget.onRename,
+                  ),
+                ),
+              ),
+              Row(
+                crossAxisAlignment: .end,
+                children: [
+                  if (widget.onAttach case final attach?)
+                    IconButton(
+                      tooltip: 'Add to message',
+                      onPressed: () => attach(null),
+                      icon: const Icon(LucideIcons.plus),
+                    )
+                  else
+                    const SizedBox(width: besideButton),
+                  Expanded(
+                    child: Focus(
+                      canRequestFocus: false,
+                      skipTraversal: true,
+                      onFocusChange: (inside) {
+                        setState(() {
+                          _inside = inside;
+                          if (!inside) _formatting = false;
+                        });
+                        widget.onChanged?.call(inside ? _text : null);
+                        unawaited(_lookForPicture());
+                      },
+                      child: CallbackShortcuts(
+                        // With a keyboard of its own, as on the desktop.
+                        bindings: {
+                          const SingleActivator(.enter, meta: true): _sendIfReady,
+                          const SingleActivator(.enter, control: true): _sendIfReady,
+                        },
+                        child: Written(
+                          _text,
+                          name: widget.hint,
+                          builder: (direction) => TextField(
+                            controller: _text,
+                            textDirection: direction,
+                            focusNode: _focus,
+                            onChanged: (text) {
+                              if (text.isNotEmpty) widget.onTyping?.call();
+                            },
+                            minLines: 1,
+                            // Of the largest text, six would leave no room above the keyboard.
+                            maxLines:
+                                ((low ? 44 : 176) / MediaQuery.textScalerOf(context).scale(22))
+                                    .floor()
+                                    .clamp(1, 6),
+                            autofocus: widget.autofocus || widget.onCancelEdit != null,
+                            // Only while a changed message is saved: this closes the keyboard.
+                            readOnly: widget.busy && widget.onCancelEdit != null,
+                            textCapitalization: .sentences,
+                            enableInlinePrediction: true,
+                            contentInsertionConfiguration: widget.onPicture == null
+                                ? null
+                                : ContentInsertionConfiguration(
+                                    onContentInserted: (content) =>
+                                        unawaited(_paste(keyboardPicture(content))),
+                                  ),
+                            contextMenuBuilder: (context, box) => formatMenu(
+                              context,
+                              box,
+                              onPicture: _copied && widget.onPicture != null
+                                  ? () => unawaited(_paste(copiedPicture()))
+                                  : null,
+                            ),
+                            decoration: InputDecoration(hintText: widget.hint, hintMaxLines: 1),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (widget.onCancelEdit case final cancel? when low)
+                    IconButton(
+                      tooltip: 'Cancel',
+                      onPressed: cancel,
+                      icon: const Icon(LucideIcons.x),
                     ),
                   ValueListenableBuilder(
                     valueListenable: _text,
-                    builder: (context, value, _) =>
-                        LengthCounter(length: messageLength(value.text), longest: widget.longest),
+                    builder: (context, value, _) {
+                      final ready = !widget.busy && _ready(value.text);
+                      return _SendButton(
+                        saves: widget.onCancelEdit != null,
+                        busy: widget.busy,
+                        onSend: ready ? _send : null,
+                        onLater: ready && widget.onSendLater != null && !isCommand(text: value.text)
+                            ? () => widget.onSendLater!(value.text)
+                            : null,
+                        laterLabel: widget.laterLabel,
+                      );
+                    },
                   ),
-                  if (widget.problem case final problem?)
-                    Container(
-                      padding: const .fromLTRB(besideButton, 0, besideButton, 8),
-                      // The server can say a lot, and the box has to stay on screen.
-                      constraints: const BoxConstraints(maxHeight: 96),
-                      child: Align(
-                        alignment: .centerStart,
-                        heightFactor: 1,
-                        child: SingleChildScrollView(child: Problem(problem)),
-                      ),
-                    ),
                 ],
               ),
-            ),
-            Row(
-              crossAxisAlignment: .end,
-              children: [
-                if (widget.onAttach case final attach?)
-                  IconButton(
-                    tooltip: 'Add to message',
-                    onPressed: () => attach(null),
-                    icon: const Icon(LucideIcons.plus),
-                  )
-                else
-                  const SizedBox(width: besideButton),
-                Expanded(
-                  child: Focus(
-                    canRequestFocus: false,
-                    skipTraversal: true,
-                    onFocusChange: (inside) {
-                      setState(() {
-                        _inside = inside;
-                        if (!inside) _formatting = false;
-                      });
-                      widget.onChanged?.call(inside ? _text : null);
-                      unawaited(_lookForPicture());
-                    },
-                    child: CallbackShortcuts(
-                      // With a keyboard of its own, as on the desktop.
-                      bindings: {
-                        const SingleActivator(.enter, meta: true): _sendIfReady,
-                        const SingleActivator(.enter, control: true): _sendIfReady,
-                      },
-                      child: Written(
-                        _text,
-                        name: widget.hint,
-                        builder: (direction) => TextField(
-                          controller: _text,
-                          textDirection: direction,
-                          focusNode: _focus,
-                          onChanged: (text) {
-                            if (text.isNotEmpty) widget.onTyping?.call();
-                          },
-                          minLines: 1,
-                          // Of the largest text, six would leave no room above the keyboard.
-                          maxLines: (176 / MediaQuery.textScalerOf(context).scale(22))
-                              .floor()
-                              .clamp(1, 6),
-                          autofocus: widget.autofocus || widget.onCancelEdit != null,
-                          // Only while a changed message is saved: this closes the keyboard.
-                          readOnly: widget.busy && widget.onCancelEdit != null,
-                          textCapitalization: .sentences,
-                          enableInlinePrediction: true,
-                          contentInsertionConfiguration: widget.onPicture == null
-                              ? null
-                              : ContentInsertionConfiguration(
-                                  onContentInserted: (content) =>
-                                      unawaited(_paste(keyboardPicture(content))),
-                                ),
-                          contextMenuBuilder: (context, box) => formatMenu(
-                            context,
-                            box,
-                            onPicture: _copied && widget.onPicture != null
-                                ? () => unawaited(_paste(copiedPicture()))
-                                : null,
-                          ),
-                          decoration: InputDecoration(hintText: widget.hint, hintMaxLines: 1),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                ValueListenableBuilder(
-                  valueListenable: _text,
-                  builder: (context, value, _) {
-                    final ready = !widget.busy && _ready(value.text);
-                    return _SendButton(
-                      saves: widget.onCancelEdit != null,
-                      busy: widget.busy,
-                      onSend: ready ? _send : null,
-                      onLater: ready && widget.onSendLater != null && !isCommand(text: value.text)
-                          ? () => widget.onSendLater!(value.text)
-                          : null,
-                      laterLabel: widget.laterLabel,
-                    );
-                  },
-                ),
-              ],
-            ),
-            AnimatedSize(
-              duration: MediaQuery.reduceMotionOf(context) ? .zero : Durations.short4,
-              curve: Easing.standard,
-              alignment: .topCenter,
-              // On its side a phone has no room for them.
-              child: _inside && MediaQuery.heightOf(context) > 500
-                  ? _tools(context)
-                  : const SizedBox(width: .infinity),
-            ),
-          ],
+              AnimatedSize(
+                duration: MediaQuery.reduceMotionOf(context) ? .zero : Durations.short4,
+                curve: Easing.standard,
+                alignment: .topCenter,
+                // On its side a phone has no room for them.
+                child: _inside && !low ? _tools(context) : const SizedBox(width: .infinity),
+              ),
+            ],
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 
   /// Right above the keyboard: what can go in the message, or how it can look.
   Widget _tools(BuildContext context) {
