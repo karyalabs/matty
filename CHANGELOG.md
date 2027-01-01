@@ -36,6 +36,8 @@ Fixed, Removed.
 - The AD/LDAP field on the sign-in page has the name your admin gave it, such as "Employee number".
 - When an admin changes what you may do, such as making you a team admin or a channel read-only, Matty follows at once. Before, it took a restart.
 - A message that deletes itself opens and goes on all your devices together.
+- **Recent mentions** lists the messages that mention you in all your teams, newest first. It only looked at the team you were in, and stopped after 60.
+- **Saved** holds your 1,000 newest saved messages. It stopped after 60.
 
 ## [1.8.0] - 2027-01-01
 

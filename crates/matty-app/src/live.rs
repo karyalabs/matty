@@ -366,6 +366,8 @@ struct View {
     /// The search's last page asked for, whether another may follow, and
     /// whether it is on its way.
     search_page: (u32, bool, bool),
+    /// The same for Recent mentions.
+    listing_page: (u32, bool, bool),
     /// The files the search on screen found (#207).
     search_files: Arc<[FileInfo]>,
     /// Searches cover every team the user is on, not just the shown one.
@@ -2852,7 +2854,7 @@ impl Live {
         });
     }
 
-    /// Loads the shown team's recent mentions of the user: an "or" search
+    /// Loads the recent mentions of the user in every team: an "or" search
     /// for their mention keys, as the webapp does. They come as
     /// [`Update::listing`].
     pub fn show_mentions(&mut self) {
@@ -2860,10 +2862,67 @@ impl Live {
             return;
         };
         self.show_listing(Listing::Mentions {
-            team_id,
+            team_id: if self.teams.len() > 1 {
+                String::new()
+            } else {
+                team_id
+            },
             terms: self.prefs.keys.search_terms(),
             page: 0,
         });
+    }
+
+    /// Asks for the next page of Recent mentions; the pane shows what this
+    /// returns meanwhile.
+    pub fn more_mentions(&mut self) -> Option<crate::right_pane::RightPaneContent> {
+        let (page, more, loading) = self.view.listing_page;
+        let Some((Listing::Mentions { team_id, terms, .. }, Some(_))) = &self.view.listing else {
+            return None;
+        };
+        if !more || loading {
+            return None;
+        }
+        self.send(Command::LoadListing(Listing::Mentions {
+            team_id: team_id.clone(),
+            terms: terms.clone(),
+            page: page + 1,
+        }));
+        self.view.listing_page.2 = true;
+        self.listing_content()
+    }
+
+    /// Takes in a page of the mentions shown. A newest page that comes again,
+    /// as a new mention makes it, keeps the older ones that were loaded; new
+    /// mentions also move some to later pages, which then repeat them.
+    fn take_mentions(&mut self, page: u32, posts: &Arc<[ServerPost]>) {
+        let Some((_, shown)) = self.view.listing.as_mut() else {
+            return;
+        };
+        let full = posts.len() >= matty_sync::LISTING_PAGE as usize;
+        let loaded = shown.take().unwrap_or_else(|| Arc::from(Vec::new()));
+        let (pages, more, loading) = self.view.listing_page;
+        if page == 0 && (pages == 0 || !full) {
+            self.view.listing_page = (0, full, false);
+            *shown = Some(posts.clone());
+            return;
+        }
+        let (first, then) = if page == 0 {
+            (posts, &loaded)
+        } else {
+            (&loaded, posts)
+        };
+        let last = first.last().map_or(i64::MAX, |post| post.create_at);
+        let older: Vec<ServerPost> = then
+            .iter()
+            .filter(|post| post.create_at <= last && first.iter().all(|seen| seen.id != post.id))
+            .cloned()
+            .collect();
+        self.view.listing_page = if page == 0 {
+            (pages, more, loading)
+        } else {
+            (page, full && !older.is_empty(), false)
+        };
+        *shown = Some(first.iter().cloned().chain(older).collect());
     }
 
     /// Loads the unread digest (#223): the first unread posts of each of
@@ -2877,6 +2936,7 @@ impl Live {
 
     fn show_listing(&mut self, listing: Listing) {
         self.view.listing = Some((listing.clone(), None));
+        self.view.listing_page = (0, false, false);
         self.send(Command::LoadListing(listing));
     }
 
@@ -3002,7 +3062,10 @@ impl Live {
         Some(match &listing {
             Listing::Saved => RightPaneContent::Saved(listed),
             Listing::EditHistory { .. } => RightPaneContent::EditHistory(listed),
-            Listing::Mentions { .. } => RightPaneContent::Mentions(listed),
+            Listing::Mentions { .. } => RightPaneContent::Mentions {
+                posts: listed,
+                more: self.view.listing_page.1.then_some(self.view.listing_page.2),
+            },
             Listing::Unreads { .. } => RightPaneContent::Unreads(listed),
             // One channel's pins, named in the pane's header only.
             Listing::Pinned { channel_id } => RightPaneContent::Pinned {
@@ -4945,7 +5008,25 @@ impl Live {
                     .map(|shown| (SharedString::from(channel_id.clone()), shown));
             }
             ChangeSet::Listing { listing, posts } => {
-                if let Some((asked, shown)) = self.view.listing.as_mut()
+                if let Listing::Mentions {
+                    team_id,
+                    terms,
+                    page,
+                } = listing
+                    && let Some((
+                        Listing::Mentions {
+                            team_id: in_team,
+                            terms: keys,
+                            ..
+                        },
+                        _,
+                    )) = &self.view.listing
+                    && in_team == team_id
+                    && keys == terms
+                {
+                    self.take_mentions(*page, posts);
+                    update.listing = self.listing_content();
+                } else if let Some((asked, shown)) = self.view.listing.as_mut()
                     && asked == listing
                 {
                     *shown = Some(posts.clone());
@@ -5000,7 +5081,10 @@ impl Live {
                 // Shown as an empty listing rather than loading forever.
                 // An edit history already there stays.
                 let history = failure.action() == Some("load edit history");
-                if let Some((_, shown)) = self.view.listing.as_mut()
+                if std::mem::take(&mut self.view.listing_page.2) {
+                    // Older mentions did not come: those shown stay.
+                    update.listing = self.listing_content();
+                } else if let Some((_, shown)) = self.view.listing.as_mut()
                     && !(history && shown.is_some())
                 {
                     *shown = Some(Arc::from(Vec::new()));
@@ -8396,7 +8480,7 @@ pub(crate) mod tests {
         let update = live.apply(&refused("load recent mentions"));
         assert!(matches!(
             update.listing,
-            Some(crate::right_pane::RightPaneContent::Mentions(ref posts)) if posts.is_empty()
+            Some(crate::right_pane::RightPaneContent::Mentions { ref posts, .. }) if posts.is_empty()
         ));
     }
 
@@ -10093,6 +10177,54 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn mentions_come_from_every_team_page_by_page() {
+        let mut live = live();
+        live.apply(&change::unreads(&["t1", "t2"]));
+        live.show_mentions();
+        let Some((Listing::Mentions { team_id, terms, .. }, _)) = live.view.listing.clone() else {
+            panic!("the mentions listing is asked for");
+        };
+        assert_eq!(team_id, "", "every team's");
+        let page = |page: u32, newest: i64, count: i64| ChangeSet::Listing {
+            listing: Listing::Mentions {
+                team_id: String::new(),
+                terms: terms.clone(),
+                page,
+            },
+            posts: (0..count)
+                .map(|ix| ServerPost {
+                    create_at: newest - ix,
+                    ..written(format!("p{}", newest - ix), "b", "bob", "@ada")
+                })
+                .collect(),
+        };
+        let shown = |update: Option<crate::right_pane::RightPaneContent>| match update {
+            Some(crate::right_pane::RightPaneContent::Mentions { posts, more }) => {
+                (posts.len(), more)
+            }
+            other => panic!("expected the mentions listing, got {other:?}"),
+        };
+        assert_eq!(
+            shown(live.apply(&page(0, 1000, 60)).listing),
+            (60, Some(false))
+        );
+        assert_eq!(shown(live.more_mentions()), (60, Some(true)));
+        assert!(live.more_mentions().is_none(), "once at a time");
+        // A new mention moved one of the first page to the second.
+        assert_eq!(
+            shown(live.apply(&page(1, 941, 60)).listing),
+            (119, Some(false))
+        );
+        // The newest again, with the new one: the older stay.
+        assert_eq!(
+            shown(live.apply(&page(0, 1001, 60)).listing),
+            (120, Some(false))
+        );
+        live.more_mentions();
+        assert_eq!(shown(live.apply(&page(2, 881, 10)).listing), (130, None));
+    }
+
+    #[test]
     fn a_listed_post_follows_its_edit_and_delete_from_any_channel() {
         let mut live = live();
         live.apply(&change::unreads(&["t1"]));
@@ -10106,7 +10238,7 @@ pub(crate) mod tests {
             posts: Arc::from(vec![post("p1", "@ada budget"), post("p2", "@ada lunch")]),
         });
         let bodies = |update: Update| match update.listing {
-            Some(crate::right_pane::RightPaneContent::Mentions(posts)) => posts
+            Some(crate::right_pane::RightPaneContent::Mentions { posts, .. }) => posts
                 .iter()
                 .map(|listed| listed.post.body.to_string())
                 .collect::<Vec<_>>(),
@@ -10127,7 +10259,7 @@ pub(crate) mod tests {
             added,
         };
         let reactions = |update: Update| match update.listing {
-            Some(crate::right_pane::RightPaneContent::Mentions(posts)) => {
+            Some(crate::right_pane::RightPaneContent::Mentions { posts, .. }) => {
                 posts[0].post.reactions.len()
             }
             other => panic!("expected the mentions listing, got {other:?}"),

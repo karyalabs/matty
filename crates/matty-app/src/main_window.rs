@@ -6262,7 +6262,7 @@ impl MainWindow {
 
     fn show_mentions(&mut self, cx: &mut Context<Self>) {
         let posts = in_preview(preview::mentions);
-        self.show_listing(RightPaneContent::Mentions(posts), cx);
+        self.show_listing(RightPaneContent::Mentions { posts, more: None }, cx);
         self.ask_listing(|live| live.show_mentions(), cx);
     }
 
