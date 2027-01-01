@@ -54,7 +54,7 @@ class const AboutScreen({super.key}) extends StatelessWidget {
       (LucideIcons.shieldCheck, 'Privacy policy', pages?.privacy),
     ];
     return Screen(
-      appBar: AppBar(titleSpacing: 0, title: const Text('About Matty'), bottom: const BarLine()),
+      appBar: topBar('About Matty'),
       body: ListView(
         padding: rowsPadding(context),
         children: [

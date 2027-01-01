@@ -20,9 +20,6 @@ import 'src/rust/api/rows.dart';
 import 'theme.dart';
 import 'src/rust/api/teams.dart' as rust;
 
-Future<void> _push(BuildContext context, Widget screen) =>
-    Navigator.push(context, MaterialPageRoute<void>(builder: (_) => screen));
-
 /// The user's teams, to go to one with a tap, and where something is unread.
 class const TeamBar({super.key}) extends StatefulWidget {
   @override
@@ -297,7 +294,7 @@ Future<void> showTeamMenu(BuildContext context) => showSheet(context, (sheet, cl
         (LucideIcons.users, 'People', () => _openPeople(context, team)),
         if (rights.invite) (LucideIcons.userPlus, 'Invite people', () => openInvite(context, team)),
         if (groups != null)
-          (LucideIcons.atSign, 'User groups', () => _push(context, const GroupsScreen())),
+          (LucideIcons.atSign, 'User groups', () => openScreen(context, const GroupsScreen())),
         if (rights.integrate)
           (LucideIcons.webhook, 'Integrations', () => openIntegrations(context, team.id)),
         if (rights.manage)
@@ -456,7 +453,7 @@ class _JoinTeamScreenState extends State<JoinTeamScreen> with Waits, _JoinsTeams
         if ('${team.name} ${team.about}'.toLowerCase().contains(_filter)) team,
     ];
     return Screen(
-      appBar: AppBar(titleSpacing: 0, title: const Text('Join a team')),
+      appBar: topBar('Join a team', line: false),
       body: Column(
         children: [
           SearchBox(
@@ -466,13 +463,13 @@ class _JoinTeamScreenState extends State<JoinTeamScreen> with Waits, _JoinsTeams
           SettingRow(
             LucideIcons.link,
             'Join with an invite link',
-            onTap: () => _push(context, const JoinByLinkScreen()),
+            onTap: () => openScreen(context, const JoinByLinkScreen()),
           ),
           if (Core.of(context).rights.createTeams)
             SettingRow(
               LucideIcons.plus,
               'Create a team',
-              onTap: () => _push(context, const CreateTeamScreen()),
+              onTap: () => openScreen(context, const CreateTeamScreen()),
             ),
           const Divider(),
           Expanded(
@@ -556,7 +553,7 @@ class _JoinByLinkScreenState extends State<JoinByLinkScreen> with Waits, _JoinsT
 
   @override
   Widget build(BuildContext context) => Screen(
-    appBar: AppBar(titleSpacing: 0, title: const Text('Join with a link'), bottom: const BarLine()),
+    appBar: topBar('Join with a link'),
     body: ListView(
       padding: pagePadding(context),
       children: [
@@ -613,7 +610,7 @@ class _CreateTeamScreenState extends State<CreateTeamScreen> with Waits, _JoinsT
 
   @override
   Widget build(BuildContext context) => Screen(
-    appBar: AppBar(titleSpacing: 0, title: const Text('Create a team'), bottom: const BarLine()),
+    appBar: topBar('Create a team'),
     body: ListView(
       padding: pagePadding(context),
       children: [
@@ -641,7 +638,7 @@ class const TeamSettingsScreen(final TeamTab team, {super.key}) extends Stateful
   State<TeamSettingsScreen> createState() => _TeamSettingsScreenState();
 }
 
-class _TeamSettingsScreenState extends State<TeamSettingsScreen> with Waits, ForAccount {
+class _TeamSettingsScreenState extends State<TeamSettingsScreen> with Waits, ForAccount, Saves {
   static final _longest = rust.longestTeamAbout();
   final _name = TextEditingController();
   final _about = TextEditingController();
@@ -649,7 +646,6 @@ class _TeamSettingsScreenState extends State<TeamSettingsScreen> with Waits, For
 
   /// What the boxes were filled with.
   rust.TeamAbout? _shown;
-  bool _saving = false;
   bool _sendingIcon = false;
 
   @override
@@ -677,24 +673,19 @@ class _TeamSettingsScreenState extends State<TeamSettingsScreen> with Waits, For
   bool get _tooLong => _about.text.trim().characters.length > _longest;
 
   Future<void> _save() async {
-    if (_saving || !mayGo('Change it again.')) return;
+    if (saving || !mayGo('Change it again.')) return;
     final core = Core.read(context);
     final before = _shown;
-    // What was wrong the last time.
-    ScaffoldMessenger.of(context).removeCurrentSnackBar();
-    rust.changeTeam(
-      account: account,
-      teamId: widget.team.id,
-      name: _name.text,
-      about: _about.text,
-      domains: _domains.text,
+    await save(
+      () => !identical(core.teamAbout[widget.team.id], before),
+      () => rust.changeTeam(
+        account: account,
+        teamId: widget.team.id,
+        name: _name.text,
+        about: _about.text,
+        domains: _domains.text,
+      ),
     );
-    setState(() => _saving = true);
-    bool there() => !identical(core.teamAbout[widget.team.id], before);
-    await core.answered(() => !mounted || there(), const Duration(seconds: 30));
-    if (!mounted) return;
-    if (there()) return Navigator.pop(context);
-    setState(() => _saving = false);
   }
 
   /// Changes the icon at once, apart from Save.
@@ -742,18 +733,14 @@ class _TeamSettingsScreenState extends State<TeamSettingsScreen> with Waits, For
   Widget build(BuildContext context) {
     final about = _shown;
     return Screen(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: const Text('Team settings'),
-        bottom: const BarLine(),
+      appBar: topBar(
+        'Team settings',
         actions: [
           ListenableBuilder(
             listenable: Listenable.merge([_name, _about]),
             builder: (context, _) => BarButton(
               'Save',
-              onPressed: about == null || _saving || _nameProblem != null || _tooLong
-                  ? null
-                  : _save,
+              onPressed: about == null || saving || _nameProblem != null || _tooLong ? null : _save,
             ),
           ),
         ],
@@ -870,9 +857,9 @@ class _TeamPeopleScreenState extends State<TeamPeopleScreen> with Waits {
     final core = Core.of(context);
     final rights = core.rights;
     return Screen(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: Text(widget.team.name),
+      appBar: topBar(
+        widget.team.name,
+        line: false,
         actions: [
           if (rights.invite)
             IconButton(
@@ -958,9 +945,9 @@ class _InviteScreenState extends State<InviteScreen> with Waits {
     final found = Core.of(context).invitable[widget.team.id];
     final busy = _adding && !failed;
     return Screen(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: const Text('Invite people'),
+      appBar: topBar(
+        'Invite people',
+        line: false,
         actions: [
           BarButton(
             _chosen.isEmpty ? 'Add' : 'Add ${_chosen.length}',
@@ -986,13 +973,14 @@ class _InviteScreenState extends State<InviteScreen> with Waits {
                   SettingRow(
                     LucideIcons.mail,
                     'Invite by email',
-                    onTap: () => _push(context, InviteByEmailScreen(widget.team)),
+                    onTap: () => openScreen(context, InviteByEmailScreen(widget.team)),
                   ),
                 if (found.guests)
                   SettingRow(
                     LucideIcons.userPlus,
                     'Invite guests by email',
-                    onTap: () => _push(context, InviteByEmailScreen(widget.team, guests: true)),
+                    onTap: () =>
+                        openScreen(context, InviteByEmailScreen(widget.team, guests: true)),
                   ),
                 Expanded(
                   child: PeopleList(
@@ -1101,11 +1089,7 @@ class _InviteByEmailScreenState extends State<InviteByEmailScreen> with Waits, F
 
   @override
   Widget build(BuildContext context) => Screen(
-    appBar: AppBar(
-      titleSpacing: 0,
-      title: Text(widget.guests ? 'Invite guests' : 'Invite by email'),
-      bottom: const BarLine(),
-    ),
+    appBar: topBar(widget.guests ? 'Invite guests' : 'Invite by email'),
     body: ListView(
       keyboardDismissBehavior: .onDrag,
       padding: pagePadding(context),
@@ -1166,9 +1150,9 @@ class _GuestChannelsScreenState extends State<_GuestChannelsScreen> {
     final colors = ColorScheme.of(context);
     final rows = _channels.named(_filter);
     return Screen(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: const Text('Channels for guests'),
+      appBar: topBar(
+        'Channels for guests',
+        line: false,
         actions: [
           BarButton(
             'Done',

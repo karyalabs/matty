@@ -177,7 +177,8 @@ pub fn scheduled_rows() -> Vec<crate::scheduled::Row> {
 /// `login-sso` only offers browser providers. `login-ldap` offers AD/LDAP
 /// beside passwords, `login-mfa` and
 /// `login-mfa-error` show the code step, `login-server` the empty server
-/// step, and `login-version` the server step
+/// step, `login-plain` the same for a server without https, and
+/// `login-version` the server step
 /// refusing a server below the version floor. `sso-waiting` shows the card
 /// waiting for the browser after GitLab, and `sso-expired` the same after
 /// the three minutes ran out.
@@ -224,6 +225,10 @@ pub fn login() -> Option<LoginModel> {
             Some("Sign-in timed out: the browser did not finish within three minutes.".into()),
         ),
         "login-server" | "add-server" => (LoginStep::Server, None),
+        "login-plain" => (
+            LoginStep::Server,
+            Some(crate::t!("login-plain", server = "chat.example.com")),
+        ),
         "login-secret" => (LoginStep::Server, Some(crate::t!("login-secret-needed"))),
         "login-version" => {
             let old = matty_api::UnsupportedVersion {
@@ -239,6 +244,7 @@ pub fn login() -> Option<LoginModel> {
         busy: false,
         error,
         error_at,
+        plain: (value == "login-plain").then(|| "http://chat.example.com".into()),
         notice: None,
         adding: value == "add-server",
     })
