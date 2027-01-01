@@ -42,9 +42,9 @@ class _ThreadsScreenState extends State<ThreadsScreen> {
     // All the unread ones are here, so there is no need for older ones.
     final more = _unread && rows.length >= core.unreadThreads ? null : olderThreads(core);
     return Screen(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: const Text('Threads'),
+      appBar: topBar(
+        'Threads',
+        line: false,
         actions: [
           if (core.unreadThreads > 0)
             const IconButton(
@@ -56,13 +56,10 @@ class _ThreadsScreenState extends State<ThreadsScreen> {
       ),
       body: Column(
         children: [
-          Padding(
-            padding: const .fromLTRB(16, 0, 16, 8),
-            child: ChoiceBar(
-              _unread,
-              choices: const {false: 'All', true: 'Unread'},
-              onChanged: (unread) => setState(() => _unread = unread),
-            ),
+          ChoiceBar(
+            _unread,
+            choices: const {false: 'All', true: 'Unread'},
+            onChanged: (unread) => setState(() => _unread = unread),
           ),
           const Divider(),
           Expanded(
@@ -157,16 +154,13 @@ class _SavedScreenState extends State<SavedScreen> with Waits {
     final saved = Core.of(context).saved;
     final rows = [...?saved?.where((row) => row.done == _done)];
     return Screen(
-      appBar: AppBar(titleSpacing: 0, title: const Text('Saved')),
+      appBar: topBar('Saved', line: false),
       body: Column(
         children: [
-          Padding(
-            padding: const .fromLTRB(16, 0, 16, 8),
-            child: ChoiceBar(
-              _done,
-              choices: const {false: 'To do', true: 'Done'},
-              onChanged: (done) => setState(() => _done = done),
-            ),
+          ChoiceBar(
+            _done,
+            choices: const {false: 'To do', true: 'Done'},
+            onChanged: (done) => setState(() => _done = done),
           ),
           const Divider(),
           Expanded(
@@ -225,7 +219,7 @@ class _PinnedScreenState extends State<PinnedScreen> with Waits {
 
   @override
   Widget build(BuildContext context) => Screen(
-    appBar: AppBar(titleSpacing: 0, title: const Text('Pinned messages'), bottom: const BarLine()),
+    appBar: topBar('Pinned messages'),
     body: switch (Core.of(context).pinned[widget.channel.id]) {
       null => waiting(),
       [] => EmptyPull(
@@ -277,7 +271,7 @@ class _FilesScreenState extends State<FilesScreen> with Waits {
     final files = Core.of(context).files[widget.channel.id];
     final shown = [...?files?.where((file) => file.name.toLowerCase().contains(_filter))];
     return Screen(
-      appBar: AppBar(titleSpacing: 0, title: const Text('Files')),
+      appBar: topBar('Files', line: false),
       body: Column(
         children: [
           SearchBox(
@@ -594,7 +588,7 @@ class _SearchScreenState extends State<SearchScreen> {
     ];
     final channel = rows.where((row) => row.channel.id == _channel).firstOrNull?.channel;
     return Screen(
-      appBar: AppBar(titleSpacing: 0, title: const Text('Search')),
+      appBar: topBar('Search', line: false),
       body: Column(
         children: [
           SearchBox(
@@ -635,13 +629,10 @@ class _SearchScreenState extends State<SearchScreen> {
                   : Column(
                       crossAxisAlignment: .stretch,
                       children: [
-                        Padding(
-                          padding: const .fromLTRB(16, 0, 16, 8),
-                          child: ChoiceBar(
-                            _find,
-                            choices: {for (final find in _Find.values) find: find.label},
-                            onChanged: (find) => setState(() => _find = find),
-                          ),
+                        ChoiceBar(
+                          _find,
+                          choices: {for (final find in _Find.values) find: find.label},
+                          onChanged: (find) => setState(() => _find = find),
                         ),
                         const Divider(),
                         if (_find == .messages || found == null)
@@ -847,24 +838,14 @@ class _DraftsScreenState extends State<DraftsScreen> {
     final waiting = core.scheduled.length;
     final both = waiting > 0 || (core.me?.canSchedule ?? false);
     return Screen(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: const Text('Drafts'),
-        bottom: both ? null : const BarLine(),
-      ),
+      appBar: topBar('Drafts', line: !both),
       body: Column(
         children: [
           if (both) ...[
-            Padding(
-              padding: const .fromLTRB(16, 0, 16, 8),
-              child: ChoiceBar(
-                _scheduled,
-                choices: {
-                  false: 'Drafts',
-                  true: waiting == 0 ? 'Scheduled' : 'Scheduled ($waiting)',
-                },
-                onChanged: (scheduled) => setState(() => _scheduled = scheduled),
-              ),
+            ChoiceBar(
+              _scheduled,
+              choices: {false: 'Drafts', true: waiting == 0 ? 'Scheduled' : 'Scheduled ($waiting)'},
+              onChanged: (scheduled) => setState(() => _scheduled = scheduled),
             ),
             const Divider(),
           ],
@@ -1063,12 +1044,7 @@ Future<void> showPerson(
         SheetAction(
           LucideIcons.idCard,
           'Profile details',
-          onTap: () => close(
-            () => Navigator.push(
-              context,
-              MaterialPageRoute<void>(builder: (_) => DetailsScreen(person)),
-            ),
-          ),
+          onTap: () => close(() => openScreen(context, DetailsScreen(person))),
         ),
       if (person.id != Core.read(context).me?.id) ...[
         SheetAction(
@@ -1228,9 +1204,9 @@ class _NewMessageScreenState extends State<NewMessageScreen> with Waits {
     final all = Core.of(context).people;
     final people = all?.named(_filter) ?? const <PersonRow>[];
     return Screen(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: const Text('New message'),
+      appBar: topBar(
+        'New message',
+        line: false,
         actions: [
           BarButton('Start', onPressed: _opening || !_complete || _chosen.isEmpty ? null : _open),
         ],

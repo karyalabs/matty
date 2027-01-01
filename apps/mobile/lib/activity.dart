@@ -289,13 +289,10 @@ class _ActivityTabState extends State<ActivityTab> {
       body: Column(
         children: [
           if (threads)
-            Padding(
-              padding: const .fromLTRB(16, 0, 16, 8),
-              child: ChoiceBar(
-                _filter,
-                choices: {for (final filter in _Filter.values) filter: filter.label},
-                onChanged: (filter) => setState(() => _filter = filter),
-              ),
+            ChoiceBar(
+              _filter,
+              choices: {for (final filter in _Filter.values) filter: filter.label},
+              onChanged: (filter) => setState(() => _filter = filter),
             ),
           const Divider(),
           Expanded(

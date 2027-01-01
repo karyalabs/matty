@@ -26,7 +26,7 @@ class _DisplayScreenState extends State<DisplayScreen> {
     ValueChanged<T>? change<T>(DisplayChange Function(T) to) =>
         core.online ? (value) => rust.changeDisplay(change: to(value)) : null;
     return Screen(
-      appBar: AppBar(titleSpacing: 0, title: const Text('Display'), bottom: const BarLine()),
+      appBar: topBar('Display'),
       body: Column(
         children: [
           // Says why nothing here can be changed, while it cannot.
@@ -168,7 +168,7 @@ class _ZoneScreenState extends State<ZoneScreen> {
         if (zoneName(zone).toLowerCase().contains(_filter)) zone,
     ];
     return Screen(
-      appBar: AppBar(titleSpacing: 0, title: const Text('Time zone')),
+      appBar: topBar('Time zone', line: false),
       body: Column(
         children: [
           SearchBox(

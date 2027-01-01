@@ -74,8 +74,7 @@ class Commands extends ChangeNotifier {
   /// False when it has to stay in the box, for now or until the server has
   /// taken it.
   bool send(BuildContext context, String text, bool Function(String text) post) {
-    void open(Widget screen) =>
-        unawaited(Navigator.push(context, MaterialPageRoute<void>(builder: (_) => screen)));
+    void open(Widget screen) => unawaited(openScreen(context, screen));
     final step = rust.sendLine(
       account: _core.account,
       channelId: _channel.id,

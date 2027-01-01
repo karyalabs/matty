@@ -496,7 +496,8 @@ class const ChoiceBar<T extends Object>(
     final colors = ColorScheme.of(context);
     final style = TextTheme.of(context).bodySmall!;
     final dark = colors.brightness == .dark;
-    return ConstrainedBox(
+    return Container(
+      margin: const .fromLTRB(16, 0, 16, 8),
       constraints: const BoxConstraints(minHeight: 44),
       child: Stack(
         alignment: .center,
@@ -1160,6 +1161,15 @@ class const BarLine({super.key}) extends StatelessWidget implements PreferredSiz
   Widget build(BuildContext context) => const Divider();
 }
 
+/// The bar of a screen that was opened from another. Without a [line] under it
+/// where what comes next has one of its own.
+AppBar topBar(String title, {bool line = true, List<Widget>? actions}) => AppBar(
+  titleSpacing: 0,
+  title: Text(title),
+  bottom: line ? const BarLine() : null,
+  actions: actions,
+);
+
 /// Says that the server cannot be reached, while it cannot.
 class const OfflineNote({super.key}) extends StatelessWidget {
   @override
@@ -1175,10 +1185,7 @@ class const OfflineNote({super.key}) extends StatelessWidget {
         color: colors.surfaceContainer,
         child: server != null
             ? InkWell(
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(builder: (_) => SecretScreen(server)),
-                ),
+                onTap: () => openScreen(context, SecretScreen(server)),
                 child: Container(
                   width: .infinity,
                   constraints: const BoxConstraints(minHeight: 44),
@@ -1487,6 +1494,9 @@ void say(BuildContext context, String text) => ScaffoldMessenger.of(context)
   ..hideCurrentSnackBar()
   ..showSnackBar(SnackBar(content: Text(text)));
 
+Future<void> openScreen(BuildContext context, Widget screen) =>
+    Navigator.push(context, MaterialPageRoute<void>(builder: (_) => screen));
+
 /// Asks for a list and opens its screen once it is [ready], or takes too long,
 /// or could not be loaded. [Waits] tells the last two apart. A second tap
 /// meanwhile does nothing.
@@ -1546,6 +1556,26 @@ mixin Waits<T extends StatefulWidget> on State<T> {
   Widget waiting() => _gaveUp
       ? const EmptyNote('This could not be loaded. Go back and try again.')
       : const Center(child: CircularProgressIndicator.adaptive());
+}
+
+/// A form that closes once the server has what it sent.
+mixin Saves<T extends StatefulWidget> on State<T> {
+  bool saving = false;
+
+  /// Sends the change, unless it is [there] already, and closes the form. It
+  /// stays when the server refuses the change or does not answer.
+  Future<void> save(bool Function() there, void Function() send) async {
+    // What was wrong the last time.
+    ScaffoldMessenger.of(context).removeCurrentSnackBar();
+    if (!there()) {
+      send();
+      setState(() => saving = true);
+      await Core.read(context).answered(() => !mounted || there(), const Duration(seconds: 30));
+      if (!mounted) return;
+      if (!there()) return setState(() => saving = false);
+    }
+    Navigator.pop(context);
+  }
 }
 
 /// A value the server keeps. It changes at the touch, and back when the server

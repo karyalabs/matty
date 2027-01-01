@@ -30,7 +30,7 @@ Future<void> openMyNotify(BuildContext context) async {
     }
   }
   if (!context.mounted) return;
-  await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const MyNotifyScreen()));
+  await openScreen(context, const MyNotifyScreen());
 }
 
 /// What keeps notifications from this phone, and what to do about it.
@@ -139,7 +139,7 @@ class _MyNotifyScreenState extends State<MyNotifyScreen> {
     final me = _me = Core.of(context).me ?? _me;
     final notify = me.notify;
     return Screen(
-      appBar: AppBar(titleSpacing: 0, title: const Text('Notifications'), bottom: const BarLine()),
+      appBar: topBar('Notifications'),
       body: ListView(
         keyboardDismissBehavior: .onDrag,
         padding: rowsPadding(context),
@@ -223,10 +223,7 @@ class _MyNotifyScreenState extends State<MyNotifyScreen> {
               LucideIcons.replyDir,
               'Automatic reply',
               value: reply.on_ ? 'On' : 'Off',
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute<void>(builder: (_) => AutoReplyScreen(reply)),
-              ),
+              onTap: () => openScreen(context, AutoReplyScreen(reply)),
             ),
           ],
           const Divider(),
@@ -266,19 +263,13 @@ class _MyNotifyScreenState extends State<MyNotifyScreen> {
             LucideIcons.messageSquareOff,
             'Muted words',
             value: _count(choices.mutedWords().length),
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute<void>(builder: (_) => const MutedWordsScreen()),
-            ),
+            onTap: () => openScreen(context, const MutedWordsScreen()),
           ),
           SettingRow(
             LucideIcons.eyeOff,
             'Hidden people',
             value: _count(choices.hiddenPeople().length),
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute<void>(builder: (_) => const HiddenPeopleScreen()),
-            ),
+            onTap: () => openScreen(context, const HiddenPeopleScreen()),
           ),
           if (notify.toPhones) ...[
             const Divider(),
@@ -347,10 +338,8 @@ class _AutoReplyScreenState extends State<AutoReplyScreen> with ForAccount {
 
   @override
   Widget build(BuildContext context) => Screen(
-    appBar: AppBar(
-      titleSpacing: 0,
-      title: const Text('Automatic reply'),
-      bottom: const BarLine(),
+    appBar: topBar(
+      'Automatic reply',
       actions: [
         ValueListenableBuilder(
           valueListenable: _message,
@@ -413,7 +402,7 @@ class _MutedWordsScreenState extends State<MutedWordsScreen> with ForAccount {
   Widget build(BuildContext context) {
     Core.of(context);
     return Screen(
-      appBar: AppBar(titleSpacing: 0, title: const Text('Muted words'), bottom: const BarLine()),
+      appBar: topBar('Muted words'),
       body: ListView(
         keyboardDismissBehavior: .onDrag,
         padding: rowsPadding(context),
@@ -444,7 +433,7 @@ class const HiddenPeopleScreen({super.key}) extends StatelessWidget {
     Core.of(context);
     final people = choices.hiddenPeople();
     return Screen(
-      appBar: AppBar(titleSpacing: 0, title: const Text('Hidden people'), bottom: const BarLine()),
+      appBar: topBar('Hidden people'),
       body: people.isEmpty
           ? const EmptyNote('Nobody is hidden. You can hide someone in their profile.')
           : ListView(

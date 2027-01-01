@@ -103,18 +103,12 @@ class _BrowseScreenState extends State<BrowseScreen> with Waits {
       for (final (row, _) in channelsFound(listed, _filter, purposes: true)) byId[row.id]!,
     ];
     return Screen(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: const Text('Browse channels'),
+      appBar: topBar(
+        'Browse channels',
+        line: false,
         actions: [
           if (core.rights.createPublic || core.rights.createPrivate)
-            BarButton(
-              'Create',
-              onPressed: () => Navigator.push(
-                context,
-                MaterialPageRoute<void>(builder: (_) => const CreateChannelScreen()),
-              ),
-            ),
+            BarButton('Create', onPressed: () => openScreen(context, const CreateChannelScreen())),
         ],
       ),
       body: Column(
@@ -123,13 +117,10 @@ class _BrowseScreenState extends State<BrowseScreen> with Waits {
             'Search channels',
             onChanged: (text) => setState(() => _filter = text.toLowerCase()),
           ),
-          Padding(
-            padding: const .fromLTRB(16, 0, 16, 8),
-            child: ChoiceBar<_Browsed>(
-              _shown,
-              choices: const {.all: 'All', .notJoined: 'Not joined', .archived: 'Archived'},
-              onChanged: (shown) => setState(() => _shown = shown),
-            ),
+          ChoiceBar<_Browsed>(
+            _shown,
+            choices: const {.all: 'All', .notJoined: 'Not joined', .archived: 'Archived'},
+            onChanged: (shown) => setState(() => _shown = shown),
           ),
           const Divider(),
           Expanded(
@@ -283,10 +274,8 @@ class _CreateChannelScreenState extends State<CreateChannelScreen> with ForAccou
 
   @override
   Widget build(BuildContext context) => Screen(
-    appBar: AppBar(
-      titleSpacing: 0,
-      title: const Text('Create channel'),
-      bottom: const BarLine(),
+    appBar: topBar(
+      'Create channel',
       actions: [
         ListenableBuilder(
           listenable: _name,
@@ -464,19 +453,11 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
       null => null,
     };
     return Screen(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: const Text('Details'),
-        bottom: const BarLine(),
+      appBar: topBar(
+        'Details',
         actions: [
           if (about?.canEdit ?? false)
-            BarButton(
-              'Edit',
-              onPressed: () => Navigator.push(
-                context,
-                MaterialPageRoute<void>(builder: (_) => EditChannelScreen(row)),
-              ),
-            ),
+            BarButton('Edit', onPressed: () => openScreen(context, EditChannelScreen(row))),
         ],
       ),
       body: ListView(
@@ -515,11 +496,9 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
                 icon: LucideIcons.search,
                 label: 'Search',
                 on: false,
-                onTap: () => Navigator.push(
+                onTap: () => openScreen(
                   context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => SearchScreen(searchInChannel(channelId: row.id), run: false),
-                  ),
+                  SearchScreen(searchInChannel(channelId: row.id), run: false),
                 ),
               ),
             if (row.kind == .group)
@@ -582,10 +561,7 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
               icon: LucideIcons.bookmark,
               title: 'Bookmarks',
               count: bookmarks.rows.length,
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute<void>(builder: (_) => BookmarksScreen(row.id)),
-              ),
+              onTap: () => openScreen(context, BookmarksScreen(row.id)),
             ),
           const Divider(),
           _More(
@@ -617,10 +593,7 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
               icon: LucideIcons.flag,
               title: 'Channel banner',
               about: banner.enabled ? 'On' : 'Off',
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute<void>(builder: (_) => EditBannerScreen(row.id, banner)),
-              ),
+              onTap: () => openScreen(context, EditBannerScreen(row.id, banner)),
             ),
           if (about?.canConvert ?? false)
             _More(
@@ -818,13 +791,12 @@ class const EditChannelScreen(final ChannelRow channel, {super.key}) extends Sta
   State<EditChannelScreen> createState() => _EditChannelScreenState();
 }
 
-class _EditChannelScreenState extends State<EditChannelScreen> with ForAccount {
+class _EditChannelScreenState extends State<EditChannelScreen> with ForAccount, Saves {
   late final _name = TextEditingController(text: widget.channel.realName);
   late final _purpose = TextEditingController(text: widget.channel.purpose);
   late final _header = TextEditingController(
     text: Core.read(context).about[widget.channel.id]?.header,
   );
-  bool _saving = false;
 
   bool _isSaved(MattyCore core) {
     final row = core.latest(widget.channel);
@@ -843,36 +815,28 @@ class _EditChannelScreenState extends State<EditChannelScreen> with ForAccount {
 
   Future<void> _save() async {
     final core = Core.read(context);
-    // What was wrong the last time.
-    ScaffoldMessenger.of(context).removeCurrentSnackBar();
-    if (!_isSaved(core)) {
-      if (!mayGo('Change it again.')) return;
-      rust.changeChannel(
+    if (!_isSaved(core) && !mayGo('Change it again.')) return;
+    await save(
+      () => _isSaved(core),
+      () => rust.changeChannel(
         account: account,
         channelId: widget.channel.id,
         name: _name.text,
         purpose: _purpose.text,
         header: _header.text,
-      );
-      setState(() => _saving = true);
-      await core.answered(() => !mounted || _isSaved(core), const Duration(seconds: 30));
-      if (!mounted) return;
-      if (!_isSaved(core)) return setState(() => _saving = false);
-    }
-    Navigator.pop(context);
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) => Screen(
-    appBar: AppBar(
-      titleSpacing: 0,
-      title: const Text('Edit channel'),
-      bottom: const BarLine(),
+    appBar: topBar(
+      'Edit channel',
       actions: [
         ListenableBuilder(
           listenable: _name,
           builder: (context, _) =>
-              BarButton('Save', onPressed: _saving || _name.text.trim().isEmpty ? null : _save),
+              BarButton('Save', onPressed: saving || _name.text.trim().isEmpty ? null : _save),
         ),
       ],
     ),
@@ -953,10 +917,7 @@ Future<void> _convertGroup(BuildContext context, ChannelRow group) async {
       "No team has everyone here in it, so this conversation can't become a channel.",
     );
   }
-  await Navigator.push(
-    context,
-    MaterialPageRoute<void>(builder: (_) => ConvertGroupScreen(group, found.teams)),
-  );
+  await openScreen(context, ConvertGroupScreen(group, found.teams));
 }
 
 /// Names the private channel a group message becomes, in one of [teams].
@@ -1005,10 +966,8 @@ class _ConvertGroupScreenState extends State<ConvertGroupScreen> with ForAccount
 
   @override
   Widget build(BuildContext context) => Screen(
-    appBar: AppBar(
-      titleSpacing: 0,
-      title: const Text('Convert to channel'),
-      bottom: const BarLine(),
+    appBar: topBar(
+      'Convert to channel',
       actions: [
         ListenableBuilder(
           listenable: _name,
@@ -1076,7 +1035,7 @@ class const EditBannerScreen(final String channelId, final BannerSettings saved,
   State<EditBannerScreen> createState() => _EditBannerScreenState();
 }
 
-class _EditBannerScreenState extends State<EditBannerScreen> with ForAccount {
+class _EditBannerScreenState extends State<EditBannerScreen> with ForAccount, Saves {
   static const _colors = [
     ('Gray', 0xdddddd),
     ('Red', 0xd24b4e),
@@ -1089,7 +1048,6 @@ class _EditBannerScreenState extends State<EditBannerScreen> with ForAccount {
   late final _text = TextEditingController(text: widget.saved.text);
   late bool _enabled = widget.saved.enabled;
   late int _color = widget.saved.color;
-  bool _saving = false;
 
   bool _isSaved(MattyCore core) =>
       core.about[widget.channelId]?.bannerSettings ==
@@ -1103,21 +1061,15 @@ class _EditBannerScreenState extends State<EditBannerScreen> with ForAccount {
 
   Future<void> _save() async {
     final core = Core.read(context);
-    // What was wrong the last time.
-    ScaffoldMessenger.of(context).removeCurrentSnackBar();
-    if (!_isSaved(core)) {
-      if (!mayGo('Change it again.')) return;
-      rust.changeBanner(
+    if (!_isSaved(core) && !mayGo('Change it again.')) return;
+    await save(
+      () => _isSaved(core),
+      () => rust.changeBanner(
         account: account,
         channelId: widget.channelId,
         banner: BannerSettings(enabled: _enabled, text: _text.text, color: _color),
-      );
-      setState(() => _saving = true);
-      await core.answered(() => !mounted || _isSaved(core), const Duration(seconds: 30));
-      if (!mounted) return;
-      if (!_isSaved(core)) return setState(() => _saving = false);
-    }
-    Navigator.pop(context);
+      ),
+    );
   }
 
   @override
@@ -1127,14 +1079,12 @@ class _EditBannerScreenState extends State<EditBannerScreen> with ForAccount {
       final written = _text.text.trim();
       final colors = ColorScheme.of(context);
       return Screen(
-        appBar: AppBar(
-          titleSpacing: 0,
-          title: const Text('Channel banner'),
-          bottom: const BarLine(),
+        appBar: topBar(
+          'Channel banner',
           actions: [
             BarButton(
               'Save',
-              onPressed: _saving || (_enabled && written.isEmpty) || written.length > 1024
+              onPressed: saving || (_enabled && written.isEmpty) || written.length > 1024
                   ? null
                   : _save,
             ),
@@ -1261,9 +1211,9 @@ class _MembersScreenState extends State<MembersScreen> with Waits {
 
   @override
   Widget build(BuildContext context) => Screen(
-    appBar: AppBar(
-      titleSpacing: 0,
-      title: const Text('Members'),
+    appBar: topBar(
+      'Members',
+      line: false,
       actions: [
         if (Core.of(context).about[widget.channel.id]?.canAdd ?? widget.channel.kind != .group)
           IconButton(
@@ -1308,10 +1258,9 @@ class const AddPeopleScreen(final ChannelRow channel, {super.key}) extends State
   State<AddPeopleScreen> createState() => _AddPeopleScreenState();
 }
 
-class _AddPeopleScreenState extends State<AddPeopleScreen> with Waits {
+class _AddPeopleScreenState extends State<AddPeopleScreen> with Waits, Saves {
   final _chosen = <String>{};
   String _filter = '';
-  bool _adding = false;
 
   Future<void> _add() async {
     final core = Core.read(context);
@@ -1322,25 +1271,18 @@ class _AddPeopleScreenState extends State<AddPeopleScreen> with Waits {
     bool there() =>
         core.latest(channel).members >= count ||
         {...?core.members[channel.id]?.map((person) => person.id)}.containsAll(ids);
-    // What was wrong the last time.
-    ScaffoldMessenger.of(context).removeCurrentSnackBar();
-    unawaited(rust.addMembers(channelId: channel.id, userIds: ids));
-    setState(() => _adding = true);
-    await core.answered(() => !mounted || there(), const Duration(seconds: 30));
-    if (!mounted) return;
-    if (there()) return Navigator.pop(context);
-    setState(() => _adding = false);
+    await save(there, () => rust.addMembers(channelId: channel.id, userIds: ids));
   }
 
   @override
   Widget build(BuildContext context) => Screen(
-    appBar: AppBar(
-      titleSpacing: 0,
-      title: const Text('Add people'),
+    appBar: topBar(
+      'Add people',
+      line: false,
       actions: [
         BarButton(
           _chosen.isEmpty ? 'Add' : 'Add ${_chosen.length}',
-          onPressed: _adding || _chosen.isEmpty ? null : _add,
+          onPressed: saving || _chosen.isEmpty ? null : _add,
         ),
       ],
     ),

@@ -15,9 +15,6 @@ import 'parts.dart';
 import 'src/rust/api/account.dart' as rust;
 import 'welcome.dart';
 
-void _push(BuildContext context, Widget screen) =>
-    Navigator.push(context, MaterialPageRoute<void>(builder: (_) => screen));
-
 /// Asks for one more server, over the whole screen.
 Future<void> openSignIn(BuildContext context) => Navigator.of(
   context,
@@ -77,7 +74,7 @@ class _ServerScreenState extends State<ServerScreen> with _Asks {
       case rust.ServerAnswer_Found(:final server):
         final core = Core.read(context);
         problem = await core.guard.admit(server.rules, server.host, server.address);
-        if (problem == null && mounted) _push(context, SignInScreen(server));
+        if (problem == null && mounted) openScreen(context, SignInScreen(server));
       case rust.ServerAnswer_Failed(:final message):
         problem = message;
     }
@@ -273,7 +270,7 @@ class _SignInScreenState extends State<SignInScreen> with _Asks {
         TextInput.finishAutofillContext();
         await _enter(context, account);
       case rust.SignInAnswer_NeedsCode():
-        _push(context, CodeScreen(_server, onCode: _signIn));
+        openScreen(context, CodeScreen(_server, onCode: _signIn));
       case rust.SignInAnswer_WrongPassword(:final message):
         _wrong = true;
         problem = message;
@@ -307,7 +304,7 @@ class _SignInScreenState extends State<SignInScreen> with _Asks {
       SheetAction(
         LucideIcons.keyRound,
         'Use a personal access token',
-        onTap: () => close(() => _push(this.context, TokenScreen(_server))),
+        onTap: () => close(() => openScreen(this.context, TokenScreen(_server))),
       ),
       if (_server.signUp case final page?)
         SheetAction(
@@ -397,7 +394,7 @@ class _SignInScreenState extends State<SignInScreen> with _Asks {
                   ],
                 ),
                 TextButton(
-                  onPressed: busy ? null : () => _push(context, TokenScreen(_server)),
+                  onPressed: busy ? null : () => openScreen(context, TokenScreen(_server)),
                   child: const Text('Use a personal access token', textAlign: .center),
                 ),
                 if (_server.signUp case final page?)
