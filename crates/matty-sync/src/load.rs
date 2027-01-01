@@ -1209,7 +1209,7 @@ pub(crate) const MAX_GAP_MS: i64 = 6 * 60 * 60 * 1000;
 /// times a post before it sends it, so one with an earlier time can come later,
 /// and is missed when the socket drops between the two. Of what comes from
 /// before the last change, the cache takes only what it lacks.
-const SINCE_OVERLAP_MS: i64 = 10 * 1000;
+pub(crate) const SINCE_OVERLAP_MS: i64 = 10 * 1000;
 /// Posts in the page that replaces a channel's cache after a long gap.
 pub(crate) const RESET_PAGE: u32 = 60;
 

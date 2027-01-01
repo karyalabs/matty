@@ -606,6 +606,130 @@ async fn a_message_sent_twice_is_not_taken_for_the_first_after_a_reconnect() {
     assert_eq!(first.pending_post_id, format!("{ME}:1"));
 }
 
+/// A reply whose delete was missed no longer counts, and its event, when it
+/// comes after all, does not take away another.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reply_deleted_before_the_last_post_seen_counts_no_more() {
+    let town = Town::new(1).await;
+    let (sync, changes) = town.launch(&["c000"]).await;
+    let reply = |id: &str, at| Post {
+        root_id: "root".into(),
+        ..post(id, "c000", at)
+    };
+    town.live(post("root", "c000", 100_000)).await;
+    town.live(reply("stays", 100_500)).await;
+    town.live(reply("gone", 101_000)).await;
+    town.live(post("seen", "c000", 102_000)).await;
+    town.change("c000", |posts| {
+        let gone = posts.get_mut("gone").unwrap();
+        (gone.delete_at, gone.update_at) = (101_900, 101_900);
+    });
+    reconnect(&sync, &changes).await;
+    let store = Store::open(&town.cache()).unwrap();
+    let count = || {
+        let root = posts::post(store.conn(), "root").unwrap();
+        root.unwrap().reply_count
+    };
+    assert!(until(async || count() == 1).await);
+
+    let deleted = Post {
+        delete_at: 101_900,
+        ..reply("gone", 101_000)
+    };
+    let data = json!({"post": json!(deleted).to_string()});
+    town.events
+        .send(json!({"event": "post_deleted", "data": data}))
+        .unwrap();
+    town.live(post("after", "c000", 103_000)).await;
+    town.quit(sync, changes).await;
+    assert_eq!(count(), 1);
+}
+
+/// An answer from before a reply was deleted does not count it again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reply_deleted_after_the_answer_stays_uncounted() {
+    let town = Town::new(1).await;
+    let (sync, changes) = town.launch(&["c000"]).await;
+    let reply = Post {
+        root_id: "root".into(),
+        ..post("reply", "c000", 101_000)
+    };
+    town.live(post("root", "c000", 100_000)).await;
+    town.live(reply.clone()).await;
+    town.change("c000", |posts| {
+        let root = posts.get_mut("root").unwrap();
+        (root.reply_count, root.update_at) = (1, 101_000);
+    });
+    town.asked();
+    town.slow.store(true, Ordering::Relaxed);
+    sync.send(Command::Reconnect);
+    assert!(until(async || town.asked() == ["c000"]).await);
+    assert!(until(async || town.sockets.load(Ordering::Relaxed) > 1).await);
+
+    let deleted = Post {
+        delete_at: 102_000,
+        ..reply
+    };
+    let data = json!({"post": json!(deleted).to_string()});
+    town.events
+        .send(json!({"event": "post_deleted", "data": data}))
+        .unwrap();
+    wait_for!(changes, ChangeSet::Connection(Connection::Resynced));
+    town.quit(sync, changes).await;
+    let store = Store::open(&town.cache()).unwrap();
+    let root = posts::post(store.conn(), "root").unwrap().unwrap();
+    assert_eq!(root.reply_count, 0);
+}
+
+/// An old post that the cache does not have comes again for its new reply. It
+/// is not stored: scrolling up would start at it and skip what came after it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_old_post_with_a_new_reply_makes_no_gap() {
+    let town = Town::new(1).await;
+    let (sync, changes) = town.launch(&["c000"]).await;
+    town.live(Post {
+        root_id: "root".into(),
+        ..post("reply", "c000", 200_000)
+    })
+    .await;
+    town.add(Post {
+        update_at: 200_000,
+        reply_count: 1,
+        ..post("root", "c000", 500)
+    });
+    reconnect(&sync, &changes).await;
+    town.quit(sync, changes).await;
+    let store = Store::open(&town.cache()).unwrap();
+    assert!(!posts::exists(store.conn(), "root").unwrap());
+    assert!(posts::exists(store.conn(), "reply").unwrap());
+}
+
+/// A missed edit changes the words, and not which unsent message it was.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_missed_edit_keeps_the_id_a_message_was_sent_with() {
+    let town = Town::new(1).await;
+    let (sync, changes) = town.launch(&["c000"]).await;
+    let sent = Post {
+        user_id: ME.into(),
+        pending_post_id: format!("{ME}:1"),
+        ..post("mine", "c000", 199_000)
+    };
+    town.live(sent).await;
+    town.live(post("seen", "c000", 200_000)).await;
+    town.change("c000", |posts| {
+        let mine = posts.get_mut("mine").unwrap();
+        mine.pending_post_id.clear();
+        mine.message = "fixed".into();
+        (mine.edit_at, mine.update_at) = (199_900, 199_900);
+    });
+    reconnect(&sync, &changes).await;
+    town.quit(sync, changes).await;
+    let store = Store::open(&town.cache()).unwrap();
+    let mine = posts::post(store.conn(), "mine").unwrap().unwrap();
+    assert_eq!(mine.message, "fixed");
+    assert_eq!(mine.pending_post_id, format!("{ME}:1"));
+}
+
 /// A delete does not move a channel's time, so nothing tells Matty of one it
 /// missed. A restart, a reconnect and a post that arrives before the channel
 /// opens all leave that to find.
