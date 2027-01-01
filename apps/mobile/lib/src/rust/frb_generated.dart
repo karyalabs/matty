@@ -14559,11 +14559,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Webhook dco_decode_webhook(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 2)
-      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
     return Webhook(
       icon: dco_decode_opt_String(arr[0]),
-      madeBy: dco_decode_String(arr[1]),
+      emojiName: dco_decode_String(arr[1]),
+      emoji: dco_decode_String(arr[2]),
+      madeBy: dco_decode_String(arr[3]),
     );
   }
 
@@ -19621,8 +19623,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Webhook sse_decode_webhook(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_icon = sse_decode_opt_String(deserializer);
+    var var_emojiName = sse_decode_String(deserializer);
+    var var_emoji = sse_decode_String(deserializer);
     var var_madeBy = sse_decode_String(deserializer);
-    return Webhook(icon: var_icon, madeBy: var_madeBy);
+    return Webhook(
+      icon: var_icon,
+      emojiName: var_emojiName,
+      emoji: var_emoji,
+      madeBy: var_madeBy,
+    );
   }
 
   @protected
@@ -24039,6 +24048,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_webhook(Webhook self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_opt_String(self.icon, serializer);
+    sse_encode_String(self.emojiName, serializer);
+    sse_encode_String(self.emoji, serializer);
     sse_encode_String(self.madeBy, serializer);
   }
 

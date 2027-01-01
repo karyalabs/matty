@@ -1594,6 +1594,11 @@ pub struct ActivityRow {
 pub struct Webhook {
     /// The address of its picture, which `load_icon` takes, if it has one.
     pub icon: Option<String>,
+    /// The name of the emoji it chose as its picture instead, or empty.
+    pub emoji_name: String,
+    /// The character for that. Empty for a custom emoji, whose picture
+    /// `CoreEvent::CustomEmoji` has.
+    pub emoji: String,
     /// The username of the person who made it, or empty until known.
     pub made_by: String,
 }

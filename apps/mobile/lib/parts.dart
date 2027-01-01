@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'core.dart';
 import 'direction.dart';
+import 'emoji.dart' show EmojiGlyph;
 import 'files.dart';
 import 'form.dart';
 import 'sign_in.dart';
@@ -35,23 +36,31 @@ class const Avatar({
       #picture,
       (core) => switch (webhook) {
         null => core.avatar(userId),
+        Webhook(:final emojiName) when core.customEmoji.containsKey(emojiName) =>
+          core.customEmoji[emojiName],
         final webhook => core.icon(webhook),
       },
     );
     final without = ColoredBox(
       color: colors.surfaceContainer,
       child: Center(
-        child: webhook != null
-            ? Icon(LucideIcons.webhook, size: size * .56, color: colors.onSurfaceVariant)
-            : Text(
-                initials(name),
-                textScaler: .noScaling,
-                style: TextStyle(
-                  fontSize: size * .36,
-                  fontWeight: .w600,
-                  color: colors.onSurfaceVariant,
-                ),
-              ),
+        child: switch (webhook) {
+          Webhook(:final emojiName, :final emoji) when emoji.isNotEmpty => EmojiGlyph(
+            name: emojiName,
+            emoji: emoji,
+            size: size * .56,
+          ),
+          _? => Icon(LucideIcons.webhook, size: size * .56, color: colors.onSurfaceVariant),
+          null => Text(
+            initials(name),
+            textScaler: .noScaling,
+            style: TextStyle(
+              fontSize: size * .36,
+              fontWeight: .w600,
+              color: colors.onSurfaceVariant,
+            ),
+          ),
+        },
       ),
     );
     return ExcludeSemantics(

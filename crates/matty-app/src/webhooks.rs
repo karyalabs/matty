@@ -7,6 +7,7 @@ use gpui_icons::LucideIcon;
 use gpui_kit::{App, IntoElement, ParentElement as _, SharedString, Styled as _, div};
 use matty_model::authors;
 
+use crate::emoji;
 use crate::style::{self, TypeStyleExt as _, id, metrics, muted_icon, row, scaled};
 use crate::t;
 use crate::ui::{
@@ -70,6 +71,8 @@ pub fn card(
 pub struct Webhook {
     /// The icon the webhook posted with, when it gave one.
     pub icon_url: Option<SharedString>,
+    /// The emoji it chose as its picture instead, by name.
+    pub icon_emoji: Option<SharedString>,
 }
 
 impl Webhook {
@@ -78,12 +81,13 @@ impl Webhook {
     pub fn of(post: &matty_api::models::Post) -> Option<Self> {
         authors::from_webhook(post).then(|| Self {
             icon_url: authors::webhook_icon(post).map(|url| url.to_owned().into()),
+            icon_emoji: authors::webhook_emoji(post).map(|name| name.to_owned().into()),
         })
     }
 }
 
 /// The avatar of a webhook's post, `id` naming it: its icon once loaded,
-/// else the webhook glyph over gpuicn's empty avatar.
+/// else its emoji or the webhook glyph over gpuicn's empty avatar.
 pub fn avatar(
     id: SharedString,
     webhook: &Webhook,
@@ -101,15 +105,18 @@ pub fn avatar(
         return avatar.image(source).into_any_element();
     }
     let theme = UiTheme::read(cx);
+    let drawn = |name: &&SharedString| {
+        emoji::glyph(name).is_some() || emoji::custom_source(name, cx).is_some()
+    };
+    let inside = match webhook.icon_emoji.as_ref().filter(drawn) {
+        Some(name) => crate::custom_status::emoji(name, theme.space(5.), cx),
+        None => muted_icon(LucideIcon::Webhook, metrics::ICON, theme).into_any_element(),
+    };
     div()
         .relative()
         .flex_shrink_0()
         .child(avatar)
-        .child(div().absolute().inset_0().centered().child(muted_icon(
-            LucideIcon::Webhook,
-            metrics::ICON,
-            theme,
-        )))
+        .child(div().absolute().inset_0().centered().child(inside))
         .into_any_element()
 }
 
@@ -135,7 +142,20 @@ mod tests {
                 "override_icon_url": "https://ci.example.com/bot.png"
             }))),
             Some(Webhook {
-                icon_url: Some("https://ci.example.com/bot.png".into())
+                icon_url: Some("https://ci.example.com/bot.png".into()),
+                icon_emoji: None,
+            })
+        );
+        // An emoji, which the server turns into a path of its own.
+        assert_eq!(
+            Webhook::of(&post(json!({
+                "from_webhook": "true",
+                "override_icon_emoji": ":rocket:",
+                "override_icon_url": "/static/emoji/1f680.png"
+            }))),
+            Some(Webhook {
+                icon_url: None,
+                icon_emoji: Some("rocket".into()),
             })
         );
         // Not a web address: the glyph shows instead.

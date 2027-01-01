@@ -4600,13 +4600,26 @@ class Webhook {
   /// The address of its picture, which `load_icon` takes, if it has one.
   final String? icon;
 
+  /// The name of the emoji it chose as its picture instead, or empty.
+  final String emojiName;
+
+  /// The character for that. Empty for a custom emoji, whose picture
+  /// `CoreEvent::CustomEmoji` has.
+  final String emoji;
+
   /// The username of the person who made it, or empty until known.
   final String madeBy;
 
-  const Webhook({this.icon, required this.madeBy});
+  const Webhook({
+    this.icon,
+    required this.emojiName,
+    required this.emoji,
+    required this.madeBy,
+  });
 
   @override
-  int get hashCode => icon.hashCode ^ madeBy.hashCode;
+  int get hashCode =>
+      icon.hashCode ^ emojiName.hashCode ^ emoji.hashCode ^ madeBy.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -4614,6 +4627,8 @@ class Webhook {
       other is Webhook &&
           runtimeType == other.runtimeType &&
           icon == other.icon &&
+          emojiName == other.emojiName &&
+          emoji == other.emoji &&
           madeBy == other.madeBy;
 }
 

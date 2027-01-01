@@ -33,7 +33,7 @@ use matty_api::{Client, ProfilePatch};
 use matty_markdown::{ImageDimensions, escape_inline};
 use matty_model::acknowledgements::{UNDO_WINDOW_MS, acknowledged, not_acknowledged};
 use matty_model::authors::{
-    AUTO_REPLY, AiGenerated, ai_generated, from_webhook, webhook_icon, webhook_name,
+    AUTO_REPLY, AiGenerated, ai_generated, from_webhook, webhook_emoji, webhook_icon, webhook_name,
 };
 use matty_model::blocks;
 use matty_model::colors;
@@ -4825,8 +4825,11 @@ impl State {
     }
 
     fn webhook(&self, post: &Post) -> Option<Webhook> {
+        let emoji = webhook_emoji(post).unwrap_or_default();
         from_webhook(post).then(|| Webhook {
             icon: webhook_icon(post).map(str::to_owned),
+            emoji_name: emoji.to_owned(),
+            emoji: text::emoji(emoji).unwrap_or_default().to_owned(),
             made_by: (self.users.get(&post.user_id))
                 .map_or_else(String::new, |user| user.username.clone()),
         })
