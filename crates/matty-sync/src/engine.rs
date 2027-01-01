@@ -3415,23 +3415,21 @@ impl Engine {
         let Some((client, user_id)) = self.ask_once(format!("threads/{team_id}")) else {
             return;
         };
+        let stored = posts::cursor(self.store.conn(), &posts::threads_unread_key(&team_id));
+        let unread = matches!(stored, Ok(None));
         let asked = self.thread_words.count;
         let results = self.loaded.clone();
         matty_api::rt::spawn(async move {
-            let changed = load::threads_since(&client, &user_id, &team_id, since).await;
-            let (threads, total) = match changed {
-                Ok(threads) => (threads.threads, Some(threads.total)),
-                Err(error) => {
-                    tracing::debug!(%error, "could not read the thread list");
-                    (Vec::new(), None)
-                }
-            };
-            let _ = results.send(Loaded::Threads {
-                team_id,
-                threads,
-                asked,
-                total,
-            });
+            let plan = (team_id.clone(), since, unread);
+            if let Err(error) = load::thread_list(&client, &user_id, plan, asked, &results).await {
+                tracing::debug!(%error, "could not read the thread list");
+                let _ = results.send(Loaded::Threads {
+                    team_id,
+                    threads: Vec::new(),
+                    asked,
+                    total: None,
+                });
+            }
         });
     }
 
@@ -3446,6 +3444,24 @@ impl Engine {
                 self.fetch_thread_list(team_id, since.and_then(|value| value.parse().ok()));
             }
         }
+        Ok(())
+    }
+
+    /// Reads the thread lists of the teams whose older unread threads are not
+    /// stored, for their badges, where no resync is about to. An open list
+    /// does it by itself.
+    fn count_unread_threads(&self) -> Result<(), StoreError> {
+        let Some(session) = self.session.as_ref().filter(|s| s.collapsed_threads) else {
+            return Ok(());
+        };
+        let conn = self.store.conn();
+        let mut teams = thread_lists(conn, &cached_team_ids(conn)?)?;
+        teams.retain(|(team_id, _, unread)| *unread && !self.open_thread_lists.contains(team_id));
+        let (client, user_id) = (session.client.clone(), session.user_id.clone());
+        let (asked, results) = (self.thread_words.count, self.loaded.clone());
+        matty_api::rt::spawn(async move {
+            load::thread_lists(&client, &user_id, teams, asked, &results).await;
+        });
         Ok(())
     }
 
@@ -4046,13 +4062,7 @@ impl Engine {
         let conn = self.store.conn();
         let teams = cached_team_ids(conn)?;
         let threads = if session.collapsed_threads {
-            teams
-                .iter()
-                .map(|team_id| {
-                    let since = since(conn, &posts::threads_since_key(team_id))?;
-                    Ok((team_id.clone(), since))
-                })
-                .collect::<Result<_, StoreError>>()?
+            thread_lists(conn, &teams)?
         } else {
             Vec::new()
         };
@@ -4598,6 +4608,7 @@ impl Engine {
                     self.resync(false);
                 } else {
                     self.fetch_open_thread_lists()?;
+                    self.count_unread_threads()?;
                 }
             }
             Loaded::Older { channel_id, posts } => {
@@ -5361,11 +5372,42 @@ impl Engine {
                 pages.extra += page.threads.len();
                 pages.total = Some(page.total);
                 pages.complete = page.threads.len() + left_out < THREADS_PAGE as usize;
+                let last = page.threads.iter().map(|thread| thread.last_reply_at).min();
                 let tx = self.store.write()?;
                 self.thread_words
                     .keep(&tx, &team_id, asked, &mut page.threads)?;
                 posts::upsert_threads(&tx, &team_id, &page.threads)?;
+                // The list has no gap down to the last thread of this page.
+                let key = posts::threads_floor_key(&team_id);
+                if let Some(floor) = since(&tx, &key)? {
+                    let last = if pages.complete { Some(0) } else { last };
+                    let floor = last.map_or(floor, |last| last.min(floor));
+                    posts::set_cursor(&tx, &key, &floor.to_string())?;
+                }
                 tx.commit()?;
+            }
+            Loaded::UnreadThreads {
+                team_id,
+                mut threads,
+                asked,
+            } => {
+                let tx = self.store.write()?;
+                let floor = posts::threads_floor_key(&team_id);
+                if !threads.is_empty() && posts::cursor(&tx, &floor)?.is_none() {
+                    // Down to the last one listed now there is no gap.
+                    let listed = posts::threads(&tx, &team_id, false, usize::MAX)?;
+                    let newest = threads.iter().map(|thread| thread.last_reply_at).max();
+                    let last = match listed.last() {
+                        Some(thread) => thread.last_reply_at,
+                        None => newest.unwrap_or(0) + 1,
+                    };
+                    posts::set_cursor(&tx, &floor, &last.to_string())?;
+                }
+                self.thread_words.keep(&tx, &team_id, asked, &mut threads)?;
+                posts::add_unread_threads(&tx, &team_id, &threads)?;
+                posts::set_cursor(&tx, &posts::threads_unread_key(&team_id), "1")?;
+                tx.commit()?;
+                dirty.thread_lists.insert(team_id);
             }
             Loaded::Threads {
                 team_id,
@@ -7012,6 +7054,16 @@ pub(crate) fn cached_team_ids(conn: &Db) -> Result<Vec<String>, StoreError> {
 /// A `since` cursor's time.
 fn since(conn: &Db, key: &str) -> Result<Option<i64>, StoreError> {
     Ok(posts::cursor(conn, key)?.and_then(|value| value.parse().ok()))
+}
+
+/// What to ask for to catch up the teams' thread lists.
+fn thread_lists(conn: &Db, teams: &[String]) -> Result<Vec<load::ThreadListPlan>, StoreError> {
+    let list = |team_id: &String| {
+        let since = since(conn, &posts::threads_since_key(team_id))?;
+        let stored = posts::cursor(conn, &posts::threads_unread_key(team_id))?;
+        Ok((team_id.clone(), since, stored.is_none()))
+    };
+    teams.iter().map(list).collect()
 }
 
 /// A channel the cache never held starts with its first page, which is about
