@@ -9,6 +9,10 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+### Changed
+
+- Screen readers call the reply box in a thread "Reply to thread", so it no longer sounds the same as the channel's message box.
+
 ### Fixed
 
 - A message, reply or edit that was sent at the moment the connection dropped could stay missing. It now comes when the connection is back.
