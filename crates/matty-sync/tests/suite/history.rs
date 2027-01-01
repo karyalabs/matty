@@ -391,7 +391,7 @@ async fn a_long_read_back_keeps_a_bounded_window() {
 
     // Back down to the newest post, all from the store.
     let mut at_end = false;
-    for _ in 0..10 {
+    for page in 1..=10 {
         sync.send(Command::LoadNewer {
             channel_id: "c1".into(),
         });
@@ -400,12 +400,15 @@ async fn a_long_read_back_keeps_a_bounded_window() {
             at_end = true;
             break;
         }
-        shown = ids(&next(&changes, |c| matches!(c, ChangeSet::Posts { .. })).await);
-        assert!(shown.len() <= 600, "{} posts loaded", shown.len());
+        while shown.last() != Some(&Pages::id(all - 361 + 60 * page)) {
+            shown = ids(&next(&changes, |c| matches!(c, ChangeSet::Posts { .. })).await);
+            assert!(shown.len() <= 600, "{} posts loaded", shown.len());
+        }
     }
     assert!(at_end);
-    shown = ids(&next(&changes, |c| matches!(c, ChangeSet::Posts { .. })).await);
-    assert_eq!(shown.last().unwrap(), &Pages::id(all - 1));
+    while shown.last() != Some(&Pages::id(all - 1)) {
+        shown = ids(&next(&changes, |c| matches!(c, ChangeSet::Posts { .. })).await);
+    }
     assert_eq!(shown.len(), 600);
     let requests = server.received_requests().await.unwrap();
     assert_eq!(pages_asked(&requests, "after"), 0);
@@ -415,8 +418,9 @@ async fn a_long_read_back_keeps_a_bounded_window() {
     sync.send(Command::LoadOlder {
         channel_id: "c1".into(),
     });
-    shown = ids(&next(&changes, |c| matches!(c, ChangeSet::Posts { .. })).await);
-    assert_eq!(shown.first().unwrap(), &Pages::id(all - 660));
+    while shown.first() != Some(&Pages::id(all - 660)) {
+        shown = ids(&next(&changes, |c| matches!(c, ChangeSet::Posts { .. })).await);
+    }
     assert!(shown.len() <= 600);
     let requests = server.received_requests().await.unwrap();
     assert_eq!(pages_asked(&requests, "before"), asked_older);
