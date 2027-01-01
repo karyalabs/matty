@@ -52,8 +52,8 @@ use crate::settings::{
 use crate::sidebar::{ChannelKind, ChannelRow, TagLook as _};
 use crate::slash::Local;
 use crate::style::{
-    self, Palette, TypeStyleExt as _, col, ghost_icon, ghost_sm, glyph, id, link_sm, link_xs,
-    metrics, muted_icon, one_line, outline, outline_sm, primary_sm, row, scaled,
+    self, MiddleClick as _, Palette, TypeStyleExt as _, col, ghost_icon, ghost_sm, glyph, id,
+    link_sm, link_xs, metrics, muted_icon, one_line, outline, outline_sm, primary_sm, row, scaled,
 };
 use crate::surface::{PostEvent, PostHost, Surface, choices, sends};
 use crate::system_lines::{Happened, Said};
@@ -728,34 +728,7 @@ pub(crate) struct ChannelQuote(pub Option<(SharedString, String)>);
 
 impl gpui_kit::Global for ChannelQuote {}
 
-/// `body` as a Markdown quote to add after `existing` composer text: each
-/// line marked with `>`, apart from what was there by a blank line, with
-/// a blank line after it for the reply.
-pub(crate) fn quoted(existing: &str, body: &str) -> String {
-    let quote = body
-        .lines()
-        .map(|line| {
-            if line.is_empty() {
-                ">".to_string()
-            } else {
-                format!("> {line}")
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    format!("{}{quote}\n\n", blank_line_after(existing))
-}
-
-/// What sets text added after `existing` apart by a blank line.
-pub(crate) fn blank_line_after(existing: &str) -> &'static str {
-    if existing.trim().is_empty() || existing.ends_with("\n\n") {
-        ""
-    } else if existing.ends_with('\n') {
-        "\n"
-    } else {
-        "\n\n"
-    }
-}
+pub(crate) use matty_model::writing::{blank_line_after, quoted};
 
 /// [`editable`] under the server's limit, now.
 pub(crate) fn editable_now(post: &Post, cx: &App) -> bool {
@@ -3352,7 +3325,7 @@ pub struct ChannelView {
     /// The messages, drawn as a view of their own so that typing, which
     /// redraws the composer and this view, does not lay them out again.
     /// Made at the first render, when this view's entity exists.
-    transcript: Option<Entity<Transcript>>,
+    transcript: Option<Entity<Transcript<Self>>>,
     /// What is over and under the messages, kept while they scroll.
     above: Option<Entity<PanePart<Self>>>,
     below: Option<Entity<PanePart<Self>>>,
@@ -8554,28 +8527,16 @@ impl ChannelView {
         let quiet = theme.colors.muted_foreground;
         let following = summary.following;
         let follow_theme = theme.clone();
-        let (press_id, window_id) = (id.clone(), id.clone());
         let near_id = id.clone();
         row(&theme, 2.)
             .id(id!("post.{id}.thread"))
             // A middle click opens the thread in its own window (#1551),
-            // as one on a sidebar row does for a channel: only a press and
-            // release on the same footer counts.
-            .on_mouse_down(
-                gpui_kit::MouseButton::Middle,
-                cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.middle_down = Some(press_id.clone());
-                }),
-            )
-            .on_mouse_up(
-                gpui_kit::MouseButton::Middle,
-                cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    if this.middle_down.take().as_ref() == Some(&window_id) {
-                        cx.emit(ChannelEvent::OpenThreadWindow(window_id.clone()));
-                    }
-                }),
+            // as one on a sidebar row does for a channel.
+            .on_middle_click(
+                id.clone(),
+                |this| &mut this.middle_down,
+                ChannelEvent::OpenThreadWindow(id.clone()),
+                cx,
             )
             .role(gpui_kit::Role::Button)
             .test_support()
@@ -9399,7 +9360,16 @@ impl Render for ChannelView {
             .transcript
             .get_or_insert_with(|| {
                 let channel = cx.entity();
-                cx.new(|cx| Transcript::new(channel, transcript_gen, cx))
+                let generation = |view: &Self| view.transcript_gen;
+                cx.new(|cx| {
+                    Transcript::new(
+                        channel,
+                        transcript_gen,
+                        generation,
+                        Self::transcript_body,
+                        cx,
+                    )
+                })
             })
             .clone();
         let body = transcript.cached(gpui_kit::StyleRefinement::default().size_full());
@@ -9536,39 +9506,47 @@ pub(crate) fn length_count(len: usize, max: usize, cx: &App) -> Option<gpui_kit:
     })
 }
 
-/// A [`ChannelView`]'s messages as a view of their own, drawn from the
-/// channel view's state. GPUI reuses a cached view's last frame until that
+/// The messages of a channel or a thread as a view of their own, drawn from
+/// the state of the view they are in. GPUI reuses a cached view's last frame until that
 /// view is notified, so this one follows transcript-affecting notifies of
-/// the channel view, skipping composer-only and dialog-only redraws (#818).
-pub struct Transcript {
-    channel: gpui_kit::WeakEntity<ChannelView>,
+/// that view, skipping composer-only and dialog-only redraws (#818).
+pub(crate) struct Transcript<V> {
+    view: gpui_kit::WeakEntity<V>,
     last_gen: u64,
+    body: fn(&mut V, &mut Window, &mut Context<V>) -> gpui_kit::AnyElement,
     _follow: gpui_kit::Subscription,
 }
 
-impl Transcript {
-    fn new(channel: Entity<ChannelView>, last_gen: u64, cx: &mut Context<Self>) -> Self {
+impl<V: 'static> Transcript<V> {
+    /// `generation` counts what `body`, which draws it, depends on in `view`.
+    pub(crate) fn new(
+        view: Entity<V>,
+        last_gen: u64,
+        generation: fn(&V) -> u64,
+        body: fn(&mut V, &mut Window, &mut Context<V>) -> gpui_kit::AnyElement,
+        cx: &mut Context<Self>,
+    ) -> Self {
         Self {
             last_gen,
-            _follow: cx.observe(&channel, |this, channel, cx| {
-                let current = channel.read(cx).transcript_gen;
+            body,
+            _follow: cx.observe(&view, move |this, view, cx| {
+                let current = generation(view.read(cx));
                 if current != this.last_gen {
                     this.last_gen = current;
                     cx.notify();
                 }
             }),
-            channel: channel.downgrade(),
+            view: view.downgrade(),
         }
     }
 }
 
-impl Render for Transcript {
+impl<V: 'static> Render for Transcript<V> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(channel) = self.channel.upgrade() else {
+        let Some(view) = self.view.upgrade() else {
             return div().into_any_element();
         };
-        crate::perf::drew(crate::perf::Drawn::Transcript);
-        channel.update(cx, |this, cx| this.transcript_body(window, cx))
+        view.update(cx, |view, cx| (self.body)(view, window, cx))
     }
 }
 
@@ -9802,6 +9780,7 @@ impl ChannelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
+        crate::perf::drew(crate::perf::Drawn::Transcript);
         let Some(channel) = self.model.clone() else {
             return div().into_any_element();
         };
@@ -10093,16 +10072,6 @@ pub(crate) fn typing_text(names: &[SharedString]) -> String {
     }
 }
 
-/// The hours the official client counts as late where the other person
-/// is: from 10 PM to 6 AM.
-const LATE_FROM: i8 = 22;
-const LATE_UNTIL: i8 = 6;
-
-/// Whether `hour` (0 to 23) is late at night.
-pub(crate) fn late_hour(hour: i8) -> bool {
-    !(LATE_UNTIL..LATE_FROM).contains(&hour)
-}
-
 /// Above a direct message's composer, as the official client: that the
 /// other person is on Do Not Disturb, and the time where they are when it
 /// is late there (#1286). `None` when neither applies, for a bot, and in
@@ -10124,14 +10093,14 @@ fn dm_notes(
     let away = person.presence == crate::sidebar::Presence::OutOfOffice;
     let late = person.time_zone.as_ref().and_then(|zone| {
         let now = jiff::Timestamp::now().to_zoned(jiff::tz::TimeZone::get(zone).ok()?);
-        late_hour(now.hour()).then(|| {
+        matty_model::presence::late_hour(now.hour()).then(|| {
             crate::settings::ClockFormat::current(cx)
                 .format(now.hour() as u16 * 60 + now.minute() as u16)
         })
     });
     let morning = schedule.filter(|_| late.is_some()).and_then(|view| {
         let zone = person.time_zone.as_deref()?;
-        let at = crate::scheduled::their_morning(zone, jiff::Timestamp::now())?;
+        let at = matty_model::presence::their_morning(zone, jiff::Timestamp::now())?;
         let clock = crate::settings::ClockFormat::current(cx);
         let time = crate::scheduled::time_in(zone, at, clock)?;
         Some(
@@ -10805,20 +10774,6 @@ mod tests {
             };
             assert_eq!(matty_markdown::to_plain(&bold).trim(), name, "{header:?}");
         }
-    }
-
-    #[test]
-    fn late_is_from_ten_at_night_until_six_in_the_morning() {
-        let late: Vec<i8> = (0..24).filter(|hour| late_hour(*hour)).collect();
-        assert_eq!(late, [0, 1, 2, 3, 4, 5, 22, 23]);
-    }
-
-    #[test]
-    fn a_quote_marks_each_line_and_leaves_room_to_reply() {
-        assert_eq!(quoted("", "one\n\ntwo"), "> one\n>\n> two\n\n");
-        assert_eq!(quoted("see", "hi"), "\n\n> hi\n\n");
-        assert_eq!(quoted("see\n", "hi"), "\n> hi\n\n");
-        assert_eq!(quoted("> a\n\n", "hi"), "> hi\n\n");
     }
 
     #[test]

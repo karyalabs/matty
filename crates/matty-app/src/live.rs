@@ -512,6 +512,7 @@ impl RefusedIn {
             | "validate an OAuth connection" => Self::Integrations,
             "list your access tokens" // i18n-ignore: an action key
             | "create an access token"
+            | "regenerate an access token"
             | "turn on an access token"
             | "turn off an access token"
             | "delete an access token" => Self::AccessTokens,
@@ -3240,7 +3241,7 @@ impl Live {
 
     /// Stops following what the window showed, as it moves to another
     /// server: the engine runs on for this one's badges (#206).
-    pub fn release(mut self) {
+    pub fn release(&mut self) {
         if let Some(row) = self.view.open.take() {
             self.send(Command::CloseChannel {
                 channel_id: row.id.to_string(),
@@ -3429,12 +3430,18 @@ impl Live {
         update
     }
 
-    /// Reads the thread under `root_id` when the list has it unread, in
-    /// the list too, ahead of sync's answer.
+    /// Reads the thread under `root_id` when the list has it unread, or
+    /// leaves it out as unread, in the list too, ahead of sync's answer.
     fn read_listed(&mut self, root_id: &str) -> bool {
-        let Some((threads, ..)) = &mut self.view.thread_list else {
+        let Some((threads, _, unlisted, ..)) = &mut self.view.thread_list else {
             return false;
         };
+        if unlisted.iter().any(|(id, _)| id == root_id) {
+            let rest = unlisted.iter().filter(|(id, _)| id != root_id);
+            *unlisted = rest.cloned().collect();
+            self.read_thread(root_id);
+            return true;
+        }
         let Some(at) = threads.iter().position(|thread| {
             thread.id == root_id && (thread.unread_replies > 0 || thread.unread_mentions > 0)
         }) else {
@@ -3512,7 +3519,8 @@ impl Live {
     /// The shown team's followed threads as the Threads view lists them;
     /// a thread whose root is not cached yet waits for it.
     fn threads_model(&self) -> ThreadsModel {
-        let Some((threads, roots, more, failed, answered)) = &self.view.thread_list else {
+        let Some((threads, roots, unlisted, more, failed, answered)) = &self.view.thread_list
+        else {
             return ThreadsModel::default();
         };
         let viewer = self.viewer(&self.prefs.keys);
@@ -3530,6 +3538,10 @@ impl Live {
             .collect();
         ThreadsModel {
             threads: rows,
+            unlisted: (
+                unlisted.len(),
+                unlisted.iter().map(|(_, mentions)| mentions).sum(),
+            ),
             loading: !answered,
             more: *more,
             failed: *failed,
@@ -5525,13 +5537,20 @@ impl Live {
                 team_id,
                 threads,
                 roots,
+                unlisted,
                 more,
                 failed,
                 answered,
                 ..
             } if self.team.as_ref() == Some(team_id) => {
-                self.view.thread_list =
-                    Some((threads.clone(), roots.clone(), *more, *failed, *answered));
+                self.view.thread_list = Some((
+                    threads.clone(),
+                    roots.clone(),
+                    unlisted.clone(),
+                    *more,
+                    *failed,
+                    *answered,
+                ));
                 let seen = self.view.seen_thread.take();
                 if self.line_new_replies(seen.as_deref()) {
                     update.thread = self.thread_model();
@@ -6358,12 +6377,13 @@ pub async fn sign_in_with_browser_session(url: String) -> Result<SignedIn, SignI
 }
 
 /// A team's followed threads and their cached root posts, as sync sent
-/// them, then whether more are on the server and whether the last page of
+/// them, then the unread threads it leaves out with their mentions, whether more are on the server and whether the last page of
 /// them failed (#122), and whether the server has answered since the
 /// connection came up.
 type ThreadList = (
     Arc<[matty_model::threads::ThreadSummary]>,
     Arc<[ServerPost]>,
+    Arc<[(String, usize)]>,
     bool,
     bool,
     bool,
@@ -8874,6 +8894,7 @@ pub(crate) mod tests {
             threads: Arc::from(vec![summary("root", 2), summary("gone", 1)]),
             roots: Arc::from(vec![root.clone()]),
             newest: Arc::from(vec![]),
+            unlisted: Arc::from(vec![]),
             more: true,
             failed: false,
             answered: true,

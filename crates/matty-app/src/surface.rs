@@ -3416,6 +3416,15 @@ pub(crate) trait PostHost:
         )
         .child(self.reply_editor.clone());
         let asks = |ask: &str| SharedString::from(format!("{}.{ask}", Self::VIEW));
+        // Each holds a message back: its Cancel leaves it in the composer.
+        let guard = |ask: &str, title, detail, action| Confirm {
+            id: asks(ask),
+            title,
+            detail,
+            cancel: Some(t!("chan-no-file-back")),
+            action,
+            ..Default::default()
+        };
         let (typed, meant) = self.mistyped.clone().unwrap_or_default();
         let as_written = outline(asks("mistyped.as-written"), t!("chan-mistyped-as-written"))
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -3443,14 +3452,12 @@ pub(crate) trait PostHost:
             )
             .into_any_element(),
             // Names the channel by its own name, not one the user gave it.
-            Confirm {
-                id: asks("guard"),
-                title: t!("chan-guard-title", channel = name.to_string()),
+            guard(
+                "guard",
+                t!("chan-guard-title", channel = name.to_string()),
                 detail,
-                cancel: Some(t!("chan-no-file-back")),
-                action: t!("chan-guard-send"),
-                ..Default::default()
-            }
+                t!("chan-guard-send"),
+            )
             .ask(
                 &self.send_guard,
                 window,
@@ -3461,14 +3468,12 @@ pub(crate) trait PostHost:
                 },
             )
             .into_any_element(),
-            Confirm {
-                id: asks("secret"),
-                title: t!("chan-secret-title"),
-                detail: t!("chan-secret-description"),
-                cancel: Some(t!("chan-no-file-back")),
-                action: t!("chan-no-file-send"),
-                ..Default::default()
-            }
+            guard(
+                "secret",
+                t!("chan-secret-title"),
+                t!("chan-secret-description"),
+                t!("chan-no-file-send"),
+            )
             .ask(
                 &self.secret_check,
                 window,
@@ -3479,37 +3484,31 @@ pub(crate) trait PostHost:
                 },
             )
             .into_any_element(),
-            Confirm {
-                id: asks("no-file"),
-                title: t!("chan-no-file-title"),
-                detail: t!("chan-no-file-description"),
-                cancel: Some(t!("chan-no-file-back")),
-                action: t!("chan-no-file-send"),
-                ..Default::default()
-            }
+            guard(
+                "no-file",
+                t!("chan-no-file-title"),
+                t!("chan-no-file-description"),
+                t!("chan-no-file-send"),
+            )
             .ask(&self.no_attachment, window, cx, held(Self::send_checked))
             .into_any_element(),
-            Confirm {
-                id: asks("duplicate"),
-                title: t!("chan-duplicate-title"),
-                detail: t!("chan-duplicate-description"),
-                cancel: Some(t!("chan-no-file-back")),
-                action: t!("chan-duplicate-send"),
-                ..Default::default()
-            }
+            guard(
+                "duplicate",
+                t!("chan-duplicate-title"),
+                t!("chan-duplicate-description"),
+                t!("chan-duplicate-send"),
+            )
             .ask(&self.duplicate, window, cx, held(Self::send_past_duplicate))
             .into_any_element(),
-            Confirm {
-                id: asks("private-link"),
-                title: t!("chan-private-link-title"),
-                detail: t!(
+            guard(
+                "private-link",
+                t!("chan-private-link-title"),
+                t!(
                     "chan-private-link-description",
                     place = self.private_link.clone().unwrap_or_default().to_string()
                 ),
-                cancel: Some(t!("chan-no-file-back")),
-                action: t!("chan-private-link-send"),
-                ..Default::default()
-            }
+                t!("chan-private-link-send"),
+            )
             .ask(
                 &self.private_link_check,
                 window,
@@ -3520,13 +3519,13 @@ pub(crate) trait PostHost:
             // Use @… sends the message with the mention fixed, Send as
             // written sends it as it is, Go back keeps it in the composer.
             Confirm {
-                id: asks("mistyped"),
-                title: t!("chan-mistyped-title", name = meant.clone()),
-                detail: t!("chan-mistyped-description", typed = typed),
-                cancel: Some(t!("chan-no-file-back")),
-                action: t!("chan-mistyped-fix", name = meant),
                 other: Some(as_written.into_any_element()),
-                ..Default::default()
+                ..guard(
+                    "mistyped",
+                    t!("chan-mistyped-title", name = meant.clone()),
+                    t!("chan-mistyped-description", typed = typed),
+                    t!("chan-mistyped-fix", name = meant),
+                )
             }
             .ask(
                 &self.mistyped_check,

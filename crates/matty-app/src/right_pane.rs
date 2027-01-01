@@ -23,7 +23,8 @@ use matty_model::search_terms::{self, DatePreset, Naming, with_date};
 use crate::actions::{self, CloseRightPane};
 use crate::attachments::SendGate;
 use crate::channel::{
-    ChannelModel, Post, PostKind, PostStatus, delete_confirm, plain_text, waiting_to_send,
+    ChannelModel, Post, PostKind, PostStatus, Transcript, delete_confirm, plain_text,
+    waiting_to_send,
 };
 use crate::channel_settings::ChannelField;
 use crate::confirm::Confirm;
@@ -1169,9 +1170,6 @@ pub struct RightPaneView {
     link_scroll_top: std::cell::Cell<Option<(usize, gpui_kit::Pixels)>>,
     /// An older page of the thread's replies is on its way (#122).
     loading_older: bool,
-    /// The current user's username once the server named them, so the
-    /// member list leaves their own row alone.
-    me_username: SharedString,
     /// The open channel's people, for the presence dots of a listing's
     /// authors (#135) and of a thread's who are not in
     /// [`ThreadModel::people`]; the window keeps it in step with the
@@ -1296,7 +1294,7 @@ pub struct RightPaneView {
     /// Cached dialog host so closed dialogs skip rebuilding every frame.
     dialogs: Option<Entity<crate::dialog_layer::DialogLayer<Self>>>,
     /// Cached thread transcript view isolated from composer/dialog redraws.
-    thread_transcript: Option<Entity<ThreadTranscript>>,
+    thread_transcript: Option<Entity<Transcript<Self>>>,
     /// Generation bumped only when thread transcript state changes.
     thread_gen: u64,
     /// `thread_gen` at which `action_menus` was last synchronized.
@@ -1411,7 +1409,7 @@ impl PostHost for RightPaneView {
             .find(|post| post.id == id)
     }
 
-    /// Bumps `thread_gen` so [`ThreadTranscript`] draws again.
+    /// Bumps `thread_gen` so its [`Transcript`] draws again.
     fn notify_posts(&mut self, cx: &mut Context<Self>) {
         self.thread_gen = self.thread_gen.wrapping_add(1);
         cx.notify();
@@ -1935,7 +1933,9 @@ impl RightPaneView {
         let schedule_dialog = cx.new(|cx| crate::scheduled::ScheduleDialog::new(window, cx));
         let mut surface = Surface::new(me.into(), list, 6, schedule_dialog, window, cx);
         surface.composer.update(cx, |composer, cx| {
-            composer.set_placeholder(t!("pane-reply-placeholder"), window, cx)
+            composer.set_placeholder(t!("pane-reply-placeholder"), window, cx);
+            // A screen reader tells it from the channel's message box.
+            composer.set_aria_label(t!("pane-reply-box"), cx);
         });
         let search =
             cx.new(|cx| InputState::new(window, cx).placeholder(t!("pane-search-placeholder")));
@@ -2017,7 +2017,6 @@ impl RightPaneView {
             focus: cx.focus_handle(),
             link_scroll_top: Default::default(),
             loading_older: false,
-            me_username: SharedString::default(),
             profiles: Vec::new(),
             authors: crate::channel::PeopleAsk::default(),
             typing: Vec::new(),
@@ -3232,12 +3231,6 @@ impl RightPaneView {
             .update(cx, |dialog, cx| dialog.open(found, placeholder, window, cx));
     }
 
-    /// The signed-in user's username, from the server.
-    pub fn set_me_username(&mut self, username: SharedString, cx: &mut Context<Self>) {
-        self.me_username = username;
-        self.notify_posts(cx);
-    }
-
     /// The open thread's text, and how many of its replies are not loaded.
     fn thread_text(&self, markdown: bool, cx: &App) -> Option<(String, usize)> {
         let thread = self.open_thread()?;
@@ -4067,7 +4060,12 @@ impl RightPaneView {
             })
     }
 
-    fn thread_transcript_body(&mut self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+    fn thread_transcript_body(
+        &mut self,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        crate::perf::drew(crate::perf::Drawn::Thread);
         let Some(RightPaneContent::Thread(thread)) = &self.content else {
             return div().into_any_element();
         };
@@ -4208,7 +4206,9 @@ impl RightPaneView {
             .thread_transcript
             .get_or_insert_with(|| {
                 let pane = cx.entity();
-                cx.new(|cx| ThreadTranscript::new(pane, thread_gen, cx))
+                let generation = |pane: &Self| pane.thread_gen;
+                let body = Self::thread_transcript_body;
+                cx.new(|cx| Transcript::new(pane, thread_gen, generation, body, cx))
             })
             .clone()
             .cached(gpui_kit::StyleRefinement::default().size_full());
@@ -6922,8 +6922,6 @@ impl RightPaneView {
         let manage_members = is_channel && channel.rights.members && !channel.archived;
         let add_members =
             manage_members || matches!(channel.kind, crate::sidebar::ChannelKind::Group { .. });
-        let me = self.me.clone();
-        let me_username = self.me_username.clone();
         let can_manage = channel.rights.roles && !channel.archived;
         let manageable = is_channel && (can_manage || manage_members);
         let managing = manageable && self.managing_members.as_ref() == Some(&channel.id);
@@ -6984,11 +6982,7 @@ impl RightPaneView {
                 }
                 for (profile_ix, admin) in profiles {
                     let profile = &channel.profiles[profile_ix];
-                    let others = if me_username.is_empty() {
-                        profile.display_name != me
-                    } else {
-                        profile.username != me_username
-                    };
+                    let others = !profile.own;
                     let roles = can_manage && others;
                     let removable = manage_members
                         && others
@@ -7499,40 +7493,6 @@ fn quiet_days(last_ms: i64, now_ms: i64) -> Option<i64> {
 /// Whether `text` holds every word of `query` (lowercased).
 fn listed_matches(text: &str, query: &str) -> bool {
     query.split_whitespace().all(|word| text.contains(word))
-}
-
-/// Cached view for [`RightPaneView`]'s thread transcript so composer typing
-/// and dialog updates do not rebuild the message list.
-struct ThreadTranscript {
-    pane: gpui_kit::WeakEntity<RightPaneView>,
-    last_gen: u64,
-    _follow: gpui_kit::Subscription,
-}
-
-impl ThreadTranscript {
-    fn new(pane: Entity<RightPaneView>, last_gen: u64, cx: &mut Context<Self>) -> Self {
-        Self {
-            last_gen,
-            _follow: cx.observe(&pane, |this, pane, cx| {
-                let current = pane.read(cx).thread_gen;
-                if current != this.last_gen {
-                    this.last_gen = current;
-                    cx.notify();
-                }
-            }),
-            pane: pane.downgrade(),
-        }
-    }
-}
-
-impl Render for ThreadTranscript {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(pane) = self.pane.upgrade() else {
-            return div().into_any_element();
-        };
-        crate::perf::drew(crate::perf::Drawn::Thread);
-        pane.update(cx, |this, cx| this.thread_transcript_body(cx))
-    }
 }
 
 impl RightPaneView {
@@ -9005,7 +8965,7 @@ mod tests {
         let reply_box = |cx: &mut VisualTestContext| {
             cx.update(|window, _| {
                 use gpui_kit::test::TestQueryExt as _;
-                window.find_all_by_label("Message")[0].bounds()
+                window.find_all_by_label("Reply to thread")[0].bounds()
             })
         };
         for (replies, last) in [(0..2, "thread.r1"), (0..60, "thread.r59")] {

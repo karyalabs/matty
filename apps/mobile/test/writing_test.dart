@@ -9,11 +9,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:matty/commands.dart';
 import 'package:matty/conversation.dart';
+import 'package:matty/core.dart';
 import 'package:matty/files.dart';
 import 'package:matty/integrations.dart';
 import 'package:matty/message.dart';
 import 'package:matty/sign_in.dart';
 import 'package:matty/src/rust/api/actions.dart' as rust;
+import 'package:matty/src/rust/api/rows.dart';
 
 import 'support.dart';
 
@@ -53,6 +55,78 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     final bar = tester.getRect(find.byType(AppBar));
     expect(tester.getRect(find.text('That did not work.')).top, greaterThan(bar.bottom));
+    await stop(tester);
+  });
+
+  testWidgets('tasks are ticked in a message, and a message is quoted', (tester) async {
+    await begin(tester);
+    await enter(tester, 'Town Square');
+    await tester.tap(find.text('Town Square'));
+    await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
+
+    const list = 'Today:\n- [ ] Notes\n- [x] Tag';
+    await tester.enterText(find.byType(TextField), list);
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'));
+    await waitFor(tester, () {
+      final last = core.channels['town']!.last;
+      return last.source == list && last.canEdit;
+    });
+    final id = core.channels['town']!.last.id;
+
+    Future<void> choose(String action) async {
+      // The list is drawn from the newest up.
+      await tester.longPress(find.byType(Message).first);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text(action));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(action));
+      await tester.pumpAndSettle();
+    }
+
+    await choose('Tick tasks');
+    await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+    bool mayTap() => tester.widget<FilledButton>(find.byType(FilledButton)).enabled;
+    expect(mayTap(), isFalse);
+    await tester.tap(find.text('Notes').last);
+    await tester.pump();
+    expect(mayTap(), isTrue);
+    await tester.tap(find.text('Save'));
+    await waitFor(tester, () => server.message(id) == 'Today:\n- [x] Notes\n- [x] Tag');
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), 'About this');
+    await tester.pump();
+    await choose('Quote');
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      'About this\n\n> Today:\n> - [x] Notes\n> - [x] Tag\n\n',
+    );
+    await stop(tester);
+  });
+
+  testWidgets('a reply goes to the channel too', (tester) async {
+    await begin(tester);
+    await enter(tester, 'Town Square');
+    await tester.tap(find.text('Town Square'));
+    await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
+    await tester.longPress(find.byType(Message).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Reply in thread'));
+    await waitFor(tester, () => shows('Thread'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField).last, 'Out on Friday');
+    await tester.pump();
+    await tester.longPress(find.byTooltip('Send').last);
+    await tester.pumpAndSettle();
+    await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+    await tester.tap(find.text('Send to the channel too'));
+    await waitFor(tester, () => server.placesOf('Out on Friday').length == 2);
+    expect(server.placesOf('Out on Friday'), [isNotEmpty, isEmpty]);
+    await tester.pumpAndSettle();
+    expect(shows('Sent to the channel too.'), isTrue);
+    expect(tester.widget<TextField>(find.byType(TextField).last).controller!.text, isEmpty);
     await stop(tester);
   });
 
@@ -350,6 +424,79 @@ void main() {
     }
     await waitFor(tester, () => paths.length == 2);
     expect(File(paths.nonNulls.single).readAsStringSync(), 'Bring the plans.');
+    await stop(tester);
+  });
+
+  testWidgets('files are added to a message while it is changed', (tester) async {
+    await begin(tester);
+    await enter(tester, 'Town Square');
+    await tester.tap(find.text('Town Square'));
+    await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
+    await tester.enterText(find.byType(TextField), 'The plans');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'));
+    await waitFor(
+      tester,
+      () => core.channels['town']!.any((row) => row.source == 'The plans' && row.canEdit),
+    );
+    final id = core.channels['town']!.last.id;
+
+    Future<void> edit() async {
+      await tester.longPress(find.byType(Message).first);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Edit message'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Edit message'));
+      await tester.pumpAndSettle();
+    }
+
+    await edit();
+    await tester.tap(find.byTooltip('Add to message'));
+    await tester.pumpAndSettle();
+    expect(shows('Files'), isTrue);
+    expect(shows('Saved replies'), isFalse);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+
+    final edited = MattyCore.edited(id);
+    bool up(int count) {
+      final files = core.attached('town', edited);
+      return files.length == count && files.every((file) => file.state is Transfer_Done);
+    }
+
+    for (final name in ['notes.txt', 'plan.txt']) {
+      final file = File('${folder.path}/$name');
+      await tester.runAsync(() => file.writeAsString('Bring $name.'));
+      core.attach('town', edited, path: file.path, name: name);
+    }
+    await waitFor(tester, () => up(2));
+    // A draft that changes meanwhile takes nothing from it, or to it.
+    core.saveDraft('design', '', 'Later');
+    await waitFor(tester, () => core.draft('design', '') != null);
+    expect(up(2), isTrue);
+    await tester.tap(find.byTooltip('Save'));
+    await waitFor(tester, () => find.byType(AttachedFile).evaluate().length == 2);
+    await tester.pumpAndSettle();
+    expect(core.attached('town', ''), isEmpty);
+    expect(core.attached('town', edited), isEmpty);
+
+    // One goes as another comes, and giving up leaves the message as it was.
+    await edit();
+    core
+      ..detach('town', edited, core.attached('town', edited).first)
+      ..attach('town', edited, path: '${folder.path}/notes.txt', name: 'again.txt');
+    await waitFor(tester, () => up(2));
+    await tester.tap(find.byTooltip('Save'));
+    await waitFor(tester, () => shows('again.txt') && find.byTooltip('Save').evaluate().isEmpty);
+    expect(shows('notes.txt'), isFalse);
+    expect(shows('plan.txt'), isTrue);
+    await edit();
+    core.attach('town', edited, path: '${folder.path}/notes.txt', name: 'never.txt');
+    await waitFor(tester, () => up(3));
+    await tester.tap(find.byTooltip('Cancel'));
+    await tester.pumpAndSettle();
+    expect(shows('never.txt'), isFalse);
+    expect(core.attached('town', edited), isEmpty);
     await stop(tester);
   });
 
