@@ -555,7 +555,7 @@ impl Engine {
         dirty: &mut Dirty,
     ) -> Result<(), StoreError> {
         let tx = self.store.write()?;
-        events::keep_counts(&tx, &mut channel)?;
+        self.read_asks.totals.complete(&tx, &mut channel)?;
         // A group message made a channel leaves every team's
         // messages section.
         let was_direct = sidebar::upsert_channels(&tx, std::slice::from_ref(&*channel))?;
