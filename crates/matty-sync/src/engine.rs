@@ -883,6 +883,10 @@ struct Session {
     /// The channels to fetch once the account has loaded
     /// ([`Command::Prefetch`]).
     prefetch: Vec<String>,
+    /// The open channels whose page was asked for before the account loaded
+    /// and is still of use, with the answers that came before it. Nothing
+    /// waits for them: the channel is fetched as ever then.
+    early: HashMap<String, Option<Loaded>>,
     /// Unread channels the cache has no posts of, still to be fetched before
     /// the user opens one, the likeliest last.
     unread_ahead: Vec<String>,
@@ -1479,6 +1483,7 @@ impl Engine {
                             }
                         }
                     });
+                    to_fetch.extend(self.open_channels.iter().cloned());
                     self.early_stats.clear();
                     self.images.free_places();
                     self.load_done = false;
@@ -1489,6 +1494,7 @@ impl Engine {
                         fetched: BTreeSet::new(),
                         prefetched: HashMap::new(),
                         prefetch: Vec::new(),
+                        early: HashMap::new(),
                         unread_ahead: Vec::new(),
                         fetching_ahead: None,
                         tried_ahead: BTreeSet::new(),
@@ -3928,7 +3934,9 @@ impl Engine {
             return;
         };
         if session.user_id.is_empty() {
-            if !open {
+            if open {
+                self.fetch_early(channel_id);
+            } else {
                 session.prefetch.push(channel_id.to_owned());
             }
             return;
@@ -3960,6 +3968,66 @@ impl Engine {
                 channel_id.to_owned(),
                 self.loaded.clone(),
             ));
+        }
+    }
+
+    /// Asks for an open channel's page as the cached user, before the account
+    /// has loaded, so that its news shows a round trip sooner. Only where the
+    /// catch-up after the load covers the channel: it takes out what was
+    /// deleted after this page, and brings what came.
+    fn fetch_early(&mut self, channel_id: &str) {
+        let (Some(me), Some(session)) = (&self.me, &mut self.session) else {
+            return;
+        };
+        let cursor = since(self.store.conn(), &posts::channel_since_key(channel_id));
+        // The web page asks for it before the app starts.
+        if cfg!(target_family = "wasm")
+            || !session.catch_up_cache
+            || session.early.contains_key(channel_id)
+            || !matches!(cursor, Ok(Some(_)))
+        {
+            return;
+        }
+        session.early.insert(channel_id.to_owned(), None);
+        matty_api::rt::spawn(load::open_channel_early(
+            session.client.clone(),
+            me.clone(),
+            channel_id.to_owned(),
+            session.collapsed_threads,
+            self.loaded.clone(),
+        ));
+    }
+
+    /// Writes an early page, if the account that loaded is the one it was
+    /// asked for as, and neither the channel's own page nor the whole load
+    /// came first: a later one could bring back what the catch-up took out.
+    fn write_early(&mut self, page: Loaded, dirty: &mut Dirty) {
+        let Loaded::EarlyPosts {
+            channel_id,
+            posts,
+            asked_by,
+            collapsed_threads,
+        } = page
+        else {
+            return;
+        };
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        if session.early.remove(&channel_id).is_none()
+            || asked_by != session.user_id
+            || collapsed_threads != session.collapsed_threads
+        {
+            return;
+        }
+        let page = Loaded::Posts {
+            channel_id,
+            posts,
+            // It never stands for a catch-up.
+            gap: u64::MAX,
+        };
+        if let Err(error) = self.write_loaded(page, dirty) {
+            tracing::warn!(%error, "could not store an early page");
         }
     }
 
@@ -4506,6 +4574,11 @@ impl Engine {
                     )));
                 dirty.unreads = true;
                 let open: Vec<String> = self.open_channels.iter().cloned().collect();
+                let early = self.session.as_mut().map(|s| &mut s.early);
+                let early = early.into_iter().flat_map(HashMap::values_mut);
+                for page in early.filter_map(Option::take).collect::<Vec<_>>() {
+                    self.write_early(page, dirty);
+                }
                 for channel_id in open {
                     self.fetch_channel(&channel_id, true);
                 }
@@ -4616,6 +4689,8 @@ impl Engine {
                 if let Some(session) = &mut self.session {
                     session.load_failures = session.load_failures.saturating_add(1);
                     session.load_waiting = true;
+                    // They may be old by the time it does.
+                    session.early.clear();
                     let failures = session.load_failures;
                     send_after(
                         &self.loaded,
@@ -4725,6 +4800,10 @@ impl Engine {
             Loaded::StatusesPoll { .. } => {}
             Loaded::Done => {
                 self.release_links(dirty)?;
+                // The catch-up that covers the early pages starts now.
+                if let Some(session) = &mut self.session {
+                    session.early.clear();
+                }
                 // The server answered the whole load, so what waits from an
                 // earlier run goes now, even before the socket is up (#194).
                 for channel_id in queue::channels(self.store.conn())? {
@@ -4889,6 +4968,9 @@ impl Engine {
                 gap,
             } => {
                 self.ahead_answered(&channel_id);
+                if let Some(session) = &mut self.session {
+                    session.early.remove(&channel_id);
+                }
                 self.channel_loaded(&channel_id, dirty);
                 // Posts stored before this page that do not reach it, such
                 // as a thread's root fetched from Threads, would show right
@@ -4953,6 +5035,14 @@ impl Engine {
                 }
                 dirty.channels.insert(channel_id);
             }
+            Loaded::EarlyPosts { ref channel_id, .. } => match &mut self.session {
+                Some(session) if session.user_id.is_empty() => {
+                    if let Some(page) = session.early.get_mut(channel_id) {
+                        *page = Some(result);
+                    }
+                }
+                _ => self.write_early(result, dirty),
+            },
             Loaded::Upload { upload_id, state } => {
                 if !matches!(state, UploadState::Sending(_)) {
                     self.uploads.remove(&upload_id);
@@ -8903,6 +8993,75 @@ mod tests {
             let stands = session.fetched.contains("c1");
             assert_eq!(stands, !late && !missed);
             assert!(!session.opens_prefetched("c1"), "only the first time");
+        }
+    }
+
+    /// A page asked for before the account loaded is written once it has,
+    /// unless it was asked for as someone else or in the other threads mode,
+    /// or the account failed, the channel's own page came or the load ended
+    /// first. The channel is fetched after the account either way.
+    #[tokio::test]
+    async fn an_early_page_is_written_only_while_it_adds_something() {
+        let page = |id: &str| {
+            let post = Post {
+                id: id.into(),
+                channel_id: "c1".into(),
+                create_at: 5,
+                ..Post::default()
+            };
+            matty_api::models::PostList {
+                order: vec![id.into()],
+                posts: HashMap::from([(id.into(), post)]),
+                ..Default::default()
+            }
+        };
+        let own = || Loaded::Posts {
+            channel_id: "c1".into(),
+            posts: page("own"),
+            gap: 0,
+        };
+        let loaded = || account(Vec::new());
+        let failed = || Loaded::Failed("down".into());
+        for (asked_by, collapsed_threads, before, after, kept) in [
+            ("me", false, vec![], vec![loaded()], true),
+            ("me", false, vec![loaded()], vec![], true),
+            ("someone else", false, vec![], vec![loaded()], false),
+            ("someone else", false, vec![loaded()], vec![], false),
+            ("me", true, vec![], vec![loaded()], false),
+            ("me", true, vec![loaded()], vec![], false),
+            ("me", false, vec![failed()], vec![loaded()], false),
+            ("me", false, vec![], vec![failed(), loaded()], false),
+            ("me", false, vec![loaded(), own()], vec![], false),
+            ("me", false, vec![loaded(), Loaded::Done], vec![], false),
+        ] {
+            let case = format!("{asked_by} {collapsed_threads} {before:?} {after:?}");
+            let mut engine = connecting();
+            engine.me = Some("me".into());
+            posts::set_cursor(engine.store.conn(), &posts::channel_since_key("c1"), "1").unwrap();
+            engine.session.as_mut().unwrap().catch_up_cache = true;
+            let open = Command::OpenChannel {
+                channel_id: "c1".into(),
+            };
+            send(&mut engine, [open]);
+            assert!(engine.session.as_ref().unwrap().early.contains_key("c1"));
+            for loaded in before {
+                write(&mut engine, loaded);
+            }
+            let early = Loaded::EarlyPosts {
+                channel_id: "c1".into(),
+                posts: page("early"),
+                asked_by: asked_by.into(),
+                collapsed_threads,
+            };
+            write(&mut engine, early);
+            for loaded in after {
+                write(&mut engine, loaded);
+            }
+            let stored = posts::exists(engine.store.conn(), "early").unwrap();
+            assert_eq!(stored, kept, "{case}");
+            let session = engine.session.as_ref().unwrap();
+            assert!(session.fetched.contains("c1"), "{case}");
+            assert!(!session.catch_ups.caught_up("c1"), "{case}");
         }
     }
 
