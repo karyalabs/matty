@@ -599,10 +599,10 @@ async fn a_thread_shows_when_the_second_question_fails() {
     });
     let got = tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
-            if let ChangeSet::ThreadList { threads, .. } = changes.recv().await.unwrap() {
-                if !threads.is_empty() {
-                    return threads.len();
-                }
+            if let ChangeSet::ThreadList { threads, .. } = changes.recv().await.unwrap()
+                && !threads.is_empty()
+            {
+                return threads.len();
             }
         }
     })
