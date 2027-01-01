@@ -135,6 +135,7 @@ jobs:
       - run: python3 -B scripts/ci/test_release_plan.py
       - run: python3 -B scripts/ci/test_security_notices.py
       - run: python3 -B scripts/ci/test_touches_phone.py
+      - run: python3 -B scripts/ci/test_budgets.py
 
   # Whether the change can reach the phone app. After a merge mobile.yml runs
   # the same checks by itself.

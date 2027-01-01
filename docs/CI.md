@@ -94,6 +94,14 @@ cargo-deny, the live Mattermost tests and the nightly Windows jobs always run
 on GitHub's machines. Release dry runs build Windows on the organization
 Windows runner when `MATTY_WINDOWS_RUNNER` is set.
 
+## Budgets
+
+`scripts/ci/budgets.json` holds the longest time each job may usually take, without
+waiting for a machine, and the fewest tests it must run. Nightly compares the last
+30 successful runs with it and fails on a slower job, on fewer tests, on a skipped
+one and on a job that no longer exists. `scripts/ci/budgets.py --tighten` writes
+down what got better. Loosening one takes a pull request that says why.
+
 ## Known security flaws
 
 `security.yml` looks up every lockfile of matty, gpuicn and gpui-icons, and
