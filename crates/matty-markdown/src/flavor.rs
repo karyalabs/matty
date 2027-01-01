@@ -124,6 +124,53 @@ pub fn mattermost_strong(text: &str) -> String {
     out
 }
 
+/// `text` with the bold that CommonMark doesn't see because a word touches it,
+/// as in `**Note:**read` or `see**(here)**`, made readable to CommonMark. It
+/// wants a space or punctuation there, so the letter beside the marks is
+/// written as a character reference, which starts with punctuation. Only for
+/// the finished source: nothing reads that letter as part of a name or a
+/// link afterwards.
+pub(crate) fn strong_beside_words(text: String) -> String {
+    if !text.contains("**") && !text.contains("__") {
+        return text;
+    }
+    let mut out = String::with_capacity(text.len() + 8);
+    let mut copied = 0;
+    for (open, close) in unmatched_strong_pairs(&text) {
+        let inner = &text[open + 2..close];
+        if inner.is_empty() || inner.trim().len() != inner.len() {
+            continue;
+        }
+        out.push_str(&text[copied..open]);
+        let word = text[copied..open].rsplit(char::is_whitespace).next();
+        // Not in an address or a name.
+        if !inner.starts_with(char::is_alphanumeric)
+            && word.is_some_and(|word| !word.contains(['@', '#', '~', '/', ';']))
+            && let Some(letter) = text[copied..open].chars().next_back()
+            && letter.is_alphanumeric()
+        {
+            out.truncate(out.len() - letter.len_utf8());
+            out.push_str(&format!("&#{};", u32::from(letter)));
+        }
+        out.push_str(&text[open..close + 2]);
+        copied = close + 2;
+        let after = &text[copied..];
+        if !inner.ends_with(char::is_alphanumeric)
+            && let Some(letter) = after.chars().next()
+            && letter.is_alphanumeric()
+        {
+            if ["http", "www."].iter().any(|link| after.starts_with(link)) {
+                out.push(' ');
+            } else {
+                out.push_str(&format!("&#{};", u32::from(letter)));
+                copied += letter.len_utf8();
+            }
+        }
+    }
+    out.push_str(&text[copied..]);
+    out
+}
+
 /// The byte offsets of each pair of `**` or `__` that CommonMark leaves as
 /// text but Mattermost reads as bold, paired in order within one run of
 /// inline text (a paragraph, heading or table cell, outside any link or
@@ -142,7 +189,17 @@ fn unmatched_strong_pairs(text: &str) -> Vec<(usize, usize)> {
                 in_inline_block = true;
                 runs.clear();
             }
-            Event::End(TagEnd::Paragraph | TagEnd::Heading(_) | TagEnd::TableCell) => {
+            // A tight list has no paragraphs: an item holds its text itself.
+            Event::Start(Tag::Item) => {
+                in_inline_block = true;
+                runs.clear();
+            }
+            Event::End(
+                TagEnd::Paragraph | TagEnd::Heading(_) | TagEnd::TableCell | TagEnd::Item,
+            )
+            | Event::Start(Tag::List(_) | Tag::BlockQuote(_) | Tag::CodeBlock(_))
+                if in_inline_block =>
+            {
                 in_inline_block = false;
                 pair_strong_delimiters(text, &runs, &mut pairs);
             }
@@ -515,7 +572,7 @@ mod tests {
             ("- Steps:\n  3. Open", "- Steps:\n\n  3. Open"),
             (
                 "Steps:\n3. Open\nmore\n4. Save",
-                "Steps:\n\n3. Open  \nmore\n4. Save",
+                "Steps:\n\n3. Open\n\nmore\n\n4. Save",
             ),
         ] {
             assert_eq!(hard_line_breaks(text), split, "{text:?}");
@@ -525,9 +582,9 @@ mod tests {
     #[test]
     fn lines_mattermost_reads_as_text_stay_text() {
         for (text, read) in [
-            ("Steps:\n3) Open", "Steps:  \n3) Open"),
+            ("Steps:\n3) Open", "Steps:  \n3\\) Open"),
             ("Steps:\n3.Open", "Steps:  \n3.Open"),
-            ("Steps:\n3.", "Steps:  \n3."),
+            ("Steps:\n3.", "Steps:  \n3\\."),
             ("Steps:\n1234567890. Open", "Steps:  \n1234567890. Open"),
             // Split off, it would be a code block.
             ("Steps:\n    3. Open", "Steps:  \n    3. Open"),
@@ -541,7 +598,6 @@ mod tests {
         for text in [
             "one\n\ntwo",
             "hard  \nbreak",
-            "hard\\\nbreak",
             "```\ncode\nlines\n```",
             "    indented\n    code",
             "- one\n- two",

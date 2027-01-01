@@ -77,7 +77,11 @@ fn next_link(text: &str, rules: &TextRules) -> Option<Found> {
     let bytes = text.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
-        let boundary = i == 0 || is_boundary(text[..i].chars().next_back()?);
+        let before = text[..i].chars().next_back();
+        let boundary = before.is_none_or(|c| {
+            // `Docs:https://…` too, as in Mattermost.
+            is_boundary(c) || !c.is_ascii_alphabetic() && is_web(&text[i..])
+        });
         if boundary && let Some(found) = url_at(text, i, rules) {
             return Some(found);
         }
@@ -91,7 +95,15 @@ fn next_link(text: &str, rules: &TextRules) -> Option<Found> {
     None
 }
 
-/// Characters a link may follow.
+/// Whether `text` starts with `http://` or `https://`.
+fn is_web(text: &str) -> bool {
+    ["http://", "https://"].iter().any(|scheme| {
+        text.get(..scheme.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(scheme))
+    })
+}
+
+/// Characters any link may follow.
 fn is_boundary(c: char) -> bool {
     c.is_whitespace() || matches!(c, '*' | '_' | '~' | '(' | '"' | '\'')
 }
