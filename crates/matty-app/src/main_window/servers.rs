@@ -127,7 +127,7 @@ impl MainWindow {
     /// Empties what the window showed of the shown server, before it shows
     /// another. The server's sync runs on for its badges.
     pub(super) fn leave_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(live) = self.live.take() {
+        if let Some(mut live) = self.live.take() {
             live.release();
         }
         // Another server is shown now; the expired one asks when shown.

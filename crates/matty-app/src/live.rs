@@ -3240,7 +3240,7 @@ impl Live {
 
     /// Stops following what the window showed, as it moves to another
     /// server: the engine runs on for this one's badges (#206).
-    pub fn release(mut self) {
+    pub fn release(&mut self) {
         if let Some(row) = self.view.open.take() {
             self.send(Command::CloseChannel {
                 channel_id: row.id.to_string(),
