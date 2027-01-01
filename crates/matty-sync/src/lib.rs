@@ -30,6 +30,7 @@ mod presence;
 mod priority;
 mod request;
 pub mod slash;
+mod totals;
 mod typing;
 #[cfg(not(target_family = "wasm"))]
 mod wake;

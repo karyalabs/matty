@@ -71,6 +71,7 @@ pub(crate) fn confirm(
     post: &Post,
     me: Option<&str>,
     dirty: &mut Dirty,
+    totals: &mut crate::totals::Totals,
 ) -> Result<(), StoreError> {
     let counted = posts::exists(conn, &post.id)?;
     posts::replace_pending(conn, pending_post_id, post)?;
@@ -93,6 +94,12 @@ pub(crate) fn confirm(
                     create_at: post.create_at,
                     is_root: post.root_id.is_empty(),
                     by_me: true,
+                    sent_here: true,
+                    uncounted: totals.arrived(
+                        &post.channel_id,
+                        post.create_at,
+                        post.root_id.is_empty(),
+                    ),
                     ..Counted::default()
                 },
             )?;
@@ -474,7 +481,15 @@ mod tests {
     fn a_confirmed_send_touches_its_team_only() {
         let store = setup();
         let mut dirty = Dirty::default();
-        confirm(store.conn(), "me:1", &server_post(), Some(ME), &mut dirty).unwrap();
+        confirm(
+            store.conn(),
+            "me:1",
+            &server_post(),
+            Some(ME),
+            &mut dirty,
+            &mut Default::default(),
+        )
+        .unwrap();
         assert!(dirty.teams.iter().eq(["t"]) && !dirty.all_teams);
         assert!(dirty.unreads && dirty.channels.contains("c") && dirty.outbox.contains("c"));
     }
@@ -496,7 +511,15 @@ mod tests {
             root_id: "root".into(),
             ..server_post()
         };
-        confirm(conn, "me:1", &reply, Some(ME), &mut Dirty::default()).unwrap();
+        confirm(
+            conn,
+            "me:1",
+            &reply,
+            Some(ME),
+            &mut Dirty::default(),
+            &mut Default::default(),
+        )
+        .unwrap();
         let root = posts::post(conn, "root").unwrap().unwrap();
         assert_eq!((root.reply_count, root.last_reply_at), (1, 100));
         assert_eq!(root.participants[0].id, ME);
@@ -520,7 +543,15 @@ mod tests {
             queue(conn, &outgoing, ME, &mut dirty).unwrap();
             for step in 0..=echoes {
                 if step == rest_at {
-                    confirm(conn, "me:1", &server_post(), Some(ME), &mut dirty).unwrap();
+                    confirm(
+                        conn,
+                        "me:1",
+                        &server_post(),
+                        Some(ME),
+                        &mut dirty,
+                        &mut Default::default(),
+                    )
+                    .unwrap();
                 }
                 if step < echoes {
                     let event = WsEvent::Posted(Box::new(Posted {
@@ -552,6 +583,71 @@ mod tests {
             let member = sidebar::channel_member(conn, "c", ME).unwrap().unwrap();
             let counts = (channel.total_msg_count, member.msg_count);
             assert_eq!(counts, (1, 1), "{case}");
+        }
+    }
+
+    /// My send is confirmed, then an answer from before it, holding
+    /// someone's post whose event is still coming.
+    #[test]
+    fn my_send_crosses_an_answer() {
+        for echo_first in [false, true] {
+            let store = setup();
+            let conn = store.conn();
+            let mut dirty = Dirty::default();
+            let mut asks = events::ReadAsks::default();
+            let go = |event, asks: &mut events::ReadAsks| {
+                events::apply(
+                    conn,
+                    event,
+                    Some(ME),
+                    &mut Dirty::default(),
+                    &mut Vec::new(),
+                    asks,
+                )
+                .unwrap();
+            };
+            let mine = Post {
+                id: "mine".into(),
+                channel_id: "c".into(),
+                user_id: ME.into(),
+                create_at: 300,
+                update_at: 300,
+                ..Post::default()
+            };
+            let theirs = Post {
+                id: "theirs".into(),
+                channel_id: "c".into(),
+                user_id: "u2".into(),
+                create_at: 250,
+                update_at: 250,
+                ..Post::default()
+            };
+            let posted = |post: &Post| {
+                WsEvent::Posted(Box::new(Posted {
+                    post: post.clone(),
+                    ..Posted::default()
+                }))
+            };
+            if echo_first {
+                go(posted(&mine), &mut asks);
+            }
+            confirm(conn, "me:1", &mine, Some(ME), &mut dirty, &mut asks.totals).unwrap();
+            // The server had `theirs` and not yet `mine`.
+            let mut answer = sidebar::channel(conn, "c").unwrap().unwrap();
+            (
+                answer.total_msg_count,
+                answer.total_msg_count_root,
+                answer.last_post_at,
+            ) = (1, 1, 250);
+            go(WsEvent::ChannelUpdated(Box::new(answer)), &mut asks);
+            go(posted(&theirs), &mut asks);
+            let channel = sidebar::channel(conn, "c").unwrap().unwrap();
+            let member = sidebar::channel_member(conn, "c", ME).unwrap().unwrap();
+            assert_eq!(
+                (channel.total_msg_count, member.msg_count),
+                (2, 1),
+                "echo_first={echo_first}"
+            );
         }
     }
 
@@ -699,7 +795,15 @@ mod tests {
                             self.out[channel] = Some(id);
                         } else {
                             let post = self.accept(channel, &outgoing);
-                            confirm(conn, &id, &post, Some(ME), &mut dirty).unwrap();
+                            confirm(
+                                conn,
+                                &id,
+                                &post,
+                                Some(ME),
+                                &mut dirty,
+                                &mut Default::default(),
+                            )
+                            .unwrap();
                         }
                     }
                 }
