@@ -17,7 +17,7 @@ import sys
 OURS = "karya-ci-macos"
 GITHUBS = "macos-15"
 # Minutes of matty's macos job, and how many run at a time.
-WORK = {OURS: 4.5, GITHUBS: 9}
+WORK = {OURS: 2.5, GITHUBS: 9}
 PLACES = {OURS: 2, GITHUBS: 5}
 # When a job has waited this many minutes for ours, ours may be away, which so
 # far took it ten more.

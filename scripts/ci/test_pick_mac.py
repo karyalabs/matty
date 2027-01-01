@@ -34,15 +34,16 @@ class PickMac(unittest.TestCase):
         self.assertEqual(self.pick(self.RUNS), "ours")
         self.assertEqual(self.pick(self.RUNS, self.RUNS), "ours")
 
-    def test_github_when_others_wait_for_ours(self):
-        self.assertEqual(self.pick(self.RUNS, self.RUNS, self.WAITS, self.WAITS), "github")
+    def test_github_when_many_wait_for_ours(self):
+        self.assertEqual(self.pick(*[self.RUNS] * 2, *[self.WAITS] * 2), "ours")
+        self.assertEqual(self.pick(*[self.RUNS] * 2, *[self.WAITS] * 5), "github")
 
     def test_github_when_one_of_ours_is_away(self):
-        self.assertEqual(self.pick(self.RUNS, self.WAITS), "github")
+        self.assertEqual(self.pick(self.RUNS, *[self.WAITS] * 3), "github")
         self.assertEqual(self.pick(("queued", "karya-ci-macos", 54)), "github")
 
     def test_ours_when_githubs_are_all_taken_too(self):
-        many = [self.RUNS, self.RUNS, self.WAITS, self.WAITS]
+        many = [self.RUNS] * 2 + [self.WAITS] * 5
         githubs = ("in_progress", "macos-15", 50)
         self.assertEqual(self.pick(*many, *[githubs] * 4), "github")
         self.assertEqual(self.pick(*many, *[githubs] * 5), "ours")

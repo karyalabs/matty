@@ -92,7 +92,7 @@ and Linux on the OVH box (`KARYA_LINUX_RUNNER`), except for a pull request's
 waited up to half an hour behind the web build and the Linux tests of other
 merges. A pull request's
 `macos` job goes to one of GitHub's Macs when it should be done there sooner
-(`scripts/ci/pick-mac.py`): it takes 9 minutes there and 4 or 5 on ours, but ours does
+(`scripts/ci/pick-mac.py`): it takes 9 minutes there and 2 or 3 on ours, but ours does
 two at a time and can be away. If GitHub has no
 Mac free, run the failed job again and it goes to ours. If ours does not come,
 cancel the run and run all its jobs again, which chooses anew. Our machines keep `target/` warm
