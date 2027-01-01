@@ -865,7 +865,7 @@ async fn a_post_that_arrives_while_a_channel_starts_over_is_kept() {
     let town = Town::new(3).await;
     town.add(post("missed", "c000", DAY));
     town.slow.store(true, Ordering::Relaxed);
-    let (sync, changes) = town.start(&[]);
+    let (_sync, changes) = town.start(&[]);
     wait_for!(changes, ChangeSet::Connection(Connection::Loaded));
     assert!(until(async || town.pages.load(Ordering::Relaxed) == 1).await);
     town.live(post("live", "c000", DAY + 1)).await;
