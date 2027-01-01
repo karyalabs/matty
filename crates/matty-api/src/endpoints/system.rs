@@ -47,7 +47,6 @@ fn above(url: &str) -> impl Iterator<Item = &str> {
 }
 
 /// Whether `url` is this computer itself, where no network can listen in.
-#[cfg(not(target_family = "wasm"))]
 fn is_this_computer(url: &str) -> bool {
     match url::Url::parse(url).ok().as_ref().and_then(url::Url::host) {
         Some(url::Host::Domain(name)) => name == "localhost" || name.ends_with(".localhost"),
@@ -100,8 +99,11 @@ impl Client {
             Ok(found) => return Ok(found),
             Err(error) => error,
         };
-        #[cfg(not(target_family = "wasm"))]
-        if let ProbeError::Ping(ApiError::NoTls | ApiError::Network(_)) = &error
+        // A browser blocks http on a page that came over https, but for this
+        // computer's own servers.
+        let may_be_plain = !cfg!(target_family = "wasm") || is_this_computer(url);
+        if may_be_plain
+            && let ProbeError::Ping(ApiError::NoTls | ApiError::Network(_)) = &error
             && let Some(rest) = url.strip_prefix("https://")
             // The secret is not sent before the person has chosen http.
             && let Ok(found) = Self::find_at(&format!("http://{rest}"), None).await
