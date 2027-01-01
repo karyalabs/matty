@@ -1898,3 +1898,22 @@ async fn my_post_outruns_one_read_elsewhere() {
     .await;
     assert_eq!(unreads(&store, "c1", UnreadMode::AllPosts), (0, 0));
 }
+
+/// A post whose channel the cache doesn't have yet is not stored. The
+/// channel's answer is completed with it, and hearing of the post again, as
+/// when its own send is answered after its event, counts it no second time.
+#[tokio::test]
+async fn a_post_from_before_its_channel_counts_once() {
+    let new = || posted(post("p", "new", "", "u2", 20), &[]);
+    let channel = event(WsEvent::ChannelUpdated(Box::new(Channel {
+        id: "new".into(),
+        team_id: "t1".into(),
+        kind: "O".into(),
+        total_msg_count: 4,
+        last_post_at: 10,
+        ..Channel::default()
+    })));
+    let (_, store, _d) = run(vec![new(), channel, new()]).await;
+    let channel = sidebar::channel(store.conn(), "new").unwrap().unwrap();
+    assert_eq!(channel.total_msg_count, 5);
+}

@@ -794,9 +794,7 @@ fn count_read(
     let Some(me) = me else { return Ok(()) };
     let is_root = post.root_id.is_empty();
     asks.totals.counted(post);
-    let arrived = asks
-        .totals
-        .arrived(&post.channel_id, post.create_at, is_root);
+    let arrived = asks.totals.arrived(post);
     let post_read = NewPost {
         create_at: post.create_at,
         is_root,
@@ -842,10 +840,7 @@ fn count_new(
             }
         }
         // An answer may have brought the count with this post in it.
-        let uncounted = !matty_model::joins::counts_as_message(post)
-            || asks
-                .totals
-                .arrived(&post.channel_id, post.create_at, is_root);
+        let uncounted = !matty_model::joins::counts_as_message(post) || asks.totals.arrived(post);
         let counted = sidebar::count_post(
             conn,
             &post.channel_id,
