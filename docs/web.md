@@ -252,11 +252,14 @@ Launch, with nothing cached in the browser:
   fetches the channel last shown on the server with the account
   (`Command::Prefetch`, `Settings::opens_on`), so the first channel doesn't
   wait for the sidebar (#816).
-- `index.html` asks the server for the account and the channel last shown
-  while the app still downloads and compiles (`askEarly`), with the saved
-  session. The app's own requests get those answers, each once and for 15
-  seconds, so a launch normally sends no more requests. A request the app adds to or
-  drops from the start of `load::run` belongs in that list too.
+- `index.html` asks the server for the account and the channel last shown,
+  with its messages and its team's sidebar categories, while the app still
+  downloads and compiles (`askEarly`), with the saved session. The app's own
+  requests get those answers until its WebSocket opens, and for 15 seconds at
+  most, so a launch normally sends no more requests. A request the app adds to
+  or drops from the start of `load::run` belongs in that list too. The unread
+  counts don't: nothing would tell of a message between an answer that early
+  and the WebSocket.
 
 To measure, `node scripts/web-bench.mjs <label> <dist dir or URL> --headed`
 drives Chrome (through Playwright) over a build or the live site: startup,
