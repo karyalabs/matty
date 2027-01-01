@@ -53,6 +53,8 @@ struct Town {
     /// Whether the server resumes a socket that comes back.
     resumes: Arc<AtomicBool>,
     sockets: Arc<AtomicUsize>,
+    /// Whether requests wait until a socket is up.
+    socket_first: Arc<AtomicBool>,
     /// What the connected sockets send.
     events: broadcast::Sender<Value>,
     dir: tempfile::TempDir,
@@ -267,7 +269,15 @@ impl Town {
         let resumes = Arc::new(AtomicBool::new(true));
         let sockets = Arc::<AtomicUsize>::default();
         let events = broadcast::channel(256).0;
-        let url = socket_before(&api, resumes.clone(), sockets.clone(), events.clone()).await;
+        let socket_first = Arc::<AtomicBool>::default();
+        let url = socket_before(
+            &api,
+            resumes.clone(),
+            sockets.clone(),
+            socket_first.clone(),
+            events.clone(),
+        )
+        .await;
         Self {
             _api: api,
             url,
@@ -281,6 +291,7 @@ impl Town {
             seen,
             resumes,
             sockets,
+            socket_first,
             events,
             dir,
         }
@@ -291,7 +302,12 @@ impl Town {
     }
 
     /// Starts Matty with `open` on screen, and waits for its catch-up.
+    ///
+    /// The socket comes up before the first answer. When it comes up after, as
+    /// on a busy computer, Matty rightly asks again for what is on screen, and
+    /// the tests could not say how many requests a launch makes.
     async fn launch(&self, open: &[&str]) -> (SyncHandle, Changes) {
+        self.socket_first.store(true, Ordering::Relaxed);
         let (sync, changes) = self.start(open);
         // Both, in either order. That the server took the socket is not enough: a
         // reconnect asked for before Matty knows it is up starts the first
@@ -304,6 +320,7 @@ impl Town {
                 _ => {}
             }
         }
+        self.socket_first.store(false, Ordering::Relaxed);
         (sync, changes)
     }
 
@@ -377,6 +394,7 @@ async fn socket_before(
     api: &MockServer,
     resumes: Arc<AtomicBool>,
     sockets: Arc<AtomicUsize>,
+    socket_first: Arc<AtomicBool>,
     events: broadcast::Sender<Value>,
 ) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -385,12 +403,18 @@ async fn socket_before(
     tokio::spawn(async move {
         while let Ok((mut stream, _)) = listener.accept().await {
             let (resumes, sockets) = (resumes.clone(), sockets.clone());
+            let socket_first = socket_first.clone();
             let mut events = events.subscribe();
             tokio::spawn(async move {
                 let mut head = [0; 256];
                 let length = stream.peek(&mut head).await.unwrap_or(0);
                 let head = String::from_utf8_lossy(&head[..length]);
                 if !head.starts_with("GET /api/v4/websocket") {
+                    while socket_first.load(Ordering::Relaxed)
+                        && sockets.load(Ordering::Relaxed) == 0
+                    {
+                        tokio::time::sleep(Duration::from_millis(1)).await;
+                    }
                     let mut api = TcpStream::connect(api).await.unwrap();
                     let _ = tokio::io::copy_bidirectional(&mut stream, &mut api).await;
                     return;
