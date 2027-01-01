@@ -927,6 +927,17 @@ impl Session {
         self.send(Command::MarkUnread { post_id });
     }
 
+    pub fn mark_channel_unread(&self, channel_id: String) {
+        // It stays unread while it is open beside the list.
+        let mut state = lock(&self.state);
+        state.read_to.insert(channel_id.clone(), ALL_READ);
+        drop(state);
+        self.send(Command::MarkChannelUnread {
+            channel_id,
+            after_ms: 0,
+        });
+    }
+
     pub fn set_presence(&self, presence: Presence, busy_until: Option<i64>) {
         let request = Request::SetStatus {
             status: match presence {

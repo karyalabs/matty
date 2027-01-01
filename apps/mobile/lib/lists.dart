@@ -18,9 +18,10 @@ import 'notes.dart';
 import 'parts.dart';
 import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/choices.dart' as choices;
+import 'src/rust/api/commands.dart' show isCommand;
 import 'src/rust/api/rows.dart';
 import 'src/rust/api/search.dart';
-import 'src/rust/api/suggestions.dart' show Suggestion;
+import 'src/rust/api/suggestions.dart' show Suggestion, askBeforeSending;
 import 'suggestions.dart';
 
 /// The threads the user follows.
@@ -915,6 +916,11 @@ Future<void> _showDraftActions(BuildContext context, DraftRow row) {
     'Draft',
     [
       (LucideIcons.pencil, 'Edit', () => openConversation(screen, row.channel, rootId: row.rootId)),
+      // What is chosen to burn once read is sent from its channel.
+      if (!isCommand(text: row.text) &&
+          !(row.rootId.isEmpty && core.burning.contains(row.channel.id)) &&
+          messageLength(row.text) <= core.longestMessage)
+        (LucideIcons.sendDir, 'Send now', () => _sendDraft(screen, account, row)),
       if (row.text.trim().isNotEmpty) copyAction(screen, 'Text', row.text),
     ],
     last: (
@@ -936,6 +942,49 @@ Future<void> _showDraftActions(BuildContext context, DraftRow row) {
         );
       },
     ),
+  );
+}
+
+/// Sends a draft as it is.
+Future<void> _sendDraft(BuildContext context, String account, DraftRow row) async {
+  final DraftRow(:channel, :rootId, :files) = row;
+  final core = Core.read(context);
+  final priority = rootId.isEmpty ? core.priorities[channel.id] : null;
+  final sure = await confirm(
+    context,
+    title: 'Send now?',
+    text: 'It goes to ${rootId.isEmpty ? channel.name : 'a thread in ${isolated(channel.name)}'}.',
+    action: 'Send',
+    danger: false,
+  );
+  if (!sure || !context.mounted || !core.goesTo(account, 'Send it again.')) return;
+  final questions = askBeforeSending(
+    channelId: channel.id,
+    rootId: rootId,
+    text: row.text,
+    priority: priority,
+    files: files.length,
+    later: false,
+  );
+  final text = await agreed(context, questions, row.text);
+  if (text == null || !core.goesTo(account, 'Send it again.')) return;
+  final sent = rust.sendMessage(
+    account: account,
+    channelId: channel.id,
+    rootId: rootId,
+    message: text,
+    fileIds: [for (final file in files) file.id],
+    priority: priority,
+    burn: false,
+  );
+  if (!sent) return;
+  if (rootId.isEmpty) core.prioritize(channel.id, null);
+  rust.saveDraft(
+    account: account,
+    channelId: channel.id,
+    rootId: rootId,
+    text: '',
+    fileIds: const [],
   );
 }
 
