@@ -9,6 +9,10 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+## [1.8.0] - 2027-01-01
+
+Matty speaks to screen readers, shows the forms and layouts that Mattermost 12 integrations send, and writes Hebrew, Arabic and other scripts as they should be. What you do without a connection now reaches the server once it is back, and Matty keeps working when a file, a picture or an answer from the server is damaged.
+
 ### Added
 
 - Screen readers: messages are read out as you pick them with the arrow keys, with who wrote them, when and what, and a new message is announced while its channel or thread is open. Menus, the quick switcher, @mentions and the emoji picker say what is highlighted, dialogs say their title, and buttons name the channel or message they act on. This has been tried with Orca on Linux, and not yet with VoiceOver, NVDA or Narrator, so please report what sounds wrong.
@@ -20,6 +24,7 @@ Fixed, Removed.
 ### Changed
 
 - Linux: the app ID is now `dev.karyalabs.Matty` (was `dev.arya.matty`), so the desktop file, icon and metainfo have new names. Open at login and the `mattermost://` link handler move to the new name on their own. If you pinned Matty to a dock or panel, pin it again. Packagers who copy these files by name need to update their scripts.
+- Web: Matty limits by itself how much it keeps in the browser's memory, so **Settings > Advanced** no longer asks for a cache size there.
 
 ### Fixed
 
@@ -29,6 +34,7 @@ Fixed, Removed.
 - Long Hebrew and Arabic headings, table cells and channel descriptions wrap in the right order. Links in Hebrew and Arabic text open where you click them.
 - Linux and web: a number at the start of Hebrew or Arabic text shows. It was left out before.
 - Windows: a period or question mark that ends a Hebrew or Arabic sentence stands after its last word. It stood before the first one.
+- Mac: the mark that ends a Hebrew or Arabic line, such as a colon before a line break, is no longer cut off.
 - A bot's message card shows even when the bot left a text field empty or sent a number there. The whole card was missing before.
 - Forms that integrations open keep to the days and times they ask for on Mattermost 12, which sends these in a new way that Matty did not read. A form that names a time zone shows and sends its time in that zone.
 - A form that starts with a menu of people or channels takes the keyboard as it opens. Typing and Escape did nothing before.
@@ -53,6 +59,8 @@ Fixed, Removed.
 - A channel no longer shows as unread when someone only joins or leaves it.
 - Messages that arrive just as you open a channel no longer stay unread after you have seen them.
 - A damaged cache file no longer keeps Matty from remembering anything. Matty puts it aside, starts a new one, and carries over the unsent messages and drafts it can still read.
+- Searching the messages kept on this computer is quick with hundreds of thousands of them. It could take half a second for each search.
+- Pictures, avatars and custom emoji stay on this computer when its messages alone reach the cache size you set. All of them were dropped, and downloaded again, every minute.
 - One item that the server sends in an unexpected form no longer fails a whole channel list, sign-in or catch-up. Matty leaves that item out and shows the rest.
 - A picture that is far too large to show, or a very long animation, no longer freezes or closes Matty. Long animations play at a smaller size, and very long ones with fewer frames.
 - Very long messages with unusual text no longer make Matty slow while it shows them.
@@ -1725,7 +1733,8 @@ karyalabs organization.
 The beta 3 review fixes (#612). Earlier betas: see the
 [GitHub releases](https://github.com/karyalabs/matty/releases).
 
-[Unreleased]: https://github.com/karyalabs/matty/compare/v1.7.0...HEAD
+[Unreleased]: https://github.com/karyalabs/matty/compare/v1.8.0...HEAD
+[1.8.0]: https://github.com/karyalabs/matty/releases/tag/v1.8.0
 [1.7.0]: https://github.com/karyalabs/matty/releases/tag/v1.7.0
 [1.6.0]: https://github.com/karyalabs/matty/releases/tag/v1.6.0
 [1.5.0]: https://github.com/karyalabs/matty/releases/tag/v1.5.0
