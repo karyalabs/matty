@@ -58,6 +58,38 @@ void main() {
     await stop(tester);
   });
 
+  testWidgets('writing and editing fit on a phone on its side', (tester) async {
+    await begin(tester);
+    server.say('ada', 'town', 'Lunch at one?');
+    await enter(tester, 'Town Square');
+    await tester.tap(find.text('Town Square'));
+    await waitFor(tester, () => shows('Lunch at one?'));
+    tester.view
+      ..physicalSize = const Size(874, 402) * tester.view.devicePixelRatio
+      ..viewInsets = FakeViewPadding(bottom: 250 * tester.view.devicePixelRatio);
+    await tester.enterText(find.byType(TextField), 'One\nTwo\nThree\nFour\nFive\nSix');
+    await tester.pumpAndSettle();
+    const keyboard = 402 - 250;
+    expect(tester.getRect(find.byTooltip('Send')).bottom, lessThanOrEqualTo(keyboard));
+    await tester.enterText(find.byType(TextField), '');
+
+    tester.view.viewInsets = FakeViewPadding.zero;
+    await tester.pumpAndSettle();
+    await tester.longPress(find.textContaining('Lunch at one?', findRichText: true));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Edit message'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Edit message'));
+    await tester.pumpAndSettle();
+    tester.view.viewInsets = FakeViewPadding(bottom: 250 * tester.view.devicePixelRatio);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(find.byTooltip('Save')).bottom, lessThanOrEqualTo(keyboard));
+    await tester.tap(find.byTooltip('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Save'), findsNothing);
+    await stop(tester);
+  });
+
   testWidgets('tasks are ticked in a message, and a message is quoted', (tester) async {
     await begin(tester);
     await enter(tester, 'Town Square');

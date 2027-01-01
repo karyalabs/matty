@@ -5,6 +5,7 @@
 use matty_api::models::DialogPress;
 
 use super::*;
+use crate::ui::button::{ButtonSize, ButtonVariant, style_button};
 
 /// How many forms can be open at once, as in the official web app.
 const MOST: usize = 3;
@@ -254,15 +255,21 @@ impl InteractiveDialogView {
         let action = element.action_button.clone();
         let selector = format!("interactive-dialog-button-{name}");
         let focus = shown.buttons.get(&name).cloned();
+        let (disabled, button_theme) = (shown.waits.is_some(), theme.clone());
         let button = outline(id!("interactive-dialog.button.{name}"), label.clone())
-            .style_with(move |button| match &focus {
-                Some(focus) => button.track_focus(focus),
-                None => button,
+            // Replaces the whole style, so it draws the button's own again.
+            .style_with(move |button| {
+                let button = match &focus {
+                    Some(focus) => button.track_focus(focus),
+                    None => button,
+                };
+                let (variant, size) = (ButtonVariant::Outline, ButtonSize::Default);
+                style_button(button, disabled, variant, size, &button_theme)
             })
             .when(waits, |button| {
                 button.child(Spinner::new("interactive-dialog.button-spinner"))
             })
-            .disabled(shown.waits.is_some())
+            .disabled(disabled)
             .on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(shown) = this.shown.as_mut().filter(|shown| shown.waits.is_none()) {
                     shown.waits = Some(Waits::Pressed(name.clone()));
@@ -376,6 +383,9 @@ mod tests {
             })
         });
         test.click("interactive-dialog-button-add");
+        // Drawn as a button, not as bare words.
+        let drawn = test.cx.debug_bounds("interactive-dialog-button-add");
+        assert_eq!(drawn.unwrap().size.height, gpui_kit::px(32.));
         let number = test.shown(|shown, _| {
             assert_eq!(shown.waits, Some(Waits::Pressed("add".into())));
             shown.number

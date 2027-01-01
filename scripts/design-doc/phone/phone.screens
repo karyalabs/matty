@@ -130,8 +130,8 @@ notifications-and-display-notifications | Notifications | server | tap:You; tap:
 notifications-and-display-notifications-scrolled | Notifications, scrolled | server | tap:You; tap:Notifications; scroll:900
 notifications-and-display-when-to-notify-me | When to notify me | server | tap:You; tap:Notifications; tap:When to notify me
 notifications-and-display-words-to-highlight | Words to highlight | server | tap:You; tap:Notifications; tap:Words to highlight
-notifications-and-display-muted-words | Muted words | server | tap:You; tap:Notifications; tap:Muted words | keyboard
-notifications-and-display-hidden-people-empty | Hidden people, empty | server | tap:You; tap:Notifications; tap:Hidden people
+notifications-and-display-muted-words | Muted words | server | tap:You; tap:Notifications; scroll:900; tap:Muted words | keyboard
+notifications-and-display-hidden-people-empty | Hidden people, empty | server | tap:You; tap:Notifications; scroll:900; tap:Hidden people
 notifications-and-display-display | Display | server | tap:You; tap:Display
 notifications-and-display-show-names-as | Show names as | server | tap:You; tap:Display; tap:Show names as
 notifications-and-display-time-zone | Time zone | server | tap:You; tap:Display; tap:Time zone

@@ -810,6 +810,7 @@ Future<T?> openSheet<T>(BuildContext context, WidgetBuilder builder) => showModa
   context: context,
   isScrollControlled: true,
   useSafeArea: true,
+  barrierLabel: 'Close',
   sheetAnimationStyle: MediaQuery.reduceMotionOf(context) ? .noAnimation : null,
   builder: (context) => Column(
     mainAxisSize: .min,
@@ -1094,16 +1095,21 @@ class _ScreenState extends State<Screen> {
         // What is on the screen is not drawn again as the foot grows.
         Theme(
           data: theme,
-          child: Column(
-            children: [
-              Expanded(child: body),
-              _Measured(
-                onHeight: (height) {
-                  if (mounted && height != _foot) setState(() => _foot = height);
-                },
-                child: foot,
-              ),
-            ],
+          child: LayoutBuilder(
+            builder: (context, box) => Column(
+              children: [
+                Expanded(child: body),
+                _Measured(
+                  onHeight: (height) {
+                    if (mounted && height != _foot) setState(() => _foot = height);
+                  },
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(maxHeight: box.maxHeight),
+                    child: foot,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -1133,6 +1139,10 @@ class _RenderMeasured(var ValueChanged<double> onHeight) extends RenderProxyBox 
     WidgetsBinding.instance.addPostFrameCallback((_) => onHeight(size.height));
   }
 }
+
+/// Whether the screen is as low as that of a phone on its side, where little
+/// fits above the keyboard.
+bool isLow(BuildContext context) => MediaQuery.heightOf(context) <= 500;
 
 /// Makes room for the keyboard only when a field in [child] opened it. The
 /// keyboard of the screen before is still closing when the next one comes, and

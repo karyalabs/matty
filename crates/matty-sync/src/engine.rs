@@ -917,6 +917,9 @@ struct Session {
     /// The socket has been connected before, so the next connect is a
     /// reconnect that needs a catch-up.
     was_connected: bool,
+    /// A team's answer came before the socket ever connected, so nothing told
+    /// of what happened after it.
+    told_early: bool,
     /// False once a socket that was connected drops; queued sends wait
     /// for it to come back. Before the first connect sends go over REST
     /// as soon as they are written.
@@ -1523,6 +1526,7 @@ impl Engine {
                         mfa_blocked: false,
                         socket,
                         was_connected: false,
+                        told_early: false,
                         online: true,
                         moved: false,
                         resyncing: false,
@@ -4457,6 +4461,7 @@ impl Engine {
                     self.write(Write::Fold { team_id, fold }, dirty);
                 }
                 if let Some(session) = &mut self.session {
+                    session.told_early |= !session.was_connected;
                     let counted: Vec<String> = members
                         .into_iter()
                         .map(|member| member.channel_id)

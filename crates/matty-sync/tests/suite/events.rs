@@ -1671,6 +1671,35 @@ async fn a_reply_deleted_twice_counts_once() {
     assert_eq!(root.reply_count, 1);
 }
 
+/// The server says nothing of a thread whose last reply was deleted, which
+/// stayed unread.
+#[tokio::test]
+async fn a_thread_is_not_unread_for_a_deleted_reply() {
+    let deleted = event(WsEvent::PostDeleted(Box::new(Post {
+        delete_at: 40,
+        ..post("a1", "c1", "r1", "u2", 30)
+    })));
+    let (seen, store, _dir) = run(vec![
+        posted(post("a1", "c1", "r1", "u2", 30), &[ME]),
+        thread_updated("r1", "c1", 1, 1),
+        Command::OpenThreadList {
+            team_id: "t1".into(),
+        },
+        deleted.clone(),
+        deleted,
+    ])
+    .await;
+    let thread = &posts::threads(store.conn(), "t1", false, 9).unwrap()[0];
+    let left = (thread.unread_replies, thread.unread_mentions);
+    assert_eq!((thread.reply_count, left), (0, (0, 0)));
+    let list = all!(seen, ChangeSet::ThreadList { threads, .. } => threads.clone());
+    assert_eq!(
+        list.last().unwrap()[0].unread_replies,
+        0,
+        "the list shows it"
+    );
+}
+
 /// A new channel whose membership does not load is asked for again with its
 /// next message, rather than kept without a place in the sidebar.
 #[tokio::test(flavor = "multi_thread")]
@@ -1772,6 +1801,20 @@ async fn an_answer_that_is_not_stored_counts_no_post() {
     assert_eq!(told(&seen, &store), ((1, 0), 1));
 }
 
+/// The channel's count has it all the same: one short, the next post would
+/// look read.
+#[tokio::test]
+async fn a_post_read_before_its_event_hides_no_later_one() {
+    let view = event(WsEvent::MultipleChannelsViewed {
+        channel_times: [("c1".to_owned(), 11)].into(),
+    });
+    let r1 = || posted(post("r1", "c1", "", "u2", 10), &[]);
+    let (_, store, _d) = run(vec![view, r1(), r1()]).await;
+    let channel = sidebar::channel(store.conn(), "c1").unwrap().unwrap();
+    let member = sidebar::channel_member(store.conn(), "c1", ME).unwrap();
+    assert_eq!((channel.total_msg_count, member.unwrap().msg_count), (3, 3));
+}
+
 /// An answer that is not stored must not forget a post either.
 #[tokio::test]
 async fn an_answer_that_is_not_stored_forgets_no_post() {
@@ -1833,4 +1876,25 @@ async fn an_event_from_before_the_start_counts_nothing() {
     }
     let store = Store::open(&path).unwrap();
     assert_eq!(told(&seen, &store), ((2, 2), 2));
+}
+
+/// The membership has both read (from a load), my own post's event is first.
+#[tokio::test]
+async fn my_post_outruns_one_read_elsewhere() {
+    let member = event(WsEvent::ChannelMemberUpdated(Box::new(ChannelMember {
+        channel_id: "c1".into(),
+        user_id: ME.into(),
+        msg_count: 3,
+        msg_count_root: 3,
+        last_viewed_at: 20,
+        last_update_at: 20,
+        ..ChannelMember::default()
+    })));
+    let (_, store, _dir) = run(vec![
+        member,
+        posted(post("mine", "c1", "", ME, 21), &[]),
+        posted(post("p", "c1", "", "u2", 20), &[]),
+    ])
+    .await;
+    assert_eq!(unreads(&store, "c1", UnreadMode::AllPosts), (0, 0));
 }

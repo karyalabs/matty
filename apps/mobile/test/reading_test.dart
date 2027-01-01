@@ -976,7 +976,7 @@ void main() {
     // its place.
     await tester.tap(find.text('Hiring'));
     await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
-    final link = find.textContaining('See this one', findRichText: true);
+    final link = written('See this one');
     expect(link, findsOneWidget);
     final place = tester.getTopLeft(link);
     await tester.tapOnText(find.textRange.ofSubstring('this one'));

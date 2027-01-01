@@ -8,7 +8,7 @@ use matty_api::models::{
 };
 use matty_model::sidebar::{TeamWithUnreads, UnreadMode, Unreads};
 use matty_store::Store;
-use matty_store::sidebar;
+use matty_store::sidebar::{self, NewPost};
 use rusqlite::Connection;
 
 use super::count;
@@ -812,6 +812,112 @@ fn an_older_membership_keeps_a_newer_read() {
     );
 }
 
+/// The server sent its answer before a mention whose event was faster.
+#[test]
+fn a_membership_from_before_a_mention_does_not_take_it_back() {
+    let store = seeded();
+    let conn = store.conn();
+    let before = ChannelMember {
+        last_viewed_at: 50,
+        last_update_at: 50,
+        msg_count: 7,
+        ..member("town")
+    };
+    sidebar::upsert_channel_members(conn, std::slice::from_ref(&before)).unwrap();
+    let mention = NewPost {
+        create_at: 60,
+        mentions_me: true,
+        ..NewPost::default()
+    };
+    sidebar::count_post(conn, "town", ME, &mention).unwrap();
+    sidebar::upsert_channel_members(conn, std::slice::from_ref(&before)).unwrap();
+    let member = sidebar::channel_member(conn, "town", ME).unwrap().unwrap();
+    assert_eq!((member.mention_count, member.msg_count), (1, 7));
+}
+
+/// The user reads a channel here while its newest post is still unknown, and
+/// the server has both read. Its membership has the post's time, which is
+/// before the read here and before the last mention's.
+#[test]
+fn a_membership_that_read_more_replaces_a_read_made_here() {
+    let store = Store::open_in_memory().unwrap();
+    let conn = store.conn();
+    let channel = |total| Channel {
+        id: "c1".into(),
+        team_id: "t1".into(),
+        kind: "O".into(),
+        last_post_at: 1_000 + total,
+        total_msg_count: total,
+        total_msg_count_root: total,
+        ..Channel::default()
+    };
+    let member = |seen, viewed_at| ChannelMember {
+        channel_id: "c1".into(),
+        user_id: "me".into(),
+        msg_count: seen,
+        msg_count_root: seen,
+        last_viewed_at: viewed_at,
+        last_update_at: viewed_at,
+        ..ChannelMember::default()
+    };
+    sidebar::upsert_channels(conn, &[channel(4)]).unwrap();
+    sidebar::upsert_channel_members(conn, &[member(4, 1_004)]).unwrap();
+    let mention = NewPost {
+        create_at: 1_020,
+        is_root: true,
+        mentions_me: true,
+        ..NewPost::default()
+    };
+    sidebar::count_post(conn, "c1", "me", &mention).unwrap();
+    sidebar::mark_viewed(conn, "c1", "me", 9_000, None).unwrap();
+    sidebar::upsert_channels(conn, &[channel(6)]).unwrap();
+    sidebar::upsert_channel_members(conn, &[member(6, 1_006)]).unwrap();
+    let here = sidebar::channel_member(conn, "c1", "me").unwrap().unwrap();
+    assert_eq!((here.msg_count, here.msg_count_root), (6, 6));
+}
+
+/// The server counts a post, and the user's read of it, before it tells of the
+/// post. A membership asked for in between is ahead of the channel.
+#[test]
+fn a_membership_ahead_of_my_posts_does_not_count_them_twice() {
+    let store = Store::open_in_memory().unwrap();
+    let conn = store.conn();
+    let channel = Channel {
+        id: "c1".into(),
+        total_msg_count: 5,
+        total_msg_count_root: 5,
+        ..Channel::default()
+    };
+    sidebar::upsert_channels(conn, &[channel]).unwrap();
+    let ahead = ChannelMember {
+        channel_id: "c1".into(),
+        user_id: "me".into(),
+        msg_count: 7,
+        msg_count_root: 7,
+        last_viewed_at: 11,
+        last_update_at: 11,
+        ..ChannelMember::default()
+    };
+    sidebar::upsert_channel_members(conn, &[ahead]).unwrap();
+    let post = |create_at, by_me| {
+        let post = NewPost {
+            create_at,
+            is_root: true,
+            by_me,
+            sent_here: by_me,
+            ..NewPost::default()
+        };
+        sidebar::count_post(conn, "c1", "me", &post).unwrap();
+        let channel = sidebar::channel(conn, "c1").unwrap().unwrap();
+        let member = sidebar::channel_member(conn, "c1", "me").unwrap().unwrap();
+        channel.total_msg_count - member.msg_count
+    };
+    assert_eq!(post(10, true), -1, "another post is still on its way");
+    assert_eq!(post(11, false), 0, "it was read too");
+    assert_eq!(post(12, true), 0);
+    assert_eq!(post(13, false), 1, "one that is not");
+}
+
 /// Opening a channel in Matty reads it at the local clock's time. A clock
 /// running ahead must not order that read after a later change the server
 /// made, such as a post marked unread in another client.
@@ -932,4 +1038,88 @@ fn muted_channels_with_mentions_list_their_unread_posts() {
     };
     assert_eq!(unread(false), ["reply @here", "new @here"]);
     assert_eq!(unread(true), ["new @here"]);
+}
+
+#[test]
+fn a_membership_that_read_more_does_not_take_a_mention_back() {
+    let store = Store::open_in_memory().unwrap();
+    let conn = store.conn();
+    let channel = |total| Channel {
+        id: "c1".into(),
+        team_id: "t1".into(),
+        kind: "O".into(),
+        last_post_at: 1_000 + total,
+        total_msg_count: total,
+        total_msg_count_root: total,
+        ..Channel::default()
+    };
+    let member = |seen, at| ChannelMember {
+        channel_id: "c1".into(),
+        user_id: "me".into(),
+        msg_count: seen,
+        msg_count_root: seen,
+        last_viewed_at: at,
+        last_update_at: at,
+        ..ChannelMember::default()
+    };
+    sidebar::upsert_channels(conn, &[channel(5)]).unwrap();
+    sidebar::upsert_channel_members(conn, &[member(5, 1_005)]).unwrap();
+    // View here; post 6 (made before the view) has its event after it.
+    sidebar::mark_viewed(conn, "c1", "me", 1_007, None).unwrap();
+    let p = |at, m| NewPost {
+        create_at: at,
+        is_root: true,
+        mentions_me: m,
+        ..NewPost::default()
+    };
+    sidebar::count_post(conn, "c1", "me", &p(1_006, false)).unwrap();
+    // server computes membership (6 read, no mention) here; then a mention.
+    sidebar::count_post(conn, "c1", "me", &p(1_020, true)).unwrap();
+    sidebar::upsert_channel_members(conn, &[member(6, 1_006)]).unwrap();
+    let m = sidebar::channel_member(conn, "c1", "me").unwrap().unwrap();
+    assert_eq!(m.mention_count, 1, "mention lost: {m:?}");
+}
+
+#[test]
+fn my_post_counts_before_posts_read_elsewhere() {
+    let store = Store::open_in_memory().unwrap();
+    let conn = store.conn();
+    sidebar::upsert_channels(
+        conn,
+        &[Channel {
+            id: "c1".into(),
+            total_msg_count: 5,
+            total_msg_count_root: 5,
+            ..Channel::default()
+        }],
+    )
+    .unwrap();
+    sidebar::upsert_channel_members(
+        conn,
+        &[ChannelMember {
+            channel_id: "c1".into(),
+            user_id: "me".into(),
+            msg_count: 6,
+            msg_count_root: 6,
+            ..ChannelMember::default()
+        }],
+    )
+    .unwrap();
+    for (at, by_me) in [(12, true), (11, false)] {
+        sidebar::count_post(
+            conn,
+            "c1",
+            "me",
+            &NewPost {
+                create_at: at,
+                is_root: true,
+                by_me,
+                ..NewPost::default()
+            },
+        )
+        .unwrap();
+    }
+    let c = sidebar::channel(conn, "c1").unwrap().unwrap();
+    let m = sidebar::channel_member(conn, "c1", "me").unwrap().unwrap();
+    assert_eq!((c.total_msg_count, m.msg_count), (7, 7));
 }
