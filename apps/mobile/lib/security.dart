@@ -31,7 +31,7 @@ class const SecurityScreen({super.key}) extends StatefulWidget {
   State<SecurityScreen> createState() => _SecurityScreenState();
 }
 
-class _SecurityScreenState extends State<SecurityScreen> with Waits, ForAccount {
+class _SecurityScreenState extends State<SecurityScreen> with Owns, Waits, ForAccount {
   Future<void> _signOut(Device device) async {
     final sure = await confirm(
       context,
@@ -156,35 +156,23 @@ class const PasswordScreen({super.key}) extends StatefulWidget {
   State<PasswordScreen> createState() => _PasswordScreenState();
 }
 
-class _PasswordScreenState extends State<PasswordScreen> with ForAccount {
-  final _current = TextEditingController();
-  final _chosen = TextEditingController();
-  final _again = TextEditingController();
+class _PasswordScreenState extends State<PasswordScreen> with Owns, ForAccount {
+  late final _current = field();
+  late final _chosen = field();
+  late final _again = field();
   final _rules = rust.passwordRules();
-  late final StreamSubscription<void> _changed;
-  late final StreamSubscription<String> _failures;
   bool _changing = false;
 
   @override
   void initState() {
     super.initState();
     final core = Core.read(context);
-    _changed = core.passwordChanged.stream.listen((_) {
+    hear(core.passwordChanged.stream, (_) {
       if (!mounted) return;
       say(context, 'Password changed.');
       Navigator.pop(context);
     });
-    _failures = core.failures.stream.listen((_) => setState(() => _changing = false));
-  }
-
-  @override
-  void dispose() {
-    _changed.cancel();
-    _failures.cancel();
-    for (final field in [_current, _chosen, _again]) {
-      field.dispose();
-    }
-    super.dispose();
+    hear(core.failures.stream, (_) => setState(() => _changing = false));
   }
 
   PasswordProblem? get _problem =>
