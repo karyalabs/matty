@@ -114,15 +114,15 @@ impl MainWindow {
                 return;
             }
             ScheduledEvent::Save(post) => (
-                "change scheduled message",
+                "change scheduled message", // i18n-ignore: an offline key
                 matty_sync::Command::Schedule(Box::new(post.clone())),
             ),
             ScheduledEvent::SendNow(id) => (
-                "send scheduled message now",
+                "send scheduled message now", // i18n-ignore: an offline key
                 matty_sync::Command::SendScheduledNow { id: id.clone() },
             ),
             ScheduledEvent::Delete(id) => (
-                "delete scheduled message",
+                "delete scheduled message", // i18n-ignore: an offline key
                 matty_sync::Command::DeleteScheduled { id: id.clone() },
             ),
         };

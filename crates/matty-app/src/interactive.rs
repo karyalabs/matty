@@ -21,6 +21,7 @@ use matty_api::models::{Post as ApiPost, PostAction, User};
 
 use crate::embeds::Embed;
 use crate::style::{id, row};
+use crate::t;
 use crate::ui::button::{Button, ButtonSize, ButtonVariant};
 use crate::ui::select::{Select, SelectEvent, SelectItem, SelectState};
 use crate::ui::spinner::Spinner;
@@ -535,7 +536,7 @@ pub fn actions(
                 };
                 let on_action = on_action.clone();
                 let name: SharedString = if action.pending {
-                    format!("{} (sending)", action.name).into()
+                    t!("text-button-sending", name = action.name.to_string())
                 } else {
                     action.name.clone()
                 };

@@ -105,8 +105,8 @@ the part you need.
 - **A message's picture is drawn through `decoded_images::source`**, never
   `ImageSource::Image`, which GPUI keeps in memory for good.
 - **Text a user reads goes through `t!`** and a `.ftl` file. `// i18n-ignore`
-  marks a name shown as it is. Import it as `use crate::t;`: the test that
-  looks for forgotten words reads only files with that line.
+  marks a name shown as it is. A test reads every file of `matty-app` for
+  forgotten words, but for those its list `NOT_SHOWN` names (`i18n.rs`).
 - **Rows can run from right to left**: `.mirror_row(theme.direction)`, then
   `justify_reading_start` and not `justify_start`, which is always the left edge.
 - **Tokens and message text never reach a log message**; log fields that hold

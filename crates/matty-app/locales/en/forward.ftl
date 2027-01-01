@@ -13,6 +13,14 @@ forward-send = Forward
 # as in the official client: nobody else could open the quoted card.
 forward-private-channel = This message is from a private channel, so it can only be shared in { $name }.
 forward-private-conversation = This message is from a private conversation, so it can only be shared with the people in it.
+# The dialog's name for a screen reader.
+forward-label = Forward message
+forward-offline = Couldn't forward the message. Try again once you're connected.
+# { $name } is a channel's or person's name, or one of the three below.
+forward-done = Forwarded to { $name }
+forward-on-server = { $channel } on { $server }
+forward-the-channel = the channel
+forward-the-server = the other server
 
 ## Move a thread to another channel (Move Thread on licensed servers)
 

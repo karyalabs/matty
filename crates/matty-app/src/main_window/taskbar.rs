@@ -46,7 +46,7 @@ impl TaskbarBadge {
         let (button_created, refresh) = unsafe {
             (
                 RegisterWindowMessageW(w!("TaskbarButtonCreated")),
-                RegisterWindowMessageW(w!("Matty.RefreshTaskbarBadge")),
+                RegisterWindowMessageW(w!("Matty.RefreshTaskbarBadge")), // i18n-ignore: a window message
             )
         };
         if button_created == 0 || refresh == 0 {

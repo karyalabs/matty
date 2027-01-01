@@ -7755,7 +7755,7 @@ impl ChannelView {
         let counts = self.header_counts_shown(&theme).then(|| {
             let members = (!direct).then(|| {
                 let label = t!("chan-members-count", count = channel.members);
-                let tip = actions::tooltip_text(&label, "Channel info");
+                let tip = actions::tooltip_text(&label, "Channel info"); // i18n-ignore: a keymap row label
                 count(
                     "channel.header.members",
                     (label, tip),

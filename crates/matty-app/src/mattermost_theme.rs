@@ -87,11 +87,11 @@ theme_colors! {
 /// Mattermost's built-in themes, as the web app defines them
 /// (`mattermost-redux/src/constants/preferences.ts`), by `type`.
 pub const BUILT_IN: [(&str, &str); 5] = [
-    ("Denim", DENIM),
-    ("Sapphire", SAPPHIRE),
-    ("Quartz", QUARTZ),
-    ("Indigo", INDIGO),
-    ("Onyx", ONYX),
+    ("Denim", DENIM),       // i18n-ignore: a theme's name in Mattermost
+    ("Sapphire", SAPPHIRE), // i18n-ignore: a theme's name in Mattermost
+    ("Quartz", QUARTZ),     // i18n-ignore: a theme's name in Mattermost
+    ("Indigo", INDIGO),     // i18n-ignore: a theme's name in Mattermost
+    ("Onyx", ONYX),         // i18n-ignore: a theme's name in Mattermost
 ];
 
 const DENIM: &str = r##"{"type":"Denim","sidebarBg":"#1e325c","sidebarText":"#ffffff","sidebarUnreadText":"#ffffff","sidebarTextHoverBg":"#28427b","sidebarTextActiveBorder":"#5d89ea","sidebarTextActiveColor":"#ffffff","sidebarHeaderBg":"#192a4d","sidebarHeaderTextColor":"#ffffff","onlineIndicator":"#3db887","awayIndicator":"#ffbc1f","dndIndicator":"#d24b4e","mentionBg":"#ffffff","mentionColor":"#1e325c","centerChannelBg":"#ffffff","centerChannelColor":"#3f4350","newMessageSeparator":"#cc8f00","linkColor":"#1c58d9","buttonBg":"#1c58d9","buttonColor":"#ffffff","errorTextColor":"#d24b4e","mentionHighlightBg":"#ffd470","mentionHighlightLink":"#1b1d22","codeTheme":"github"}"##;
@@ -134,7 +134,7 @@ pub struct Theme {
 impl Theme {
     /// Denim, Mattermost's default theme.
     pub fn denim() -> Self {
-        Self::built_in("Denim").expect("Denim is built in")
+        Self::built_in("Denim").expect("Denim is built in") // i18n-ignore: a theme's name
     }
 
     /// A built-in theme by `type`, such as "Onyx".
