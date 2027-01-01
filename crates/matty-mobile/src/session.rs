@@ -43,7 +43,7 @@ use matty_model::file_kinds;
 use matty_model::invites;
 use matty_model::links::{self, LinkTarget, Opening};
 use matty_model::meetings;
-use matty_model::mentions::{note_wide_off, wide_off};
+use matty_model::mentions::{groups_off, note_groups_off, note_wide_off, wide_off};
 use matty_model::messages::{self, channel_path, patched, permalink, within_group};
 use matty_model::presence::{self, OFFLINE_AFTER, TYPING_FOR};
 use matty_model::previews::{
@@ -1220,8 +1220,11 @@ impl Session {
     /// The properties of a new message with `text`.
     pub fn new_props(&self, channel_id: &str, text: &str) -> HashMap<String, serde_json::Value> {
         let mut props = HashMap::new();
-        let may = lock(&self.state).may(channel_id, "use_channel_mentions");
-        note_wide_off(&mut props, text, may);
+        let state = lock(&self.state);
+        let may = |right: &str| state.may(channel_id, right);
+        note_wide_off(&mut props, text, may("use_channel_mentions"));
+        let groups = &state.groups.live;
+        note_groups_off(&mut props, text, groups, may("use_group_mentions"));
         props
     }
 
@@ -4718,6 +4721,9 @@ impl State {
         };
         if post.is_some_and(wide_off) {
             keys.to_mut().channel_wide = false;
+        }
+        if post.is_some_and(groups_off) {
+            keys.to_mut().groups.clear();
         }
         let known = text::Known {
             keys: &keys,

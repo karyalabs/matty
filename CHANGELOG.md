@@ -25,6 +25,7 @@ Fixed, Removed.
 - In a narrow window, **Settings** explains each choice in full. Longer explanations were cut off after two lines.
 - The title at the start of a group message with many people wraps in a narrow pane. It ran out of it.
 - A long private note, a message shown over the sidebar and the message in **Report message** end in "…" when they are shortened. They stopped in the middle of a word.
+- A mention of a user group from someone who may not use group mentions no longer notifies or highlights, as in Mattermost.
 
 ## [1.8.1] - 2027-01-01
 
