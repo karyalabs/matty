@@ -292,8 +292,7 @@ impl Town {
 
     /// Starts Matty with `open` on screen, and waits for its catch-up.
     async fn launch(&self, open: &[&str]) -> (SyncHandle, Changes) {
-        let sync = self.start(open);
-        let changes = sync.subscribe();
+        let (sync, changes) = self.start(open);
         // Both, in either order. That the server took the socket is not enough: a
         // reconnect asked for before Matty knows it is up starts the first
         // connection over, and that one catches up with less.
@@ -308,8 +307,10 @@ impl Town {
         (sync, changes)
     }
 
-    fn start(&self, open: &[&str]) -> SyncHandle {
+    fn start(&self, open: &[&str]) -> (SyncHandle, Changes) {
         let sync = matty_sync::spawn_at(self.cache(), None).unwrap();
+        // Before it connects, or a busy machine is connected by then.
+        let changes = sync.subscribe();
         for channel_id in open {
             let channel_id = (*channel_id).into();
             sync.send(Command::OpenChannel { channel_id });
@@ -317,7 +318,7 @@ impl Town {
         sync.send(Command::Connect {
             client: Client::new(&self.url).unwrap().with_token("token"),
         });
-        sync
+        (sync, changes)
     }
 
     /// Quits, and waits until the cache is written.
@@ -832,8 +833,7 @@ async fn a_catch_up_that_failed_or_was_cut_short_starts_again_at_the_same_place(
     town.failing.store(false, Ordering::Relaxed);
     town.slow.store(true, Ordering::Relaxed);
     town.asked();
-    let sync = town.start(&["c002"]);
-    let changes = sync.subscribe();
+    let (sync, changes) = town.start(&["c002"]);
     assert!(until(async || town.asked().contains(&"c000".to_owned())).await);
     town.quit(sync, changes).await;
 
@@ -865,8 +865,7 @@ async fn a_post_that_arrives_while_a_channel_starts_over_is_kept() {
     let town = Town::new(3).await;
     town.add(post("missed", "c000", DAY));
     town.slow.store(true, Ordering::Relaxed);
-    let sync = town.start(&[]);
-    let changes = sync.subscribe();
+    let (_sync, changes) = town.start(&[]);
     wait_for!(changes, ChangeSet::Connection(Connection::Loaded));
     assert!(until(async || town.pages.load(Ordering::Relaxed) == 1).await);
     town.live(post("live", "c000", DAY + 1)).await;
@@ -923,8 +922,7 @@ async fn a_post_that_comes_before_a_channels_first_page_does_not_replace_it() {
     }
     drop(store);
     town.failing.store(true, Ordering::Relaxed);
-    let sync = town.start(&["c000"]);
-    let changes = sync.subscribe();
+    let (sync, changes) = town.start(&["c000"]);
     wait_for!(
         changes,
         ChangeSet::Connection(Connection::ChannelFailed { .. })
@@ -1183,8 +1181,7 @@ async fn after_any_bad_network_the_cache_is_what_the_server_has() {
                     log.push("restart".into());
                     town.quit(sync, changes).await;
                     let shown: Vec<&str> = on_screen.iter().map(String::as_str).collect();
-                    sync = town.start(&shown);
-                    changes = sync.subscribe();
+                    (sync, changes) = town.start(&shown);
                 }
                 _ => at += random.below(3) as i64 * DAY / 5,
             }
