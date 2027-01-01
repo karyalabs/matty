@@ -3558,6 +3558,11 @@ impl PostHost for ChannelView {
     const COMMANDS: crate::slash::Place = crate::slash::Place::Channel;
     const REPLIES: bool = true;
 
+    fn came_back(&mut self) {
+        self.history.failed = false;
+        self.history.failed_newer = false;
+    }
+
     fn posts(&self) -> impl DoubleEndedIterator<Item = &Post> {
         self.model.iter().flat_map(|model| model.posts.iter())
     }
@@ -12644,6 +12649,32 @@ mod tests {
         view.update(cx, |view, cx| view.prepend_posts(posts(0..40), cx));
         draw(cx);
         assert_eq!(top_post(cx), before);
+    }
+
+    /// An older page that failed with the connection is asked for again
+    /// once it is back, without a press on Retry, and not before.
+    #[gpui_kit::test]
+    fn a_page_lost_with_the_connection_is_asked_for_again(cx: &mut TestAppContext) {
+        let (view, cx) = open(small(vec![post("p1", "Today")]), cx);
+        let events = cx.update(|_, cx| {
+            crate::surface::heard(&view, cx, |event| {
+                matches!(event, ChannelEvent::NearTop).then_some(())
+            })
+        });
+        let asked = |cx: &mut VisualTestContext| {
+            draw(cx);
+            cx.run_until_parked();
+            std::mem::take(&mut *events.borrow_mut()).len()
+        };
+        view.update(cx, |view, cx| view.set_history(false, true, false, cx));
+        assert_eq!(asked(cx), 1);
+        view.update(cx, |view, cx| {
+            view.set_away(true, cx);
+            view.set_history(false, true, true, cx);
+        });
+        assert_eq!(asked(cx), 0, "it failed: Retry asks");
+        view.update(cx, |view, cx| view.set_away(false, cx));
+        assert_eq!(asked(cx), 1);
     }
 
     /// Mattermost's edit box takes files off a sent message and adds new

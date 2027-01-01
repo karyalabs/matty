@@ -1234,10 +1234,17 @@ pub(crate) trait PostHost:
         self.offline
     }
 
+    /// The connection is back: a page that failed with it may be asked for
+    /// again, which its row does as it draws.
+    fn came_back(&mut self);
+
     /// Marks the connection down or up; what waits to send says so (#195).
     fn set_away(&mut self, away: bool, cx: &mut Context<Self>) {
         if self.away != away {
             self.away = away;
+            if !away {
+                self.came_back();
+            }
             self.remeasure(cx);
         }
     }
