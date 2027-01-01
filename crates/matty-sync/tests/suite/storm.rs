@@ -1059,9 +1059,17 @@ async fn storm(seed: u64) -> Result<(), String> {
     }
     let mut app = launch(&world, &path, &url, "t0");
     // Nobody writes before the first load of a new account has ended.
+    // The app waits up to a minute between its tries, so after some bad luck
+    // the faults stop until it has.
+    let (asked, trouble) = (Instant::now(), lock(&world).trouble);
     while !app.screen.lock().unwrap().loaded {
         tokio::time::sleep(Duration::from_millis(10)).await;
+        if asked.elapsed() > Duration::from_secs(5) && lock(&world).trouble > 0 {
+            lock(&world).trouble = 0;
+            app.sync.send(Command::Reconnect);
+        }
     }
+    lock(&world).trouble = trouble;
     let mut open = "";
     let mut written: Vec<(String, String, Instant)> = Vec::new();
     let mut lost = Vec::new();
@@ -1205,6 +1213,8 @@ async fn storm(seed: u64) -> Result<(), String> {
                     }
                     server.note(format!("the app is killed, run {runs} starts"));
                 }
+                // The copy can take a while on a busy machine.
+                let killed = Instant::now();
                 let next = dir.path().join(format!("{runs}.sqlite"));
                 let conn = rusqlite::Connection::open(&path).unwrap();
                 conn.busy_timeout(Duration::from_secs(10)).unwrap();
@@ -1228,7 +1238,7 @@ async fn storm(seed: u64) -> Result<(), String> {
                 let just_now = Duration::from_secs(1);
                 written.retain(|(_, text, at)| {
                     let safe = kept.contains(text) || there.contains(text);
-                    if !safe && at.elapsed() > just_now {
+                    if !safe && killed.duration_since(*at) > just_now {
                         lost.push(format!("{text} was lost when the app was killed"));
                     }
                     safe
@@ -1236,7 +1246,7 @@ async fn storm(seed: u64) -> Result<(), String> {
                 drafts.retain(|channel, (text, at)| {
                     let here = posts::draft(store.conn(), channel, "").unwrap();
                     let safe = here.is_some_and(|d| d.message == *text);
-                    if !safe && at.elapsed() > just_now {
+                    if !safe && killed.duration_since(*at) > just_now {
                         lost.push(format!("{text} was lost when the app was killed"));
                     }
                     safe

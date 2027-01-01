@@ -96,11 +96,7 @@ pub(crate) fn confirm(
                     is_root: post.root_id.is_empty(),
                     by_me: true,
                     sent_here: true,
-                    uncounted: totals.arrived(
-                        &post.channel_id,
-                        post.create_at,
-                        post.root_id.is_empty(),
-                    ),
+                    uncounted: totals.arrived(post),
                     ..Counted::default()
                 },
             )?;
