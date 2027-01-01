@@ -752,6 +752,8 @@ pub struct Update {
     /// What the server allows of message priority, acknowledgements and
     /// scheduling (#220).
     pub features: Option<Features>,
+    /// What the admin set about links and hashtags in messages.
+    pub text_rules: Option<matty_markdown::TextRules>,
     /// The help pages the server links to, when the config arrived.
     pub help_links: Option<matty_api::HelpLinks>,
     /// The server's version and build, for About.
@@ -4064,7 +4066,7 @@ impl Live {
     /// Which of the user's profile fields their sign-in service owns.
     pub fn profile_locks(&self) -> matty_api::capabilities::ProfileLocks {
         self.synced_profile
-            .locks(self.me_user().map_or("", |me| me.auth_service.as_str()))
+            .locks(self.me_user().unwrap_or(&User::default()))
     }
 
     /// Everyone `text` @mentions by username, once each. Code mentions
@@ -5278,6 +5280,9 @@ impl Live {
             ChangeSet::Roles(roles) => {
                 self.roles.know(roles);
                 update.details = self.shown_details();
+                if self.view.posts.is_some() {
+                    update.channel = self.channel_update();
+                }
                 if loaded(&self.view.thread) {
                     update.thread = self.thread_model();
                 }
@@ -5603,6 +5608,13 @@ impl Live {
                 self.refresh_reply_footers(&mut update);
             }
             ChangeSet::Users(users) => {
+                let mine = users.iter().find(|user| user.id == self.me.0);
+                if mine.is_some_and(|user| self.roles.know_own(&user.roles)) {
+                    // Made an admin, or a guest: what they may do now.
+                    self.ask_roles();
+                    update.details = self.shown_details();
+                    update.teams = Some(self.rail_teams());
+                }
                 for user in users.iter() {
                     self.learn_user(user);
                     self.take_me(user, &mut update);
@@ -5731,6 +5743,7 @@ impl Live {
                 update.max_file_size = Some(capabilities.max_file_size);
                 self.server_features = Some(Features::of(capabilities));
                 update.features = self.user_features();
+                update.text_rules = Some(matty_model::text_rules::of(capabilities));
                 update.help_links = Some(capabilities.help_links.clone());
                 update.about = Some(ServerAbout::of(&self.server, capabilities));
                 update.announcement = Some(capabilities.announcement.clone());
@@ -6472,6 +6485,7 @@ pub fn methods(
         forgot_password,
         sign_up,
         ldap: capabilities.ldap,
+        ldap_login_name: capabilities.ldap_login_name.clone().map(Into::into),
         sso: providers
             .into_iter()
             .filter_map(|(on, provider)| on.then_some(provider))

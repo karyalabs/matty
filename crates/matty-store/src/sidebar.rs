@@ -881,6 +881,38 @@ pub(crate) fn teams_with_counts<'a>(
     Ok(result)
 }
 
+/// The unread channels of every team that the cache has no posts of, as the
+/// user will likely open them: mentions and conversations first, then the one
+/// with the newest post. Muted ones are left out.
+pub fn unread_without_posts(
+    conn: &Connection,
+    user_id: &str,
+    mode: UnreadMode,
+) -> Result<Vec<String>> {
+    let (mentions, unread) = match mode {
+        UnreadMode::CollapsedThreads => (
+            "m.mention_count_root",
+            "ch.total_msg_count_root > m.msg_count_root",
+        ),
+        UnreadMode::AllPosts => ("m.mention_count", "ch.total_msg_count > m.msg_count"),
+    };
+    let mut statement = conn.prepare_cached(&format!(
+        "SELECT ch.id
+         FROM channels ch JOIN channel_members m ON m.channel_id = ch.id AND m.user_id = ?1
+         WHERE ch.delete_at = 0 AND ({mentions} > 0 OR {unread})
+           AND json_extract(m.notify_props, '$.mark_unread') IS NOT 'mention'
+           AND NOT EXISTS (SELECT 1 FROM category_channels cc
+                           JOIN categories cat ON cat.id = cc.category_id
+                           WHERE cc.channel_id = ch.id AND cat.muted = 1)
+           AND NOT EXISTS (SELECT 1 FROM posts WHERE posts.channel_id = ch.id)
+         ORDER BY {mentions} > 0 DESC, ch.kind IN ('D', 'G') DESC, ch.last_post_at DESC"
+    ))?;
+    let channels = statement
+        .query_map([user_id], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(channels)
+}
+
 /// A muted channel with unread mentions, for telling the user's own
 /// mentions from channel-wide ones.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

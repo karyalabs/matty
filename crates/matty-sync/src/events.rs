@@ -24,6 +24,8 @@ pub(crate) enum Fetch {
     Membership(String),
     /// A team the user joined, with its channels and sidebar.
     Team(String),
+    /// The user's roles in their teams.
+    TeamRoles,
     /// A team's sidebar categories.
     Categories(String),
     /// The server's config and license.
@@ -691,12 +693,43 @@ pub(crate) fn apply(
             tracing::warn!(event = %raw.event, %error, "could not decode an event");
             dirty.resync = true;
         }
-        // Not cached, or nothing to do yet: roles and new accounts load
-        // lazily, and scheme changes come with their feature.
-        WsEvent::NewUser { .. }
-        | WsEvent::UserRoleUpdated { .. }
-        | WsEvent::ChannelSchemeUpdated { .. }
-        | WsEvent::Unknown(_) => {}
+        // What the user may do is asked for once, so a change must be told.
+        WsEvent::RoleUpdated(role) => dirty.direct.push(ChangeSet::Roles(Arc::from(vec![*role]))),
+        WsEvent::TeamRolesUpdated => {
+            if !fetches.contains(&Fetch::TeamRoles) {
+                fetches.push(Fetch::TeamRoles);
+            }
+        }
+        WsEvent::UserRoleUpdated { user_id, roles } => {
+            let mut users = sidebar::users(conn, &[user_id])?;
+            for user in &mut users {
+                user.roles.clone_from(&roles);
+            }
+            if !users.is_empty() {
+                sidebar::upsert_users(conn, &users)?;
+                dirty.direct.push(ChangeSet::Users(users.into()));
+            }
+        }
+        // The membership names the roles the new scheme gives.
+        WsEvent::ChannelSchemeUpdated { channel_id } => {
+            if sidebar::channel(conn, &channel_id)?.is_some() {
+                fetches.push(Fetch::Channel(channel_id));
+            }
+        }
+        // The author holds the words already, and is told who read them.
+        WsEvent::PostRevealed(post) => {
+            if !me_is(&post.user_id) && posts::post(conn, &post.id)?.is_some() {
+                return apply(conn, WsEvent::PostEdited(post), me, dirty, fetches, asks);
+            }
+        }
+        WsEvent::PostBurned { post_id } => {
+            if let Some(post) = posts::post(conn, &post_id)? {
+                let gone = WsEvent::PostDeleted(Box::new(post));
+                return apply(conn, gone, me, dirty, fetches, asks);
+            }
+        }
+        // Not cached: new accounts load lazily.
+        WsEvent::NewUser { .. } | WsEvent::Unknown(_) => {}
     }
     Ok(())
 }

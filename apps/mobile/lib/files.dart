@@ -966,10 +966,30 @@ class const _FileTile(
   }
 }
 
-/// A picture as large as a message shows it, which takes less memory than all
-/// of it.
-ImageProvider inMessage(Uint8List bytes) =>
-    ResizeImage(MemoryImage(bytes), width: 1200, height: 1200, policy: .fit);
+/// The most room a message's only picture takes, and one of several.
+const onlyOne = Size(320, 240);
+const amongOthers = Size(236, 177);
+
+/// A picture no larger than a message shows it, which takes less memory than
+/// all of it and is ready sooner. [most] is the room it gets, where that is
+/// known.
+ImageProvider inMessage(
+  BuildContext context,
+  Uint8List bytes, [
+  ImageTile? image,
+  Size? most = onlyOne,
+]) {
+  var width = 1200;
+  if (image != null && most != null && image.width > 0 && image.height > 0) {
+    final shape = image.width / image.height;
+    final box = most == amongOthers ? most.aspectRatio : shape.clamp(.5, 4.0);
+    final shown = min(most.width, most.height * box);
+    // It covers its box, but for a very wide one.
+    final covers = shape > 4 ? shown : max(shown, shown / box * shape);
+    width = min(width, (covers * MediaQuery.devicePixelRatioOf(context)).ceil());
+  }
+  return ResizeImage(MemoryImage(bytes), width: width, height: 1200, policy: .fit);
+}
 
 /// A message's images: one in its own shape, more as pairs of equal tiles, so
 /// a handful of photos does not fill the screen. A tap shows the whole image
@@ -998,7 +1018,7 @@ class const AttachedImages(final List<ImageTile> images, {super.key, final Strin
                           ? const SizedBox.shrink()
                           : AspectRatio(
                               aspectRatio: 4 / 3,
-                              child: _ImageTile(images[at], onTap: () => open(at)),
+                              child: _ImageTile(images[at], amongOthers, onTap: () => open(at)),
                             ),
                     ),
                 ],
@@ -1018,7 +1038,7 @@ class const AttachedImage(
   required final VoidCallback onTap,
 
   /// The most room it takes.
-  final Size most = const Size(320, 240),
+  final Size most = onlyOne,
 
   /// It is of a person.
   final bool round = false,
@@ -1041,15 +1061,15 @@ class const AttachedImage(
               ? (image.width / image.height).clamp(.5, 4)
               : 4 / 3,
           child: round
-              ? ClipOval(child: _ImageTile(image, onTap: onTap))
-              : _ImageTile(image, onTap: onTap),
+              ? ClipOval(child: _ImageTile(image, null, onTap: onTap))
+              : _ImageTile(image, most, onTap: onTap),
         ),
       ),
     );
   }
 }
 
-class const _ImageTile(final ImageTile image, {required final VoidCallback onTap})
+class const _ImageTile(final ImageTile image, final Size? most, {required final VoidCallback onTap})
     extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
@@ -1088,7 +1108,7 @@ class const _ImageTile(final ImageTile image, {required final VoidCallback onTap
                           ),
                         )
                 : Image(
-                    image: inMessage(bytes),
+                    image: inMessage(context, bytes, image, most),
                     // A very wide one shows whole, such as a chart.
                     fit: image.width > image.height * 4 ? .contain : .cover,
                     excludeFromSemantics: true,

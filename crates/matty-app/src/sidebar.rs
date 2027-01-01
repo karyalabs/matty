@@ -712,6 +712,9 @@ const PEEK_POSTS: usize = 3;
 /// the card stays after the pointer leaves it (spec §2.5).
 const PEEK_OPEN_DELAY: std::time::Duration = std::time::Duration::from_millis(380);
 const PEEK_CLOSE_DELAY: std::time::Duration = std::time::Duration::from_millis(220);
+/// How long the pointer rests on a row before its messages are asked for, so
+/// that they are in when it is clicked; passing over the rows asks nothing.
+pub(crate) const PREPARE_REST: std::time::Duration = std::time::Duration::from_millis(80);
 
 /// The sidebar header's height (spec §2.1).
 const SIDEBAR_HEADER: f32 = 40.;
@@ -911,6 +914,9 @@ pub struct SidebarView {
     peek: Option<Peek>,
     /// The row whose card Space asked for, opened in the next frame.
     peek_request: std::cell::RefCell<Option<SharedString>>,
+    /// The row under the pointer, whose channel is fetched once the pointer
+    /// has rested on it.
+    preparing: Option<(SharedString, gpui_kit::Task<()>)>,
     /// Rows picked with Ctrl (Cmd on macOS) and a click, as in Mattermost:
     /// a picked row's menu moves or marks them all at once.
     picked: Vec<SharedString>,
@@ -1090,6 +1096,7 @@ impl SidebarView {
             more: Default::default(),
             peek: None,
             peek_request: Default::default(),
+            preparing: None,
             picked: Vec::new(),
             floating: false,
             navigation: Default::default(),
@@ -2470,10 +2477,30 @@ impl SidebarView {
             .children(below.map(|at| self.unread_pill(false, at, cx)))
     }
 
+    /// The pointer came over the row of `id` or left it: see
+    /// [`PREPARE_REST`].
+    fn hover_row(&mut self, id: &SharedString, over: bool, cx: &mut Context<Self>) {
+        if over && self.model.selected.as_ref() != Some(id) {
+            let channel = id.clone();
+            let task = cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(PREPARE_REST).await;
+                this.update(cx, |_, cx| cx.emit(prepare(&channel))).ok();
+            });
+            self.preparing = Some((id.clone(), task));
+        } else if self.preparing.as_ref().is_some_and(|(row, _)| row == id) {
+            self.preparing = None;
+        }
+    }
+
     /// `row`, with its peek card when it is unread and not open (spec
     /// §2.5): resting the pointer on it or pressing Space opens the card.
     fn peekable(&self, row: &ChannelRow, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
-        let drawn = self.row(row, cx);
+        let id = row.id.clone();
+        let drawn = div()
+            .id(element_id("sidebar.prepare", &id))
+            .w_full()
+            .on_hover(cx.listener(move |this, over: &bool, _, cx| this.hover_row(&id, *over, cx)))
+            .child(self.row(row, cx));
         let selected = self.model.selected.as_ref() == Some(&row.id);
         if !(row.unread && !row.muted) || selected {
             return drawn.into_any_element();
@@ -3642,6 +3669,13 @@ fn row_height(theme: &UiTheme, window: &Window) -> gpui_kit::Pixels {
     round(theme.space(7.)) + round(px(1.))
 }
 
+/// Asks for the messages of the channel `id`, which will likely open.
+fn prepare(id: &SharedString) -> SidebarEvent {
+    SidebarEvent::Sync(Command::Prefetch {
+        channel_id: id.to_string(),
+    })
+}
+
 /// Asks for the newest messages of the channel `id`, for its peek card.
 fn peek(id: &SharedString) -> SidebarEvent {
     SidebarEvent::Sync(Command::Peek {
@@ -4434,6 +4468,62 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Resting the pointer on a row asks for its messages once, before it is
+    /// opened. Passing over it, or resting on the open channel, asks nothing.
+    #[gpui_kit::test]
+    fn resting_on_a_row_asks_for_its_messages(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestQueryExt as _;
+        cx.update(|cx| {
+            crate::ui::theme::init(cx);
+            crate::settings::SettingsStore::init(None, cx);
+        });
+        let row = |id: &str| ChannelRow::new(id, id, ChannelKind::Public);
+        let model = SidebarModel {
+            selected: Some("open".into()),
+            categories: vec![Category::new(
+                "one",
+                "One",
+                vec![row("open"), row("read"), row("new").unread()],
+            )],
+            ..Default::default()
+        };
+        let (view, cx) = cx.add_window_view(|_, cx| SidebarView::new("Matty", model, cx));
+        let asked = cx.update(|_, cx| {
+            crate::surface::heard(&view, cx, |event: &SidebarEvent| match event {
+                SidebarEvent::Sync(Command::Prefetch { channel_id }) => Some(channel_id.clone()),
+                _ => None,
+            })
+        });
+        let draw = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        draw(cx);
+        let rests = |id: &str, millis: u64, cx: &mut gpui_kit::VisualTestContext| {
+            let place = cx.update(|window, _| {
+                let rows = window.find_all_by_role(gpui_kit::Role::Button);
+                let row = rows.iter().find(|row| {
+                    row.label()
+                        .is_some_and(|name| name.split(',').next() == Some(id))
+                });
+                row.expect("the row is drawn").bounds().center()
+            });
+            cx.simulate_mouse_move(place, None, gpui_kit::Modifiers::none());
+            draw(cx);
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(millis));
+            draw(cx);
+        };
+        rests("read", 40, cx);
+        rests("new", 40, cx);
+        rests("open", 200, cx);
+        assert!(asked.borrow().is_empty(), "the pointer passed by");
+        rests("read", 200, cx);
+        assert_eq!(*asked.borrow(), ["read"]);
+        rests("new", 100, cx);
+        assert_eq!(*asked.borrow(), ["read", "new"]);
     }
 
     /// The copy of a category's header that follows the pointer while it is

@@ -79,7 +79,7 @@ async fn login_load_and_logout() {
         assert!(everywhere.iter().any(same), "{}", channel.name);
     }
     let unread_everywhere = session
-        .my_channel_members_everywhere(&signed_in.user.id, everywhere.len())
+        .my_channel_members_everywhere(&signed_in.user.id)
         .await
         .unwrap();
     for member in &members {
