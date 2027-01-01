@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use flutter_rust_bridge::frb;
-use matty_api::models::{ProfileAttribute, ProfileField, ProfileValueKind};
+use matty_api::models::{ProfileAttribute, ProfileField, ProfileValueKind, profile_fields};
 use matty_sync::Request;
 use serde_json::Value;
 
@@ -128,12 +128,7 @@ pub(crate) fn own_details(
     fields: &[ProfileField],
     values: &HashMap<String, Value>,
 ) -> Vec<OwnDetail> {
-    let mut fields: Vec<&ProfileField> = fields
-        .iter()
-        .filter(|field| field.delete_at == 0 && field.attrs.visibility != "hidden")
-        .collect();
-    fields.sort_by(|a, b| a.attrs.sort_order.total_cmp(&b.attrs.sort_order));
-    fields
+    profile_fields(fields)
         .into_iter()
         .map(|field| own_detail(field, values.get(&field.id)))
         .collect()
@@ -141,14 +136,9 @@ pub(crate) fn own_details(
 
 fn own_detail(field: &ProfileField, value: Option<&Value>) -> OwnDetail {
     let attrs = &field.attrs;
-    let synced = !attrs.ldap.is_empty() || !attrs.saml.is_empty() || !attrs.openid.is_empty();
-    let locked = !attrs.managed.is_empty()
-        || attrs.protected
-        || attrs.options_omitted
-        || attrs.access_mode == "source_only";
     let input = match (field.kind.as_str(), attrs.value_type.as_str()) {
-        _ if synced => DetailInput::SignIn,
-        _ if locked => DetailInput::Admin,
+        _ if field.is_synced() => DetailInput::SignIn,
+        _ if field.is_locked() => DetailInput::Admin,
         ("text", "phone") => DetailInput::Phone,
         ("text", "url") => DetailInput::Url,
         ("text", "email") => DetailInput::Email,
@@ -183,10 +173,7 @@ fn own_detail(field: &ProfileField, value: Option<&Value>) -> OwnDetail {
     };
     OwnDetail {
         id: field.id.clone(),
-        label: match attrs.display_name.trim() {
-            "" => field.name.clone(),
-            name => name.to_owned(),
-        },
+        label: field.label(),
         input,
         text,
         choices,

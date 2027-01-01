@@ -1758,53 +1758,7 @@ impl Request {
                 Some(Loaded::Mfa(settled(|| client.me()).await?))
             }
             Self::AccessTokens => Some(access_tokens(client, user_id, None).await?),
-            Self::ChangeGroup(change) => {
-                let archived = matches!(change, GroupChange::Archive { .. });
-                let mut group_id = change.group_id().unwrap_or_default().to_owned();
-                match change {
-                    GroupChange::Create {
-                        name,
-                        display_name,
-                        user_ids,
-                    } => {
-                        let group = client.create_group(&name, &display_name, &user_ids).await?;
-                        group_id = group.id;
-                    }
-                    GroupChange::Rename {
-                        name, display_name, ..
-                    } => {
-                        client.patch_group(&group_id, &name, &display_name).await?;
-                    }
-                    GroupChange::AddMembers { user_ids, .. } => {
-                        client.add_group_members(&group_id, &user_ids).await?;
-                    }
-                    GroupChange::RemoveMembers { user_ids, .. } => {
-                        client.remove_group_members(&group_id, &user_ids).await?;
-                    }
-                    GroupChange::Archive { .. } => {
-                        client.archive_group(&group_id).await?;
-                    }
-                    GroupChange::Restore { .. } => {
-                        client.restore_group(&group_id).await?;
-                    }
-                }
-                // The server also says so over the WebSocket, but the
-                // dialog that asked should not wait for it. The change is
-                // made, so a list that does not load is not its failure.
-                match crate::load::groups(client, user_id).await {
-                    Ok(groups) => drop(results.send(groups)),
-                    Err(error) => tracing::warn!(%error, "could not reload the groups"),
-                }
-                // An archived group has no people left to show.
-                if archived {
-                    None
-                } else {
-                    group_members(client, group_id)
-                        .await
-                        .inspect_err(|error| tracing::warn!(%error, "could not reload a group"))
-                        .ok()
-                }
-            }
+            Self::ChangeGroup(change) => change_group(client, user_id, change, results).await?,
             Self::Integrations { team_id } => {
                 let team = Integrations {
                     team_id,
@@ -1830,125 +1784,7 @@ impl Request {
                 Some(Loaded::change(ChangeSet::FileInfos(files.into())))
             }
             Self::ChangeIntegration(number, change) => {
-                let team_id = change.team_id().to_owned();
-                // What it made shows with the lists: a secret this once.
-                let mut made = Integrations {
-                    team_id: team_id.clone(),
-                    number,
-                    validated: matches!(change, IntegrationChange::ValidateConnection { .. }),
-                    ..Integrations::default()
-                };
-                match change {
-                    IntegrationChange::CreateWebhook {
-                        channel_id,
-                        display_name,
-                        description,
-                        ..
-                    } => {
-                        let hook = client
-                            .create_incoming_webhook(&channel_id, &display_name, &description)
-                            .await?;
-                        made.created = Some(hook.id.clone());
-                        made.hooks = Arc::from([hook]);
-                    }
-                    IntegrationChange::DeleteWebhook { hook_id, .. } => {
-                        client.delete_incoming_webhook(&hook_id).await?;
-                    }
-                    IntegrationChange::CreateCommand(command) => {
-                        let command = client.create_command(&command).await?;
-                        made.created = Some(command.id.clone());
-                        made.commands = Arc::from([command]);
-                    }
-                    IntegrationChange::DeleteCommand { command_id, .. } => {
-                        client.delete_command(&command_id).await?;
-                    }
-                    IntegrationChange::UpdateWebhook(hook) => {
-                        client.update_incoming_webhook(&hook).await?;
-                    }
-                    IntegrationChange::UpdateCommand(command) => {
-                        client.update_command(&command).await?;
-                    }
-                    IntegrationChange::CreateOutgoing(hook) => {
-                        let hook = client.create_outgoing_webhook(&hook).await?;
-                        made.created = Some(hook.id.clone());
-                        made.outgoing = Arc::from([hook]);
-                    }
-                    IntegrationChange::UpdateOutgoing(hook) => {
-                        client.update_outgoing_webhook(&hook).await?;
-                    }
-                    IntegrationChange::DeleteOutgoing { hook_id, .. } => {
-                        client.delete_outgoing_webhook(&hook_id).await?;
-                    }
-                    IntegrationChange::CreateBot {
-                        username,
-                        display_name,
-                        description,
-                        ..
-                    } => {
-                        let bot = client
-                            .create_bot(&username, &display_name, &description)
-                            .await?;
-                        made.created = Some(bot.user_id.clone());
-                        made.bots = Arc::from([bot]);
-                    }
-                    IntegrationChange::UpdateBot { bot, .. } => {
-                        client.patch_bot(&bot).await?;
-                    }
-                    IntegrationChange::SetBotActive {
-                        user_id, active, ..
-                    } => {
-                        client.set_bot_active(&user_id, active).await?;
-                    }
-                    IntegrationChange::BotToken {
-                        user_id,
-                        description,
-                        expires_at,
-                        ..
-                    } => {
-                        let token = client
-                            .create_access_token(&user_id, &description, expires_at)
-                            .await?;
-                        made.secret = Some(token.token);
-                    }
-                    IntegrationChange::CreateApp { app, .. } => {
-                        let app = client.create_oauth_app(&app).await?;
-                        made.secret = Some(app.client_secret.clone());
-                        made.created = Some(app.id.clone());
-                        made.apps = Arc::from([app]);
-                    }
-                    IntegrationChange::UpdateApp { app, .. } => {
-                        client.update_oauth_app(&app).await?;
-                    }
-                    IntegrationChange::DeleteApp { app_id, .. } => {
-                        client.delete_oauth_app(&app_id).await?;
-                    }
-                    IntegrationChange::RegenerateAppSecret { app_id, .. } => {
-                        let app = client.regenerate_oauth_secret(&app_id).await?;
-                        made.secret = Some(app.client_secret);
-                    }
-                    // Nothing to show once, so the list comes back.
-                    IntegrationChange::CreateConnection { connection, .. } => {
-                        client
-                            .create_outgoing_oauth_connection(&team_id, &connection)
-                            .await?;
-                    }
-                    IntegrationChange::UpdateConnection { connection, .. } => {
-                        client
-                            .update_outgoing_oauth_connection(&team_id, &connection)
-                            .await?;
-                    }
-                    IntegrationChange::ValidateConnection { connection, .. } => {
-                        client
-                            .validate_outgoing_oauth_connection(&team_id, &connection)
-                            .await?;
-                    }
-                    IntegrationChange::DeleteConnection { connection_id, .. } => {
-                        client
-                            .delete_outgoing_oauth_connection(&connection_id)
-                            .await?;
-                    }
-                }
-                Some(integrations(client, made, true).await?)
+                Some(change_integration(client, number, change).await?)
             }
             Self::GroupMembers { group_id } => Some(group_members(client, group_id).await?),
             Self::CreateAccessToken {
@@ -2005,34 +1841,7 @@ impl Request {
             Self::AddMembers {
                 channel_id,
                 user_ids,
-            } => {
-                // One the server refuses does not keep the others out.
-                let mut refused = None;
-                let mut left_out = Vec::new();
-                for (at, id) in user_ids.iter().enumerate() {
-                    if let Err(error) = client.add_channel_member(&channel_id, id).await {
-                        let stop = passing(&error);
-                        refused = Some(error);
-                        if stop {
-                            left_out.extend_from_slice(&user_ids[at..]);
-                            break;
-                        }
-                        left_out.push(id.clone());
-                    }
-                }
-                let stats = recount(client, &channel_id).await;
-                let Some(error) = refused else {
-                    return Ok(stats);
-                };
-                if let Some(stats) = stats {
-                    results.send(stats).ok();
-                }
-                Some(Loaded::WriteFailed {
-                    action: "add members",
-                    target: left_out.join(","),
-                    error: crate::commands::told("add members", &error),
-                })
-            }
+            } => add_members(client, channel_id, user_ids, results).await?,
             Self::CreateChannel {
                 team_id,
                 name,
@@ -2055,6 +1864,222 @@ impl Request {
             }
         })
     }
+}
+
+/// Changes a group, and answers with its people.
+async fn change_group(
+    client: &Client,
+    user_id: &str,
+    change: GroupChange,
+    results: &UnboundedSender<Loaded>,
+) -> Result<Option<Loaded>, ApiError> {
+    let archived = matches!(change, GroupChange::Archive { .. });
+    let mut group_id = change.group_id().unwrap_or_default().to_owned();
+    match change {
+        GroupChange::Create {
+            name,
+            display_name,
+            user_ids,
+        } => {
+            let group = client.create_group(&name, &display_name, &user_ids).await?;
+            group_id = group.id;
+        }
+        GroupChange::Rename {
+            name, display_name, ..
+        } => {
+            client.patch_group(&group_id, &name, &display_name).await?;
+        }
+        GroupChange::AddMembers { user_ids, .. } => {
+            client.add_group_members(&group_id, &user_ids).await?;
+        }
+        GroupChange::RemoveMembers { user_ids, .. } => {
+            client.remove_group_members(&group_id, &user_ids).await?;
+        }
+        GroupChange::Archive { .. } => {
+            client.archive_group(&group_id).await?;
+        }
+        GroupChange::Restore { .. } => {
+            client.restore_group(&group_id).await?;
+        }
+    }
+    // The server also says so over the WebSocket, but the
+    // dialog that asked should not wait for it. The change is
+    // made, so a list that does not load is not its failure.
+    match crate::load::groups(client, user_id).await {
+        Ok(groups) => drop(results.send(groups)),
+        Err(error) => tracing::warn!(%error, "could not reload the groups"),
+    }
+    // An archived group has no people left to show.
+    Ok(if archived {
+        None
+    } else {
+        group_members(client, group_id)
+            .await
+            .inspect_err(|error| tracing::warn!(%error, "could not reload a group"))
+            .ok()
+    })
+}
+
+/// Changes an integration, and answers with the lists.
+async fn change_integration(
+    client: &Client,
+    number: u32,
+    change: IntegrationChange,
+) -> Result<Loaded, ApiError> {
+    let team_id = change.team_id().to_owned();
+    // What it made shows with the lists: a secret this once.
+    let mut made = Integrations {
+        team_id: team_id.clone(),
+        number,
+        validated: matches!(change, IntegrationChange::ValidateConnection { .. }),
+        ..Integrations::default()
+    };
+    match change {
+        IntegrationChange::CreateWebhook {
+            channel_id,
+            display_name,
+            description,
+            ..
+        } => {
+            let hook = client
+                .create_incoming_webhook(&channel_id, &display_name, &description)
+                .await?;
+            made.created = Some(hook.id.clone());
+            made.hooks = Arc::from([hook]);
+        }
+        IntegrationChange::DeleteWebhook { hook_id, .. } => {
+            client.delete_incoming_webhook(&hook_id).await?;
+        }
+        IntegrationChange::CreateCommand(command) => {
+            let command = client.create_command(&command).await?;
+            made.created = Some(command.id.clone());
+            made.commands = Arc::from([command]);
+        }
+        IntegrationChange::DeleteCommand { command_id, .. } => {
+            client.delete_command(&command_id).await?;
+        }
+        IntegrationChange::UpdateWebhook(hook) => {
+            client.update_incoming_webhook(&hook).await?;
+        }
+        IntegrationChange::UpdateCommand(command) => {
+            client.update_command(&command).await?;
+        }
+        IntegrationChange::CreateOutgoing(hook) => {
+            let hook = client.create_outgoing_webhook(&hook).await?;
+            made.created = Some(hook.id.clone());
+            made.outgoing = Arc::from([hook]);
+        }
+        IntegrationChange::UpdateOutgoing(hook) => {
+            client.update_outgoing_webhook(&hook).await?;
+        }
+        IntegrationChange::DeleteOutgoing { hook_id, .. } => {
+            client.delete_outgoing_webhook(&hook_id).await?;
+        }
+        IntegrationChange::CreateBot {
+            username,
+            display_name,
+            description,
+            ..
+        } => {
+            let bot = client
+                .create_bot(&username, &display_name, &description)
+                .await?;
+            made.created = Some(bot.user_id.clone());
+            made.bots = Arc::from([bot]);
+        }
+        IntegrationChange::UpdateBot { bot, .. } => {
+            client.patch_bot(&bot).await?;
+        }
+        IntegrationChange::SetBotActive {
+            user_id, active, ..
+        } => {
+            client.set_bot_active(&user_id, active).await?;
+        }
+        IntegrationChange::BotToken {
+            user_id,
+            description,
+            expires_at,
+            ..
+        } => {
+            let token = client
+                .create_access_token(&user_id, &description, expires_at)
+                .await?;
+            made.secret = Some(token.token);
+        }
+        IntegrationChange::CreateApp { app, .. } => {
+            let app = client.create_oauth_app(&app).await?;
+            made.secret = Some(app.client_secret.clone());
+            made.created = Some(app.id.clone());
+            made.apps = Arc::from([app]);
+        }
+        IntegrationChange::UpdateApp { app, .. } => {
+            client.update_oauth_app(&app).await?;
+        }
+        IntegrationChange::DeleteApp { app_id, .. } => {
+            client.delete_oauth_app(&app_id).await?;
+        }
+        IntegrationChange::RegenerateAppSecret { app_id, .. } => {
+            let app = client.regenerate_oauth_secret(&app_id).await?;
+            made.secret = Some(app.client_secret);
+        }
+        // Nothing to show once, so the list comes back.
+        IntegrationChange::CreateConnection { connection, .. } => {
+            client
+                .create_outgoing_oauth_connection(&team_id, &connection)
+                .await?;
+        }
+        IntegrationChange::UpdateConnection { connection, .. } => {
+            client
+                .update_outgoing_oauth_connection(&team_id, &connection)
+                .await?;
+        }
+        IntegrationChange::ValidateConnection { connection, .. } => {
+            client
+                .validate_outgoing_oauth_connection(&team_id, &connection)
+                .await?;
+        }
+        IntegrationChange::DeleteConnection { connection_id, .. } => {
+            client
+                .delete_outgoing_oauth_connection(&connection_id)
+                .await?;
+        }
+    }
+    integrations(client, made, true).await
+}
+
+/// Adds people to a channel, and says who was left out.
+async fn add_members(
+    client: &Client,
+    channel_id: String,
+    user_ids: Vec<String>,
+    results: &UnboundedSender<Loaded>,
+) -> Result<Option<Loaded>, ApiError> {
+    // One the server refuses does not keep the others out.
+    let mut refused = None;
+    let mut left_out = Vec::new();
+    for (at, id) in user_ids.iter().enumerate() {
+        if let Err(error) = client.add_channel_member(&channel_id, id).await {
+            let stop = passing(&error);
+            refused = Some(error);
+            if stop {
+                left_out.extend_from_slice(&user_ids[at..]);
+                break;
+            }
+            left_out.push(id.clone());
+        }
+    }
+    let stats = recount(client, &channel_id).await;
+    let Some(error) = refused else {
+        return Ok(stats);
+    };
+    if let Some(stats) = stats {
+        results.send(stats).ok();
+    }
+    Ok(Some(Loaded::WriteFailed {
+        action: "add members",
+        target: left_out.join(","),
+        error: crate::commands::told("add members", &error),
+    }))
 }
 
 /// The first message in `channel_id` on the first of `days` (`YYYY-MM-DD`

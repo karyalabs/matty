@@ -225,8 +225,8 @@ pub(crate) fn apply(
                 new_post(conn, &post, me, mentions_me, dirty, fetches, asks)?;
             }
             // A webhook or the server may post under the user's name too.
-            let written =
-                !matty_model::authors::from_webhook(&post) && !post.kind.starts_with("system_");
+            let from_webhook = matty_model::authors::from_webhook(&post);
+            let written = !from_webhook && !post.kind.starts_with("system_");
             if me.is_some_and(|me| post.user_id == me) && written && !sent_here && !stored {
                 dirty
                     .direct
@@ -234,16 +234,13 @@ pub(crate) fn apply(
             }
             // The user's own posts do not notify, except those an incoming
             // webhook posts under their name, as in the web app.
-            let from_webhook = matty_model::authors::from_webhook(&post);
             if me.is_some_and(|me| post.user_id == me) && !from_webhook {
                 dirty.direct.push(ChangeSet::Wrote {
                     channel_id: post.channel_id.clone(),
                 });
             }
             if let Some(me) = me.filter(|me| post.user_id != *me || from_webhook) {
-                let channel_props = sidebar::channel_member(conn, &post.channel_id, me)?
-                    .map(|member| member.notify_props)
-                    .unwrap_or_default();
+                let channel_props = own_channel_props(conn, &post.channel_id, me)?;
                 let team_display_name = if posted.team_id.is_empty() {
                     String::new()
                 } else {
@@ -353,9 +350,7 @@ pub(crate) fn apply(
                 if let Some(me) =
                     me.filter(|me| added && post.user_id == *me && reaction.user_id != *me)
                 {
-                    let channel_props = sidebar::channel_member(conn, &post.channel_id, me)?
-                        .map(|member| member.notify_props)
-                        .unwrap_or_default();
+                    let channel_props = own_channel_props(conn, &post.channel_id, me)?;
                     dirty.direct.push(ChangeSet::Reacted(Arc::new(Reacted {
                         post,
                         reaction,
@@ -732,6 +727,16 @@ pub(crate) fn apply(
         WsEvent::NewUser { .. } | WsEvent::Unknown(_) => {}
     }
     Ok(())
+}
+
+/// What `me` chose to be notified about in a channel.
+fn own_channel_props(
+    conn: &Connection,
+    channel_id: &str,
+    me: &str,
+) -> Result<std::collections::HashMap<String, String>, StoreError> {
+    let member = sidebar::channel_member(conn, channel_id, me)?;
+    Ok(member.map(|member| member.notify_props).unwrap_or_default())
 }
 
 /// Stores a post the cache has not seen and counts it in its channel and
