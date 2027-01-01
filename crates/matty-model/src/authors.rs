@@ -37,6 +37,18 @@ pub fn webhook_icon(post: &Post) -> Option<&str> {
         .filter(|url| url.starts_with("https://") || url.starts_with("http://"))
 }
 
+/// The name of the emoji a webhook chose as its picture
+/// (`override_icon_emoji`), without colons. The server then puts a path of
+/// its own in `override_icon_url`; for an emoji it does not have it puts
+/// nothing, or leaves the web address the webhook gave too.
+pub fn webhook_emoji(post: &Post) -> Option<&str> {
+    (from_webhook(post) && text(post, "override_icon_url")?.starts_with('/'))
+        .then(|| text(post, "override_icon_emoji"))
+        .flatten()
+        .map(|name| name.trim_matches(':'))
+        .filter(|name| !name.is_empty())
+}
+
 /// Who posted what an AI agent wrote.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AiGenerated<'a> {
@@ -87,6 +99,27 @@ mod tests {
             assert!(from_webhook(&plain));
             assert_eq!((webhook_name(&plain), webhook_icon(&plain)), (None, None));
         }
+    }
+
+    #[test]
+    fn a_webhook_can_choose_an_emoji_the_server_has() {
+        let chosen = |emoji: &str, icon: Option<&str>, hook: &str| {
+            let mut props = json!({"from_webhook": hook, "override_icon_emoji": emoji});
+            if let Some(icon) = icon {
+                props["override_icon_url"] = icon.into();
+            }
+            webhook_emoji(&post(props)).map(str::to_owned)
+        };
+        let drawn = Some("/static/emoji/1f680.png");
+        assert_eq!(chosen(":rocket:", drawn, "true").as_deref(), Some("rocket"));
+        let own = Some("/api/v4/emoji/e1/image");
+        assert_eq!(chosen("shipit", own, "true").as_deref(), Some("shipit"));
+        // Not from a webhook, without a name, or one the server doesn't have.
+        assert_eq!(chosen(":rocket:", drawn, "false"), None);
+        assert_eq!(chosen("::", drawn, "true"), None);
+        assert_eq!(chosen("nosuch", None, "true"), None);
+        let web = Some("https://ci.example.com/bot.png");
+        assert_eq!(chosen("nosuch", web, "true"), None);
     }
 
     #[test]

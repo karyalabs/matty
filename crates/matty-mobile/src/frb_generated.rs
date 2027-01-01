@@ -16032,9 +16032,13 @@ impl SseDecode for crate::api::rows::Webhook {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_icon = <Option<String>>::sse_decode(deserializer);
+        let mut var_emojiName = <String>::sse_decode(deserializer);
+        let mut var_emoji = <String>::sse_decode(deserializer);
         let mut var_madeBy = <String>::sse_decode(deserializer);
         return crate::api::rows::Webhook {
             icon: var_icon,
+            emoji_name: var_emojiName,
+            emoji: var_emoji,
             made_by: var_madeBy,
         };
     }
@@ -20732,6 +20736,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::rows::Webhook {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
             self.icon.into_into_dart().into_dart(),
+            self.emoji_name.into_into_dart().into_dart(),
+            self.emoji.into_into_dart().into_dart(),
             self.made_by.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -25121,6 +25127,8 @@ impl SseEncode for crate::api::rows::Webhook {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <Option<String>>::sse_encode(self.icon, serializer);
+        <String>::sse_encode(self.emoji_name, serializer);
+        <String>::sse_encode(self.emoji, serializer);
         <String>::sse_encode(self.made_by, serializer);
     }
 }

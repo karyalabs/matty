@@ -54,6 +54,7 @@ Fixed, Removed.
 - **Saved** holds your 1,000 newest saved messages. It stopped after 60.
 - A shortcut that opens a dialog, such as Ctrl+Shift+N, closes the command palette or the quick switcher when pressed in one. The dialog used to open behind it.
 - Text copied from a web page or a document keeps its links, lists, tables, bold and code when you paste it into a message, written as Markdown, as in Mattermost. **Ctrl+Shift+V** (**Cmd+Shift+V** on a Mac) still pastes the words alone.
+- A message from a webhook that chose an emoji as its picture shows that emoji. It showed a plain webhook sign.
 
 ## [1.8.0] - 2027-01-01
 
