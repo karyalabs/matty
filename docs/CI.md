@@ -66,6 +66,12 @@ from a build cache (`.github/actions/build-cache`). GitHub lets a pull
 request read only caches saved on master, and master runs on our machines, so
 the nightly `fork-check` job runs `check.yml` on GitHub's machines to save it.
 
+`check.yml` runs the workspace tests with `scripts/ci/test-programs`: the programs
+`cargo test` would run, built with the same arguments, but all at the same time.
+Most of them wait on timers and small servers with the processor idle. Each
+program's output is a folded group in the log, and what failed is printed again
+at the end. It never tries anything again. Nightly still uses plain `cargo test`.
+
 cargo-deny, the live Mattermost tests and the nightly Windows jobs always run
 on GitHub's machines. Release dry runs build Windows on the organization
 Windows runner when `MATTY_WINDOWS_RUNNER` is set.

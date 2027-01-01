@@ -86,9 +86,9 @@ jobs:
         env:
           # Our machines keep target/, so they rebuild only what changed.
           CARGO_INCREMENTAL: ${{ runner.environment == 'self-hosted' && '1' || '0' }}
-      - name: cargo test --workspace (after merge only)
+      - name: Workspace tests (after merge only)
         if: github.event_name != 'pull_request' && !inputs.hosted
-        run: cargo test --workspace --locked
+        run: scripts/ci/test-programs --workspace --locked
         env:
           CARGO_INCREMENTAL: ${{ runner.environment == 'self-hosted' && '1' || '0' }}
       - name: Plain-Rust crates do not depend on GPUI
@@ -121,7 +121,8 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked --features matty/runtime_shaders -- -D warnings
         env:
           CARGO_INCREMENTAL: ${{ runner.environment == 'self-hosted' && '1' || '0' }}
-      - run: cargo test --workspace --locked --features matty/runtime_shaders
+      # cargo test, with its test programs running at the same time.
+      - run: scripts/ci/test-programs --workspace --locked --features matty/runtime_shaders
         env:
           CARGO_INCREMENTAL: ${{ runner.environment == 'self-hosted' && '1' || '0' }}
 
@@ -135,6 +136,7 @@ jobs:
       - run: python3 -B scripts/ci/test_train.py
       - run: python3 -B scripts/ci/test_release_plan.py
       - run: python3 -B scripts/ci/test_security_notices.py
+      - run: python3 -B scripts/ci/test_test_programs.py
 
   # A release-train PR (docs/releasing.md) may only carry the one generated
   # commit the active plan approved, on the plan's base. No checkout and no
