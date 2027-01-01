@@ -4,7 +4,7 @@ Three workflows, one required check, no merge queue and no CI labels.
 
 | Workflow | When | What | Blocks |
 | --- | --- | --- | --- |
-| `check.yml` | every pull request | Linux fmt, clippy and the plain-Rust checks; macOS clippy, the app icon and the workspace tests when the change can reach them; cargo-deny; no Rust file that nothing compiles; the phone app's checks and tests when the change can reach it; a release-train PR's plan | yes: `check` is the required check |
+| `check.yml` | every pull request | Linux fmt, clippy and the plain-Rust checks; macOS clippy, the app icon and the workspace tests when the change can reach them; cargo-deny; no Rust file that nothing compiles; the browser app's type-check; the phone app's checks and tests when the change can reach it; a release-train PR's plan | yes: `check` is the required check |
 | `after-merge.yml` | every push to master that touches more than `site/`, `docs/` and Markdown | `check` again on the merged commit, now with the Linux workspace tests; the web build; the live tests against Mattermost 12.0 | no: a failure opens or comments on "Master is failing" |
 | `nightly.yml` | 02:23 UTC and by hand | Linux and macOS workspace tests, the macOS release build and dev bundle, the universal bundle, the Linux packages, Windows (clippy, tests, installer and its smoke test), live tests on every supported Mattermost, cargo-deny, and `check` as a fork's pull request runs it | no: a failure opens or comments on "Nightly is failing" |
 | `security.yml` | 04:41 UTC and by hand | known security flaws in everything Matty, gpuicn and gpui-icons depend on, also Go, Dart and npm packages, the Android app's libraries and GitHub actions ([below](#known-security-flaws)) | no: it keeps the issue "Known security flaws in dependencies" and comments there when a flaw is new or its fix came out |
@@ -27,6 +27,26 @@ simulator on one of GitHub's Macs. Those are often short: when none is free in
 about 15 minutes, GitHub cancels `build (iphone)`. That says nothing about the
 change; run the job again. It does not move to our own Mac, which the required
 check needs.
+
+## When master is red
+
+After merge, Nightly, Mobile, Server plugin and Site each keep one issue
+("Master is failing", "Nightly is failing" and so on) through
+the shared action
+[`report-failure`](https://github.com/karyalabs/.github/tree/main/actions/report-failure). A failure opens it or comments on it, with the errors of
+each job. A job that no machine took or that ran out of time is a failure too.
+The next run that is all green closes it, so an open one means red now. Two
+jobs may go without a machine, because GitHub's Macs often are short: `build
+(iphone)` and the Mac of Nightly's `fork check`. Their run says so in a
+warning, and does not close an issue.
+
+## When a pull request is red
+
+The red `check` explains the failed jobs in a few lines each: the compiler's
+error with its file and line, the failed test with its panic, the advisory and its
+fix. They are annotations of `check` and the run's summary, written by
+[`explain-failure`](https://github.com/karyalabs/.github/tree/main/actions/explain-failure).
+It reads the logs after the fact and decides nothing.
 
 ## From pull request to master
 

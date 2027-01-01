@@ -120,8 +120,6 @@ what goes away and comes back.
 
 Still open:
 
-- gpuicn's composer calls every box "Message", the reply box too; only the
-  placeholder tells them apart (R.1).
 - gpuicn draws a person's initials as text, which is read before the name when
   going through a message piece by piece.
 

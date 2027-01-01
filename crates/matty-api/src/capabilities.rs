@@ -305,6 +305,11 @@ pub struct Gates {
     /// (`MaximumPersonalAccessTokenLifetimeDays`), 0 for no limit. `None`
     /// on an older server.
     pub token_lifetime_days: Option<u32>,
+    /// A channel can leave out joins and leaves for everyone (12.0).
+    pub channel_join_leave: bool,
+    /// A channel can name the sidebar category people find it in
+    /// (`EnableChannelCategorySorting`).
+    pub default_categories: bool,
     /// A token can be given a new secret (11.10).
     pub token_rotation: bool,
     /// Profiles show when someone was last online, unless they turned
@@ -746,6 +751,8 @@ impl ServerCapabilities {
             access_tokens: flag(config, "EnableUserAccessTokens"),
             token_lifetime_days: number(config, "MaximumPersonalAccessTokenLifetimeDays")
                 .and_then(|days| days.try_into().ok()),
+            channel_join_leave: version >= Version::new(12, 0, 0),
+            default_categories: flag(config, "EnableChannelCategorySorting"),
             token_rotation: version >= Version::new(11, 10, 0),
             last_active: flag(config, "EnableLastActiveTime"),
             incoming_webhooks: flag(config, "EnableIncomingWebhooks"),

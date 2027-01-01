@@ -44,6 +44,8 @@ pub struct Viewer<'a> {
     /// Show joins and leaves (`advanced_settings/join_leave`, #967); the
     /// viewer's own always show, as in the web app.
     pub join_leave: bool,
+    /// The channel leaves out joins and leaves for everyone (12.0).
+    pub channel_joins_off: bool,
     /// Guests' names carry a GUEST tag unless the admin turned it off
     /// (`HideGuestTags`).
     pub guest_tags: bool,
@@ -116,6 +118,9 @@ pub fn channel_model(
         let stamp = when(post.create_at, viewer.zone, today);
         let day = stamp.1.clone();
         if !viewer.join_leave && matty_model::joins::is_others(post, viewer.user_id) {
+            continue;
+        }
+        if viewer.channel_joins_off && matty_model::joins::is_membership(post) {
             continue;
         }
         if let Some(entry) = Activity::of(post, &people) {
@@ -729,6 +734,7 @@ mod tests {
             collapsed_threads: false,
             names: NameFormat::default(),
             join_leave: true,
+            channel_joins_off: false,
             guest_tags: true,
         }
     }
@@ -1012,6 +1018,12 @@ mod tests {
             ),
         ];
         let row = ChannelRow::new("c1", "town", ChannelKind::Public);
+        let off = Viewer {
+            channel_joins_off: true,
+            ..viewer(&zone)
+        };
+        let model = channel_model(&row, Some(&posts), &users, &off, None, &[]);
+        assert!(model.posts.is_empty(), "hidden for everyone, own ones too");
         let hidden = Viewer {
             join_leave: false,
             ..viewer(&zone)

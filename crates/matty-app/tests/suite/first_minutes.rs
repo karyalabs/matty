@@ -293,7 +293,8 @@ fn opening_a_thread_to_reply_focuses_the_reply_box(cx: &mut TestAppContext) {
 /// The text of every message box with text in it: an edit shows its
 /// message's text in one.
 fn message_texts(cx: &mut VisualTestContext) -> Vec<String> {
-    let boxes = cx.all("Message");
+    let mut boxes = cx.all("Message");
+    boxes.extend(cx.all("Reply to thread"));
     let texts = boxes.iter().filter_map(|element| element.value());
     let texts = texts.filter(|text| !text.is_empty());
     texts.map(str::to_owned).collect()
@@ -352,10 +353,10 @@ fn up_in_a_threads_reply_box_edits_my_latest_reply(cx: &mut TestAppContext) {
         cx.click_at(options - point(px(160.), px(0.)));
         cx.settle();
         // The first is the header's options, which opens no thread.
-        if cx.find("Message").is_none() {
+        if cx.find("Reply to thread").is_none() {
             continue;
         }
-        click(&mut cx, "Message");
+        click(&mut cx, "Reply to thread");
         if !message_texts(&mut cx).is_empty() {
             continue; // a draft: Up is the text's
         }

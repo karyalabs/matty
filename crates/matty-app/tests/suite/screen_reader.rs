@@ -106,6 +106,7 @@ fn a_reply_moves_the_reader_into_the_thread(cx: &mut TestAppContext) {
     let tree = reader::tree(&mut cx);
     let field = tree.focused();
     assert_eq!(field.role(), "TextInput");
+    assert_eq!(field.label(), "Reply to thread");
     assert_eq!(field.placeholder(), "Reply to this thread…");
 }
 

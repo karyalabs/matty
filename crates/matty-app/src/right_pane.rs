@@ -1933,7 +1933,9 @@ impl RightPaneView {
         let schedule_dialog = cx.new(|cx| crate::scheduled::ScheduleDialog::new(window, cx));
         let mut surface = Surface::new(me.into(), list, 6, schedule_dialog, window, cx);
         surface.composer.update(cx, |composer, cx| {
-            composer.set_placeholder(t!("pane-reply-placeholder"), window, cx)
+            composer.set_placeholder(t!("pane-reply-placeholder"), window, cx);
+            // A screen reader tells it from the channel's message box.
+            composer.set_aria_label(t!("pane-reply-box"), cx);
         });
         let search =
             cx.new(|cx| InputState::new(window, cx).placeholder(t!("pane-search-placeholder")));
@@ -8963,7 +8965,7 @@ mod tests {
         let reply_box = |cx: &mut VisualTestContext| {
             cx.update(|window, _| {
                 use gpui_kit::test::TestQueryExt as _;
-                window.find_all_by_label("Message")[0].bounds()
+                window.find_all_by_label("Reply to thread")[0].bounds()
             })
         };
         for (replies, last) in [(0..2, "thread.r1"), (0..60, "thread.r59")] {

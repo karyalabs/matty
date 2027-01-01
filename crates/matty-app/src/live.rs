@@ -235,6 +235,10 @@ pub struct Live {
     site_url: Option<SharedString>,
     /// The license shows channel banners.
     channel_banners: bool,
+    /// A channel can leave out joins and leaves for everyone.
+    channel_join_leave: bool,
+    /// A channel can name the sidebar category people find it in.
+    default_categories: bool,
     /// Images from outside the server, in cards and inline, shared with
     /// the views (#159).
     remote_images: RemoteImages,
@@ -452,6 +456,12 @@ pub struct Details {
     pub rights: ChannelRights,
     /// See [`crate::channel::ChannelModel::delete_others`].
     pub delete_others: bool,
+    /// See [`crate::channel::ChannelModel::banner`].
+    pub banner: Option<matty_api::models::ChannelBanner>,
+    /// See [`crate::channel::ChannelModel::joins_off`].
+    pub joins_off: Option<bool>,
+    /// See [`crate::channel::ChannelModel::default_category`].
+    pub default_category: Option<SharedString>,
     /// The bookmarks bar, where the server has bookmarks (#226).
     pub bookmarks: Option<crate::bookmarks::BookmarksModel>,
     /// What installed Apps add to the channel (#226).
@@ -1317,6 +1327,8 @@ impl Live {
                 site_name: SharedString::default(),
                 site_url: None,
                 channel_banners: false,
+                channel_join_leave: false,
+                default_categories: false,
                 remote_images,
                 full_images: HashMap::new(),
                 avatars,
@@ -1927,6 +1939,7 @@ impl Live {
             collapsed_threads: self.threads_on.unwrap_or(false),
             names: self.names,
             join_leave: self.join_leave(),
+            channel_joins_off: false,
             guest_tags: self.guest_tags,
         }
     }
@@ -1947,7 +1960,10 @@ impl Live {
     pub(crate) fn channel_model(&self) -> Option<ChannelModel> {
         let row = self.view.open.as_ref()?;
         let keys = self.keys_in(&row.id);
-        let viewer = self.viewer(&keys);
+        let viewer = Viewer {
+            channel_joins_off: self.channel_joins_off().unwrap_or(false),
+            ..self.viewer(&keys)
+        };
         let with_ephemeral = interactive::with_ephemeral(
             self.view.posts.as_deref(),
             self.view.interactive.ephemeral(),
@@ -1969,7 +1985,9 @@ impl Live {
             .and_then(|id| self.users.get(id.as_ref()));
         model.person = person.map(|user| Box::new(self.profile(user)));
         model.deactivated = person.is_some_and(|user| user.delete_at != 0);
-        model.banner = self.channel_banner();
+        model.banner = details.banner;
+        model.joins_off = details.joins_off;
+        model.default_category = details.default_category;
         model.header = details.header;
         model.purpose = details.purpose;
         model.created = details.created;
@@ -2245,6 +2263,9 @@ impl Live {
             timezones: self.view.stats.as_ref().map_or(0, |s| s.timezone_count),
             rights: self.rights(),
             delete_others: self.may_delete_others(),
+            banner: self.channel_banner(),
+            joins_off: self.channel_joins_off(),
+            default_category: self.default_category(),
             bookmarks: self.bookmarks_model(),
             apps: self.channel_apps(),
         }
@@ -2371,16 +2392,31 @@ impl Live {
     /// The open channel's banner as saved (an empty one if it never had
     /// one), when the license offers banners.
     fn channel_banner(&self) -> Option<matty_api::models::ChannelBanner> {
-        if !self.channel_banners {
-            return None;
-        }
-        let row = self.view.open.as_ref()?;
-        let channel = self
-            .view
-            .channel
-            .as_ref()
-            .filter(|channel| channel.id == row.id.as_ref())?;
+        let channel = self.open_record().filter(|_| self.channel_banners)?;
         Some(channel.banner_info.clone().unwrap_or_default())
+    }
+
+    /// Whether the open channel leaves out joins and leaves for everyone,
+    /// where the server lets a channel do that.
+    fn channel_joins_off(&self) -> Option<bool> {
+        let channel = self.open_record().filter(|_| self.channel_join_leave)?;
+        Some(channel.disable_join_leave_messages)
+    }
+
+    /// The sidebar category people find the open channel in once they join
+    /// it, where the server has those; empty for none.
+    fn default_category(&self) -> Option<SharedString> {
+        let channel = self.open_record().filter(|_| self.default_categories)?;
+        Some(channel.default_category_name.clone().into())
+    }
+
+    /// The open channel as the server has it.
+    fn open_record(&self) -> Option<&matty_api::models::Channel> {
+        let row = self.view.open.as_ref()?;
+        self.view
+            .channel
+            .as_deref()
+            .filter(|channel| channel.id == row.id.as_ref())
     }
 
     /// Whether people may report messages in the open channel: content
@@ -5158,7 +5194,12 @@ impl Live {
                     });
                 }
                 let was_archived = self.view.channel.as_ref().map(|old| old.delete_at != 0);
+                let joins_off = self.channel_joins_off();
                 self.view.channel = Some(channel.clone());
+                // Joins and leaves go or come back for everyone.
+                if joins_off.is_some() && joins_off != self.channel_joins_off() {
+                    self.redraw_channel(&mut update);
+                }
                 // Archived or restored while open (#965): the composer
                 // and its note swap.
                 let archive_changed =
@@ -5661,6 +5702,14 @@ impl Live {
                     update.categories = self.shown_categories();
                 }
                 redraw |= replaced(&mut self.channel_banners, capabilities.channel_banners);
+                redraw |= replaced(
+                    &mut self.channel_join_leave,
+                    capabilities.channel_join_leave,
+                );
+                redraw |= replaced(
+                    &mut self.default_categories,
+                    capabilities.default_categories,
+                );
                 self.site_name = capabilities
                     .site_name
                     .clone()
