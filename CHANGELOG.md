@@ -28,6 +28,7 @@ Fixed, Removed.
 - A message, reply or edit that was sent at the moment the connection dropped could stay missing. It now comes when the connection is back.
 - After signing in, the badges on Threads and on your teams count the mentions in all your unread threads. Those in threads further down the list, and in teams you had not opened yet, were left out.
 - When others write while Matty starts, a channel's unread number could end up one too high or too low, and a message that arrived just as its channel loaded could give no notification.
+- A shortcut that opens a dialog, such as Ctrl+Shift+N for "Create channel", works in the command palette and the quick switcher too. The dialog opened behind them.
 - A channel's banner changes at once when someone else edits it. Before, you saw the new one after opening another channel and coming back.
 
 ## [1.8.0] - 2027-01-01

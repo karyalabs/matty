@@ -4,7 +4,7 @@
 //! action passed. `docs/journeys/first-minutes.md` lists the same walk for a
 //! person.
 
-use crate::common::{self, Drive, click};
+use crate::common::{self, Drive, click, reader};
 use std::time::Duration;
 
 use gpui_kit::{
@@ -424,6 +424,45 @@ fn the_command_palette_runs_a_command_and_returns_to_the_composer(cx: &mut TestA
 
     cx.write_and_settle("!");
     assert_eq!(cx.message(), "hi!");
+}
+
+/// The names of the open dialogs.
+fn dialogs(cx: &mut VisualTestContext) -> Vec<String> {
+    let tree = reader::tree(cx);
+    let nodes = tree.reached().into_iter();
+    let dialogs = nodes.filter(|node| node.role().ends_with("Dialog"));
+    dialogs.map(|node| node.label().to_owned()).collect()
+}
+
+/// The palette shows the keys beside each command, so they are pressed while
+/// it is open. What they open takes its place and the typing, and is not
+/// drawn behind it.
+#[gpui_kit::test]
+fn a_shortcut_closes_the_palette_or_switcher_it_is_pressed_in(cx: &mut TestAppContext) {
+    let mut cx = open(cx);
+    for list in ["secondary-shift-p", "secondary-k"] {
+        for (keys, dialog) in [
+            ("secondary-shift-n", "Create channel"),
+            ("secondary-shift-j", "Browse channels"),
+            ("secondary-shift-k", "New message"),
+        ] {
+            cx.press_and_settle(list);
+            assert_eq!(dialogs(&mut cx).len(), 1, "{list} opened");
+            cx.press_and_settle(keys);
+            assert_eq!(dialogs(&mut cx), [dialog], "{keys} in {list}");
+            cx.press_and_settle("escape");
+            assert!(dialogs(&mut cx).is_empty(), "Escape closes {dialog}");
+        }
+    }
+    for (first, second, name) in [
+        ("secondary-shift-p", "secondary-k", "Quick switcher"),
+        ("secondary-k", "secondary-shift-p", "Command palette"),
+    ] {
+        cx.press_and_settle(first);
+        cx.press_and_settle(second);
+        assert_eq!(dialogs(&mut cx), [name]);
+        cx.press_and_settle("escape");
+    }
 }
 
 /// Cmd/Ctrl+Alt+F opens find in channel; typing finds, Enter steps to the
