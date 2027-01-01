@@ -606,6 +606,36 @@ async fn a_message_sent_twice_is_not_taken_for_the_first_after_a_reconnect() {
     assert_eq!(first.pending_post_id, format!("{ME}:1"));
 }
 
+/// A root that changed after the missed reply came with the server's count.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_missed_reply_that_the_server_counted_is_not_counted_again() {
+    let town = Town::new(1).await;
+    let (sync, changes) = town.launch(&["c000"]).await;
+    town.live(post("root", "c000", 199_000)).await;
+    town.add(Post {
+        root_id: "root".into(),
+        ..post("late", "c000", 199_900)
+    });
+    let pinned = Post {
+        is_pinned: true,
+        reply_count: 1,
+        update_at: 200_000,
+        ..post("root", "c000", 199_000)
+    };
+    town.add(pinned.clone());
+    let data = json!({"post": json!(pinned).to_string()});
+    town.events
+        .send(json!({"event": "post_edited", "data": data}))
+        .unwrap();
+    let store = Store::open(&town.cache()).unwrap();
+    let root = || posts::post(store.conn(), "root").unwrap().unwrap();
+    assert!(until(async || root().is_pinned).await);
+    reconnect(&sync, &changes).await;
+    town.quit(sync, changes).await;
+    assert!(posts::exists(store.conn(), "late").unwrap());
+    assert_eq!(root().reply_count, 1);
+}
+
 /// A reply whose delete was missed no longer counts, and its event, when it
 /// comes after all, does not take away another.
 #[tokio::test(flavor = "multi_thread")]

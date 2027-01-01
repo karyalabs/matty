@@ -7032,6 +7032,11 @@ fn count_missed_replies(
 ) -> Result<(), StoreError> {
     let replies = |post: &&Post| post.update_at <= since && !post.root_id.is_empty();
     for post in list.posts.values().filter(replies) {
+        let root = posts::post(conn, &post.root_id)?;
+        if root.is_none_or(|root| root.update_at >= post.update_at) {
+            // The server sent its count after this reply or delete.
+            continue;
+        }
         match posts::post(conn, &post.id)? {
             None if !post.is_deleted() && recent(post, since) => {
                 posts::add_replies(conn, &post.root_id, 1)?;
