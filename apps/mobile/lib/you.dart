@@ -29,8 +29,7 @@ class const YouTab({super.key}) extends StatelessWidget {
   Widget build(BuildContext context) {
     final core = Core.of(context);
     final text = TextTheme.of(context);
-    void open(Widget screen) =>
-        Navigator.push(context, MaterialPageRoute<void>(builder: (_) => screen));
+    void open(Widget screen) => openScreen(context, screen);
     return Screen(
       appBar: AppBar(title: Text('You', style: text.headlineMedium)),
       body: switch (core.me) {
@@ -390,10 +389,8 @@ class _StatusScreenState extends State<StatusScreen> with ForAccount {
         if (recent.every((other) => other.text != offer.text)) offer,
     ];
     return Screen(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: const Text('Set a status'),
-        bottom: const BarLine(),
+      appBar: topBar(
+        'Set a status',
         actions: [
           ValueListenableBuilder(
             valueListenable: _text,
@@ -676,10 +673,8 @@ class _ProfileScreenState extends State<ProfileScreen> with ForAccount {
     final me = Core.of(context).me ?? widget.me;
     final locks = me.locks;
     return Screen(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: const Text('Edit profile'),
-        bottom: const BarLine(),
+      appBar: topBar(
+        'Edit profile',
         actions: [
           if (!(locks.name && locks.nickname && locks.position && locks.username && locks.email) ||
               _details.any((detail) => !detail.locked))

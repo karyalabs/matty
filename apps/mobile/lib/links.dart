@@ -110,12 +110,9 @@ Future<void> followLink(
         await navigator.push(MaterialPageRoute<void>(builder: (_) => const ThreadsScreen()));
       }
     case LinkStep_Invite():
-      await Navigator.push(
-        context,
-        MaterialPageRoute<void>(builder: (_) => JoinByLinkScreen(link: url)),
-      );
+      await openScreen(context, JoinByLinkScreen(link: url));
     case LinkStep_Search(:final terms):
-      await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => SearchScreen(terms)));
+      await openScreen(context, SearchScreen(terms));
     case LinkStep_Group(:final group):
       await openGroup(context, group);
     case LinkStep_Wait():
