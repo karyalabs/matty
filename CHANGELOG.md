@@ -11,7 +11,7 @@ Fixed, Removed.
 
 ### Changed
 
-- Signing in to a server without https, such as `192.168.1.20:8065`, no longer needs `http://` in front. Matty says that the connection isn't secure and asks before it connects. On your own computer, `localhost:8065` just works.
+- Signing in to a server without https, such as `192.168.1.20:8065`, no longer needs `http://` in front. Matty says that the connection isn't secure and asks before it connects. On your own computer, `localhost:8065` just works. The web app does that too, for your own computer only.
 
 ### Fixed
 
