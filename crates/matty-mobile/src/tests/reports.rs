@@ -193,6 +193,79 @@ fn sections_and_direct_messages_are_in_the_desktops_order() {
     assert_eq!(messages, [("started", 0), ("written", 5), ("replied", 1)]);
 }
 
+fn team(id: &str) -> TeamWithUnreads {
+    TeamWithUnreads {
+        id: id.into(),
+        name: id.into(),
+        display_name: id.into(),
+        has_unreads: false,
+        mentions: 0,
+        wide_mentions: 0,
+        icon: 0,
+        group_constrained: false,
+    }
+}
+
+#[test]
+fn mentions_come_from_every_team() {
+    let _app = settled();
+    let here = session().team();
+    session().take(vec![
+        ChangeSet::CollapsedThreads(true),
+        ChangeSet::Sidebar {
+            team_id: "other".into(),
+            sections: Arc::new([section("channels", "", vec![channel("c9", "O", 9, 9)])]),
+        },
+    ]);
+    let listed = |change: ChangeSet| {
+        let rows = session()
+            .apply(change)
+            .into_iter()
+            .find_map(|event| match event {
+                CoreEvent::Activity { rows, .. } => Some(rows),
+                _ => None,
+            });
+        let rows = rows.unwrap().into_iter();
+        rows.filter(|row| row.kind == ActivityKind::Mention)
+            .map(|row| (row.post_id, row.team, row.unread))
+            .collect::<Vec<_>>()
+    };
+    let waiting = |mentions: i64| {
+        let other = TeamWithUnreads {
+            mentions,
+            ..team("other")
+        };
+        listed(ChangeSet::Unreads {
+            teams: Arc::new([team(&here), other]),
+        })
+    };
+    let reply = Post {
+        id: "reply".into(),
+        root_id: "root".into(),
+        user_id: "someone".into(),
+        channel_id: "c9".into(),
+        message: "@maya here".into(),
+        create_at: 5,
+        ..Post::default()
+    };
+    let found = ChangeSet::Listing {
+        listing: Listing::Mentions {
+            team_id: String::new(),
+            terms: session().search_terms(),
+            page: 0,
+        },
+        posts: Arc::new([reply]),
+    };
+    // Its team is not known yet.
+    assert_eq!(listed(found), [("reply".into(), None, true)]);
+    // Once the thread was read, its team says that nothing waits there.
+    let other = Some("other".to_owned());
+    assert_eq!(waiting(0), [("reply".into(), other, false)]);
+    // With that team on screen it is still there.
+    session().show_team("other".into());
+    assert_eq!(waiting(1), [("reply".into(), None, true)]);
+}
+
 #[test]
 fn a_team_the_user_left_takes_its_channels_along() {
     let _app = settled();
@@ -203,16 +276,6 @@ fn a_team_the_user_left_takes_its_channels_along() {
             _ => None,
         });
         drafts.unwrap()
-    };
-    let team = |id: &str| TeamWithUnreads {
-        id: id.into(),
-        name: id.into(),
-        display_name: id.into(),
-        has_unreads: false,
-        mentions: 0,
-        wide_mentions: 0,
-        icon: 0,
-        group_constrained: false,
     };
     session().apply(ChangeSet::Unreads {
         teams: Arc::new([team(&team_id), team("left")]),

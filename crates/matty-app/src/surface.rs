@@ -4,6 +4,8 @@
 //! [`PostEvent`] what both ask the window to do. The post rows themselves
 //! are [`crate::post_row`]'s.
 
+mod quote_button;
+
 use std::collections::HashMap;
 use std::ops::DerefMut;
 use std::sync::Arc;
@@ -14,8 +16,9 @@ use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, ClipboardEntry, ClipboardItem, Context, Div,
     DraggedText, Entity, EventEmitter, ExternalPaths, FocusHandle, Focusable as _,
     InteractiveElement as _, IntoElement, KeyContext, Keystroke, MouseButton, MouseDownEvent,
-    ParentElement as _, Pixels, Point, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Task, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
+    MouseUpEvent, ParentElement as _, Pixels, Point, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 
 use crate::actions;
@@ -301,7 +304,8 @@ pub(crate) struct Editing {
     pub(crate) removed: Vec<SharedString>,
     /// Files added to the post, uploading until the edit is saved.
     pub(crate) added: UploadTray,
-    _subscription: Subscription,
+    names: crate::typed_names::TypedNames,
+    _subscriptions: [Subscription; 2],
 }
 
 /// Edits left for another message or place before they were saved, by post
@@ -364,6 +368,11 @@ pub struct Surface {
     /// The text selected when a post's menu opened, for its Quote: the
     /// click on the menu item clears the window's selection first.
     pub(crate) menu_selection: String,
+    /// The post the pointer was last pressed on: what it selects starts
+    /// there.
+    pub(crate) pressed_post: Option<SharedString>,
+    /// The button that quotes the words just selected, while it shows.
+    pub(crate) quote_button: Option<quote_button::Offer>,
     /// Where the link under the pointer goes, over the line under the
     /// composer.
     pub(crate) link_status: Entity<crate::link_status::LinkStatus>,
@@ -400,6 +409,8 @@ pub struct Surface {
     pub(crate) file_rename: Entity<FileRename>,
     pub(crate) reply_editor: Entity<crate::saved_replies::ReplyEditor>,
     /// What the server said about typed `@` names.
+    /// Names the composer's own triggers don't see.
+    names: crate::typed_names::TypedNames,
     pub(crate) people: channel::PeopleAsk,
     /// The sidebar's channels, for `~` autocomplete.
     pub(crate) directory: Arc<[ChannelRow]>,
@@ -581,10 +592,22 @@ impl Surface {
             ),
             // Typed or set (a draft, a send, a cleared command): the slash
             // command line's suggestions follow the text.
-            cx.observe(&composer_input, |this: &mut H, input, cx| {
-                let text = input.read(cx).value().to_string();
-                this.slash_line(&text, cx);
-            }),
+            cx.observe_in(
+                &composer_input,
+                window,
+                |this: &mut H, input, window, cx| {
+                    let text = input.read(cx).value().to_string();
+                    this.slash_line(&text, cx);
+                    let composer = this.composer.clone();
+                    // Not for a draft that is put back while the user is elsewhere.
+                    if this.slash.line().is_none()
+                        && input.focus_handle(cx).is_focused(window)
+                        && let Some((trigger, query)) = this.names.typed(&composer, cx)
+                    {
+                        Self::complete_name(this, &composer, trigger, &query, cx);
+                    }
+                },
+            ),
             cx.subscribe_in(&composer, window, Self::composer_event::<H>),
             cx.subscribe_in(
                 &picker,
@@ -652,6 +675,8 @@ impl Surface {
             find: None,
             menu,
             menu_selection: String::new(),
+            pressed_post: None,
+            quote_button: None,
             link_status: cx.new(|cx| crate::link_status::LinkStatus::new(window, cx)),
             link_check: Default::default(),
             links_dialog,
@@ -670,6 +695,7 @@ impl Surface {
             file_rename,
             reply_editor: cx.new(|cx| crate::saved_replies::ReplyEditor::new(window, cx)),
             people: Default::default(),
+            names: Default::default(),
             directory: Arc::default(),
             slash: Default::default(),
             sent: Default::default(),
@@ -789,18 +815,32 @@ impl Surface {
                 trigger: '/',
                 query,
             } => this.slash_typing(query, cx),
-            ComposerEvent::AutocompleteClosed => this.slash.closed(),
+            ComposerEvent::AutocompleteClosed => {
+                this.slash.closed();
+                this.names.closed(composer, cx);
+            }
             ComposerEvent::Autocomplete { trigger, query } => {
                 this.slash.closed();
-                if let Some(term) = this.people.ask(*trigger, query) {
-                    cx.emit(PostEvent::SuggestPeople(term.into()).into());
-                }
-                this.completing(*trigger, cx);
-                let suggestions = this.suggestions(*trigger, query, cx);
-                composer.update(cx, |composer, cx| composer.set_suggestions(suggestions, cx));
+                Self::complete_name(this, composer, *trigger, query, cx);
             }
             _ => {}
         }
+    }
+
+    /// Suggests what goes on from `trigger` and `query` in the message box.
+    fn complete_name<H: PostHost>(
+        this: &mut H,
+        composer: &Entity<ComposerState>,
+        trigger: char,
+        query: &str,
+        cx: &mut Context<H>,
+    ) {
+        if let Some(term) = this.people.ask(trigger, query) {
+            cx.emit(PostEvent::SuggestPeople(term.into()).into());
+        }
+        this.completing(trigger, cx);
+        let suggestions = this.suggestions(trigger, query, cx);
+        composer.update(cx, |composer, cx| composer.set_suggestions(suggestions, cx));
     }
 
     pub fn set_my_name(&mut self, name: SharedString) {
@@ -1967,6 +2007,77 @@ pub(crate) trait PostHost:
         ))
     }
 
+    /// The pane with the button that quotes the words selected in one of its
+    /// posts: it comes as the pointer lets go of them.
+    fn with_quote_button(&self, pane: Div, cx: &mut Context<Self>) -> Div {
+        let release = cx.listener(|this, event: &MouseUpEvent, window, cx| {
+            if event.button == MouseButton::Left
+                && let Some(post) = this.pressed_post.take()
+            {
+                let at = event.position;
+                let view = cx.weak_entity();
+                // The words are known once they are drawn as selected.
+                // Reading them reads this view when they are a whole message.
+                window.on_next_frame(move |window, _| {
+                    window.on_next_frame(move |window, cx| {
+                        let text = crate::ui::message::selection_copy_text(window, cx);
+                        view.update(cx, |this, cx| this.offer_quote(post, text, at, cx))
+                            .ok();
+                    });
+                });
+            }
+        });
+        let pane = pane.capture_any_mouse_up(release);
+        let shown = |offer: &&quote_button::Offer| self.shown_post(&offer.post).is_some();
+        let Some(offer) = self.quote_button.as_ref().filter(shown) else {
+            return pane;
+        };
+        pane.capture_key_down(cx.listener(|this, _, _, cx| this.drop_quote(cx)))
+            .child(quote_button::scrolls(
+                cx.processor(|this, (), _, cx| this.drop_quote(cx)),
+            ))
+            .child(quote_button::button(
+                offer,
+                cx.listener(|this, _, window, cx| {
+                    if let Some(offer) = this.quote_button.take() {
+                        let text = offer.text.trim();
+                        this.add_to_end(|draft| channel::quoted(draft, text), window, cx);
+                    }
+                    cx.notify();
+                }),
+                cx.processor(|this, (), _, cx| this.drop_quote(cx)),
+                cx,
+            ))
+    }
+
+    fn drop_quote(&mut self, cx: &mut Context<Self>) {
+        if self.quote_button.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Shows the button at `at` when the words selected are all in `post`
+    /// and can be quoted in the box below it.
+    fn offer_quote(
+        &mut self,
+        post: SharedString,
+        text: String,
+        at: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let can = !text.trim().is_empty()
+            && self.picking.is_none()
+            && self.shown_post(&post).is_some_and(|post| {
+                self.menu_place(post, cx).write
+                    && channel::quotable(post)
+                    && (channel::holds(&post.body, &text) || post.body.trim() == text.trim())
+            });
+        if can {
+            self.quote_button = Some(quote_button::Offer { post, text, at });
+            cx.notify();
+        }
+    }
+
     fn pick_emoji(&mut self, name: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         let glyph = crate::emoji::glyph_or_code(&name);
         if self.picker_edits {
@@ -2058,19 +2169,36 @@ pub(crate) trait PostHost:
                     let suggestions = this.suggestions(*trigger, query, cx);
                     composer.update(cx, |composer, cx| composer.set_suggestions(suggestions, cx));
                 }
+                ComposerEvent::AutocompleteClosed => {
+                    if let Some(editing) = &mut this.editing {
+                        editing.names.closed(composer, cx);
+                    }
+                }
                 _ => {}
             },
         );
+        let input = composer.read(cx).input().clone();
+        let typed = cx.observe(&input, |this, _, cx| {
+            let Some(editing) = &mut this.editing else {
+                return;
+            };
+            let composer = editing.composer.clone();
+            if let Some((trigger, query)) = editing.names.typed(&composer, cx) {
+                let suggestions = this.suggestions(trigger, &query, cx);
+                composer.update(cx, |composer, cx| composer.set_suggestions(suggestions, cx));
+            }
+        });
         let mut added = UploadTray::new(Self::EDIT_UPLOADS);
         added.set_max_file_size(self.tray.max_file_size());
         self.editing = Some(Editing {
             post: id.clone(),
             body,
             heading: format_bar::heading_menu(&composer, cx),
+            names: crate::typed_names::TypedNames::opened(&composer, cx),
             composer,
             removed: Vec::new(),
             added,
-            _subscription: subscription,
+            _subscriptions: [subscription, typed],
         });
         self.remeasure(cx);
         self.edit_opened(&id, cx);
@@ -2261,7 +2389,7 @@ pub(crate) trait PostHost:
             cx.emit(PostEvent::upload(upload).into());
         }
         // The box has no place for why a file was left out.
-        if let Some(notice) = editing.added.notice().cloned() {
+        if let Some(notice) = editing.added.notice() {
             cx.emit(PostEvent::Notice(notice).into());
         }
         self.remeasure(cx);
@@ -2361,6 +2489,19 @@ pub(crate) trait PostHost:
             self.schedule_draft_save(cx);
         }
         cx.notify();
+    }
+
+    /// Why the file `id` did not upload, where this view holds it.
+    fn say_upload_failed(&mut self, id: &str, why: &SharedString, cx: &mut Context<Self>) {
+        if let Some(editing) = self.editing.as_mut().filter(|edit| edit.added.has(id)) {
+            editing.added.set_failure(id, why.clone());
+            if let Some(notice) = editing.added.notice() {
+                cx.emit(PostEvent::Notice(notice).into());
+            }
+        } else if self.tray.has(id) {
+            self.tray.set_failure(id, why.clone());
+            cx.notify();
+        }
     }
 
     /// Sync could not reach the server for a file: it waits and uploads

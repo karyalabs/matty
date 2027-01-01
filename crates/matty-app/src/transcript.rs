@@ -2,6 +2,7 @@
 //! model: author names, local times and day labels, grouping, reactions,
 //! and the wording of system messages (#104).
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use gpui_kit::SharedString;
@@ -11,6 +12,7 @@ pub use matty_api::models::display_name_as;
 use matty_api::models::{Post as ApiPost, User};
 use matty_model::acknowledgements::not_acknowledged;
 use matty_model::authors::{self, AUTO_REPLY, AiGenerated, webhook_name};
+use matty_model::mentions;
 pub(crate) use matty_model::messages::within_group;
 use matty_model::system::{Activity, People, activity_lines, system_line};
 use matty_notify::MentionKeys;
@@ -334,7 +336,10 @@ fn display_post(
     viewer: &Viewer<'_>,
     (time, day, date): (u16, SharedString, SharedString),
 ) -> Post {
-    let mention = viewer.keys;
+    let mut mention = Cow::Borrowed(viewer.keys);
+    if mentions::wide_off(post) {
+        mention.to_mut().channel_wide = false;
+    }
     let ephemeral = crate::interactive::is_ephemeral(post);
     let known = users.get(&post.user_id);
     // The server's own ephemeral replies, such as a slash command's error,
@@ -414,7 +419,7 @@ fn display_post(
         mentions_me: mention.mentioned(&post.message) || mention.highlighted(&post.message),
         channel_mentions: crate::links::ChannelMentions::of(post),
         text_buttons: crate::text_buttons::State::of(post),
-        own_mentions: crate::links::OwnMentions::of(mention),
+        own_mentions: crate::links::OwnMentions::of(&mention),
         edited: post.edit_at != 0,
         // The server lets nobody edit an automatic reply.
         mine: post.user_id == viewer.user_id && !ephemeral && post.kind != AUTO_REPLY,

@@ -382,7 +382,7 @@ impl State {
             .filter(|user| seen.insert(user.id.as_str()))
             .filter_map(|user| {
                 let (shown, full) = (self.names.of(user), full_name(user));
-                let names = [shown.as_str(), full.as_str()];
+                let names = [shown.as_str(), full.as_str(), user.nickname.as_str()];
                 let kind = mentions::person_match(query, &user.username, names, &user.position)?;
                 let wrote = in_thread.iter().any(|author| author.id == user.id);
                 Some((outside.contains(user.id.as_str()), !wrote, kind, user))

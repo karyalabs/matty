@@ -30,6 +30,7 @@ use crate::channel_settings::ChannelField;
 use crate::confirm::Confirm;
 use crate::fields::{FocusSoon as _, TextEntity as _, field_hinting};
 use crate::later::Later as _;
+use crate::live::PaneLoad;
 use crate::post_menu::{self, Act, At, Place, ThreadAct};
 use crate::post_row::{self, RowParts, post_message};
 use crate::profile::{UserProfile, profile_card, profile_pane};
@@ -396,6 +397,9 @@ pub struct SearchModel {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SearchHints {
     pub channels: Vec<(SharedString, SharedString)>,
+    /// Direct and group messages, their handle being `@` and their people;
+    /// the user id is a direct message's person.
+    pub conversations: Vec<(SharedString, SharedString, Option<SharedString>)>,
     pub people: Vec<(SharedString, SharedString, SharedString)>,
     /// Today in the user's time zone, for the dates `on:`, `before:` and
     /// `after:` suggest (#207).
@@ -406,6 +410,8 @@ pub struct SearchHints {
 /// typed, and how it reads.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Suggestion {
+    /// Where in the search `insert` starts, over all that follows.
+    start: usize,
     insert: SharedString,
     label: SharedString,
     detail: SharedString,
@@ -449,8 +455,9 @@ pub(crate) fn weekday(day: jiff::civil::Weekday) -> SharedString {
 /// yesterday and the five days before, by name, each inserting the date as
 /// the server reads it (`on:2026-11-05`). What was typed narrows them by
 /// name or by date.
-fn date_suggestions(prefix: &str, typed: &str, today: jiff::civil::Date) -> Vec<Suggestion> {
-    let typed = typed.to_lowercase();
+fn date_suggestions(typed: &search_terms::Typed<'_>, today: jiff::civil::Date) -> Vec<Suggestion> {
+    let (prefix, start) = (typed.term, typed.start);
+    let typed = typed.name.to_lowercase();
     (0..7)
         .filter_map(|back| {
             let date = today.checked_sub(jiff::Span::new().days(back)).ok()?;
@@ -462,6 +469,7 @@ fn date_suggestions(prefix: &str, typed: &str, today: jiff::civil::Date) -> Vec<
             let iso = date.strftime("%Y-%m-%d").to_string();
             (iso.starts_with(&typed) || label.to_lowercase().starts_with(&typed)).then(|| {
                 Suggestion {
+                    start,
                     insert: format!("{prefix}{iso}").into(),
                     label: label.into(),
                     detail: crate::clock::long_date(date, false, false).into(),
@@ -549,21 +557,24 @@ fn suggestions(query: &str, hints: &SearchHints) -> Vec<Suggestion> {
     };
     // `-from:` and `-in:` leave a person or a channel out, and suggest the
     // same names.
-    let (mark, options): (_, Vec<_>) = match typed.naming {
+    let options: Vec<_> = match typed.naming {
         Naming::Day => {
-            return hints.today.map_or_else(Vec::new, |today| {
-                date_suggestions(typed.term, typed.name, today)
-            });
+            return hints
+                .today
+                .map_or_else(Vec::new, |today| date_suggestions(&typed, today));
         }
         Naming::Person => {
             let people = hints.people.iter();
             let people = people.map(|(handle, shown, id)| (handle, shown, Some(id)));
-            ('@', people.collect())
+            people.collect()
         }
         Naming::Channel => {
             let channels = hints.channels.iter();
             let channels = channels.map(|(handle, shown)| (handle, shown, None));
-            ('~', channels.collect())
+            let conversations = hints.conversations.iter();
+            let conversations =
+                conversations.map(|(handle, shown, user_id)| (handle, shown, user_id.as_ref()));
+            channels.chain(conversations).collect()
         }
     };
     options
@@ -571,9 +582,16 @@ fn suggestions(query: &str, hints: &SearchHints) -> Vec<Suggestion> {
         .filter(|(handle, shown, _)| typed.suggests(handle, shown).is_some())
         .take(SUGGESTIONS)
         .map(|(handle, shown, user_id)| Suggestion {
+            start: typed.start,
             insert: format!("{}{handle}", typed.term).into(),
             label: shown.clone(),
-            detail: format!("{mark}{handle}").into(),
+            detail: match typed.naming {
+                // A group's name already lists its people.
+                Naming::Channel if handle.contains(',') => SharedString::default(),
+                Naming::Channel if handle.starts_with('@') => handle.clone(),
+                Naming::Channel => format!("~{handle}").into(),
+                _ => format!("@{handle}").into(),
+            },
             user_id: user_id.cloned(),
         })
         .collect()
@@ -860,6 +878,8 @@ pub enum RightPaneEvent {
     LoadOlderReplies(SharedString),
     /// The user asked again for the thread under `root`, which did not load.
     RetryThread(SharedString),
+    /// Retry on a listing or files that did not load.
+    LoadAgain,
     /// "Open in new window" on the thread under `root` (#222).
     PopOut(SharedString),
     /// "Open in new window" on Saved messages, Recent mentions, pinned
@@ -1079,6 +1099,7 @@ enum InfoEntry {
         removable: bool,
     },
     LoadAllMembers,
+    MembersFailed(SharedString),
 }
 
 /// The kept list for `count` rows of what `key` names: from its top for
@@ -1236,6 +1257,8 @@ pub struct RightPaneView {
     loading: bool,
     /// The root of the thread that did not load, while the pane is empty.
     failed_thread: Option<SharedString>,
+    /// The listing, files or members on screen did not load, and why.
+    failed: Option<(PaneLoad, SharedString)>,
     /// The reply box takes the caret once the thread is on screen: a thread
     /// opened to reply arrives from sync after the pane opens.
     focus_reply: bool,
@@ -1974,8 +1997,8 @@ impl RightPaneView {
                         if let Some(pick) =
                             this.suggestion_at.and_then(|at| this.suggestions.get(at))
                         {
-                            let insert = pick.insert.clone();
-                            this.accept_suggestion(insert, window, cx);
+                            let pick = pick.clone();
+                            this.accept_suggestion(pick, window, cx);
                             return;
                         }
                         this.suggestions.clear();
@@ -2028,6 +2051,7 @@ impl RightPaneView {
             thread_files: None,
             loading: false,
             failed_thread: None,
+            failed: None,
             focus_reply: false,
             reply_with: None,
             saved_in: None,
@@ -2401,15 +2425,13 @@ impl RightPaneView {
     /// Puts a suggestion in place of the word being typed.
     fn accept_suggestion(
         &mut self,
-        insert: SharedString,
+        Suggestion { start, insert, .. }: Suggestion,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.search.update(cx, |input, cx| {
             let value = input.value().to_string();
-            let keep = value
-                .rfind(char::is_whitespace)
-                .map_or("", |at| &value[..=at]);
+            let keep = value.get(..start).unwrap_or_default();
             input.set_value(format!("{keep}{insert} "), window, cx);
             input.focus(window, cx);
         });
@@ -2522,7 +2544,30 @@ impl RightPaneView {
     /// "Loading…" rather than its empty state.
     pub fn set_loading(&mut self, loading: bool, cx: &mut Context<Self>) {
         self.loading = loading;
+        if loading {
+            self.failed = None;
+        }
         cx.notify();
+    }
+
+    /// What is on screen did not load: says why, with Retry, where it would
+    /// otherwise look empty or load forever.
+    pub fn load_failed(&mut self, what: PaneLoad, why: SharedString, cx: &mut Context<Self>) {
+        let waits = match &self.content {
+            Some(RightPaneContent::ChannelInfo(channel)) => {
+                what == PaneLoad::Members && !channel.members_loaded
+            }
+            Some(RightPaneContent::ChannelFiles { files, .. }) => {
+                what == PaneLoad::List && files.is_none()
+            }
+            Some(RightPaneContent::Thread(_) | RightPaneContent::Search(_)) | None => false,
+            Some(_) => what == PaneLoad::List,
+        };
+        if waits {
+            self.loading = false;
+            self.failed = Some((what, why));
+            cx.notify();
+        }
     }
 
     /// Keeps No bots and One per thread for the next search (#2045).
@@ -2658,6 +2703,17 @@ impl RightPaneView {
     pub fn set_content(&mut self, content: Option<RightPaneContent>, cx: &mut Context<Self>) {
         self.loading = false;
         self.failed_thread = None;
+        // New details of the same channel don't bring its members.
+        let same_info = match (&self.content, &content) {
+            (
+                Some(RightPaneContent::ChannelInfo(old)),
+                Some(RightPaneContent::ChannelInfo(new)),
+            ) => old.id == new.id && !new.members_loaded,
+            _ => false,
+        };
+        if !same_info {
+            self.failed = None;
+        }
         self.news.clear();
         // The link the pointer was on may go with what the pane showed.
         crate::link_status::clear(&self.link_status, cx);
@@ -3124,7 +3180,7 @@ impl RightPaneView {
         let Some(RightPaneContent::Thread(thread)) = &self.content else {
             return div().into_any_element();
         };
-        if !thread.older {
+        if !thread.older && !thread.failed_older {
             return div().into_any_element();
         }
         let row = style::more_row(&theme)
@@ -3137,17 +3193,30 @@ impl RightPaneView {
                 .child(t!("pane-older-offline"))
                 .into_any_element()
         } else if thread.failed_older {
-            row.child(t!("pane-older-failed"))
+            // Without an older page to go on with, it is the whole thread
+            // that did not come: the cached messages show above.
+            let (older, root) = (thread.older, thread.root.id.clone());
+            let text = if older {
+                t!("pane-older-failed")
+            } else {
+                t!("pane-replies-failed")
+            };
+            row.child(text)
                 .child(
                     div()
                         .debug_selector(|| "right-pane.older.retry".into())
                         .child(
                             ghost_sm("right-pane.older.retry", t!("word-retry")).on_click(
-                                cx.listener(|this, _, _, cx| {
+                                cx.listener(move |this, _, _, cx| {
                                     if let Some(thread) = this.thread_mut() {
                                         thread.failed_older = false;
                                     }
-                                    this.request_older(cx);
+                                    if older {
+                                        this.request_older(cx);
+                                    } else {
+                                        cx.emit(RightPaneEvent::RetryThread(root.clone()));
+                                        this.notify_posts(cx);
+                                    }
                                 }),
                             ),
                         ),
@@ -3699,6 +3768,7 @@ impl RightPaneView {
         let menu_post = std::rc::Rc::new(post.clone());
         let at_view = view.clone();
         let menu_view = view.clone();
+        let (press_view, pressed) = (view.clone(), id.clone());
         let selector = format!("thread.{id}");
         div()
             .debug_selector(move || selector.clone())
@@ -3708,6 +3778,11 @@ impl RightPaneView {
                     let shown = bounds.intersect(&window.content_mask().bounds);
                     at_view.update(cx, |this, _| this.selected_at = shown).ok();
                 })
+            })
+            .on_mouse_down(gpui_kit::MouseButton::Left, move |_, _, cx| {
+                press_view
+                    .update(cx, |this, _| this.pressed_post = Some(pressed.clone()))
+                    .ok();
             })
             // On release, after a link under the pointer has had the
             // chance to open its own menu instead (#757).
@@ -4144,17 +4219,13 @@ impl RightPaneView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        let thread_gen = self.thread_gen;
-        let transcript = self
-            .thread_transcript
-            .get_or_insert_with(|| {
-                let pane = cx.entity();
-                let generation = |pane: &Self| pane.thread_gen;
-                let body = Self::thread_transcript_body;
-                cx.new(|cx| Transcript::new(pane, thread_gen, generation, body, cx))
-            })
-            .clone()
-            .cached(gpui_kit::StyleRefinement::default().size_full());
+        let transcript = Transcript::draw(
+            &mut self.thread_transcript,
+            |pane| pane.thread_gen,
+            self.thread_gen,
+            Self::thread_transcript_body,
+            cx,
+        );
         let overlay = crate::attachments::drop_overlay(
             "right-pane.drop",
             crate::attachments::drop_title(&thread.channel_name, thread.direct),
@@ -4269,6 +4340,33 @@ impl RightPaneView {
                     LucideIcon::MessageSquareReply,
                     t!("pane-thread-failed"),
                     t!("pane-thread-failed-detail"),
+                    cx,
+                )
+                .content(gpuicn::empty::EmptyContent::new().child(retry)),
+            )
+            .into_any_element()
+    }
+
+    /// What a listing shows when it did not load: why, and Retry.
+    fn load_failure(why: SharedString, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let retry = outline_sm("right-pane.load.retry", t!("word-retry")).on_click(cx.listener(
+            |this, _, _, cx| {
+                this.set_loading(true, cx);
+                cx.emit(RightPaneEvent::LoadAgain);
+            },
+        ));
+        let retry = div()
+            .debug_selector(|| "right-pane.load.retry".into())
+            .child(retry);
+        div()
+            .fill_h()
+            .centered()
+            .p(UiTheme::read(cx).space(6.))
+            .child(
+                style::empty_state(
+                    LucideIcon::CircleExclamationPoint,
+                    t!("pane-load-failed"),
+                    t!("pane-load-failed-detail", reason = why.to_string()),
                     cx,
                 )
                 .content(gpuicn::empty::EmptyContent::new().child(retry)),
@@ -4671,7 +4769,10 @@ impl RightPaneView {
                 let (title, text) = crate::offline::pane_empty("files");
                 style::centered_empty(LucideIcon::WifiOff, title, text, cx).into_any_element()
             }
-            None => loading_note(UiTheme::read(cx)),
+            None => match &self.failed {
+                Some((_, why)) => Self::load_failure(why.clone(), cx),
+                None => loading_note(UiTheme::read(cx)),
+            },
             Some([]) => style::centered_empty(
                 LucideIcon::Paperclip,
                 t!("pane-files-empty"),
@@ -4850,10 +4951,10 @@ impl RightPaneView {
     ) -> gpui_kit::AnyElement {
         let theme = UiTheme::read(cx).clone();
         let Some(current) = versions.first().map(|item| &item.post) else {
-            if self.loading {
-                return loading_note(&theme);
+            if let Some((_, why)) = &self.failed {
+                return Self::load_failure(why.clone(), cx);
             }
-            return waiting_note(t!("pane-edit-history-failed"), &theme);
+            return loading_note(&theme);
         };
         let view = cx.entity().downgrade();
         div()
@@ -5237,9 +5338,36 @@ impl RightPaneView {
             let (title, text) = crate::offline::pane_empty(id.rsplit('.').next().unwrap_or(id));
             return style::centered_empty(LucideIcon::WifiOff, title, text, cx).into_any_element();
         }
+        if items.is_empty()
+            && let Some((_, why)) = &self.failed
+        {
+            return Self::load_failure(why.clone(), cx);
+        }
         // Older ones may still match.
         if items.is_empty() && more.is_none() {
-            return style::centered_empty(empty.0, empty.1, empty.2, cx).into_any_element();
+            let (glyph, title, detail) = empty;
+            // The server could not be searched: the same words again may do.
+            let again = match &self.content {
+                Some(RightPaneContent::Search(model)) if model.this_computer => {
+                    Some(model.query.clone())
+                }
+                _ => None,
+            };
+            let state =
+                style::empty_state(glyph, title, detail, cx).when_some(again, |it, query| {
+                    it.content(
+                        gpuicn::empty::EmptyContent::new().child(
+                            outline_sm("right-pane.search.again", t!("word-retry"))
+                                .on_click(sends(RightPaneEvent::Search(query), cx)),
+                        ),
+                    )
+                });
+            return div()
+                .fill_h()
+                .centered()
+                .p(theme.space(6.))
+                .child(state)
+                .into_any_element();
         }
         let total = items.len() + usize::from(more.is_some());
         let listing_key: ListingKey = (id, items.first().map(|item| item.post.id.clone()));
@@ -6010,7 +6138,7 @@ impl RightPaneView {
                 .iter()
                 .enumerate()
                 .map(|(index, suggestion)| {
-                    let insert = suggestion.insert.clone();
+                    let pick = suggestion.clone();
                     Button::new(id!("right-pane.search.suggestion.{index}"))
                         .variant(lit(self.suggestion_at == Some(index), ButtonVariant::Ghost))
                         .w_full()
@@ -6038,7 +6166,7 @@ impl RightPaneView {
                                 ),
                         )
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            this.accept_suggestion(insert.clone(), window, cx)
+                            this.accept_suggestion(pick.clone(), window, cx)
                         }))
                 }),
         )
@@ -6563,7 +6691,12 @@ impl RightPaneView {
         } else {
             t!("pane-files")
         };
-        let pinned_label = t!("pane-pinned-count", count = channel.pinned);
+        // Without the members' count the pins' did not come either.
+        let pinned_label = if channel.members == 0 && channel.pinned == 0 {
+            t!("pane-pinned")
+        } else {
+            t!("pane-pinned-count", count = channel.pinned)
+        };
         let (favorite_id, mute_id) = (id.clone(), id.clone());
         let toggle_favorite = cx.listener(move |this, _, _, cx| {
             this.mutate_info(|channel| channel.favorite = !favorite, cx);
@@ -6809,7 +6942,12 @@ impl RightPaneView {
             .justify_between()
             .pb(theme.space(1.))
             .child(label_caps(
-                t!("pane-members", count = channel.members),
+                // A channel the user sees has someone in it: 0 is a count
+                // that did not come.
+                match channel.members {
+                    0 => t!("pane-members-uncounted"),
+                    members => t!("pane-members", count = members),
+                },
                 &theme,
             ))
             .child(
@@ -6908,8 +7046,14 @@ impl RightPaneView {
                     });
                 }
             }
-            if channel.profiles.len() < channel.members {
-                entries.push(InfoEntry::LoadAllMembers);
+            match &self.failed {
+                Some((PaneLoad::Members, why)) if !channel.members_loaded => {
+                    entries.push(InfoEntry::MembersFailed(why.clone()));
+                }
+                _ if channel.profiles.len() < channel.members => {
+                    entries.push(InfoEntry::LoadAllMembers);
+                }
+                _ => {}
             }
         }
         let total = entries.len();
@@ -6988,6 +7132,21 @@ impl RightPaneView {
                             &view,
                             cx,
                         )),
+                        InfoEntry::MembersFailed(why) => {
+                            let id = channel_rc.id.clone();
+                            let retry = ghost_sm("info.members.retry", t!("word-retry")).on_click(
+                                cx.listener(move |this, _, _, cx| {
+                                    this.failed = None;
+                                    cx.emit(RightPaneEvent::LoadMembers(id.clone()));
+                                    cx.notify();
+                                }),
+                            );
+                            let text = t!("pane-members-failed", reason = why.to_string());
+                            row(&theme, 2.)
+                                .pt(gap_row)
+                                .child(div().fill_w().muted(&theme).child(text))
+                                .child(retry)
+                        }
                         InfoEntry::LoadAllMembers => {
                             let label = t!("pane-all-members", count = channel_rc.members);
                             let load = RightPaneEvent::LoadMembers(channel_rc.id.clone());
@@ -7480,7 +7639,9 @@ impl Render for RightPaneView {
             // Escape closes find in the thread, or leaves a picked reply for
             // the reply box, before it closes the pane.
             .on_action(cx.listener(|this, _: &CloseRightPane, window, cx| {
-                if this.picking.is_some() {
+                if this.quote_button.is_some() {
+                    this.drop_quote(cx);
+                } else if this.picking.is_some() {
                     this.stop_picking(window, cx);
                 } else if this.find.is_some() {
                     this.close_find(window, cx);
@@ -7510,6 +7671,7 @@ impl Render for RightPaneView {
             // No border of its own: the split's line, the drawer's edge or
             // the sidebar's line beside it already draws one.
             .bg(theme.colors.background);
+        let root = self.with_quote_button(root, cx);
         self.watch_sends(cx);
         if let Some(RightPaneContent::Thread(thread)) = &self.content
             && self.menus_gen != self.thread_gen
@@ -8288,6 +8450,10 @@ mod tests {
                 ("town-square".into(), "Town Square".into()),
                 ("random".into(), "Random".into()),
             ],
+            conversations: vec![
+                ("@ada".into(), "Ada Lovelace".into(), Some("u1".into())),
+                ("@ada,bob,me".into(), "Ada Lovelace, Bob".into(), None),
+            ],
             people: vec![
                 ("ada".into(), "Ada Lovelace".into(), "u1".into()),
                 ("alan".into(), "Alan Turing".into(), "u2".into()),
@@ -8304,7 +8470,13 @@ mod tests {
         assert_eq!(inserts("from:@tur"), ["from:alan"]);
         assert_eq!(inserts("in:squ"), ["in:town-square"]);
         assert_eq!(inserts("in:#squ"), ["in:town-square"]);
-        assert_eq!(inserts("in:"), ["in:town-square", "in:random"]);
+        let all = ["in:town-square", "in:random", "in:@ada", "in:@ada,bob,me"];
+        assert_eq!(inserts("in:"), all);
+        assert_eq!(inserts("in:@"), all[2..]);
+        assert_eq!(inserts("in:bo"), all[3..]);
+        // A capital and a space, as the server reads them.
+        assert_eq!(inserts("deploy From: @tur"), ["From: alan"]);
+        assert_eq!(suggestions("deploy From: @tur", &hints)[0].start, 7);
         // A finished word, a plain word and an exact match suggest nothing.
         assert!(inserts("from:ada ").is_empty());
         assert!(inserts("lunch").is_empty());
@@ -9218,6 +9390,51 @@ mod tests {
         view.update(cx, |pane, cx| pane.thread_failed("root".into(), cx));
         draw(cx);
         assert!(retry(cx).is_none(), "the thread on screen stays");
+    }
+
+    /// A list that did not load says why and is asked for again; it neither
+    /// looks empty nor loads for ever. What came stays.
+    #[gpui_kit::test]
+    fn a_list_that_did_not_load_offers_retry(cx: &mut TestAppContext) {
+        let (view, events, cx) = pane(cx);
+        let files = |files| RightPaneContent::ChannelFiles {
+            channel_name: "design".into(),
+            direct: false,
+            files,
+        };
+        let why = || "The server had a problem. Try again in a minute.".into();
+        let retry = |cx: &mut VisualTestContext| cx.debug_bounds("right-pane.load.retry");
+        for content in [RightPaneContent::Saved(vec![]), files(None)] {
+            view.update(cx, |pane, cx| {
+                pane.set_content(Some(content), cx);
+                pane.load_failed(PaneLoad::List, why(), cx);
+            });
+            draw(cx);
+            let button = retry(cx).expect("Retry shows");
+            cx.simulate_click(button.center(), Default::default());
+            draw(cx);
+            assert_eq!(events.take(), [RightPaneEvent::LoadAgain]);
+            assert!(retry(cx).is_none(), "it is loading");
+        }
+        view.update(cx, |pane, cx| {
+            pane.set_content(Some(files(Some(vec![]))), cx);
+            pane.load_failed(PaneLoad::List, why(), cx);
+        });
+        draw(cx);
+        assert!(retry(cx).is_none(), "the files came");
+    }
+
+    /// The thread's first message is cached and its replies did not come:
+    /// Retry asks for the whole thread, not for an older page.
+    #[gpui_kit::test]
+    fn a_thread_without_its_replies_offers_retry(cx: &mut TestAppContext) {
+        let (view, events, cx) = pane(cx);
+        show(&view, thread(0..0, false, true), cx);
+        draw(cx);
+        let root = view.read_with(cx, |pane, _| pane.open_thread().unwrap().root.id.clone());
+        let button = cx.debug_bounds("right-pane.older.retry").expect("Retry");
+        cx.simulate_click(button.center(), Default::default());
+        assert_eq!(*events.borrow(), [RightPaneEvent::RetryThread(root)]);
     }
 
     /// #122, with S1's measurement: a 500-reply thread opens on its newest

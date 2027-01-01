@@ -33,7 +33,7 @@ use matty_api::{Client, ProfilePatch};
 use matty_markdown::{ImageDimensions, escape_inline};
 use matty_model::acknowledgements::{UNDO_WINDOW_MS, acknowledged, not_acknowledged};
 use matty_model::authors::{
-    AUTO_REPLY, AiGenerated, ai_generated, from_webhook, webhook_icon, webhook_name,
+    AUTO_REPLY, AiGenerated, ai_generated, from_webhook, webhook_emoji, webhook_icon, webhook_name,
 };
 use matty_model::blocks;
 use matty_model::colors;
@@ -43,6 +43,7 @@ use matty_model::file_kinds;
 use matty_model::invites;
 use matty_model::links::{self, LinkTarget, Opening};
 use matty_model::meetings;
+use matty_model::mentions::{note_wide_off, wide_off};
 use matty_model::messages::{self, channel_path, patched, permalink, within_group};
 use matty_model::presence::{self, OFFLINE_AFTER, TYPING_FOR};
 use matty_model::previews::{
@@ -1216,6 +1217,14 @@ impl Session {
         true
     }
 
+    /// The properties of a new message with `text`.
+    pub fn new_props(&self, channel_id: &str, text: &str) -> HashMap<String, serde_json::Value> {
+        let mut props = HashMap::new();
+        let may = lock(&self.state).may(channel_id, "use_channel_mentions");
+        note_wide_off(&mut props, text, may);
+        props
+    }
+
     /// Deletes a message and its replies, or drops one that was not sent.
     pub fn delete_message(&self, post_id: String) {
         let mut state = lock(&self.state);
@@ -1902,15 +1911,10 @@ struct Followed {
     failed: bool,
 }
 
-/// The messages kept of a team that is not the open one.
-fn kept_posts((mentions, followed): &(Mentioned, Followed)) -> impl Iterator<Item = &Post> {
-    [
-        &mentions.posts[..],
-        &followed.roots[..],
-        &followed.newest[..],
-    ]
-    .into_iter()
-    .flatten()
+impl Followed {
+    fn posts(&self) -> impl Iterator<Item = &Post> {
+        self.roots.iter().chain(&self.newest[..])
+    }
 }
 
 /// The link the user tapped last, until it is known where it goes.
@@ -2118,11 +2122,11 @@ struct State {
     read_to: HashMap<String, i64>,
     /// The channel on screen, or the thread that a message starts there.
     seen: Option<(String, String)>,
-    /// The open team's messages that mention the user, newest first.
+    /// The messages that mention the user in any team, newest first.
     mentions: Mentioned,
     followed: Followed,
-    /// Both for the teams shown before, by team id.
-    left: HashMap<String, (Mentioned, Followed)>,
+    /// The threads followed in the teams shown before, by team id.
+    left: HashMap<String, Followed>,
     /// Custom emoji names by id.
     custom_emoji: HashMap<String, String>,
     /// The same with who added each.
@@ -2217,6 +2221,21 @@ impl State {
         self.channels()
             .chain(closed)
             .find(|channel| channel.id == id)
+    }
+
+    /// The team of a channel that is not in the open one.
+    fn other_team(&self, channel_id: &str) -> Option<&TeamTab> {
+        let listed = |team_id: &str| {
+            let sections = self.sidebars.get(team_id).into_iter().flat_map(|s| &s[..]);
+            let closed = self.closed.get(team_id).into_iter().flat_map(|c| &c[..]);
+            (sections.flat_map(|section| &section.channels).chain(closed))
+                .any(|channel| channel.id == channel_id)
+        };
+        // Every team lists the direct messages.
+        if listed(&self.team) {
+            return None;
+        }
+        self.teams.iter().find(|team| listed(&team.id))
     }
 
     /// Reads what is new in the conversation on screen. Only when something came
@@ -2376,20 +2395,19 @@ impl State {
             });
         }
         // Shown again as they were until the server has answered.
-        let left = (
-            std::mem::take(&mut self.mentions),
-            std::mem::take(&mut self.followed),
-        );
+        let left = std::mem::take(&mut self.followed);
         self.left
             .insert(std::mem::replace(&mut self.team, team_id), left);
-        (self.mentions, self.followed) = self.left.remove(&self.team).unwrap_or_default();
-        self.mentions.asked = false;
+        self.followed = self.left.remove(&self.team).unwrap_or_default();
         // The names of its channels.
         self.drawn.take();
         self.sync.send(Command::OpenThreadList {
             team_id: self.team.clone(),
         });
-        self.ask_mentions();
+        // Otherwise they were asked for with the team before.
+        if !self.mentions.known {
+            self.ask_mentions();
+        }
         self.ask_roles();
         self.ask_flagging();
     }
@@ -2416,7 +2434,6 @@ impl State {
                 .posts
                 .truncate(matty_sync::LISTING_PAGE as usize);
             self.mentions.asked = false;
-            self.left.clear();
             self.ask_mentions();
         }
     }
@@ -2721,7 +2738,7 @@ impl State {
                     // A team that has it is asked for anew, or what was
                     // changed or deleted would come back with it.
                     self.left
-                        .retain(|_, left| kept_posts(left).all(|kept| kept.id != post.id));
+                        .retain(|_, left| left.posts().all(|kept| kept.id != post.id));
                     if let Some(posts) = patched(&self.mentions.posts, &post) {
                         self.mentions.posts = posts;
                         activity = true;
@@ -3424,7 +3441,7 @@ impl State {
                             page,
                         },
                     posts,
-                } if team_id == self.team && terms == self.keys.search_terms() => {
+                } if team_id.is_empty() && terms == self.keys.search_terms() => {
                     if page == 0 {
                         self.mentions.refresh(&posts);
                     } else {
@@ -4010,7 +4027,7 @@ impl State {
             .chain(found)
             .chain(followed)
             .flatten()
-            .chain(self.left.values().flat_map(kept_posts))
+            .chain(self.left.values().flat_map(Followed::posts))
             .chain(self.previews.values())
     }
 
@@ -4161,7 +4178,12 @@ impl State {
                 continue;
             };
             let read_until = thread.map_or(channel.last_viewed_at, |t| t.last_viewed_at);
-            let unread = post.create_at > read_until;
+            let in_thread = threads && thread.is_none() && !post.root_id.is_empty();
+            // The threads of other teams are not listed here. Once nothing in
+            // such a team mentions the user, its replies were read too.
+            let read_there =
+                in_thread && (self.other_team(&channel.id)).is_some_and(|team| team.mentions == 0);
+            let unread = post.create_at > read_until && !read_there;
             let done = self.choices.mention_done(&post.id);
             let away = self.choices.away_until(Aside::Mention, &post.id);
             let away = away.filter(|_| !done);
@@ -4690,10 +4712,13 @@ impl State {
         }
         drop(drawn);
         let is_custom = |name: &str| self.is_custom_emoji(name);
-        let keys = match post {
+        let mut keys = match post {
             Some(post) => self.keys_in(&post.channel_id),
             None => Cow::Borrowed(&self.keys),
         };
+        if post.is_some_and(wide_off) {
+            keys.to_mut().channel_wide = false;
+        }
         let known = text::Known {
             keys: &keys,
             is_custom: &is_custom,
@@ -4730,6 +4755,15 @@ impl State {
             .as_str()
             .or_else(|| found.get("display_name")?.as_str());
         Some(called.unwrap_or(name).to_owned())
+    }
+
+    /// A channel's name, or a conversation's people in the user's name format.
+    pub(crate) fn title(&self, channel: &SidebarChannel) -> String {
+        match &channel.dm_user {
+            Some(user) => self.names.of(user),
+            None if channel.kind == "G" => self.group_name(&channel.display_name),
+            None => channel.display_name.clone(),
+        }
     }
 
     /// The first names of the others in a group message, which Mattermost
@@ -4803,8 +4837,11 @@ impl State {
     }
 
     fn webhook(&self, post: &Post) -> Option<Webhook> {
+        let emoji = webhook_emoji(post).unwrap_or_default();
         from_webhook(post).then(|| Webhook {
             icon: webhook_icon(post).map(str::to_owned),
+            emoji_name: emoji.to_owned(),
+            emoji: text::emoji(emoji).unwrap_or_default().to_owned(),
             made_by: (self.users.get(&post.user_id))
                 .map_or_else(String::new, |user| user.username.clone()),
         })
@@ -5005,6 +5042,7 @@ impl State {
             kind,
             post_id: post.id.clone(),
             root_id: post.root_id.clone(),
+            team: self.other_team(&channel.id).map(|team| team.name.clone()),
             channel,
             user_id: post.user_id.clone(),
             webhook: self.webhook(post),
@@ -5287,11 +5325,7 @@ impl State {
             self.know_names(user);
         }
         let (preview, preview_bot) = self.preview(channel);
-        let real_name = match &channel.dm_user {
-            Some(user) => self.names.of(user),
-            None if channel.kind == "G" => self.group_name(&channel.display_name),
-            None => channel.display_name.clone(),
-        };
+        let real_name = self.title(channel);
         let unread = channel.unreads.messages > 0 && !channel.muted;
         let mentions = channel.unreads.mentions as i32;
         ChannelRow {

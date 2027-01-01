@@ -318,3 +318,31 @@ fn a_file_of_a_stored_draft_is_named(cx: &mut TestAppContext) {
     );
     assert_eq!(size, Some(drawn));
 }
+
+/// A plugin that refuses a file, or has anything else to say, says it in a
+/// notice.
+#[gpui_kit::test]
+fn a_plugins_words_show_in_a_notice(cx: &mut TestAppContext) {
+    use matty_api::ws::PluginNotice;
+    let (view, _engine, cx) = in_thread(cx);
+    for (notice, shown) in [
+        (
+            PluginNotice::Said("The export is ready.".into()),
+            "The export is ready.",
+        ),
+        (
+            PluginNotice::UploadBlocked("it holds a card number".into()),
+            "Upload blocked: it holds a card number",
+        ),
+        (
+            PluginNotice::FileBlocked("you need clearance".into()),
+            "The server blocked this file: you need clearance",
+        ),
+    ] {
+        view.update_in(cx, |this, window, cx| {
+            this.apply(&ChangeSet::PluginNotice(notice), window, cx);
+            let id = format!("plugin.{shown}");
+            assert!(this.toasts.read(cx).contains(&id), "{shown}");
+        });
+    }
+}

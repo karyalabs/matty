@@ -26,6 +26,9 @@ pane-jump = Jump
 pane-jump-to-message = Jump to { $author }'s message
 pane-jump-to-file = Jump to { $name }
 pane-loading = Loading…
+# Saved messages, mentions, pins or files that did not come. $reason is a sentence, such as "The server had a problem. Try again in a minute."
+pane-load-failed = Couldn't load this list
+pane-load-failed-detail = { $reason } Everything in it is safe on the server.
 
 ## The thread
 
@@ -54,12 +57,14 @@ pane-waiting-dismiss-label = Stop showing that this thread waits on { $names }
 pane-follow = Follow
 pane-older-offline = Older replies load when you're back online.
 pane-older-failed = Couldn't load older replies.
+# The thread's first message is here and its replies did not come.
+pane-replies-failed = Couldn't load all the replies.
 pane-older-loading = Loading older replies
 pane-older-loading-text = Loading older replies…
 pane-no-thread = No thread open
 pane-no-thread-detail = Hover a message and choose Reply in thread, or select it and press R, to follow it here.
 pane-thread-failed = Couldn't load this thread
-pane-thread-failed-detail = Something went wrong while loading its replies.
+pane-thread-failed-detail = The server didn't answer as expected. The thread is safe there.
 pane-discard-place = the channel
 
 ## A message's menu and hover toolbar
@@ -246,6 +251,9 @@ pane-leave = Leave
 pane-notifications = Notifications
 pane-leave-channel = Leave channel
 pane-members = Members · { $count }
+# The count did not come from the server.
+pane-members-uncounted = Members
+pane-members-failed = Couldn't load all the members. { $reason }
 pane-copy-members = Copy the member list
 pane-copy-list = Copy list
 pane-copied = Copied
@@ -316,7 +324,6 @@ pane-note-composer-hide = Hide from the message box
 ## Edit history (#963)
 
 pane-edit-history = Edit history
-pane-edit-history-failed = Couldn't load the edit history.
 pane-current-version = Current version
 pane-earlier-version = Earlier version
 pane-restore = Restore

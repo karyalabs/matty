@@ -17,6 +17,9 @@ attachments-too-many-many = { $count } files were not added: a message can carry
 attachments-off = This server doesn't allow files in messages.
 attachments-pasted-name = Image Pasted at { $when }
 attachments-upload-failed = Not sent: an upload failed. Retry it or remove it, then send.
+# $reason is a sentence, such as "The file is too big for this server."
+attachments-upload-refused-one = Couldn't upload { $name }. { $reason }
+attachments-upload-refused-many = Couldn't upload { $count } files. { $reason }
 # The system's window for choosing or saving a file did not open.
 attachments-no-dialog = Matty couldn't open the file dialog. On Linux it needs a desktop portal, such as xdg-desktop-portal-gtk.
 attachments-downloading-percent = Downloading… { $percent }%

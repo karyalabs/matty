@@ -13,6 +13,9 @@ Fixed, Removed.
 
 - Personal access tokens show when they expire, and you choose that when you create one. On a server that limits how long a token may last, creating one failed before. "Regenerate" gives a token a new secret without making a new one (needs Mattermost 11.10).
 - In Channel info and the command palette, people who may edit a channel can hide its join and leave messages for everyone (needs Mattermost 12), and choose a default category: the place in the sidebar where people who join find the channel. "Create channel" asks for a default category too.
+- When a plugin of the server blocks a file you send or download, Matty says why in the plugin's own words. Other short notices from plugins show too (needs Mattermost 11.5).
+- The channel switcher also lists the team's public channels you are not in. Enter joins and opens them.
+- Select words in a message and a **Quote** button comes up beside them. It puts them as a quote in the box below, as in Mattermost.
 
 ### Changed
 
@@ -21,12 +24,18 @@ Fixed, Removed.
 - After Matty starts, new messages in the open channel show sooner, most of all on a slow connection.
 - Unread channels you never opened on this device open with their messages in them: Matty fetches them in the background after it starts, and the channel your pointer rests on, or that is picked in the quick switcher, too.
 - Web: the channel you were in shows its messages sooner when you open Matty. For people in more than one team, the sidebar is complete sooner too, in every app.
+- Hosting Matty yourself: `MATTY_SERVER` may leave out `https://`. Before, the container then restarted over and over. The guide also covers bringing in colleagues, a proxy in Docker, and a "502 Bad Gateway".
 - Screenshots, WebP pictures and GIFs in messages are ready sooner, and the desktop app does less work for each message that arrives.
 - In the message box, Page Up and Page Down move the messages without leaving what you write, Ctrl+K or Cmd+K with text selected makes it a link, and Shift+Alt+X strikes it through, as in Mattermost. With nothing selected, Ctrl+K or Cmd+K still opens the quick switcher.
+- Names are suggested for `@` and `~` after a mark too, as in `(@ada`, over several words, as in `@ada love` or `~release no`, and without accents: `@jose` finds José. Nicknames find people too, also when Matty shows other names.
+- Search suggests your direct and group messages after `in:`, and "Search in this conversation" works in a group message. `From: ada`, with a capital or a space, is suggested and read like `from:ada`. In the phone app too.
 
 ### Fixed
 
+- The cache size limit in **Settings > Advanced** holds for every server you are signed in to. A server you had not opened since Matty started kept everything it was sent.
 - On Linux, when Matty can't open its window, which usually means that the graphics driver is missing, it now says so and names the package to install. It ended without a word. Started without a desktop, as over `ssh`, it says that too and ends.
+- When the server has a problem, Matty says so where it used to look as if there was nothing: saved messages, recent mentions, pinned messages, a channel's files and its members, and the replies of a thread each say why they didn't load, with **Retry**. A file that didn't upload says why as well. Before, saved messages and mentions looked empty, and the files kept loading.
+- Web: Matty says that you're offline a few seconds after the connection to your server is lost, as the desktop app does. It could stay silent for half a minute, and asked the server for your channels again with every try to reconnect.
 - A channel that you open for the first time no longer shows "Welcome to" and its name, as if nobody had written in it, until its messages come.
 - Enter closes the welcome that shows after the first sign-in, and Ctrl+K or Cmd+K, which it tells you about, goes on from it. Before, the welcome stayed over the channel you picked.
 - A page copied from the browser works as the server address, such as the `/login` page you get when you are signed out. Matty said that it was not a Mattermost server.
@@ -46,6 +55,8 @@ Fixed, Removed.
 - **Saved** holds your 1,000 newest saved messages. It stopped after 60.
 - A shortcut that opens a dialog, such as Ctrl+Shift+N, closes the command palette or the quick switcher when pressed in one. The dialog used to open behind it.
 - Text copied from a web page or a document keeps its links, lists, tables, bold and code when you paste it into a message, written as Markdown, as in Mattermost. **Ctrl+Shift+V** (**Cmd+Shift+V** on a Mac) still pastes the words alone.
+- A message from a webhook that chose an emoji as its picture shows that emoji. It showed a plain webhook sign.
+- **@channel**, **@all** and **@here** from someone who may not use them no longer notify or highlight, as in Mattermost.
 
 ## [1.8.0] - 2027-01-01
 

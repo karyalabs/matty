@@ -1,6 +1,6 @@
 //! Every fixture in `tests/fixtures/ws/` decodes to its typed variant.
 
-use matty_api::ws::{RawEvent, WsEvent};
+use matty_api::ws::{PluginNotice, RawEvent, WsEvent};
 use serde_json::json;
 
 fn fixture(name: &str) -> RawEvent {
@@ -26,10 +26,13 @@ fn every_fixture_decodes_to_its_variant() {
         .map(|e| e.unwrap().file_name().into_string().unwrap())
         .filter_map(|name| name.strip_suffix(".json").map(str::to_string))
         .collect();
-    assert_eq!(names.len(), 60);
+    assert_eq!(names.len(), 63);
     for name in names {
         let variant: String = match name.as_str() {
             "preference_changed" => "PreferencesChanged".into(),
+            "show_toast" | "file_upload_rejected" | "file_download_rejected" => {
+                "PluginNotice".into()
+            }
             "memberrole_updated" => "TeamRolesUpdated".into(),
             "hello" => "Unknown".into(),
             _ => name
@@ -116,6 +119,23 @@ fn values_come_through() {
     assert_eq!(open.dialog.elements[1].data_source, "users");
     assert!(open.dialog.elements[1].options.is_empty(), "null options");
     assert_eq!(open.dialog.elements[3].options[1].value, "night");
+
+    for (name, said) in [
+        (
+            "show_toast",
+            PluginNotice::Said("The export is ready.".into()),
+        ),
+        (
+            "file_upload_rejected",
+            PluginNotice::UploadBlocked("It holds a card number.".into()),
+        ),
+        (
+            "file_download_rejected",
+            PluginNotice::FileBlocked("You need clearance for it.".into()),
+        ),
+    ] {
+        assert_eq!(decode(name), WsEvent::PluginNotice(said));
+    }
 
     let WsEvent::ChannelBookmarkCreated {
         channel_id,

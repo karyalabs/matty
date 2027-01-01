@@ -59,8 +59,7 @@ String searchBetween({
   last: last,
 );
 
-/// How a search in one channel begins, such as `in:design `. Empty for a group
-/// message, which has no address to search in.
+/// How a search in one channel begins, such as `in:design `.
 String searchInChannel({required String channelId}) =>
     RustLib.instance.api.crateApiSearchSearchInChannel(channelId: channelId);
 

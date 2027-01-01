@@ -122,6 +122,8 @@ pub struct ChannelRow {
     /// finds the row by it whatever the name format shows (#156); for a
     /// channel, its URL name, which `~` mentions use.
     pub handle: Option<SharedString>,
+    /// What search's `in:` takes for it, such as `town-square` or `@ada`.
+    pub in_search: Option<SharedString>,
     /// A direct message's other person's custom status: its emoji after
     /// the name (#221), its text in the emoji's tooltip (#681).
     pub status: Option<crate::custom_status::StatusLine>,

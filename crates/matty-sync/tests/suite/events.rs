@@ -11,7 +11,7 @@ use matty_api::models::{
     Channel, ChannelMember, ChannelUnreadAt, Draft, Post, Preference, Reaction, SidebarCategories,
     SidebarCategory, Team, User, UserThread,
 };
-use matty_api::ws::{Posted, ThreadReadChanged, WsEvent};
+use matty_api::ws::{PluginNotice, Posted, ThreadReadChanged, WsEvent};
 use matty_model::sidebar::UnreadMode;
 use matty_store::sidebar;
 use matty_store::{Store, posts};
@@ -1019,6 +1019,19 @@ async fn an_open_dialog_reaches_the_view() {
         seen.iter()
             .any(|c| matches!(c, ChangeSet::OpenDialog(d) if **d == open))
     );
+}
+
+/// A plugin's words go to the view, unless it has none.
+#[tokio::test]
+async fn a_plugins_notice_reaches_the_view() {
+    let said = |words: &str| PluginNotice::Said(words.into());
+    let (seen, _store, _dir) = run(vec![
+        event(WsEvent::PluginNotice(said(" "))),
+        event(WsEvent::PluginNotice(said("The export is ready."))),
+    ])
+    .await;
+    let shown = all!(seen, ChangeSet::PluginNotice(notice) => notice.clone());
+    assert_eq!(shown, [said("The export is ready.")]);
 }
 
 mod fetches {

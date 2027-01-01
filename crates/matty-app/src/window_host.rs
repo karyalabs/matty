@@ -13,6 +13,7 @@ use gpui_kit::{
     App, ClipboardItem, Context, Entity, Image, KeyDownEvent, SharedString, Task, Window,
 };
 use matty_api::ChannelPatch;
+use matty_model::mentions::note_wide_off;
 use matty_sync::{Command, Request};
 
 use crate::attachments::{AttachmentStatus, Downloads, FileDownload};
@@ -212,6 +213,8 @@ pub(crate) trait WindowHost: Sized + 'static {
         window: &mut Window,
         cx: &mut Context<Self>,
     );
+    /// Tells the tray with the file `id` why it did not upload.
+    fn say_upload_failed(&mut self, id: &str, why: SharedString, cx: &mut Context<Self>);
     /// Who is typing in the channel, in the thread and elsewhere, for each
     /// where someone stopped.
     fn typing_ended(&mut self, left: TypingLeft, cx: &mut Context<Self>);
@@ -820,6 +823,12 @@ pub(crate) trait WindowHost: Sized + 'static {
             return;
         };
         let (file_ids, local_files) = live.take_files(send.files);
+        let mut props = send_props(send.unfurl);
+        note_wide_off(
+            &mut props,
+            send.text,
+            !live.wide_mentions_off(&send.channel),
+        );
         live.send(Command::SendPost {
             pending_post_id: pending,
             channel_id: send.channel.clone(),
@@ -827,7 +836,7 @@ pub(crate) trait WindowHost: Sized + 'static {
             message: send.text.to_string(),
             file_ids,
             local_files,
-            props: send_props(send.unfurl),
+            props,
             kind: if send.burn {
                 "burn_on_read".into()
             } else {
@@ -924,6 +933,9 @@ pub(crate) trait WindowHost: Sized + 'static {
         }
         if let Some((id, status)) = update.upload.take() {
             self.set_upload_status(&id, status, window, cx);
+            if let Some(why) = update.upload_failed.take() {
+                self.say_upload_failed(&id, why, cx);
+            }
         }
         for id in std::mem::take(&mut update.resume_uploads) {
             if let Some(job) = self.live().and_then(|live| live.upload_job(&id)) {
@@ -1480,6 +1492,11 @@ pub(crate) trait WindowHost: Sized + 'static {
                 self.with_live(|live| live.load_older_replies(root))
             }
             RightPaneEvent::RetryThread(root) => self.with_live(|live| live.retry_thread(root)),
+            RightPaneEvent::LoadAgain => {
+                if let Some(live) = self.live_mut() {
+                    live.ask_again();
+                }
+            }
             RightPaneEvent::SearchMore => {
                 if let Some(mentions) = self.live_mut().and_then(Live::more_mentions) {
                     pane.update(cx, |pane, cx| pane.set_content(Some(mentions), cx));

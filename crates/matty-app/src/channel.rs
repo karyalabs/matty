@@ -899,6 +899,15 @@ pub(crate) fn shown_time(
     }
 }
 
+/// "12 members", or "Members" while the count has not come: a channel the
+/// user sees has someone in it.
+fn members_label(members: usize) -> SharedString {
+    match members {
+        0 => t!("chan-members"),
+        members => t!("chan-members-count", count = members),
+    }
+}
+
 /// The time a row shows for `post`, drawn as `status` (see
 /// [`crate::post_row::SendGrace`]).
 pub(crate) fn post_time(post: &Post, status: PostStatus, away: bool, cx: &App) -> SharedString {
@@ -2623,13 +2632,18 @@ fn copy_source(body: &str, quoted: &[crate::embeds::QuotedPost], cx: &App) -> St
     text
 }
 
+/// Whether the post whose Markdown is `body` shows the words `selected`.
+pub(crate) fn holds(body: &str, selected: &str) -> bool {
+    let squash = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    squash(&plain_text(body)).contains(&squash(selected))
+}
+
 /// What Quote quotes from a post whose Markdown is `body`: the text
 /// selected in the window when it lies inside the post, as the web app's
 /// "Quote selection" does, else the whole post.
 pub(crate) fn quote_source(body: &str, selected: &str) -> String {
     let selected = selected.trim();
-    let squash = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if !selected.is_empty() && squash(&plain_text(body)).contains(&squash(selected)) {
+    if !selected.is_empty() && holds(body, selected) {
         selected.to_string()
     } else {
         body.to_string()
@@ -6867,8 +6881,7 @@ impl ChannelView {
         if model.is_some_and(|model| model.first_unread.is_some()) {
             find.push(run("copy-new", t!("chan-copy-new"), Self::copy_new));
         }
-        // A group message has no name for `in:` to take.
-        if model.is_some() && !group {
+        if model.is_some() {
             let search = if is_channel {
                 t!("chan-search-here-channel")
             } else {
@@ -7592,7 +7605,7 @@ impl ChannelView {
         let mut items = vec![
             emit(
                 "channel.members",
-                t!("chan-members-count", count = model.members),
+                members_label(model.members),
                 LucideIcon::Users,
                 ChannelEvent::OpenInfo,
             ),
@@ -7781,13 +7794,13 @@ impl ChannelView {
         };
         let counts = self.header_counts_shown(&theme).then(|| {
             let members = (!direct).then(|| {
-                let label = t!("chan-members-count", count = channel.members);
+                let label = members_label(channel.members);
                 let tip = actions::tooltip_text(&label, "Channel info"); // i18n-ignore: a keymap row label
                 count(
                     "channel.header.members",
                     (label, tip),
                     LucideIcon::Users,
-                    Some(channel.members),
+                    (channel.members > 0).then_some(channel.members),
                     crate::chrome::Panel::Info,
                     ChannelEvent::OpenInfo,
                 )
@@ -8306,6 +8319,7 @@ impl ChannelView {
         });
         let at_view = cx.weak_entity();
         let pressed = post.replies.is_some().then(|| id.clone());
+        let selects = id.clone();
         // Right-click selects the row and opens the same actions as the
         // toolbar's "More" button, plus reply and react (PLAN §4.2). It
         // opens on release, after a link under the pointer has had the
@@ -8328,6 +8342,10 @@ impl ChannelView {
                     this.select_for_menu(&id, window, cx);
                     this.open_post_menu(&id, event.position, window, cx);
                 }),
+            )
+            .on_mouse_down(
+                gpui_kit::MouseButton::Left,
+                cx.listener(move |this, _, _, _| this.pressed_post = Some(selects.clone())),
             )
             // The release opens the thread: its replies get a head start.
             .when_some(pressed, |row, id| {
@@ -9359,7 +9377,9 @@ impl Render for ChannelView {
             // Escape ends an edit or a selection first; only then does it
             // reach the window, which marks the channel read (#147).
             .on_action(cx.listener(|this, _: &MarkChannelRead, window, cx| {
-                if this.picking.is_some() {
+                if this.quote_button.is_some() {
+                    this.drop_quote(cx);
+                } else if this.picking.is_some() {
                     this.stop_picking(window, cx);
                 } else if this.find.is_some() {
                     this.close_find(window, cx);
@@ -9383,27 +9403,17 @@ impl Render for ChannelView {
             .on_action(cx.listener(|this, _: &actions::JumpToNewMessages, _, cx| {
                 this.jump_to_new_messages(cx)
             }));
+        let root = self.with_quote_button(root, cx);
         let Some(channel) = self.model.clone() else {
             return root.child(Self::empty(self.connected, cx));
         };
-        let transcript_gen = self.transcript_gen;
-        let transcript = self
-            .transcript
-            .get_or_insert_with(|| {
-                let channel = cx.entity();
-                let generation = |view: &Self| view.transcript_gen;
-                cx.new(|cx| {
-                    Transcript::new(
-                        channel,
-                        transcript_gen,
-                        generation,
-                        Self::transcript_body,
-                        cx,
-                    )
-                })
-            })
-            .clone();
-        let body = transcript.cached(gpui_kit::StyleRefinement::default().size_full());
+        let body = Transcript::draw(
+            &mut self.transcript,
+            |view| view.transcript_gen,
+            self.transcript_gen,
+            Self::transcript_body,
+            cx,
+        );
         let overlay = crate::attachments::drop_overlay(
             "channel.drop",
             crate::attachments::drop_title(&channel.name, channel.kind.is_direct()),
@@ -9549,26 +9559,36 @@ pub(crate) struct Transcript<V> {
 }
 
 impl<V: 'static> Transcript<V> {
-    /// `generation` counts what `body`, which draws it, depends on in `view`.
-    pub(crate) fn new(
-        view: Entity<V>,
-        last_gen: u64,
+    /// The view in `slot`, made the first time, with its last frame kept.
+    /// `generation` counts what `body`, which draws it, depends on in the
+    /// view it is in, and is now at `current`.
+    pub(crate) fn draw(
+        slot: &mut Option<Entity<Self>>,
         generation: fn(&V) -> u64,
+        current: u64,
         body: fn(&mut V, &mut Window, &mut Context<V>) -> gpui_kit::AnyElement,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        Self {
-            last_gen,
-            body,
-            _follow: cx.observe(&view, move |this, view, cx| {
-                let current = generation(view.read(cx));
-                if current != this.last_gen {
-                    this.last_gen = current;
-                    cx.notify();
-                }
-            }),
-            view: view.downgrade(),
-        }
+        cx: &mut Context<V>,
+    ) -> impl IntoElement + use<V> {
+        let transcript = slot.get_or_insert_with(|| {
+            let view = cx.entity();
+            cx.new(|cx| Self {
+                last_gen: current,
+                body,
+                _follow: cx.observe(&view, move |this: &mut Self, view, cx| {
+                    let current = generation(view.read(cx));
+                    if current != this.last_gen {
+                        this.last_gen = current;
+                        cx.notify();
+                    }
+                }),
+                view: view.downgrade(),
+            })
+        });
+        // A hot reload leaves the address of the first one behind.
+        transcript.update(cx, |this, _| this.body = body);
+        transcript
+            .clone()
+            .cached(gpui_kit::StyleRefinement::default().size_full())
     }
 }
 
@@ -10455,7 +10475,9 @@ fn people_suggestions<'a>(
         person_match(
             query,
             &profile.username,
-            [profile.display_name.as_ref()].into_iter().chain(full_name),
+            [profile.display_name.as_ref(), profile.nickname.as_ref()]
+                .into_iter()
+                .chain(full_name),
             profile.position.as_deref().unwrap_or_default(),
         )
     };
@@ -12438,6 +12460,112 @@ mod tests {
             })
         });
         assert_eq!(*asked.borrow(), ["gr"]);
+    }
+
+    /// Names after a mark, over several words or without their accents are
+    /// completed in the message box, which Escape stops for that name.
+    #[gpui_kit::test]
+    fn names_complete_after_a_mark_and_over_a_space(cx: &mut TestAppContext) {
+        let model = ChannelModel {
+            profiles: vec![UserProfile {
+                display_name: "Zoë Hopper".into(),
+                nickname: "Ducky".into(),
+                ..person("zhopper")
+            }],
+            ..small(vec![post("p1", "Today")])
+        };
+        let (view, cx) = open(model, cx);
+        focus_composer(&view, cx);
+        draw(cx);
+        let text = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|_, cx| view.read(cx).composer.read(cx).value(cx))
+        };
+        let shows = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|_, cx| view.read(cx).composer.read(cx).is_autocomplete_open())
+        };
+        for (typed, done) in [
+            ("thanks (@zho", "thanks (@zhopper "),
+            ("hi @zoe ho", "hi @zhopper "),
+            ("hi @zoe", "hi @zhopper "),
+            ("hi @duck", "hi @zhopper "),
+        ] {
+            cx.simulate_input(typed);
+            assert!(shows(cx), "{typed}");
+            cx.simulate_keystrokes("enter");
+            assert_eq!(text(cx), done);
+            assert!(!shows(cx));
+            cx.simulate_keystrokes("secondary-a backspace");
+        }
+
+        // The sentence goes on: nothing is in the way of Enter.
+        cx.simulate_input("hi @zoe ho");
+        assert!(shows(cx));
+        cx.simulate_input("w are you");
+        assert!(!shows(cx));
+        cx.simulate_keystrokes("secondary-a backspace");
+
+        // Closed with Escape it stays closed, until another name.
+        cx.simulate_input("(@zh");
+        cx.simulate_keystrokes("escape");
+        cx.simulate_input("o");
+        assert!(!shows(cx));
+        cx.simulate_input(" (@zh");
+        assert!(shows(cx));
+        // The caret leaves the name.
+        cx.simulate_keystrokes("home");
+        assert!(!shows(cx));
+
+        // A draft put back while the user is elsewhere opens nothing.
+        cx.update(|window, cx| {
+            window.blur(cx);
+            let composer = view.read(cx).composer.clone();
+            composer.update(cx, |composer, cx| {
+                composer.set_value("hi (@zho", window, cx)
+            });
+        });
+        assert!(!shows(cx));
+    }
+
+    /// Enter saves an edit whose message ends with a name, until it is typed on.
+    #[gpui_kit::test]
+    fn an_opened_edit_suggests_nothing_until_typed(cx: &mut TestAppContext) {
+        let mut mine = post("p1", "Today");
+        mine.body = "ask (@zho".into();
+        mine.mine = true;
+        let model = ChannelModel {
+            profiles: vec![person("zhopper")],
+            ..small(vec![mine])
+        };
+        let (view, cx) = open(model, cx);
+        view.update_in(cx, |view, window, cx| {
+            view.start_edit("p1".into(), window, cx)
+        });
+        for _ in 0..3 {
+            draw(cx);
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+        }
+        let shows = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            let editing = |view: &ChannelView| view.editing.as_ref().unwrap().composer.clone();
+            cx.update(|_, cx| editing(view.read(cx)).read(cx).is_autocomplete_open())
+        };
+        view.update(cx, |view, cx| {
+            let input = view
+                .editing
+                .as_ref()
+                .unwrap()
+                .composer
+                .read(cx)
+                .input()
+                .clone();
+            input.update(cx, |_, cx| cx.notify());
+        });
+        assert!(!shows(cx));
+        cx.simulate_input("p");
+        assert!(shows(cx));
     }
 
     /// An older page going in above a bottom-aligned transcript keeps the

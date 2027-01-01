@@ -325,7 +325,10 @@ class const ActivityTile(final ActivityRow row, {super.key, final VoidCallback? 
     final where = switch (row.channel.kind) {
       .direct => 'a direct message',
       .group => 'a group message',
-      _ => isolated(listedName(row.channel)),
+      _ => switch (row.team) {
+        null => isolated(listedName(row.channel)),
+        final team => '${isolated(listedName(row.channel))} (${isolated(team)})',
+      },
     };
     return switch (row.kind) {
       .mention => '$who mentioned you in $where',

@@ -7,7 +7,7 @@ takes two jobs at a time and can be away for a while. GitHub gives us five Macs.
 
     GH_TOKEN=... scripts/ci/pick-mac.py
 
-What cannot be asked counts as nobody waiting."""
+What cannot be asked counts as nobody waiting and nothing running."""
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import json
@@ -17,11 +17,14 @@ import sys
 OURS = "karya-ci-macos"
 GITHUBS = "macos-15"
 # Minutes of matty's macos job, and how many run at a time.
-WORK = {OURS: 4, GITHUBS: 12}
+WORK = {OURS: 2.5, GITHUBS: 9}
 PLACES = {OURS: 2, GITHUBS: 5}
 # When a job has waited this many minutes for ours, ours may be away, which so
 # far took it ten more.
 AWAY_AFTER, AWAY = 5, 10
+# GitHub answers a repository's workflows 1,000 times an hour. This asks once for
+# each run there is, and leaves so many to those that report a failure.
+LEAVE = 400
 
 
 def ask(path):
@@ -32,32 +35,47 @@ def ask(path):
     return json.loads(done.stdout)
 
 
-def waits(now, ask=ask):
-    """How many minutes each waiting job has waited, for each kind of Mac."""
-    # A run counts as queued while one of its jobs is.
-    runs = [f"repos/{repository}/actions/runs/{run['id']}/jobs?per_page=100"
+def look(now, ask=ask):
+    """For each kind of Mac: how many minutes each waiting job has waited, and
+    how many jobs run."""
+    left = ask("rate_limit").get("resources", {}).get("core", {}).get("remaining", 0)
+    if left < LEAVE:
+        print(f"GitHub answers only {left} more times this hour, so nothing is asked", file=sys.stderr)
+        return {mac: ([], 0) for mac in WORK}
+    runs = {f"repos/{repository}/actions/runs/{run['id']}/jobs?per_page=100"
             for repository in ("karyalabs/matty", "karyalabs/gpuicn")
-            for run in ask(f"repos/{repository}/actions/runs?status=queued&per_page=30").get("workflow_runs", [])]
+            for status in ("queued", "in_progress")
+            for run in ask(f"repos/{repository}/actions/runs?status={status}&per_page=30").get("workflow_runs", [])}
     with ThreadPoolExecutor(8) as pool:
-        jobs = [job for answer in pool.map(ask, runs) for job in answer.get("jobs", [])]
-    return {mac: [(now - datetime.fromisoformat(job["created_at"].replace("Z", "+00:00"))).total_seconds() / 60
-                  for job in jobs if job["status"] == "queued" and mac in job["labels"]]
+        jobs = [job for answer in pool.map(ask, sorted(runs)) for job in answer.get("jobs", [])]
+
+    def of(mac, status):
+        return [job for job in jobs if mac in job["labels"] and job["status"] == status]
+    return {mac: ([(now - datetime.fromisoformat(job["created_at"].replace("Z", "+00:00"))).total_seconds() / 60
+                   for job in of(mac, "queued")], len(of(mac, "in_progress")))
             for mac in WORK}
 
 
-def minutes(mac, waited):
+def minutes(mac, waited, running):
     """How long a new job would take from now on."""
+    places = PLACES[mac]
+    if running < places and not waited:
+        return WORK[mac]
+    if mac == OURS:
+        # Jobs wait beside a free place when one of our two runners is away.
+        places = max(1, min(running, places))
     away = AWAY if mac == OURS and max(waited, default=0) >= AWAY_AFTER else 0
-    return away + len(waited) * WORK[mac] / PLACES[mac] + WORK[mac]
+    # What runs is half done, on average.
+    return away + (len(waited) + running / 2) * WORK[mac] / places + WORK[mac]
 
 
-def pick(waiting):
-    return "github" if minutes(GITHUBS, waiting[GITHUBS]) < minutes(OURS, waiting[OURS]) else "ours"
+def pick(seen):
+    return "github" if minutes(GITHUBS, *seen[GITHUBS]) < minutes(OURS, *seen[OURS]) else "ours"
 
 
 if __name__ == "__main__":
-    waiting = waits(datetime.now(timezone.utc))
-    for mac, waited in waiting.items():
-        print(f"{mac}: {len(waited)} wait, for up to {max(waited, default=0):.0f} minutes; "
-              f"a new job would take about {minutes(mac, waited):.0f}", file=sys.stderr)
-    print(pick(waiting))
+    seen = look(datetime.now(timezone.utc))
+    for mac, (waited, running) in seen.items():
+        print(f"{mac}: {running} run, {len(waited)} wait, for up to {max(waited, default=0):.0f} minutes; "
+              f"a new job would take about {minutes(mac, waited, running):.0f}", file=sys.stderr)
+    print(pick(seen))

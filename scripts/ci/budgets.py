@@ -8,7 +8,8 @@ check less.
 `seconds` is the most the middle one of a job's last runs may take, without the
 time it waited for a machine. `tests` is the fewest tests its newest run may
 pass, and `ignored` the most it may skip: a test program that is left out fails
-nothing else. "macos on macos-15" counts only the runs on that machine, and a job
+nothing else. Of pull requests it is the middle one of the newest three, as a
+branch may try out a job that tests less. "macos on macos-15" counts only the runs on that machine, and a job
 with a matrix counts as one: the time of its slowest part, the tests of all of
 them. A job of the list that no run has any more is an error too, unless it
 runs `sometimes`. Raising a limit, or lowering the number of tests, is a change to
@@ -86,9 +87,10 @@ def count(text):
     return passed, ignored
 
 
-def compare(name, budget, done, log):
+def compare(name, budget, done, log, newest=1):
     """What is over `budget`, and a budget that fits better. `done` are the
-    parts of the job in each run where it succeeded, newest first."""
+    parts of the job in each run where it succeeded, newest first. The tests are
+    those of the middle one of the `newest`."""
     if not done:
         return ([] if budget.get("sometimes") else [f"{name}: no run has this job any more"]), budget
     wrong, better = [], dict(budget)
@@ -100,7 +102,8 @@ def compare(name, budget, done, log):
         # Room for a busy day, or the next change would fail.
         better["seconds"] = min(budget["seconds"], round(middle * 1.3))
     if "tests" in budget:
-        passed, ignored = map(sum, zip(*(count(log(job["id"])) for job in done[0])))
+        counts = [map(sum, zip(*(count(log(job["id"])) for job in run))) for run in done[:newest]]
+        passed, ignored = map(statistics.median_low, zip(*counts))
         print(f"{name}: {passed} tests of at least {budget['tests']}, {ignored} ignored")
         if passed < budget["tests"]:
             wrong.append(f"{name}: ran {passed} tests, and at least {budget['tests']} are expected")
@@ -123,7 +126,7 @@ def main():
             continue
         for name, budget in jobs.items():
             done = [found for run in runs if (found := parts(name, run))]
-            over, jobs[name] = compare(f"{workflow} {name}", budget, done, log)
+            over, jobs[name] = compare(f"{workflow} {name}", budget, done, log, 3 if event == "pull_request" else 1)
             wrong += over
     for line in wrong:
         print(f"::error::{line}")

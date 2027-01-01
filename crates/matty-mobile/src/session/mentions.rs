@@ -1,4 +1,4 @@
-//! The open team's messages that mention the user, page by page.
+//! The messages that mention the user, in every team, page by page.
 
 use std::collections::HashSet;
 
@@ -90,7 +90,8 @@ impl State {
 
     fn ask_mentions_page(&self, page: u32) {
         self.sync.send(Command::LoadListing(Listing::Mentions {
-            team_id: self.team.clone(),
+            // Every team.
+            team_id: String::new(),
             terms: self.keys.search_terms(),
             page,
         }));

@@ -1222,6 +1222,12 @@ class _NewMessageScreenState extends State<NewMessageScreen> with Owns, Waits {
   }
 
   @override
+  void ask() {
+    super.ask();
+    rust.loadPeople();
+  }
+
+  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final core = Core.of(context);

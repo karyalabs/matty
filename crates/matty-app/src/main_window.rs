@@ -398,6 +398,8 @@ mod app_badge;
 mod background;
 pub(crate) use background::start_early;
 #[cfg(test)]
+mod cache_limit_tests;
+#[cfg(test)]
 mod dialog_focus_tests;
 mod drafts;
 mod font_menus;
@@ -482,6 +484,8 @@ pub struct MainWindow {
     /// The person picked in the switcher whose direct message the server is
     /// making.
     picked_person: Option<SharedString>,
+    /// The channel picked in the switcher that the user is joining.
+    picked_channel: Option<SharedString>,
     /// The command palette (Cmd/Ctrl+Shift+P).
     palette: Entity<Palette>,
     /// Unmutes the channel whose timed mute ends first, when it does.
@@ -521,7 +525,7 @@ pub struct MainWindow {
     /// This window, for what Settings' pages do in it.
     window_handle: gpui_kit::AnyWindowHandle,
     /// The cache limit last sent to sync.
-    cache_limit_sent: Option<u32>,
+    cache_limit_sent: u32,
     /// Preferences' field for a new mention keyword, added on Enter or
     /// when the field loses focus (#192).
     keywords: Entity<InputState>,
@@ -880,6 +884,13 @@ fn shows_text(cx: &App) -> bool {
 /// at least one, since something held back stays due.
 fn look_again(next: i64) -> Duration {
     Duration::from_millis((next - channel::now_ms()).clamp(1_000, 20_000) as u64)
+}
+
+/// The cache limit Settings holds, as an engine hears it.
+fn cache_limit(cx: &App) -> Command {
+    Command::SetCacheLimit {
+        bytes: i64::from(settings::get(cx).cache_size_mb) * 1024 * 1024,
+    }
 }
 
 impl MainWindow {
@@ -1550,6 +1561,7 @@ impl MainWindow {
             channel,
             switcher,
             picked_person: None,
+            picked_channel: None,
             palette,
             mute_timer: None,
             nudge_timer: None,
@@ -1571,7 +1583,7 @@ impl MainWindow {
             was_covered: false,
             dialog_shown: false,
             window_handle: window.window_handle(),
-            cache_limit_sent: None,
+            cache_limit_sent: settings::get(cx).cache_size_mb,
             keywords,
             highlight_keywords,
             muted_words,
@@ -1994,6 +2006,7 @@ impl MainWindow {
                 return;
             }
         };
+        sync.send(cache_limit(cx));
         crate::set_demo(true);
         let account = SavedAccount {
             server: demo.server,
@@ -2250,8 +2263,6 @@ impl MainWindow {
         gifs::reset(cx);
         self.zone_checked = false;
         self.account_loaded = false;
-        self.cache_limit_sent = None;
-        self.send_cache_limit(cx);
         self.account.update(cx, |view, cx| {
             // Sync says when it starts to load.
             view.set_loading(false, cx);
@@ -3547,6 +3558,18 @@ impl MainWindow {
         self.slash_change(change, window, cx);
     }
 
+    /// Shows what a plugin has to say, which the web app calls a toast.
+    fn plugin_notice(&mut self, notice: &matty_api::ws::PluginNotice, cx: &mut Context<Self>) {
+        use matty_api::ws::PluginNotice;
+        let words = notice.words().to_owned();
+        let text = match notice {
+            PluginNotice::Said(_) => words.into(),
+            PluginNotice::UploadBlocked(_) => t!("notice-upload-blocked", reason = words),
+            PluginNotice::FileBlocked(_) => t!("notice-file-blocked", reason = words),
+        };
+        self.toast(format!("plugin.{text}"), text, 8, cx);
+    }
+
     /// Hands a dialog the answer it asked for: what [`Live`] has no use for.
     fn answered(&mut self, change: &ChangeSet, window: &mut Window, cx: &mut Context<Self>) {
         // Refused, whether offline or by the server: it can be asked again.
@@ -3568,6 +3591,7 @@ impl MainWindow {
                 offset,
                 page,
             } => crate::gifs::answered(query, *offset, page.as_deref(), cx),
+            ChangeSet::PluginNotice(notice) => self.plugin_notice(notice, cx),
             ChangeSet::Sessions(sessions) => self
                 .security
                 .update(cx, |view, cx| view.set_sessions(sessions.clone(), cx)),
@@ -3793,6 +3817,8 @@ impl MainWindow {
                 })
                 .collect();
             cx.set_global(crate::channel::OtherChannels(others));
+            self.switcher
+                .update(cx, |switcher, cx| switcher.joinable_came(cx));
             self.browse
                 .update(cx, |browse, cx| browse.set_channels(channels, cx));
         }
@@ -3878,6 +3904,10 @@ impl MainWindow {
         {
             self.right_pane
                 .update(cx, |pane, cx| pane.set_content(Some(listing), cx));
+        }
+        if let Some((what, why)) = update.pane_failed.take() {
+            self.right_pane
+                .update(cx, |pane, cx| pane.load_failed(what, why, cx));
         }
         if let Some(model) = update.search.take() {
             show_search(&self.right_pane, model, window, cx);
@@ -4255,7 +4285,7 @@ impl MainWindow {
         }
         if let Some(id) = update.ready {
             self.finish_like(&id);
-            if !self.open_picked_person(&id, window, cx) {
+            if !self.open_picked(&id, window, cx) {
                 self.open_channel(id, window, cx);
             }
             self.finish_link_jump(window, cx);
@@ -5973,9 +6003,7 @@ impl MainWindow {
         cx.notify();
     }
 
-    /// Searches for what `username` wrote (#1528), in `channel` when it is
-    /// a channel with a name to search in; a direct or group message has
-    /// none, so that searches everywhere.
+    /// Searches for what `username` wrote (#1528), in `channel` when given.
     fn find_messages_of(
         &mut self,
         username: &str,
@@ -5983,10 +6011,7 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let handle = channel.and_then(|channel| {
-            let row = self.live.as_ref()?.row(&channel)?;
-            (!row.kind.is_direct()).then_some(row.handle?)
-        });
+        let handle = channel.and_then(|channel| self.live.as_ref()?.row(&channel)?.in_search);
         let query = profile::find_query(username, handle.as_deref());
         self.search(query.into(), window, cx);
     }
@@ -5999,7 +6024,7 @@ impl MainWindow {
             .live
             .as_ref()
             .and_then(|live| live.row(channel))
-            .and_then(|row| search_scope(row.kind, row.handle?))
+            .and_then(|row| search_scope(&row))
         else {
             return;
         };
@@ -6009,10 +6034,9 @@ impl MainWindow {
     }
 
     /// "Search in this category" (#1759): the search field with an `in:`
-    /// for each of the category's channels, waiting for the words. Group
-    /// messages have no name for `in:` and stay out; past
-    /// [`CATEGORY_SEARCH_MAX`] channels the rest stay out too, and a notice
-    /// says so.
+    /// for each of the category's channels, waiting for the words. Past
+    /// [`CATEGORY_SEARCH_MAX`] channels the rest stay out, and a notice says
+    /// so.
     fn search_category(
         &mut self,
         ids: &[SharedString],
@@ -6025,7 +6049,7 @@ impl MainWindow {
         let scopes: Vec<String> = ids
             .iter()
             .filter_map(|id| live.row(id))
-            .filter_map(|row| search_scope(row.kind, row.handle?))
+            .filter_map(|row| search_scope(&row))
             .collect();
         if scopes.is_empty() {
             return;
@@ -6061,7 +6085,7 @@ impl MainWindow {
         let scope = live
             .row_on_any_team(channel)
             .0
-            .and_then(|row| search_scope(row.kind, row.handle?))
+            .and_then(|row| search_scope(&row))
             .unwrap_or_default();
         self.search(format!("{scope}on:{day}").into(), window, cx); // i18n-ignore
     }
@@ -6877,18 +6901,15 @@ impl MainWindow {
         }
     }
 
-    /// Tells sync the cache limit Settings holds, when it changed.
+    /// Tells every server's sync the cache limit Settings holds, when it
+    /// changed. Each has the whole of it.
     fn send_cache_limit(&mut self, cx: &mut Context<Self>) {
         let mb = settings::get(cx).cache_size_mb;
-        if self.cache_limit_sent == Some(mb) {
+        if self.cache_limit_sent == mb {
             return;
         }
-        if let Some(live) = &self.live {
-            live.send(Command::SetCacheLimit {
-                bytes: i64::from(mb) * 1024 * 1024,
-            });
-            self.cache_limit_sent = Some(mb);
-        }
+        self.watches.send_all(&cache_limit(cx));
+        self.cache_limit_sent = mb;
     }
 
     /// Runs `f` with this window, for what Settings' pages do from their
@@ -10768,7 +10789,7 @@ pub(crate) fn mine_query(live: &Live, channel: Option<&SharedString>) -> Option<
         Some(channel) => {
             // A pop-out's channel may be on another team.
             let row = live.row_on_any_team(channel).0?;
-            search_scope(row.kind, row.handle?)?
+            search_scope(&row)?
         }
         None => String::new(),
     };
@@ -10781,22 +10802,16 @@ pub(crate) fn mentions_query(live: &Live, channel: &SharedString) -> Option<Stri
     let me = live.me_user()?;
     // A pop-out's channel may be on another team.
     let row = live.row_on_any_team(channel).0?;
-    let scope = search_scope(row.kind, row.handle?)?;
+    let scope = search_scope(&row)?;
     Some(format!("\"@{}\" {scope}", me.username).trim().to_string()) // i18n-ignore
 }
 
 /// The most channels "Search in this category" names (#1759).
 const CATEGORY_SEARCH_MAX: usize = 20;
 
-/// What "Search in this channel" types for a channel of `kind` with the
-/// URL name (or, for a direct message, the username) `handle`.
-fn search_scope(kind: crate::sidebar::ChannelKind, handle: SharedString) -> Option<String> {
-    use crate::sidebar::ChannelKind;
-    match kind {
-        ChannelKind::Public | ChannelKind::Private => Some(format!("in:{handle} ")),
-        ChannelKind::Direct { .. } => Some(format!("in:@{handle} ")),
-        _ => None,
-    }
+/// What "Search in this channel" types for the channel or conversation `row`.
+fn search_scope(row: &ChannelRow) -> Option<String> {
+    Some(format!("in:{} ", row.in_search.as_ref()?)) // i18n-ignore: a search
 }
 
 /// Puts `thread` first in `recent`, once, keeping ten (#1632). A thread
@@ -11165,25 +11180,6 @@ mod tests {
         assert_eq!(recent[1].root, "11");
         assert_eq!(recent.iter().filter(|seen| seen.root == "5").count(), 1);
         assert_eq!(super::thread_excerpt("**Plant** sale\nmore"), "Plant sale");
-    }
-
-    #[test]
-    fn search_in_this_channel_types_its_scope() {
-        use crate::sidebar::{ChannelKind, Presence};
-        assert_eq!(
-            super::search_scope(ChannelKind::Public, "town-square".into()).as_deref(),
-            Some("in:town-square ")
-        );
-        assert_eq!(
-            super::search_scope(
-                ChannelKind::Direct {
-                    presence: Presence::Offline
-                },
-                "ada".into()
-            )
-            .as_deref(),
-            Some("in:@ada ")
-        );
     }
 
     #[test]

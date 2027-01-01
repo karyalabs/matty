@@ -49,6 +49,11 @@ impl Session {
         lock(&self.state).team.clone()
     }
 
+    /// What a search for mentions of the user looks for.
+    pub fn search_terms(&self) -> String {
+        lock(&self.state).keys.search_terms()
+    }
+
     pub fn forget_mentions(&self) {
         let mut state = lock(&self.state);
         state.mentions = Mentioned::default();

@@ -160,6 +160,8 @@ chan-reach-group = @{ $name } ({ $count })
 chan-dismiss = Dismiss message
 chan-forward = Forward…
 chan-quote = Quote
+# The button beside words selected in a message, for a screen reader.
+chan-quote-selection = Quote selection
 chan-mention-reactors = Mention who reacted
 chan-mention-reactors-partial = Some people who reacted are left out: bots, or names still loading.
 chan-move-thread = Move thread…
@@ -344,6 +346,8 @@ chan-members-count =
         [one] 1 member
        *[other] { $count } members
     }
+# In place of the count while it has not come from the server.
+chan-members = Members
 chan-pinned-tip = Pinned messages
 chan-files-tip = Channel files
 chan-pinned-count =
