@@ -103,6 +103,9 @@ approve their runs ([review-events.md](review-events.md)). Those runs start
 from a build cache (`.github/actions/build-cache`). GitHub lets a pull
 request read only caches saved on master, and master runs on our machines, so
 the nightly `fork-check` job runs `check.yml` on GitHub's machines to save it.
+`fill-cache.yml` does the same after a merge that changes the patches, `Cargo.lock` or
+what else the cache is built from, or every pull request would build GPUI again until
+then.
 
 `check.yml` runs the workspace tests with `scripts/ci/test-programs`: the programs
 `cargo test` would run, built with the same arguments, but at the same time.

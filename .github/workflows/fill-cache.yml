@@ -1,0 +1,31 @@
+name: Fill the build cache
+
+# A pull request's jobs on GitHub's machines start from a build cache that only
+# master can save (.github/actions/build-cache), and master's own checks run on
+# our machines. Without this, a merge that changes what the cache is built from
+# makes every pull request build GPUI again until the next Nightly.
+#
+# It reports nothing: after-merge.yml checks the same commit.
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'patches/**'
+      - 'Cargo.lock'
+      - 'Cargo.toml'
+      - 'rust-toolchain.toml'
+      - 'scripts/prepare-gpui.py'
+      - '.github/actions/build-cache/**'
+
+permissions:
+  contents: read
+
+jobs:
+  # check.yml lets one such run wait for another, and keeps only the newest.
+  check:
+    uses: ./.github/workflows/check.yml
+    permissions:
+      contents: read
+      pull-requests: read
+    with:
+      hosted: true
