@@ -274,3 +274,51 @@ async fn a_channel_that_failed_to_load_can_be_asked_for_again() {
             if channel_id == "c2"
     );
 }
+
+/// Or a channel opened for the first time reads as one nobody wrote in, or as
+/// one with only the message a thread brought along, until the rest comes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_channel_shows_once_the_server_answers() {
+    let server = server().await;
+    let posts = |channel: &str| format!("users/{ME}/channels/{channel}/posts/unread");
+    let slow = |body| ok(body).set_delay(SLOW);
+    let post = |id: &str, channel: &str| {
+        json!({"id": id, "channel_id": channel, "user_id": "ada", "create_at": 1, "update_at": 1,
+               "message": "hello"})
+    };
+    let (p1, p2) = (post("p1", "c1"), post("p2", "c1"));
+    let all = json!({"order": ["p2", "p1"], "posts": {"p1": p1, "p2": p2}});
+    on(&server, "GET", posts("c1")).instead(slow(all)).await;
+    let none = json!({"order": [], "posts": {}});
+    on(&server, "GET", posts("c2")).instead(slow(none)).await;
+    on(&server, "GET", posts("c3"))
+        .instead(ResponseTemplate::new(403).set_delay(SLOW))
+        .await;
+    let known = post("p4", "c4");
+    let thread = json!({"order": ["p4"], "posts": {"p4": known}});
+    on(&server, "GET", "posts/p4/thread")
+        .instead(ok(thread))
+        .await;
+    let all = json!({"order": ["p5", "p4"], "posts": {"p4": known, "p5": post("p5", "c4")}});
+    on(&server, "GET", posts("c4")).instead(slow(all)).await;
+
+    let (sync, changes) = connected(&server).await;
+    sync.send(Command::OpenThread {
+        root_id: "p4".into(),
+    });
+    let replies = wait_for!(changes, ChangeSet::Thread { posts, .. } if !posts.is_empty() => posts);
+    assert_eq!(replies.len(), 1);
+    // The last but one can't load, which the app says over an empty channel.
+    for (channel, count) in [("c1", 2), ("c2", 0), ("c3", 0), ("c4", 2)] {
+        let asked = std::time::Instant::now();
+        sync.send(Command::OpenChannel {
+            channel_id: channel.into(),
+        });
+        let came = wait_for!(
+            changes, ChangeSet::Posts { channel_id, posts } if channel_id == channel => posts.len()
+        );
+        assert_eq!(came, count, "{channel}");
+        // The first is unread, so it may have been asked for before.
+        assert!(asked.elapsed() >= SLOW || channel == "c1", "{channel}");
+    }
+}
