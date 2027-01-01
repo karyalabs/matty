@@ -9,6 +9,10 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+### Fixed
+
+- A message, reply or edit that was sent at the moment the connection dropped could stay missing. It now comes when the connection is back.
+
 ## [1.8.0] - 2027-01-01
 
 Matty speaks to screen readers, shows the forms and layouts that Mattermost 12 integrations send, and writes Hebrew, Arabic and other scripts as they should be. What you do without a connection now reaches the server once it is back, and Matty keeps working when a file, a picture or an answer from the server is damaged.
