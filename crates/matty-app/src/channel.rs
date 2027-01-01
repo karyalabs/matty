@@ -40,7 +40,7 @@ use crate::channel_settings::{
 use crate::confirm::Confirm;
 use crate::directory::{AddMembersEvent, AddMembersView};
 use crate::dnd::{DndDuration, end_time};
-use crate::later::Later as _;
+use crate::later::{Later as _, soon};
 use crate::menu_commands;
 use crate::pane_part::PanePart;
 use crate::pointer_menu::popup_menu;
@@ -5295,13 +5295,9 @@ impl ChannelView {
         }
         self.history.loading_newer = true;
         cx.emit(ChannelEvent::NearBottom);
-        let view = cx.entity().downgrade();
-        cx.defer(move |cx| {
-            view.update(cx, |this, cx| {
-                this.remeasure_last(cx);
-                this.notify_posts(cx);
-            })
-            .ok();
+        soon(&cx.weak_entity(), cx, |this, cx| {
+            this.remeasure_last(cx);
+            this.notify_posts(cx);
         });
     }
 
@@ -5418,14 +5414,10 @@ impl ChannelView {
         cx.emit(ChannelEvent::NearTop);
         // This can run while the list lays out its top row, so remeasurement
         // waits until the list has let go of its state.
-        let view = cx.entity().downgrade();
-        cx.defer(move |cx| {
-            view.update(cx, |this, cx| {
-                this.list
-                    .update(cx, |list, cx| list.remeasure_items(0..1, cx));
-                this.notify_posts(cx);
-            })
-            .ok();
+        soon(&cx.weak_entity(), cx, |this, cx| {
+            this.list
+                .update(cx, |list, cx| list.remeasure_items(0..1, cx));
+            this.notify_posts(cx);
         });
     }
 
@@ -5973,21 +5965,10 @@ impl ChannelView {
                 .take_if(|(user_id, _)| *user_id == person.user_id);
         }
         if let Some((_, quote)) = quote {
-            self.add_quote(&quote, window, cx);
+            // After anything drafted, apart by a blank line.
+            let apart = |draft: &str| format!("{}{quote}", blank_line_after(draft));
+            self.add_to_end(apart, window, cx);
         }
-    }
-
-    /// Puts `quote` after anything drafted, apart by a blank line, and
-    /// focuses the composer.
-    fn add_quote(&mut self, quote: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.composer.update(cx, |composer, cx| {
-            let existing = composer.value(cx).to_string();
-            let end = existing.len();
-            composer.set_selection(end..end, cx);
-            let lead = blank_line_after(&existing);
-            composer.insert(format!("{lead}{quote}"), window, cx);
-            composer.focus(window, cx);
-        });
     }
 
     fn sync_draft_counter(&self, cx: &mut Context<Self>) {
@@ -8081,41 +8062,12 @@ impl ChannelView {
                 None => avatar,
             };
         }
-        let initial = post.author.to_string();
-        let avatar = crate::avatars::with_picture(
-            Avatar::new(id!("post.{id}.avatar"))
-                .size(AvatarSize::Default)
-                .initials(initial),
-            &post.author_id,
-            cx,
-        );
-        let Some(profile) = profile.cloned() else {
-            return avatar.aria_label(post.author.clone()).into_any_element();
-        };
         // The author's presence on the avatar (#135).
-        let theme = UiTheme::read(cx);
         let presence =
-            style::transcript_presence(style::shown_presence(profile.presence, profile.tag), cx);
-        let avatar = style::with_presence(
-            avatar.aria_label(post.author.clone()),
-            32.,
-            presence,
-            theme.colors.background,
-            cx,
-        );
-        let label = match presence {
-            Some(presence) => style::presence_name(&post.author, presence),
-            None => post.author.clone(),
-        };
-        Self::profile_popover(
-            &cx.entity().downgrade(),
-            &id,
-            "profile",
-            card,
-            label,
-            avatar,
-            profile,
-        )
+            profile.and_then(|profile| style::shown_presence(profile.presence, profile.tag));
+        let profile = profile.map(|profile| (profile.clone(), card));
+        let slot = (id.as_ref(), "profile");
+        Self::author_avatar(&cx.weak_entity(), slot, post, presence, profile, cx)
     }
 
     /// The author's name as a trigger for the same profile card as the

@@ -9,19 +9,19 @@ use gpui_kit::{
     div, prelude::FluentBuilder as _,
 };
 
-use crate::directory::{KeptList, kept_list, row_height, short_list};
-use crate::fields::{TextEntity as _, field_hinting, focus_once};
+use crate::directory::{KeptList, found_list, kept_list};
+use crate::fields::{TextEntity as _, field_hinting, focus_once, save_on_enter};
 use crate::profile::UserProfile;
 use crate::right_pane::list_for;
 use crate::style::{
     self, TypeStyleExt as _, closes, col, ghost_icon, ghost_sm, id, metrics, muted_icon, one_line,
-    outline, scaled,
+    outline,
 };
 use crate::t;
 use crate::ui::{
     badge::{Badge, BadgeVariant},
     dialog::DialogHandle,
-    input::{Input, InputEvent, InputState},
+    input::{Input, InputState},
     theme::UiTheme,
 };
 use matty_sync::Request;
@@ -72,20 +72,7 @@ impl EventEmitter<Request> for TeamMembersView {}
 impl TeamMembersView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = field_hinting(t!("directory-search-people"), window, cx);
-        let subscription = cx.subscribe_in(
-            &search,
-            window,
-            |this: &mut Self, _, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
-                    if let Some(first) = this.matches(cx).first() {
-                        let profile = first.profile.clone();
-                        this.message(profile, window, cx);
-                    }
-                } else {
-                    cx.notify();
-                }
-            },
-        );
+        let subscription = save_on_enter(&search, Self::message_first, window, cx);
         Self {
             team_id: SharedString::default(),
             team_name: SharedString::default(),
@@ -189,6 +176,12 @@ impl TeamMembersView {
             })
             .cloned()
             .collect()
+    }
+
+    fn message_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(first) = self.matches(cx).into_iter().next() {
+            self.message(first.profile, window, cx);
+        }
     }
 
     fn message(&mut self, profile: UserProfile, window: &mut Window, cx: &mut Context<Self>) {
@@ -330,23 +323,14 @@ impl Render for TeamMembersView {
                 cx,
             ))
             .child(Input::new(&self.search).aria_label(t!("directory-search-people")))
-            .child(match empty {
-                Some(empty) => div()
-                    .id("team-members.list")
-                    .child(style::empty_list(empty, &theme)),
-                None => {
-                    let max_h = scaled(&theme, metrics::ROW_HEIGHT * 10.);
-                    let gap = theme.space(0.5);
-                    let height = scaled(&theme, metrics::ROW_HEIGHT + 8.);
-                    let height = row_height(height, shown, max_h, gap);
-                    let row = cx.processor(move |this: &mut Self, index: usize, _, cx| {
-                        let row = this.row(matches.get(index)?, height, cx);
-                        let row = row.aria_position_in_set(index + 1).aria_size_of_set(shown);
-                        Some(row.into_any_element())
-                    });
-                    short_list("team-members.list", &list, max_h, gap, row)
-                }
-            })
+            .child(found_list(
+                "team-members.list",
+                &list,
+                empty,
+                matches,
+                Self::row,
+                cx,
+            ))
             .child(
                 div()
                     .flex()

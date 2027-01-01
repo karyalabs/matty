@@ -659,6 +659,16 @@ pub fn muted_icon(icon: LucideIcon, size: f32, theme: &UiTheme) -> Svg {
     glyph(icon, size, theme.colors.muted_foreground, theme)
 }
 
+/// A small button that asks before it acts: the first press turns it red.
+pub(crate) fn ask_twice(id: impl Into<ElementId>, asking: bool) -> Button {
+    let variant = if asking {
+        ButtonVariant::Destructive
+    } else {
+        ButtonVariant::Ghost
+    };
+    Button::new(id).variant(variant).size(ButtonSize::Sm)
+}
+
 /// The ⋯ button that opens `menu`, its icon `size` wide.
 pub fn options_menu(
     menu: &Entity<MenuState>,

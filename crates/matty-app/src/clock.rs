@@ -187,6 +187,36 @@ pub fn now() -> Zoned {
     Timestamp::now().to_zoned(zone())
 }
 
+/// How long ago something was, in the largest unit that fits.
+pub(crate) enum Ago {
+    /// Under a minute, or ahead of this computer's clock.
+    Now,
+    Minutes(i64),
+    Hours(i64),
+    /// By the calendar, with the day it was: 0 when it was a day ago over a
+    /// change of the clocks.
+    Days(i64, Date),
+}
+
+/// How long before `now` the moment `millis` (Unix milliseconds) was;
+/// `None` when it is unknown.
+pub(crate) fn ago(millis: i64, now: &Zoned) -> Option<Ago> {
+    let at = Timestamp::from_millisecond(millis)
+        .ok()
+        .filter(|_| millis > 0)?;
+    let minutes = (now.timestamp().as_second() - at.as_second()) / 60;
+    Some(match minutes {
+        ..1 => Ago::Now,
+        1..60 => Ago::Minutes(minutes),
+        60..1440 => Ago::Hours(minutes / 60),
+        _ => {
+            let day = at.to_zoned(now.time_zone().clone()).date();
+            let days = now.date().since(day).map_or(0, |span| span.get_days());
+            Ago::Days(days.into(), day)
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
