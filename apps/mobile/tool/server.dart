@@ -376,8 +376,9 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   (int, Object?) _search(Object asked) {
     final search = asked as Map<String, Object?>;
     final page = search['page'] as int? ?? 0;
-    if (page > 0 && refusesOlder)
+    if (page > 0 && refusesOlder) {
       return (503, {'id': 'none', 'message': 'Busy.', 'status_code': 503});
+    }
     final size = search['per_page'] as int? ?? 60;
     final found = _byTime(_posts.where((post) => _matches(post, search))).toList().reversed;
     return (200, _list(found.skip(page * size).take(size)));
