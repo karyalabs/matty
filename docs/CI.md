@@ -4,7 +4,7 @@ Three workflows, one required check, no merge queue and no CI labels.
 
 | Workflow | When | What | Blocks |
 | --- | --- | --- | --- |
-| `check.yml` | every pull request | Linux fmt, clippy and the plain-Rust checks; macOS clippy, the app icon and the workspace tests; cargo-deny; no Rust file that nothing compiles; the phone app's checks and tests when the change can reach it; a release-train PR's plan | yes: `check` is the required check |
+| `check.yml` | every pull request | Linux fmt, clippy and the plain-Rust checks; macOS clippy, the app icon and the workspace tests when the change can reach them; cargo-deny; no Rust file that nothing compiles; the phone app's checks and tests when the change can reach it; a release-train PR's plan | yes: `check` is the required check |
 | `after-merge.yml` | every push to master that touches more than `site/`, `docs/` and Markdown | `check` again on the merged commit, now with the Linux workspace tests; the web build; the live tests against Mattermost 12.0 | no: a failure opens or comments on "Master is failing" |
 | `nightly.yml` | 02:23 UTC and by hand | Linux and macOS workspace tests, the macOS release build and dev bundle, the universal bundle, the Linux packages, Windows (clippy, tests, installer and its smoke test), live tests on every supported Mattermost, cargo-deny, and `check` as a fork's pull request runs it | no: a failure opens or comments on "Nightly is failing" |
 | `security.yml` | 04:41 UTC and by hand | known security flaws in everything Matty, gpuicn and gpui-icons depend on, also Go, Dart and npm packages, the Android app's libraries and GitHub actions ([below](#known-security-flaws)) | no: it keeps the issue "Known security flaws in dependencies" and comments there when a flaw is new or its fix came out |
@@ -59,10 +59,15 @@ It reads the logs after the fact and decides nothing.
    alone but break together, it says so within minutes; fix it forward
    before merging more.
 
-Every pull request runs the same jobs, apart from the phone app's: there are no
-tiers, labels or other path filters, so a docs-only change takes the same few
-minutes. A new push to a
-pull request cancels its older run.
+Every pull request runs the same jobs, apart from two that are left out when the
+change cannot reach them: the phone app's, and `macos`. `macos` is left out
+when every changed file is in a place that no crate reads: the phone app's Dart
+side, the website, the server plugin, the push relay, and documents. One pull request
+in four is like that, and each used to hold one of our two Mac runners for three
+minutes. `scripts/ci/touches-desktop.py` has the list. Anything not on it runs
+`macos`, and its test fails when a crate starts to read a file from there.
+`check` passes without `macos` only when that script ran and said so. There are
+no tiers or labels. A new push to a pull request cancels its older run.
 
 A push that only changes `site/`, `docs/` or Markdown files skips After
 merge: it would hold both Linux runners (the web build and the Linux tests)
@@ -84,7 +89,11 @@ Mac mini's `karya-ci-macos` runners, which run as a separate `ci` user,
 and Linux on the OVH box (`KARYA_LINUX_RUNNER`), except for a pull request's
 `linux` job. That one runs on GitHub's machines: on ours it took 50 seconds, but
 waited up to half an hour behind the web build and the Linux tests of other
-merges. They keep `target/` warm
+merges. A pull request's
+`macos` job goes to one of GitHub's Macs when three other checks already wait for a
+machine: it takes 10 minutes there and 3 on ours, but ours does one or two at a
+time. If GitHub has no Mac free, run the job again: a second attempt always waits
+for ours. Our machines keep `target/` warm
 between jobs, and `check.yml` and the nightly tests build incrementally
 there (`CARGO_INCREMENTAL`). Pull requests from forks run every job on GitHub's machines,
 so outside code never runs on ours; GitHub still asks a maintainer to
@@ -92,6 +101,12 @@ approve their runs ([review-events.md](review-events.md)). Those runs start
 from a build cache (`.github/actions/build-cache`). GitHub lets a pull
 request read only caches saved on master, and master runs on our machines, so
 the nightly `fork-check` job runs `check.yml` on GitHub's machines to save it.
+
+`check.yml` runs the workspace tests with `scripts/ci/test-programs`: the programs
+`cargo test` would run, built with the same arguments, but all at the same time.
+Most of them wait on timers and small servers with the processor idle. Each
+program's output is a folded group in the log, and what failed is printed again
+at the end. It never tries anything again. Nightly still uses plain `cargo test`.
 
 cargo-deny, the live Mattermost tests and the nightly Windows jobs always run
 on GitHub's machines. Release dry runs build Windows on the organization
