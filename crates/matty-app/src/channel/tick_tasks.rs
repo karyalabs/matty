@@ -4,12 +4,12 @@
 //! rest of the text stays byte for byte.
 
 use gpui_kit::{
-    App, AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _,
+    App, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 
 use super::{Post, PostKind, PostStatus, editable_now};
+use crate::fields::field_hinting;
 use crate::style::{self, TypeStyleExt as _, actions_row, cancel, col, primary};
 use crate::surface::PostHost;
 use crate::t;
@@ -205,8 +205,7 @@ pub(crate) fn start<H: PostHost>(
         return;
     }
     let tasks = tasks(&post.body);
-    let adding =
-        cx.new(|cx| InputState::new(window, cx).placeholder(t!("chan-tick-tasks-add-placeholder")));
+    let adding = field_hinting(t!("chan-tick-tasks-add-placeholder"), window, cx);
     let ticks = &mut host.ticks;
     ticks.ticking = Some(Ticking {
         adding,

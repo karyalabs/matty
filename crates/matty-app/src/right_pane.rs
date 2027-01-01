@@ -28,7 +28,7 @@ use crate::channel::{
 };
 use crate::channel_settings::ChannelField;
 use crate::confirm::Confirm;
-use crate::fields::{FocusSoon as _, TextEntity as _};
+use crate::fields::{FocusSoon as _, TextEntity as _, field_hinting};
 use crate::later::Later as _;
 use crate::post_menu::{self, Act, At, Place, ThreadAct};
 use crate::post_row::{self, RowParts, post_message};
@@ -1935,12 +1935,9 @@ impl RightPaneView {
         surface.composer.update(cx, |composer, cx| {
             composer.set_placeholder(t!("pane-reply-placeholder"), window, cx)
         });
-        let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder(t!("pane-search-placeholder")));
-        let member_filter =
-            cx.new(|cx| InputState::new(window, cx).placeholder(t!("pane-search-members")));
-        let list_filter =
-            cx.new(|cx| InputState::new(window, cx).placeholder(t!("pane-filter-placeholder")));
+        let search = field_hinting(t!("pane-search-placeholder"), window, cx);
+        let member_filter = field_hinting(t!("pane-search-members"), window, cx);
+        let list_filter = field_hinting(t!("pane-filter-placeholder"), window, cx);
         let file_kind = picker(
             FileKind::ALL.map(|pick| (pick.id(), pick.label())),
             window,

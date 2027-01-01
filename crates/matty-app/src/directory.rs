@@ -9,7 +9,7 @@ use gpui_kit::{
     Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 
-use crate::fields::{TextEntity as _, focus_once, save_on_enter, toggle};
+use crate::fields::{TextEntity as _, field_hinting, focus_once, save_on_enter, toggle};
 use crate::profile::UserProfile;
 use crate::right_pane::list_for;
 use crate::style::{
@@ -244,8 +244,7 @@ impl BrowseView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder(t!("directory-search-channels")));
+        let search = field_hinting(t!("directory-search-channels"), window, cx);
         let subscription = cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify());
         let sort_select = cx.new(|cx| {
             let items = BrowseSort::ALL.map(|(id, sort)| SelectItem::new(id, sort.label()));
@@ -957,8 +956,7 @@ impl EventEmitter<DirectoryEvent> for NewMessageView {}
 
 impl NewMessageView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder(t!("directory-search-people")));
+        let search = field_hinting(t!("directory-search-people"), window, cx);
         let subscription = cx.subscribe_in(
             &search,
             window,
@@ -1294,12 +1292,8 @@ impl EventEmitter<DirectoryEvent> for CreateChannelView {}
 
 impl CreateChannelView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let name = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(t!("create-channel-name-placeholder"))
-        });
-        let purpose = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(t!("create-channel-purpose-placeholder"))
-        });
+        let name = field_hinting(t!("create-channel-name-placeholder"), window, cx);
+        let purpose = field_hinting(t!("create-channel-purpose-placeholder"), window, cx);
         let url = cx.new(|cx| InputState::new(window, cx));
         let subscriptions = vec![
             cx.subscribe(&name, |_, _, _: &InputEvent, cx| cx.notify()),
@@ -1664,8 +1658,7 @@ fn handle_list(
 
 impl AddMembersView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder(t!("directory-search-people")));
+        let search = field_hinting(t!("directory-search-people"), window, cx);
         let subscription = cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify());
         Self {
             channel: SharedString::default(),
@@ -1696,8 +1689,7 @@ impl AddMembersView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let emails =
-            cx.new(|cx| InputState::new(window, cx).placeholder(t!("invite-emails-placeholder")));
+        let emails = field_hinting(t!("invite-emails-placeholder"), window, cx);
         self._emails_subscription =
             Some(cx.subscribe(&emails, |_, _, _: &InputEvent, cx| cx.notify()));
         self.open(team, profiles, window, cx);
@@ -2487,11 +2479,9 @@ impl EventEmitter<JoinTeamEvent> for JoinTeamView {}
 
 impl JoinTeamView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(t!("teams-join-search")));
-        let invite =
-            cx.new(|cx| InputState::new(window, cx).placeholder(t!("teams-invite-placeholder")));
-        let create =
-            cx.new(|cx| InputState::new(window, cx).placeholder(t!("teams-create-placeholder")));
+        let search = field_hinting(t!("teams-join-search"), window, cx);
+        let invite = field_hinting(t!("teams-invite-placeholder"), window, cx);
+        let create = field_hinting(t!("teams-create-placeholder"), window, cx);
         let subscriptions = vec![
             cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()),
             save_on_enter(&create, Self::create_team, window, cx),

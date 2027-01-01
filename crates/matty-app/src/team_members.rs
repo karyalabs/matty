@@ -4,13 +4,13 @@
 
 use gpui_icons::LucideIcon;
 use gpui_kit::{
-    AppContext as _, Context, Div, Entity, EventEmitter, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Render, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, Window, div, prelude::FluentBuilder as _,
+    Context, Div, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _,
+    Pixels, Render, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window,
+    div, prelude::FluentBuilder as _,
 };
 
 use crate::directory::{KeptList, kept_list, row_height, short_list};
-use crate::fields::{TextEntity as _, focus_once};
+use crate::fields::{TextEntity as _, field_hinting, focus_once};
 use crate::profile::UserProfile;
 use crate::right_pane::list_for;
 use crate::style::{
@@ -71,8 +71,7 @@ impl EventEmitter<Request> for TeamMembersView {}
 
 impl TeamMembersView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder(t!("directory-search-people")));
+        let search = field_hinting(t!("directory-search-people"), window, cx);
         let subscription = cx.subscribe_in(
             &search,
             window,
@@ -392,6 +391,8 @@ impl Render for TeamMembersView {
 
 #[cfg(test)]
 mod tests {
+    use gpui_kit::AppContext as _;
+
     use super::*;
     use gpui_kit::base::Root;
     use gpui_kit::test::TestQueryExt as _;

@@ -16,7 +16,7 @@ use karya_pdf_gpui::{Fit, PdfEvent, PdfSidebar, PdfTheme, PdfView, PdfWords, Pri
 
 use crate::actions::{FocusSearch, HistoryBack, HistoryForward, ResetZoom, ZoomIn, ZoomOut};
 use crate::confirm::Confirm;
-use crate::fields::{TextEntity as _, focus_once};
+use crate::fields::{TextEntity as _, field_hinting, focus_once};
 use crate::style::{glyph, primary, row};
 use crate::t;
 use crate::ui::{
@@ -118,7 +118,7 @@ impl PdfViewer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let find = cx.new(|cx| InputState::new(window, cx).placeholder(t!("pdf-find")));
+        let find = field_hinting(t!("pdf-find"), window, cx);
         let password = cx.new(|cx| InputState::new(window, cx).masked(true));
         let root = cx.focus_handle();
         let subscriptions = [

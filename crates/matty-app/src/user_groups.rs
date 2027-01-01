@@ -7,15 +7,15 @@ use std::sync::Arc;
 
 use gpui_icons::LucideIcon;
 use gpui_kit::{
-    App, AppContext as _, Context, Div, Entity, EventEmitter, Global, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, Render, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    App, Context, Div, Entity, EventEmitter, Global, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, Render, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use matty_api::models::Group;
 use matty_model::groups::{HandleProblem, MAX_NAME, handle_for, is_mentionable, is_restorable};
 
 use crate::directory::{KeptList, kept_list, row_height, short_list};
-use crate::fields::{TextEntity as _, focus_once};
+use crate::fields::{TextEntity as _, field_hinting, focus_once};
 use crate::profile::UserProfile;
 use crate::right_pane::list_for;
 use crate::style::{
@@ -160,7 +160,7 @@ impl EventEmitter<UserGroupsEvent> for UserGroupsView {}
 
 impl UserGroupsView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(t!("user-groups-search")));
+        let search = field_hinting(t!("user-groups-search"), window, cx);
         let subscription = cx.subscribe_in(
             &search,
             window,
@@ -426,13 +426,9 @@ impl EventEmitter<Request> for GroupEditorView {}
 
 impl GroupEditorView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let name = cx
-            .new(|cx| InputState::new(window, cx).placeholder(t!("group-editor-name-placeholder")));
-        let handle_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(t!("group-editor-handle-placeholder"))
-        });
-        let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder(t!("directory-search-people")));
+        let name = field_hinting(t!("group-editor-name-placeholder"), window, cx);
+        let handle_input = field_hinting(t!("group-editor-handle-placeholder"), window, cx);
+        let search = field_hinting(t!("directory-search-people"), window, cx);
         let subscriptions = vec![
             cx.subscribe_in(
                 &name,

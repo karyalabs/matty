@@ -9,6 +9,7 @@
 //! into the local settings file: [`mirror`] takes what the server sent, and
 //! the setters here write both the file and the server's preference.
 
+use crate::pointer_menu::popup_menu;
 use crate::window_host::WindowHost as _;
 use gpui_icons::LucideIcon;
 use gpui_kit::base::{AlertDialog, h_flex, v_flex};
@@ -5764,11 +5765,7 @@ fn menu_of(
             menu.update(cx, |menu, cx| menu.set_items(items, cx));
             menu.clone()
         }
-        None => cx.new(|cx| {
-            MenuState::new(items, cx)
-                .compact()
-                .consume_dismissing_press()
-        }),
+        None => popup_menu(items, cx),
     }
 }
 

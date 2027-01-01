@@ -43,6 +43,7 @@ use crate::dnd::{DndDuration, end_time};
 use crate::later::Later as _;
 use crate::menu_commands;
 use crate::pane_part::PanePart;
+use crate::pointer_menu::popup_menu;
 use crate::post_menu::{self, Act, Place};
 use crate::post_row::{self, RowParts, post_message};
 use crate::profile::UserProfile;
@@ -4213,7 +4214,7 @@ impl ChannelView {
         let schedule_dialog =
             cx.new(|cx| crate::scheduled::ScheduleDialog::new(window, cx).with_repeat(window, cx));
         let mut surface = Surface::new(me.into(), list, 8, schedule_dialog, window, cx);
-        let header_menu = cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press());
+        let header_menu = popup_menu([], cx);
         // The menu counts the posts it hides, so it is made again as it opens.
         let mut was_open = false;
         let opening = cx.observe(&header_menu, move |this: &mut Self, menu, cx| {
