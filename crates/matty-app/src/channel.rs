@@ -968,7 +968,7 @@ pub(crate) fn edit_composer(
             }
             this.upgrade().is_some_and(|editor| {
                 format_bar::indent_key(&editor, &input, keystroke, window, cx)
-                    || apply_format(&editor, keystroke, window, cx)
+                    || apply_format(&editor, &input, keystroke, window, cx)
             })
         });
         let pasted = cx.weak_entity();
@@ -1996,13 +1996,18 @@ enum FirstLoad {
 /// (PLAN §4.3): Cmd/Ctrl+B bold, +I italic, +Alt+K link (Mattermost's
 /// bindings), +Shift+X strikethrough and +Shift+C inline code (Slack's),
 /// +Alt+Shift+C a code block (Mattermost's).
-/// Cmd/Ctrl+K alone stays the quick switcher.
+/// Cmd/Ctrl+K alone is the quick switcher, but for selected text
+/// ([`apply_format`]). Shift+Alt+X is Mattermost's strikethrough.
 pub(crate) fn format_shortcut(
     keystroke: &gpui_kit::Keystroke,
 ) -> Option<(&'static str, &'static str)> {
     let mods = &keystroke.modifiers;
-    if !(mods.control || mods.platform) || mods.function {
+    if mods.function {
         return None;
+    }
+    if !(mods.control || mods.platform) {
+        let strike = mods.shift && mods.alt && keystroke.key.eq_ignore_ascii_case("x");
+        return strike.then_some(("~~", "~~"));
     }
     match (keystroke.key.as_str(), mods.shift, mods.alt) {
         ("b", false, false) => Some(("**", "**")),
@@ -2038,6 +2043,7 @@ pub(crate) fn line_shortcut(keystroke: &gpui_kit::Keystroke) -> Option<format_ba
 /// already in that format loses it.
 pub(crate) fn apply_format(
     composer: &Entity<ComposerState>,
+    input: &Entity<crate::ui::input::TextareaState>,
     keystroke: &gpui_kit::Keystroke,
     window: &mut Window,
     cx: &mut App,
@@ -2066,7 +2072,17 @@ pub(crate) fn apply_format(
         });
         return false;
     }
-    let Some((before, after)) = format_shortcut(keystroke) else {
+    // As in Mattermost, Cmd/Ctrl+K links selected text. With none it stays
+    // the quick switcher.
+    let links = keystroke.key == "k"
+        && *mods == gpui_kit::Modifiers::secondary_key(cx)
+        && !input.read(cx).selected_range().is_empty();
+    let format = if links {
+        Some(("[", "](url)"))
+    } else {
+        format_shortcut(keystroke)
+    };
+    let Some((before, after)) = format else {
         return false;
     };
     // The key arrives from inside the composer's own update, so the edit
@@ -11230,6 +11246,38 @@ mod tests {
         });
     }
 
+    /// Page Up and Page Down in the message box move the messages by a page,
+    /// whose last lines stay in sight, and leave the draft alone.
+    #[gpui_kit::test]
+    fn page_keys_in_the_message_box_move_the_messages(cx: &mut TestAppContext) {
+        use gpui_kit::base::ScrollbarHandle as _;
+        let (view, cx) = open(long_channel("general", 0), cx);
+        cx.simulate_resize(gpui_kit::size(px(800.), px(700.)));
+        draw(cx);
+        focus_composer(&view, cx);
+        cx.simulate_input("half a thought");
+        draw(cx);
+        let mut press = |key: &str| {
+            cx.simulate_keystrokes(key);
+            for _ in 0..4 {
+                cx.update(|window, cx| window.simulate_next_frame(cx));
+                draw(cx);
+            }
+            cx.update(|_, cx| {
+                let view = view.read(cx);
+                assert_eq!(view.composer.read(cx).value(cx), "half a thought");
+                let left = view.scrollbar.content_height() - view.scrollbar.scrolled();
+                let height = view.scrollbar.viewport_bounds().size.height;
+                // Pages up from the newest message.
+                (left - height) / height
+            })
+        };
+        let pages = ["pageup", "pageup", "pagedown", "pagedown"].map(&mut press);
+        for (at, pages) in [0.875, 1.75, 0.875, 0.].into_iter().zip(pages) {
+            assert!((at - pages).abs() < 0.02, "{pages} pages up, not {at}");
+        }
+    }
+
     /// Deleting a message leaves the reader where they were, and the
     /// history as loaded as it was.
     #[gpui_kit::test]
@@ -13200,6 +13248,8 @@ mod tests {
         assert_eq!(wrap("ctrl-alt-k"), Some(("[", "](url)")));
         assert_eq!(wrap("cmd-shift-x"), Some(("~~", "~~")));
         assert_eq!(wrap("ctrl-shift-c"), Some(("`", "`")));
+        assert_eq!(wrap("shift-alt-x"), Some(("~~", "~~")));
+        assert_eq!(wrap("alt-x"), None);
         assert_eq!(wrap("cmd-alt-c"), Some(("`", "`")));
         assert_eq!(wrap("ctrl-alt-shift-c"), Some(("```\n", "\n```")));
         // Cmd+K is the quick switcher, Shift+B is just a capital letter.

@@ -22,6 +22,7 @@ Fixed, Removed.
 - Unread channels you never opened on this device open with their messages in them: Matty fetches them in the background after it starts, and the channel your pointer rests on, or that is picked in the quick switcher, too.
 - Web: the channel you were in shows its messages sooner when you open Matty. For people in more than one team, the sidebar is complete sooner too, in every app.
 - Screenshots, WebP pictures and GIFs in messages are ready sooner, and the desktop app does less work for each message that arrives.
+- In the message box, Page Up and Page Down move the messages without leaving what you write, Ctrl+K or Cmd+K with text selected makes it a link, and Shift+Alt+X strikes it through, as in Mattermost. With nothing selected, Ctrl+K or Cmd+K still opens the quick switcher.
 
 ### Fixed
 
