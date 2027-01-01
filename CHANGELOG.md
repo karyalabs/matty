@@ -30,6 +30,7 @@ Fixed, Removed.
 - Enter closes the welcome that shows after the first sign-in, and Ctrl+K or Cmd+K, which it tells you about, goes on from it. Before, the welcome stayed over the channel you picked.
 - A page copied from the browser works as the server address, such as the `/login` page you get when you are signed out. Matty said that it was not a Mattermost server.
 - A message, reply or edit that was sent at the moment the connection dropped could stay missing. It now comes when the connection is back.
+- Damage in the middle of the cache file, as after a power cut or on a failing disk, no longer keeps some channels from loading at every start. Matty notices it, and at the next start begins a new cache with your unsent messages and drafts.
 - After signing in, the badges on Threads and on your teams count the mentions in all your unread threads. Those in threads further down the list, and in teams you had not opened yet, were left out.
 - When others write while Matty starts, a channel's unread number could end up one too high or too low, and a message that arrived just as its channel loaded could give no notification.
 - A channel's banner changes at once when someone else edits it. Before, you saw the new one after opening another channel and coming back.

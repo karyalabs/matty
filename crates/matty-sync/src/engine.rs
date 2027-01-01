@@ -1260,6 +1260,11 @@ impl Engine {
             }
             holds_pages = true;
             self.publish(dirty);
+            match self.store.note_damage() {
+                Ok(false) => {}
+                Ok(true) => tracing::error!("the cache is damaged; the next start reads it whole"),
+                Err(error) => tracing::error!(%error, "could not note that the cache is damaged"),
+            }
         }
         if let Some(session) = self.session.take() {
             session.load.abort();
@@ -9402,6 +9407,42 @@ mod tests {
             queue::for_channel(engine.store.conn(), "c1").unwrap().len(),
             1
         );
+    }
+
+    /// A read that meets damage is only logged where it happens. The mark it
+    /// leaves has the next start heal the cache.
+    #[tokio::test]
+    async fn a_damaged_page_met_by_any_read_marks_the_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("account.sqlite");
+        let store = Store::open(&path).unwrap();
+        let made = (0..500).map(|n| Post {
+            id: format!("p{n}"),
+            channel_id: "c1".into(),
+            message: format!("{n} {}", "word ".repeat(100)),
+            create_at: n,
+            ..Post::default()
+        });
+        posts::insert_posts(store.conn(), &made.collect::<Vec<_>>()).unwrap();
+        drop(store);
+        let mut bytes = std::fs::read(&path).unwrap();
+        let newest = |page: &[u8]| page.windows(8).any(|part| part == b"499 word");
+        let page = bytes.chunks(4096).position(newest).unwrap();
+        bytes[page * 4096..(page + 1) * 4096].fill(0xA5);
+        std::fs::write(&path, bytes).unwrap();
+
+        let (store, rebuilt) = Store::open_or_rebuild(&path).unwrap();
+        assert_eq!(rebuilt, None, "opening does not read so far");
+        let (commands, inbox) = mpsc::unbounded_channel();
+        let engine = tokio::spawn(Engine::new(store).run(inbox));
+        let open = Command::OpenChannel {
+            channel_id: "c1".into(),
+        };
+        commands.send(Message::Command(open)).unwrap();
+        drop(commands);
+        engine.await.unwrap();
+        let (_, rebuilt) = Store::open_or_rebuild(&path).unwrap();
+        assert!(rebuilt.is_some());
     }
 
     /// A damaged search index refuses every post: it goes, what the failed
