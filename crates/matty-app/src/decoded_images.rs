@@ -884,6 +884,7 @@ fn decode_in_background(key: Key, encoded: Encoded, side: u32, cx: &mut App) {
         return;
     }
     let (still, first_frame) = async_channel::bounded(1);
+    let still = (still, STILL_AFTER);
     let renderer = cx.svg_renderer();
     let decoding = cx.background_executor().spawn(async move {
         // Reading its size is reading what a stranger sent, too.
@@ -1431,8 +1432,8 @@ async fn big_turn() -> Turn {
     Turn
 }
 
-/// Takes a GIF's first frame while the others decode.
-type Still = async_channel::Sender<RenderImage>;
+/// Takes a GIF's first frame while the others decode, if that takes this long.
+type Still = (async_channel::Sender<RenderImage>, Duration);
 
 /// A GIF's first frame is here: it shows until [`landed`] has them all, but
 /// not over a picture that is already up.
@@ -1786,9 +1787,7 @@ fn decode_bytes(
         let mut frames: Vec<Frame> = Vec::new();
         for frame in gif_frames(bytes, max_side)? {
             frames.push(frame?);
-            if started.elapsed() > STILL_AFTER
-                && let Some(still) = still.take()
-            {
+            if let Some((still, _)) = still.take_if(|(_, after)| started.elapsed() >= *after) {
                 let _ = still.try_send(RenderImage::new(vec![frames[0].clone()]));
             }
         }
@@ -2202,10 +2201,9 @@ mod tests {
     fn a_long_gif_hands_over_its_first_frame_early() {
         let decoded = |image: &Arc<Image>| {
             let (still, first) = async_channel::bounded(1);
-            let all = super::decode(image, 256, Some(still)).unwrap();
+            let all = super::decode(image, 256, Some((still, Duration::ZERO))).unwrap();
             (first.try_recv().ok(), all)
         };
-        // One frame alone takes a test build longer than STILL_AFTER.
         let (still, all) = decoded(&gif(800, 600, 5));
         let still = still.expect("sent before the last frame");
         assert_eq!((still.frame_count(), all.frame_count()), (1, 5));
