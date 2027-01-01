@@ -1,7 +1,9 @@
 {
   "check.yml pull_request": {
     "linux": {"seconds": 150},
-    "macos": {"seconds": 200, "tests": 2660, "ignored": 0},
+    "macos": {"tests": 2660, "ignored": 0},
+    "macos on karya-ci-macos": {"seconds": 200, "sometimes": true},
+    "macos on macos-15": {"seconds": 900, "sometimes": true},
     "deny": {"seconds": 40},
     "web": {"seconds": 180, "sometimes": true},
     "phone / mobile": {"seconds": 270, "sometimes": true},

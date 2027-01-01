@@ -8,7 +8,9 @@ check less.
 `seconds` is the most the middle one of a job's last runs may take, without the
 time it waited for a machine. `tests` is the fewest tests its newest run may
 pass, and `ignored` the most it may skip: a test program that is left out fails
-nothing else. A job of the list that no run has any more is an error too, unless it
+nothing else. "macos on macos-15" counts only the runs on that machine, and a job
+with a matrix counts as one: the time of its slowest part, the tests of all of
+them. A job of the list that no run has any more is an error too, unless it
 runs `sometimes`. Raising a limit, or lowering the number of tests, is a change to
 the file that a pull request has to give a reason for. Nightly runs this."""
 
@@ -28,6 +30,8 @@ RUNS = 30
 ENOUGH = 5  # runs of a job, before its time says anything
 COLOR = re.compile(r"\x1b\[[0-9;]*m")
 RUST = re.compile(r"test result: \w+\. (\d+) passed; \d+ failed; (\d+) ignored")
+# The last line of scripts/ci/test-programs, which adds up what the lines above say.
+TOGETHER = re.compile(r"\d+ test programs: (\d+) tests passed, (\d+) ignored")
 FLUTTER = re.compile(r"(\d+) tests? passed(?:, (\d+) skipped)?")
 
 
@@ -58,11 +62,24 @@ def seconds(job):
     return (end - start).total_seconds()
 
 
+def parts(name, jobs):
+    """The jobs of one run that the budget `name` is for, when all succeeded."""
+    name, _, machine = name.partition(" on ")
+    found = [
+        job for job in jobs
+        if (job["name"] == name or re.fullmatch(re.escape(name) + r" \(.*\)", job["name"]))
+        and (not machine or machine in job["labels"])
+    ]
+    return found if all(job["conclusion"] == "success" for job in found) else []
+
+
 def count(text):
     """The tests a log says passed and were skipped."""
     passed = ignored = 0
     for line in text.splitlines():
         line = COLOR.sub("", line)
+        if found := TOGETHER.search(line):
+            return int(found[1]), int(found[2])
         if found := RUST.search(line) or FLUTTER.search(line):
             passed += int(found[1])
             ignored += int(found[2] or 0)
@@ -71,19 +88,19 @@ def count(text):
 
 def compare(name, budget, done, log):
     """What is over `budget`, and a budget that fits better. `done` are the
-    job's successful runs, newest first."""
+    parts of the job in each run where it succeeded, newest first."""
     if not done:
         return ([] if budget.get("sometimes") else [f"{name}: no run has this job any more"]), budget
     wrong, better = [], dict(budget)
     if "seconds" in budget and len(done) >= ENOUGH:
-        middle = round(statistics.median(map(seconds, done)))
+        middle = round(statistics.median(max(map(seconds, run)) for run in done))
         print(f"{name}: {middle} s of {budget['seconds']} s, {len(done)} runs")
         if middle > budget["seconds"]:
             wrong.append(f"{name}: takes {middle} s, and its budget is {budget['seconds']} s")
         # Room for a busy day, or the next change would fail.
         better["seconds"] = min(budget["seconds"], round(middle * 1.3))
     if "tests" in budget:
-        passed, ignored = count(log(done[0]["id"]))
+        passed, ignored = map(sum, zip(*(count(log(job["id"])) for job in done[0])))
         print(f"{name}: {passed} tests of at least {budget['tests']}, {ignored} ignored")
         if passed < budget["tests"]:
             wrong.append(f"{name}: ran {passed} tests, and at least {budget['tests']} are expected")
@@ -105,7 +122,7 @@ def main():
             wrong.append(f"{key}: no successful run")
             continue
         for name, budget in jobs.items():
-            done = [j for run in runs for j in run if j["name"] == name and j["conclusion"] == "success"]
+            done = [found for run in runs if (found := parts(name, run))]
             over, jobs[name] = compare(f"{workflow} {name}", budget, done, log)
             wrong += over
     for line in wrong:
