@@ -439,7 +439,7 @@ pub fn with_followed_threads(conn: &Connection, posts: &mut [Post]) -> Result<()
     }
     let ids = id_list(roots.iter().map(|post| post.id.as_str()));
     let mut statement = conn.prepare_cached(
-        "SELECT id, is_following, participants, last_reply_at FROM threads
+        "SELECT id, is_following > 0, participants, last_reply_at FROM threads
          WHERE id IN (SELECT value FROM json_each(?1))",
     )?;
     let found: HashMap<String, (bool, String, i64)> = statement
@@ -1050,12 +1050,20 @@ pub fn upsert_threads(conn: &Connection, team_id: &str, threads: &[UserThread]) 
 
 /// Replaces what [`threads`] does not list of a team's followed threads with
 /// those of `unread` that are not stored, without their root posts. The
-/// badges count them (`is_following` is 2). One is listed once it comes with
-/// its page or an event: before that, the threads between it and the listed
-/// ones would be missing.
-pub fn set_unlisted_threads(conn: &Connection, team_id: &str, unread: &[UserThread]) -> Result<()> {
-    conn.prepare_cached("DELETE FROM threads WHERE team_id = ?1 AND is_following = 2")?
-        .execute([team_id])?;
+/// badges count them (`is_following` is 2, and -2 once unfollowed). One is
+/// listed once it comes with its page or an event: before that, the threads
+/// between it and the listed ones would be missing. Unless `unread` is
+/// `whole`, it only adds.
+pub fn set_unlisted_threads(
+    conn: &Connection,
+    team_id: &str,
+    unread: &[UserThread],
+    whole: bool,
+) -> Result<()> {
+    if whole {
+        conn.prepare_cached("DELETE FROM threads WHERE team_id = ?1 AND is_following IN (2, -2)")?
+            .execute([team_id])?;
+    }
     let mut statement = conn.prepare_cached(
         "INSERT INTO threads (id, team_id, channel_id, reply_count, last_reply_at,
              last_viewed_at, unread_replies, unread_mentions, is_following)
@@ -1081,6 +1089,26 @@ pub fn set_unlisted_threads(conn: &Connection, team_id: &str, unread: &[UserThre
         .query_row([team_id], |row| row.get(0))?;
     let any = if any { ANY_UNLISTED } else { "0" };
     set_cursor(conn, &threads_unread_key(team_id), any)
+}
+
+/// Stores what the server says of a thread that [`threads`] does not list,
+/// which stays so. False when it is listed or not stored.
+pub fn update_unlisted_thread(conn: &Connection, thread: &UserThread) -> Result<bool> {
+    let changed = conn
+        .prepare_cached(
+            "UPDATE threads SET reply_count = ?2, last_reply_at = ?3, last_viewed_at = ?4,
+                 unread_replies = ?5, unread_mentions = ?6
+             WHERE id = ?1 AND is_following = 2",
+        )?
+        .execute(params![
+            thread.id,
+            thread.reply_count,
+            thread.last_reply_at,
+            thread.last_viewed_at,
+            thread.unread_replies,
+            thread.unread_mentions,
+        ])?;
+    Ok(changed > 0)
 }
 
 /// Records that the user read a thread up to `viewed_at` (`thread_read_changed`).
@@ -1119,7 +1147,7 @@ pub fn thread_last_reply_at(conn: &Connection, thread_id: &str) -> Result<Option
 pub fn keep_thread_state(conn: &Connection, thread: &mut UserThread) -> Result<bool> {
     let stored = conn
         .prepare_cached(
-            "SELECT is_following, last_reply_at, last_viewed_at, unread_replies, unread_mentions
+            "SELECT is_following > 0, last_reply_at, last_viewed_at, unread_replies, unread_mentions
              FROM threads WHERE id = ?1",
         )?
         .query_row([&thread.id], |row| {
@@ -1190,13 +1218,11 @@ pub fn mark_channel_threads_read(
 
 /// Stops listing a thread the user unfollowed (`thread_follow_changed`).
 pub fn set_following(conn: &Connection, thread_id: &str, following: bool) -> Result<()> {
-    if !following {
-        // Undone, one that was not listed would be.
-        conn.prepare_cached("DELETE FROM threads WHERE id = ?1 AND is_following = 2")?
-            .execute([thread_id])?;
-    }
+    // One that is not listed stays so when it is followed again.
     conn.prepare_cached(
-        "UPDATE threads SET is_following = ?2 WHERE id = ?1 AND is_following != 2",
+        "UPDATE threads SET is_following =
+             CASE WHEN is_following NOT IN (2, -2) THEN ?2 WHEN ?2 THEN 2 ELSE -2 END
+         WHERE id = ?1",
     )?
     .execute(params![thread_id, following])?;
     // Nobody has replied to it yet, so it has no thread.
@@ -1248,6 +1274,37 @@ pub fn threads(
         })?
         .collect::<rusqlite::Result<_>>()?;
     Ok(threads)
+}
+
+/// The unread ones of a team's followed threads that `listed` leaves out, and
+/// the mentions in each: [`threads`] stopped at its limit, or they are those
+/// of [`set_unlisted_threads`].
+pub fn unread_beyond(
+    conn: &Connection,
+    team_id: &str,
+    listed: &[ThreadSummary],
+) -> Result<Vec<(String, usize)>> {
+    let listed: HashSet<&str> = listed.iter().map(|thread| thread.id.as_str()).collect();
+    let mut beyond = Vec::new();
+    for following in followed_kinds(conn)? {
+        let mut statement = conn.prepare_cached(&format!(
+            "SELECT th.id, MAX(th.unread_mentions, 0)
+             FROM threads th
+             CROSS JOIN channels ch ON ch.id = th.channel_id
+             WHERE (th.team_id = ?1 OR ch.team_id = '')
+               AND th.is_following = {following} AND th.delete_at = 0 AND ch.delete_at = 0
+               AND (th.unread_replies > 0 OR th.unread_mentions > 0)
+               AND EXISTS (SELECT 1 FROM channel_members m WHERE m.channel_id = ch.id)"
+        ))?;
+        let mut rows = statement.query([team_id])?;
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(0)?;
+            if !listed.contains(id.as_str()) {
+                beyond.push((id, usize::try_from(row.get::<_, i64>(1)?).unwrap_or(0)));
+            }
+        }
+    }
+    Ok(beyond)
 }
 
 /// The text of up to `limit` cached posts in a channel newer than `after`
@@ -1405,6 +1462,19 @@ pub fn clear_channel(conn: &Connection, channel_id: &str) -> Result<usize> {
 /// [`ANY_UNLISTED`] when it kept some.
 pub fn threads_unread_key(team_id: &str) -> String {
     format!("threads_unread:{team_id}")
+}
+
+/// The `is_following` of threads that a badge counts: 1, and 2 when a team
+/// has those of [`set_unlisted_threads`]. An index has the unread ones of 1,
+/// so a query takes one at a time.
+pub(crate) fn followed_kinds(conn: &Connection) -> Result<&'static [&'static str]> {
+    let unlisted: bool = conn
+        .prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM sync_cursors
+                 WHERE key GLOB 'threads_unread:*' AND value = ?1)",
+        )?
+        .query_row([ANY_UNLISTED], |row| row.get(0))?;
+    Ok(if unlisted { &["1", "2"] } else { &["1"] })
 }
 
 /// See [`threads_unread_key`].

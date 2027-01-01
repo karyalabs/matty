@@ -856,17 +856,9 @@ pub(crate) fn teams_with_counts<'a>(
     // unread thread makes the team unread. Threads in direct messages
     // belong to no team, as on the server.
     if mode == UnreadMode::CollapsedThreads {
-        let unlisted: bool = conn
-            .prepare_cached(
-                "SELECT EXISTS (SELECT 1 FROM sync_cursors
-                     WHERE key GLOB 'threads_unread:*' AND value = ?1)",
-            )?
-            .query_row([crate::posts::ANY_UNLISTED], |row| row.get(0))?;
-        let followed: &[&str] = if unlisted { &["1", "2"] } else { &["1"] };
-        for following in followed {
+        for following in crate::posts::followed_kinds(conn)? {
             // CROSS JOIN keeps SQLite to this order: from the few unread
-            // threads, not from every channel. An index has those that the
-            // Threads list shows; the rest are 2.
+            // threads, not from every channel.
             let mut threads = conn.prepare_cached(&format!(
                 "SELECT th.team_id, SUM(th.unread_mentions), MAX(th.unread_replies > 0)
                  FROM threads th

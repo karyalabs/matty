@@ -2650,6 +2650,7 @@ pub fn threads() -> ThreadsModel {
     };
     ThreadsModel {
         threads,
+        unlisted: (0, 0),
         loading: false,
         more: preview_is("loading"),
         failed: false,

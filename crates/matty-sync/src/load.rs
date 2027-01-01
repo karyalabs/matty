@@ -291,6 +291,8 @@ pub(crate) enum Loaded {
     UnreadThreads {
         team_id: String,
         threads: Vec<UserThread>,
+        /// Whether all could be read, as [`whole`] says it.
+        whole: bool,
         /// As in [`Loaded::Threads`].
         asked: usize,
     },
@@ -468,6 +470,18 @@ impl<T: HasName> Named for Vec<T> {
 impl Named for SidebarCategories {
     fn drop_unnamed(&mut self) -> bool {
         self.categories.drop_unnamed()
+    }
+}
+
+impl Named for UserThreads {
+    fn drop_unnamed(&mut self) -> bool {
+        self.threads.drop_unnamed()
+    }
+}
+
+impl HasName for UserThread {
+    fn has_name(&self) -> bool {
+        !self.id.is_empty()
     }
 }
 
@@ -1358,15 +1372,15 @@ pub(crate) async fn thread_list(
     if !unread {
         return Ok(());
     }
-    let mut threads = Vec::new();
+    let (mut threads, mut every) = (Vec::new(), true);
     if !all {
         let query = ThreadsQuery {
             unread: true,
             per_page: 200,
             ..ThreadsQuery::default()
         };
-        match all_threads(client, user_id, &team_id, query).await {
-            Ok(unread) => threads = unread.threads,
+        match whole(all_threads(client, user_id, &team_id, query)).await {
+            Ok((unread, whole)) => (threads, every) = (unread.threads, whole),
             Err(error) => {
                 tracing::warn!(%team_id, %error, "could not read the unread threads");
                 return Ok(());
@@ -1376,6 +1390,7 @@ pub(crate) async fn thread_list(
     let _ = results.send(Loaded::UnreadThreads {
         team_id,
         threads,
+        whole: every,
         asked,
     });
     Ok(())

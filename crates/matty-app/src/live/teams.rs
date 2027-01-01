@@ -306,12 +306,15 @@ mod tests {
             threads: Arc::from(vec![]),
             roots: Arc::from(vec![]),
             newest: Arc::from(vec![]),
+            unlisted: Arc::from(vec![("a".to_owned(), 3), ("b".to_owned(), 0)]),
             more: false,
             failed: false,
             answered: true,
         };
         assert_eq!(live.apply(&list("t1")).threads, None);
-        assert!(live.apply(&list("t2")).threads.is_some());
+        let threads = live.apply(&list("t2")).threads.unwrap();
+        // What the list leaves out counts in the sidebar (#2794).
+        assert_eq!((threads.unread(), threads.mentions()), (2, 3));
 
         // Fresh counts keep the picked team on screen.
         live.apply(&teams());

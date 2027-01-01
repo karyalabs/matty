@@ -4059,8 +4059,8 @@ impl Engine {
         let conn = self.store.conn();
         let teams = cached_team_ids(conn)?;
         let threads = if session.collapsed_threads {
-            // Another device may have unfollowed one while this was closed.
-            thread_lists(conn, &teams, !with_teams)?
+            // Another device may have unfollowed one while this was away.
+            thread_lists(conn, &teams, true)?
         } else {
             Vec::new()
         };
@@ -5379,11 +5379,12 @@ impl Engine {
             Loaded::UnreadThreads {
                 team_id,
                 mut threads,
+                whole,
                 asked,
             } => {
                 self.thread_words.leave_out(&team_id, asked, &mut threads);
                 let tx = self.store.write()?;
-                posts::set_unlisted_threads(&tx, &team_id, &threads)?;
+                posts::set_unlisted_threads(&tx, &team_id, &threads, whole)?;
                 tx.commit()?;
                 dirty.thread_lists.insert(team_id);
             }
@@ -5409,6 +5410,14 @@ impl Engine {
                     // The answer to a read does not follow what the user
                     // unfollowed meanwhile.
                     shown = following(&tx, shown)?;
+                    // Listed, it would be where the next page starts.
+                    let mut listed = Vec::with_capacity(shown.len());
+                    for thread in shown {
+                        if !posts::update_unlisted_thread(&tx, &thread)? {
+                            listed.push(thread);
+                        }
+                    }
+                    shown = listed;
                 }
                 posts::upsert_threads(&tx, &team_id, &shown)?;
                 let newest = threads
@@ -5984,10 +5993,11 @@ impl Engine {
                     .filter_map(|thread| by_id.remove(&thread.id))
                     .collect();
                 let newest = posts::newest_replies(conn, &ids)?;
-                Ok((threads, roots, newest))
+                let unlisted = posts::unread_beyond(conn, &team_id, &threads)?;
+                Ok((threads, roots, newest, unlisted))
             });
             match list {
-                Ok((threads, roots, newest)) => {
+                Ok((threads, roots, newest, unlisted)) => {
                     let more = pages.is_some_and(|pages| {
                         !pages.complete
                             && pages
@@ -5999,6 +6009,7 @@ impl Engine {
                         threads: Arc::from(threads),
                         roots: Arc::from(roots),
                         newest: Arc::from(newest),
+                        unlisted: Arc::from(unlisted),
                         more,
                         failed: pages.is_some_and(|pages| pages.failed),
                         answered: pages.is_some_and(|pages| pages.answered),

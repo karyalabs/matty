@@ -575,8 +575,13 @@ fn unlisted_threads_are_kept_apart_until_their_page_comes() {
         id: id.into(),
         last_reply_at: at,
         unread_replies: 1,
+        unread_mentions: 2,
         post: post(id, "c", at),
         ..UserThread::default()
+    };
+    let beyond = |limit| {
+        let listed = posts::threads(conn, "t", false, limit).unwrap();
+        posts::unread_beyond(conn, "t", &listed).unwrap()
     };
     let listed = || -> Vec<String> {
         let threads = posts::threads(conn, "t", false, 10).unwrap();
@@ -588,22 +593,31 @@ fn unlisted_threads_are_kept_apart_until_their_page_comes() {
     };
     posts::upsert_threads(conn, "t", &[thread("a", 30)]).unwrap();
     let older = [thread("a", 30), thread("b", 20), thread("c", 10)];
-    posts::set_unlisted_threads(conn, "t", &older).unwrap();
+    posts::set_unlisted_threads(conn, "t", &older, true).unwrap();
     assert_eq!((listed(), unread().len()), (vec!["a".to_owned()], 3));
     assert!(posts::post(conn, "b").unwrap().is_none());
+    assert_eq!(beyond(10), [("b".to_owned(), 2), ("c".to_owned(), 2)]);
 
-    // An unfollow that the server refuses is undone.
+    // An unfollow that the server refuses is undone, and a read one is not
+    // listed either.
     posts::set_following(conn, "c", false).unwrap();
+    assert_eq!(unread(), ["a", "b"]);
     posts::set_following(conn, "c", true).unwrap();
-    assert_eq!(
-        (listed(), unread()),
-        (vec!["a".to_owned()], vec!["a".to_owned(), "b".to_owned()])
-    );
+    assert_eq!((listed(), unread().len()), (vec!["a".to_owned()], 3));
+    let mut read = thread("c", 10);
+    (read.unread_replies, read.unread_mentions) = (0, 0);
+    assert!(posts::update_unlisted_thread(conn, &read).unwrap());
+    assert!(!posts::update_unlisted_thread(conn, &thread("a", 30)).unwrap());
+    assert_eq!((listed(), unread().len()), (vec!["a".to_owned()], 2));
+    // An answer that is not whole takes none away.
+    posts::set_unlisted_threads(conn, "t", &[], false).unwrap();
+    assert_eq!(unread().len(), 2);
 
     posts::upsert_threads(conn, "t", &[thread("b", 20)]).unwrap();
-    posts::set_unlisted_threads(conn, "t", &[]).unwrap();
+    posts::set_unlisted_threads(conn, "t", &[], true).unwrap();
     assert_eq!(listed(), ["a", "b"]);
-    posts::set_unlisted_threads(conn, "t", &[thread("c", 10)]).unwrap();
+    assert_eq!((beyond(10), beyond(1)), (vec![], vec![("b".to_owned(), 2)]));
+    posts::set_unlisted_threads(conn, "t", &[thread("c", 10)], true).unwrap();
     posts::mark_team_threads_read(conn, "t", 40).unwrap();
     assert!(unread().is_empty());
 }
