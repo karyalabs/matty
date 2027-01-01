@@ -8352,8 +8352,8 @@ fn peek_posts(conn: &Db, channel_id: &str) -> Result<Vec<Post>, StoreError> {
     posts::posts_window(conn, channel_id, Window::Latest, PEEK_POSTS, roots_only)
 }
 
-/// Cached posts in `team_id`'s channels and in direct and group messages
-/// that hold any of `terms`, read as the notifications read them, newest
+/// Cached posts in `team_id`'s channels (every team's when it is empty) and
+/// in direct and group messages that hold any of `terms`, read as the notifications read them, newest
 /// first: Recent mentions offline.
 fn mentioning(
     conn: &Db,
@@ -8364,7 +8364,7 @@ fn mentioning(
 ) -> Result<Vec<Post>, StoreError> {
     posts::find(
         conn,
-        Some(team_id),
+        Some(team_id).filter(|id| !id.is_empty()),
         posts::Narrow::default(),
         skip,
         limit,

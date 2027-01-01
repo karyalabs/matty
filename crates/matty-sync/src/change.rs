@@ -1090,10 +1090,10 @@ pub enum Listing {
         /// The channel.
         channel_id: String,
     },
-    /// Recent posts mentioning the user in a team: an "or" search for the
-    /// user's mention keys.
+    /// Recent posts mentioning the user: an "or" search for the user's
+    /// mention keys.
     Mentions {
-        /// The team.
+        /// The team; empty for every team the user is on.
         team_id: String,
         /// The mention keys, space separated, such as `@ada ada deploy`; one
         /// of several words is in double quotes.

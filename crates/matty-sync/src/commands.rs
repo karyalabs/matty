@@ -23,6 +23,9 @@ pub const MOST_PEOPLE: usize = (PEOPLE_PAGES * PAGE) as usize;
 /// Saved posts and recent mentions show this many, newest first.
 pub const LISTING_PAGE: u32 = 60;
 
+/// How many [`PAGE`]s of saved posts the Saved listing loads.
+const SAVED_PAGES: u32 = 5;
+
 /// The unread digest's channels at most, and each one's first unread
 /// posts at most (#223).
 pub(crate) const DIGEST_CHANNELS: usize = 30;
@@ -869,7 +872,16 @@ pub(crate) async fn run(
                 let found: Result<_, ApiError> = async {
                     let list = match &listing {
                         crate::Listing::Saved => {
-                            client.saved_posts(&user_id, 0, LISTING_PAGE).await?
+                            let (client, user_id) = (&client, &user_id);
+                            let mut posts = pages(SAVED_PAGES, |page| async move {
+                                let list = client.saved_posts(user_id, page, PAGE).await?;
+                                Ok(list.ordered().cloned().collect())
+                            })
+                            .await?;
+                            posts.sort_by_key(|post: &matty_api::models::Post| {
+                                std::cmp::Reverse(post.create_at)
+                            });
+                            return Ok(posts);
                         }
                         crate::Listing::Pinned { channel_id } => {
                             client.pinned_posts(channel_id).await?
@@ -889,7 +901,12 @@ pub(crate) async fn run(
                             query.is_or_search = true;
                             query.page = *page;
                             query.per_page = LISTING_PAGE;
-                            client.search_posts(team_id, &query).await?.list
+                            let found = if team_id.is_empty() {
+                                client.search_posts_everywhere(&query).await
+                            } else {
+                                client.search_posts(team_id, &query).await
+                            };
+                            found?.list
                         }
                         crate::Listing::Unreads {
                             channel_ids,
