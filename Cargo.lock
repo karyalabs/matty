@@ -5251,7 +5251,6 @@ dependencies = [
  "base64 0.22.1",
  "block2 0.6.2",
  "dirs 6.0.0",
- "fast_image_resize",
  "fluent-bundle",
  "futures-lite",
  "getrandom 0.3.4",
@@ -5270,6 +5269,7 @@ dependencies = [
  "matty-markdown",
  "matty-model",
  "matty-notify",
+ "matty-shrink",
  "matty-spell",
  "matty-store",
  "matty-sync",
@@ -5398,6 +5398,13 @@ dependencies = [
  "web-sys",
  "windows 0.62.2",
  "zbus 6.12.0",
+]
+
+[[package]]
+name = "matty-shrink"
+version = "1.8.0"
+dependencies = [
+ "fast_image_resize",
 ]
 
 [[package]]

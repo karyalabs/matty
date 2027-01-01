@@ -343,6 +343,13 @@ impl Palette {
         }
     }
 
+    /// Closes for a dialog that a shortcut opened.
+    pub(crate) fn give_way(&self, window: &mut Window, cx: &mut App) {
+        if self.list.handle.is_open() {
+            self.list.close(window, cx);
+        }
+    }
+
     /// Opens on what the focused view can run now, then each of `groups`,
     /// menu commands under their heading. `first`, a selected message's and
     /// its channel's, come before all of it.

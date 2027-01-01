@@ -1199,3 +1199,46 @@ async fn after_any_bad_network_the_cache_is_what_the_server_has() {
         assert!(same, "seed {seed}: {:?}\n{}", differs(), log.join("\n"));
     }
 }
+
+/// The open channel's news is asked for before the account has loaded, and
+/// shows with it, though the page asked for after that is slow. What changes
+/// between that early page and the connection comes as ever.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_open_channels_news_does_not_wait_for_a_page_after_the_account() {
+    let town = Town::new(2).await;
+    let (me, unread) = ("/users/me$", "/channels/c001/posts/unread$");
+    let slow = |path: &str, answer: ResponseTemplate| {
+        let mock = wiremock::Mock::given(method("GET")).and(path_regex(path));
+        mock.respond_with(answer.set_delay(Duration::from_millis(600)))
+    };
+    let account = ok(json!({"id": ME, "username": "me"}));
+    slow(me, account).with_priority(1).mount(&town._api).await;
+    town.add(post("news", "c001", 2000));
+    town.add(post("deleted", "c001", 2001));
+    let page = list(town.channels.lock().unwrap()["c001"].clone().into_values());
+    wiremock::Mock::given(method("GET"))
+        .and(path_regex(unread))
+        .respond_with(page)
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&town._api)
+        .await;
+    let refused = ResponseTemplate::new(500);
+    slow(unread, refused)
+        .with_priority(2)
+        .mount(&town._api)
+        .await;
+
+    let (_sync, changes) = town.start(&["c001"]);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    town.delete("deleted", "c001", 2500);
+    town.add(post("later", "c001", 3000));
+    let asked = || async {
+        let requests = town._api.received_requests().await.unwrap();
+        let at = |r: &&Request| r.url.path().ends_with("/channels/c001/posts/unread");
+        requests.iter().filter(at).count()
+    };
+    assert_eq!(asked().await, 1, "before the account answered");
+    shows(&changes, "c001", &["c001-old", "news", "later"]).await;
+    assert_eq!(asked().await, 2, "and once more after it");
+}
