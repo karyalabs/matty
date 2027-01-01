@@ -160,8 +160,8 @@ that needs every suite. It has not run that way yet. To turn it on, a maintainer
 Settings, Rules, Rulesets, "default branches", ticks "Require merge queue" with
 the method "Squash and merge" and a status check timeout of 60 minutes, and saves. A
 merge then waits for After merge, 5 minutes as a rule and 10 on a busy day, and
-`gh pr merge --auto` enters the queue. Unticking it undoes it. The push to
-`after-merge.yml` can go then: it would test the same commit twice.
+`gh pr merge --auto` enters the queue. Unticking it undoes it. Keep the push in
+`after-merge.yml` all the same: a release needs that run.
 
 ## Not in CI
 
