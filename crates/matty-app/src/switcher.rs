@@ -342,11 +342,7 @@ impl Switcher {
             window,
             |this: &mut Self, _, event, window, cx| match event {
                 CommandEvent::Confirm(value) => this.pick(value, window, cx),
-                CommandEvent::Cancel => {
-                    this.list.handle.close(window, cx);
-                    this.forwarding = None;
-                    this.reset(window, cx);
-                }
+                CommandEvent::Cancel => this.cancel(window, cx),
                 CommandEvent::Query(query) => {
                     this.query = query.clone();
                     this.look(cx);
@@ -885,6 +881,19 @@ impl Switcher {
             state.set_placeholder(placeholder, window, cx)
         });
         self.open(window, cx);
+    }
+
+    fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.list.handle.close(window, cx);
+        self.forwarding = None;
+        self.reset(window, cx);
+    }
+
+    /// Closes for a dialog that a shortcut opened.
+    pub(crate) fn give_way(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.list.handle.is_open() {
+            self.cancel(window, cx);
+        }
     }
 
     fn reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {

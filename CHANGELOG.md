@@ -38,6 +38,7 @@ Fixed, Removed.
 - A message that deletes itself opens and goes on all your devices together.
 - **Recent mentions** lists the messages that mention you in all your teams, newest first. It only looked at the team you were in, and stopped after 60.
 - **Saved** holds your 1,000 newest saved messages. It stopped after 60.
+- A shortcut that opens a dialog, such as Ctrl+Shift+N, closes the command palette or the quick switcher when pressed in one. The dialog used to open behind it.
 
 ## [1.8.0] - 2027-01-01
 
