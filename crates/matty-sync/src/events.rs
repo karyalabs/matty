@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use matty_api::models::{Channel, Post, Preference, Status};
+use matty_api::models::{Post, Preference, Status};
 use matty_api::ws::WsEvent;
 use matty_store::sidebar::{self, NewPost};
 use matty_store::{StoreError, outbox, posts, unsent};
@@ -79,6 +79,8 @@ pub(crate) struct ReadAsks {
     /// someone else's post last arrived in it.
     viewed: std::collections::HashMap<String, web_time::Instant>,
     posted: std::collections::HashMap<String, web_time::Instant>,
+    /// How each channel's message count crosses with its posts' events.
+    pub(crate) totals: crate::totals::Totals,
 }
 
 impl ReadAsks {
@@ -195,18 +197,37 @@ pub(crate) fn apply(
     match event {
         WsEvent::Posted(posted) => {
             let post = posted.post;
-            // Already stored: a duplicate, or `post_edited` got here first.
-            if posts::exists(conn, &post.id)? {
-                return Ok(());
+            let stored = posts::exists(conn, &post.id)?;
+            if stored {
+                // A duplicate, or `post_edited` got here first. But not when
+                // the channel has no post this new: then only a page of its
+                // posts brought this one, which no count has yet, unless
+                // it was read or deleted since.
+                let only_loaded = sidebar::channel(conn, &post.channel_id)?
+                    .is_some_and(|channel| channel.last_post_at < post.create_at);
+                let deleted = posts::post(conn, &post.id)?.is_some_and(|post| post.delete_at > 0);
+                let read = match me {
+                    Some(me) => sidebar::channel_member(conn, &post.channel_id, me)?
+                        .is_some_and(|member| member.last_viewed_at >= post.create_at),
+                    None => false,
+                };
+                if !only_loaded || deleted || read {
+                    return Ok(());
+                }
             }
             let mentions_me = me.is_some_and(|me| posted.mentions.iter().any(|id| id == me));
             // Before `new_post`, which takes a send of our own off the outbox.
             let sent_here = outbox::get(conn, &post.pending_post_id)?.is_some();
-            new_post(conn, &post, me, mentions_me, dirty, fetches, asks)?;
+            if stored {
+                count_new(conn, &post, me, mentions_me, fetches, asks)?;
+                touch_channel(conn, &post.channel_id, dirty)?;
+            } else {
+                new_post(conn, &post, me, mentions_me, dirty, fetches, asks)?;
+            }
             // A webhook or the server may post under the user's name too.
             let written =
                 !matty_model::authors::from_webhook(&post) && !post.kind.starts_with("system_");
-            if me.is_some_and(|me| post.user_id == me) && written && !sent_here {
+            if me.is_some_and(|me| post.user_id == me) && written && !sent_here && !stored {
                 dirty
                     .direct
                     .push(ChangeSet::SentElsewhere(Arc::new(post.clone())));
@@ -389,7 +410,7 @@ pub(crate) fn apply(
         | WsEvent::GroupAdded { channel_id, .. } => fetches.push(Fetch::Channel(channel_id)),
         WsEvent::ChannelUpdated(channel) => {
             let mut channel = *channel;
-            keep_counts(conn, &mut channel)?;
+            asks.totals.complete(conn, &mut channel)?;
             if sidebar::upsert_channels(conn, std::slice::from_ref(&channel))? {
                 dirty.all_teams = true;
             }
@@ -738,6 +759,22 @@ fn new_post(
         posts::add_replies(conn, &post.root_id, 1)?;
         posts::note_reply(conn, &post.root_id, &post.user_id, post.create_at)?;
     }
+    count_new(conn, post, me, mentions_me, fetches, asks)?;
+    touch_channel(conn, &post.channel_id, dirty)?;
+    touch_posts(post, dirty);
+    Ok(())
+}
+
+/// Counts a new post in its channel and for the user.
+fn count_new(
+    conn: &Connection,
+    post: &Post,
+    me: Option<&str>,
+    mentions_me: bool,
+    fetches: &mut Vec<Fetch>,
+    asks: &mut ReadAsks,
+) -> Result<(), StoreError> {
+    let is_root = post.root_id.is_empty();
     if let Some(me) = me {
         // The server counts a mention before it sends the post's event. A
         // membership it changed at or after the post may hold the mention
@@ -760,6 +797,11 @@ fn new_post(
                 ask_membership(asks, &post.channel_id, fetches);
             }
         }
+        // An answer may have brought the count with this post in it.
+        let uncounted = !matty_model::joins::counts_as_message(post)
+            || asks
+                .totals
+                .arrived(&post.channel_id, post.create_at, is_root);
         let counted = sidebar::count_post(
             conn,
             &post.channel_id,
@@ -768,6 +810,7 @@ fn new_post(
                 create_at: post.create_at,
                 is_root,
                 by_me: post.user_id == me,
+                sent_here: false,
                 mentions_me,
                 urgent: mentions_me
                     && post
@@ -775,7 +818,7 @@ fn new_post(
                         .priority
                         .as_ref()
                         .is_some_and(matty_api::models::PostPriority::is_urgent),
-                uncounted: !matty_model::joins::counts_as_message(post),
+                uncounted,
             },
         )?;
         if !counted {
@@ -786,8 +829,6 @@ fn new_post(
             ask_membership(asks, &post.channel_id, fetches);
         }
     }
-    touch_channel(conn, &post.channel_id, dirty)?;
-    touch_posts(post, dirty);
     Ok(())
 }
 
@@ -838,19 +879,6 @@ pub(crate) fn order_teams(
         let ids: Vec<String> = ids.map(str::to_owned).collect();
         sidebar::set_team_order(conn, &ids)?;
         dirty.unreads = true;
-    }
-    Ok(())
-}
-
-/// Keeps the counts events have moved in a channel from the server, which
-/// may be from before them. They only go up.
-pub(crate) fn keep_counts(conn: &Connection, channel: &mut Channel) -> Result<(), StoreError> {
-    if let Some(cached) = sidebar::channel(conn, &channel.id)? {
-        channel.total_msg_count = channel.total_msg_count.max(cached.total_msg_count);
-        channel.total_msg_count_root = channel
-            .total_msg_count_root
-            .max(cached.total_msg_count_root);
-        channel.last_post_at = channel.last_post_at.max(cached.last_post_at);
     }
     Ok(())
 }

@@ -17,7 +17,7 @@ use matty_store::sidebar;
 use matty_store::{Store, posts};
 use matty_sync::{ChangeSet, Command};
 
-fn post(id: &str, channel: &str, root: &str, user: &str, at: i64) -> Post {
+pub(crate) fn post(id: &str, channel: &str, root: &str, user: &str, at: i64) -> Post {
     Post {
         id: id.into(),
         channel_id: channel.into(),
@@ -131,7 +131,7 @@ fn event(event: WsEvent) -> Command {
     Command::Event(Box::new(event))
 }
 
-fn posted(post: Post, mentions: &[&str]) -> Command {
+pub(crate) fn posted(post: Post, mentions: &[&str]) -> Command {
     event(WsEvent::Posted(Box::new(Posted {
         post,
         mentions: mentions.iter().map(|m| (*m).to_owned()).collect(),
@@ -312,6 +312,18 @@ async fn my_own_post_counts_as_read() {
     assert_eq!(unreads(&store, "c1", UnreadMode::AllPosts), (0, 0));
     let channel = sidebar::channel(store.conn(), "c1").unwrap().unwrap();
     assert_eq!((channel.total_msg_count, channel.last_post_at), (3, 20));
+}
+
+/// A page of the channel's posts can bring a post before its event does. It
+/// is still counted and told of, once.
+#[tokio::test]
+async fn a_post_loaded_before_its_event_still_counts() {
+    // The cache has `r1`, newer than the channel's last post.
+    let r1 = || posted(post("r1", "c1", "", "u2", 10), &[ME]);
+    let (seen, store, _dir) = run(vec![r1(), r1()]).await;
+    assert_eq!(unreads(&store, "c1", UnreadMode::AllPosts), (1, 1));
+    let arrived = seen.iter().filter(|c| matches!(c, ChangeSet::Arrived(_)));
+    assert_eq!(arrived.count(), 1);
 }
 
 #[tokio::test]
@@ -1667,4 +1679,97 @@ async fn a_new_channel_whose_membership_failed_is_asked_for_again() {
         assert!(until(asked).await, "asked fewer than {count} times");
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
+}
+
+/// The server's word on `c1`.
+fn channel_updated(total: i64, last: i64, update_at: i64) -> Command {
+    event(WsEvent::ChannelUpdated(Box::new(Channel {
+        id: "c1".into(),
+        team_id: "t1".into(),
+        kind: "O".into(),
+        name: "c1".into(),
+        display_name: "c1".into(),
+        total_msg_count: total,
+        total_msg_count_root: total,
+        last_post_at: last,
+        update_at,
+        ..Channel::default()
+    })))
+}
+
+/// What is unread in `c1`, and how many posts were told of.
+fn told(seen: &[ChangeSet], store: &Store) -> ((i64, i64), usize) {
+    (
+        unreads(store, "c1", UnreadMode::AllPosts),
+        seen.iter()
+            .filter(|c| matches!(c, ChangeSet::Arrived(_)))
+            .count(),
+    )
+}
+
+/// A page brought r1, the user read the channel, then r1's event comes.
+#[tokio::test]
+async fn a_post_read_before_its_event_stays_read() {
+    let view = Command::ViewChannel {
+        channel_id: "c1".into(),
+        prev_channel_id: String::new(),
+    };
+    let (seen, store, _d) = run(vec![view, posted(post("r1", "c1", "", "u2", 10), &[ME])]).await;
+    assert_eq!(told(&seen, &store), ((0, 0), 0));
+}
+
+/// The same, with the server's own view event before the post's.
+#[tokio::test]
+async fn a_post_read_elsewhere_before_its_event_stays_read() {
+    let view = event(WsEvent::MultipleChannelsViewed {
+        channel_times: [("c1".to_owned(), 11)].into(),
+    });
+    let (seen, store, _d) = run(vec![view, posted(post("r1", "c1", "", "u2", 10), &[ME])]).await;
+    assert_eq!(told(&seen, &store), ((0, 0), 0));
+}
+
+/// A catch-up brought r1 already deleted, then its event comes.
+#[tokio::test]
+async fn a_post_deleted_before_its_event_is_not_told_of() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = cache(dir.path(), ME);
+    let store = Store::open(&path).unwrap();
+    posts::mark_deleted(store.conn(), "r1", 15).unwrap();
+    let sync = matty_sync::spawn(store).unwrap();
+    let changes = sync.subscribe();
+    sync.send(posted(post("r1", "c1", "", "u2", 10), &[ME]));
+    drop(sync);
+    let mut seen = Vec::new();
+    while let Ok(change) = changes.recv().await {
+        seen.push(change);
+    }
+    let store = Store::open(&path).unwrap();
+    assert_eq!(told(&seen, &store).1, 0);
+}
+
+/// An answer older than the cached channel is not stored, but noted.
+#[tokio::test]
+async fn an_answer_that_is_not_stored_counts_no_post() {
+    let (seen, store, _d) = run(vec![
+        channel_updated(2, 10, 100),
+        channel_updated(3, 20, 50),
+        posted(post("p", "c1", "", "u2", 20), &[]),
+    ])
+    .await;
+    assert_eq!(told(&seen, &store), ((1, 0), 1));
+}
+
+/// An answer that is not stored must not forget a post either.
+#[tokio::test]
+async fn an_answer_that_is_not_stored_forgets_no_post() {
+    let (_, store, _d) = run(vec![
+        channel_updated(2, 10, 100),
+        posted(post("p", "c1", "", "u2", 30), &[]),
+        channel_updated(4, 30, 50),
+        channel_updated(3, 25, 100),
+        posted(post("q", "c1", "", "u2", 25), &[]),
+    ])
+    .await;
+    let got = unreads(&store, "c1", UnreadMode::AllPosts);
+    assert_eq!(got, (2, 0));
 }
