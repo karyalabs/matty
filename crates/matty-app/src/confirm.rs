@@ -5,6 +5,7 @@ use gpui_kit::base::AlertDialog;
 use gpui_kit::{AnyElement, App, Context, ElementId, ParentElement as _, SharedString, Window};
 
 use crate::style::{actions_row, id};
+use crate::t;
 use crate::ui::{
     alert_dialog::{alert_dialog_action, alert_dialog_cancel, alert_dialog_with},
     button::ButtonVariant,
@@ -24,8 +25,9 @@ pub(crate) struct Confirm {
     pub name: Option<SharedString>,
     pub title: SharedString,
     pub detail: SharedString,
-    /// Cancel's label; without one there is only the action.
-    pub cancel: SharedString,
+    /// The way out's label, where it is not "Cancel". An empty one leaves
+    /// only the action.
+    pub cancel: Option<SharedString>,
     pub action: SharedString,
     /// The action's id, where it is not `{id}.confirm`.
     pub action_id: Option<&'static str>,
@@ -51,6 +53,7 @@ impl Confirm {
             let action_id = self
                 .action_id
                 .map_or_else(|| part("confirm"), ElementId::from);
+            let cancel = self.cancel.unwrap_or_else(|| t!("word-cancel"));
             let name = self.name.unwrap_or_else(|| self.title.clone());
             dialog_popup(part("popup"), name, cx)
                 .child(dialog_title(part("title"), cx).child(self.title))
@@ -62,8 +65,8 @@ impl Confirm {
                 .child(
                     actions_row(UiTheme::read(cx))
                         .children(
-                            (!self.cancel.is_empty())
-                                .then(|| alert_dialog_cancel(part("cancel")).label(self.cancel)),
+                            (!cancel.is_empty())
+                                .then(|| alert_dialog_cancel(part("cancel")).label(cancel)),
                         )
                         .children(self.other)
                         .child(

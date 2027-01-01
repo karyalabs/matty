@@ -162,7 +162,7 @@ impl Render for WelcomeView {
                         },
                     )),
                 )
-                .child(primary("welcome.done", t!("welcome-done")).on_click(closes(&self.handle))),
+                .child(primary("welcome.done", t!("word-done")).on_click(closes(&self.handle))),
         )
     }
 }

@@ -1,7 +1,6 @@
 ## The main window: the connection banner, notices, split view and logs.
 
 # Buttons of a notice in the corner.
-notice-retry = Retry
 notice-dismiss = Dismiss
 
 banner-reconnecting = Connection lost. Reconnecting…
@@ -9,6 +8,10 @@ banner-reconnecting-again = Connection lost. Reconnecting (attempt { $attempt })
 banner-offline = You're offline. Matty shows what it has and sends when you're back.
 banner-demo-browser = This is a demo workspace with sample data. Nothing you do here leaves your browser.
 banner-demo-device = This is a demo workspace with sample data. Nothing you do here leaves this device.
+banner-connect = Connect your server
+banner-retry = Retry now
+# The button on the server's own announcement.
+banner-announcement-close = Close announcement
 
 # What a screen reader calls the two when they slide over a narrow window.
 window-sidebar = Sidebar

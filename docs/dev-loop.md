@@ -1,7 +1,8 @@
 # A fast development loop
 
-Run `python3 scripts/prepare-gpui.py` first, and again after pulling: until it
-has, every Cargo command fails.
+`scripts/dev` prepares everything by itself. Before using Cargo directly, run
+`python3 scripts/prepare-gpui.py`, and again after pulling: until it has, every
+Cargo command fails. After a pull it writes only the GPUI files that changed.
 
 | To | Run |
 | --- | --- |

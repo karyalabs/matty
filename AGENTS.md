@@ -16,8 +16,8 @@ python3 scripts/prepare-gpui.py   # always first, and again after pulling
 ```
 
 `prepare-gpui.py` writes the patched GPUI and a few patched crates into the
-ignored `vendor/`. Until it has run, every Cargo command fails. If it says
-GPUI changed, move `vendor/gpui` aside and run it again.
+ignored `vendor/`. Until it has run, every Cargo command fails. It stops if
+`vendor/gpui` holds edits of yours, and says what to do with them.
 On macOS without Xcode's Metal toolchain, add `--features matty/runtime_shaders`.
 
 ## Commands
@@ -105,8 +105,8 @@ the part you need.
 - **A message's picture is drawn through `decoded_images::source`**, never
   `ImageSource::Image`, which GPUI keeps in memory for good.
 - **Text a user reads goes through `t!`** and a `.ftl` file. `// i18n-ignore`
-  marks a name shown as it is. Import it as `use crate::t;`: the test that
-  looks for forgotten words reads only files with that line.
+  marks a name shown as it is. A test reads every file of `matty-app` for
+  forgotten words, but for those its list `NOT_SHOWN` names (`i18n.rs`).
 - **Rows can run from right to left**: `.mirror_row(theme.direction)`, then
   `justify_reading_start` and not `justify_start`, which is always the left edge.
 - **Tokens and message text never reach a log message**; log fields that hold

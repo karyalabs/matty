@@ -76,6 +76,10 @@ Future<bool> removePicture({required String account}) =>
 Future<void> changeMyNotify({required MyNotifyChange change}) =>
     RustLib.instance.api.crateApiYouChangeMyNotify(change: change);
 
+/// Lets others see when the user was last online, or keeps it from them.
+Future<void> shareLastOnline({required bool on_}) =>
+    RustLib.instance.api.crateApiYouShareLastOnline(on_: on_);
+
 /// Has the server send the user a test notification, as a direct message from
 /// its system bot.
 Future<void> sendTestNotification() =>

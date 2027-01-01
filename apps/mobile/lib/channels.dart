@@ -775,6 +775,8 @@ class const PersonHead(final PersonRow person, {super.key}) extends StatelessWid
             textAlign: .center,
             style: quiet,
           ),
+          if (Moment(person.lastOnline) case final last when last.ms > 0)
+            Text('Last online ${last.ago(context)}', textAlign: .center, style: quiet),
         ],
       ),
     );

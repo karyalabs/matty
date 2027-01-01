@@ -165,12 +165,16 @@ impl ClockFormat {
         match self {
             Self::TwentyFourHour => format!("{hour:02}:{minute:02}"),
             Self::TwelveHour => {
-                let suffix = if hour < 12 { "AM" } else { "PM" };
-                let hour = match hour % 12 {
+                let shown = match hour % 12 {
                     0 => 12,
                     hour => hour,
                 };
-                format!("{hour}:{minute:02} {suffix}")
+                let time = format!("{shown}:{minute:02}");
+                if hour < 12 {
+                    crate::t!("time-am", time = time).to_string()
+                } else {
+                    crate::t!("time-pm", time = time).to_string()
+                }
             }
         }
     }
@@ -1655,7 +1659,7 @@ pub enum Loaded {
 pub fn default_path() -> Option<PathBuf> {
     // On the web this names the `localStorage` entry instead.
     #[cfg(target_family = "wasm")]
-    return Some(PathBuf::from("Matty/settings.json"));
+    return Some(PathBuf::from("Matty/settings.json")); // i18n-ignore: a path
     #[cfg(not(target_family = "wasm"))]
     dirs::config_dir().map(|dir| dir.join("Matty").join("settings.json"))
 }
@@ -1875,7 +1879,8 @@ pub fn save(path: &Path, settings: &Settings) -> io::Result<()> {
 #[cfg(not(target_family = "wasm"))]
 fn save_file(path: &Path, settings: &Settings) -> io::Result<()> {
     let dir = path.parent().ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidInput, "settings path has no parent")
+        let text = "settings path has no parent"; // i18n-ignore: a log message
+        io::Error::new(io::ErrorKind::InvalidInput, text)
     })?;
     std::fs::create_dir_all(dir)?;
     let json = serde_json::to_vec_pretty(settings).map_err(io::Error::other)?;

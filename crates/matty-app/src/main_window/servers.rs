@@ -49,8 +49,7 @@ pub(super) fn secret_dialog(
         host: Some(format!("{id}.dialog").into()),
         title: t!("prefs-server-secret-title", server = server),
         detail: t!("prefs-server-secret-detail"),
-        cancel: t!("prefs-cancel"),
-        action: t!("prefs-server-secret-save"),
+        action: t!("word-save"),
         ..Default::default()
     };
     field_dialog(

@@ -25,8 +25,8 @@ use crate::menu_commands::{self, Recording};
 use crate::settings::{ClockFormat, STATUS_PRESETS_MAX, StatusPreset};
 use crate::sidebar::Presence;
 use crate::style::{
-    self, Palette, TypeStyleExt as _, actions_row, closes, ghost, ghost_icon, metrics, muted_icon,
-    one_line, outline, primary, row, scaled,
+    self, Palette, TypeStyleExt as _, actions_row, cancel, ghost, ghost_icon, metrics, muted_icon,
+    one_line, primary, row, scaled,
 };
 use crate::ui::checkbox::Checkbox;
 use crate::ui::date_time_picker::{DateTimeEvent, DateTimeState};
@@ -715,12 +715,9 @@ impl AccountView {
             )
             .child(
                 actions_row(&theme)
+                    .child(cancel("account.dnd.custom.cancel", &self.custom))
                     .child(
-                        outline("account.dnd.custom.cancel", t!("account-cancel"))
-                            .on_click(closes(&self.custom)),
-                    )
-                    .child(
-                        primary("account.dnd.custom.save", t!("account-done"))
+                        primary("account.dnd.custom.save", t!("word-done"))
                             .disabled(end.is_none())
                             .on_click(cx.listener(|this, _, window, cx| {
                                 if let Some(end) = this.custom_end(cx) {
@@ -1074,12 +1071,9 @@ impl AccountView {
                             ),
                         )
                     })
+                    .child(cancel("account.status.cancel", &self.status))
                     .child(
-                        outline("account.status.cancel", t!("account-cancel"))
-                            .on_click(closes(&self.status)),
-                    )
-                    .child(
-                        primary("account.status.save", t!("account-done"))
+                        primary("account.status.save", t!("word-done"))
                             .disabled(picks_date && picked_end.is_none())
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.save_status(window, cx);
@@ -1100,7 +1094,6 @@ impl AccountView {
             name: Some(t!("account-sign-out")),
             title: sign_out_title(cx),
             detail: t!("account-sign-out-hint"),
-            cancel: t!("account-cancel"),
             action: t!("account-sign-out"),
             destructive: true,
             ..Default::default()

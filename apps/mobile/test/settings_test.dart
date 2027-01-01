@@ -306,6 +306,42 @@ void main() {
     await stop(tester);
   });
 
+  testWidgets('emails, highlights and replies without threads are settings too', (tester) async {
+    await begin(tester);
+    server
+      ..threadsHere = 'always_off'
+      ..license = 'professional'
+      ..config.addAll({'SendEmailNotifications': 'true', 'EnableEmailBatching': 'true'})
+      ..settings = {'push': 'mention', 'mention_keys': ''}
+      ..say('bea', 'design', 'The incident is over.');
+    await enter(tester);
+    await tester.tap(find.text('You'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Notifications'));
+    await waitFor(tester, () => shows('Notify me about'));
+    await tester.tap(find.text('Replies'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Threads I start'));
+    await waitFor(tester, () => server.settings!['comments'] == 'root');
+    await reveal(tester, 'How often to email me');
+    await tester.tap(find.text('How often to email me'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Once an hour'));
+    await waitFor(tester, () => server.preferences[('notifications', 'email_interval')] == '3600');
+    await waitFor(tester, () => core.me!.notify.emailEvery == .hour);
+    await reveal(tester, 'Words to highlight');
+    await tester.tap(find.text('Words to highlight'));
+    await tester.pumpAndSettle();
+    await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+    await tester.enterText(find.byType(TextField), 'incident, outage');
+    await tester.tap(find.byTooltip('Add word'));
+    await waitFor(tester, () => shows('incident') && shows('outage'));
+    await tester.tap(find.byTooltip('Remove outage'));
+    await waitFor(tester, () => server.settings!['highlight_keys'] == 'incident');
+    expect(server.settings!['mention_keys'], '');
+    await stop(tester);
+  });
+
   testWidgets('a problem is reported with the versions, and nothing of the server', (tester) async {
     final opened = <String>[];
     UrlLauncherPlatform.instance = Launcher(opened.add);
@@ -404,7 +440,9 @@ void main() {
     for (final label in [
       'Show names as',
       'Clock',
+      'Share when I was last online',
       'Collapsed reply threads',
+      'Open unread channels at',
       'Website link previews',
       'Collapse link previews',
       'Emoticons as emoji',

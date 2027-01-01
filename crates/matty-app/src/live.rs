@@ -489,7 +489,7 @@ pub enum RefusedIn {
 impl RefusedIn {
     pub fn of(action: &str) -> Option<Self> {
         Some(match action {
-            "list integrations"
+            "list integrations" // i18n-ignore: an action key
             | "create a webhook"
             | "change a webhook"
             | "delete a webhook"
@@ -510,12 +510,12 @@ impl RefusedIn {
             | "change an OAuth connection"
             | "delete an OAuth connection"
             | "validate an OAuth connection" => Self::Integrations,
-            "list your access tokens"
+            "list your access tokens" // i18n-ignore: an action key
             | "create an access token"
             | "turn on an access token"
             | "turn off an access token"
             | "delete an access token" => Self::AccessTokens,
-            "set up multi-factor authentication"
+            "set up multi-factor authentication" // i18n-ignore: an action key
             | "turn on multi-factor authentication"
             | "turn off multi-factor authentication" => Self::Mfa,
             "deactivate your account" => Self::Deactivate,
@@ -1463,7 +1463,7 @@ impl Live {
                     .map(|(_, job)| job.name.clone())
             })
             .or_else(|| self.file_name(file_id))
-            .unwrap_or_else(|| "Attachment".to_owned());
+            .unwrap_or_else(|| t!("attachments-unnamed").to_string());
         let source = match self.thumbnails.get(file_id) {
             Some(image) => UploadSource::Image(image.clone()),
             None => UploadSource::Path(PathBuf::new()),
@@ -3575,7 +3575,7 @@ impl Live {
             _ => root.channel_id.clone(),
         };
         if gone {
-            root_shown.author = "System".into();
+            root_shown.author = t!("author-system");
             // Deleted while the thread was open, rather than by a policy.
             root_shown.body = if root.delete_at != 0 {
                 t!("pane-root-deleted")
@@ -4439,7 +4439,7 @@ impl Live {
             .and_then(|to| matty_model::links::sent_to(&to, self.server_url()))
             .map(Into::into);
         if applied.offline {
-            update.offline_refused = Some("run action");
+            update.offline_refused = Some("run action"); // i18n-ignore: an offline key
         }
     }
 
@@ -4939,7 +4939,7 @@ impl Live {
                 if matches!(
                     failure.action(),
                     Some(
-                        "load saved messages"
+                        "load saved messages" // i18n-ignore: an action key
                             | "load pinned messages"
                             | "load recent mentions"
                             | "load unread messages"
@@ -5645,7 +5645,7 @@ impl Live {
                 self.site_name = capabilities
                     .site_name
                     .clone()
-                    .unwrap_or_else(|| "Mattermost".to_owned())
+                    .unwrap_or_else(|| "Mattermost".to_owned()) // i18n-ignore: product name
                     .into();
                 self.site_url = capabilities.site_url.clone().map(Into::into);
                 // The official client checks on every start; so does this,
@@ -6229,7 +6229,7 @@ pub async fn check_server(
             }))
         }
         Ok(Err(error)) => Err(CheckFailure::Message(probe_error(&address, &error))),
-        Err(_) => Err(CheckFailure::Message(STOPPED.into())),
+        Err(_) => Err(CheckFailure::Message(t!("login-no-thread").to_string())),
     }
 }
 
@@ -6266,7 +6266,7 @@ fn signed_in(
 ) -> Result<SignedIn, SignInFailure> {
     match answer {
         Some(answer) => answer.map_err(|error| sign_in_error(url, with, &error)),
-        None => Err(SignInFailure::Message(STOPPED.into())),
+        None => Err(SignInFailure::Message(t!("login-no-thread"))),
     }
 }
 
@@ -6350,8 +6350,6 @@ type ThreadList = (
     bool,
     bool,
 );
-
-const STOPPED: &str = "Matty could not start its network thread. Quit and open it again.";
 
 /// What the sign-in card offers for the server at `server`.
 pub fn methods(
@@ -6482,19 +6480,14 @@ fn probe_error(url: &str, error: &ProbeError) -> String {
         ProbeError::Ping(error) | ProbeError::Config(error) if having_trouble(error) => {
             t!("login-server-trouble", server = url_host(url)).to_string()
         }
-        ProbeError::Ping(ApiError::Server { .. } | ApiError::Decode(_)) => format!(
-            "{} answered, but it is not a Mattermost server. Check the address.",
-            url_host(url)
-        ),
+        ProbeError::Ping(ApiError::Server { .. } | ApiError::Decode(_)) => {
+            t!("login-not-mattermost", server = url_host(url)).to_string()
+        }
         ProbeError::Ping(error) => server_error(url, error),
-        ProbeError::Unhealthy(_) => format!(
-            "The Mattermost server at {} says it is not working right now. Try again later or ask its administrator.",
-            url_host(url)
-        ),
-        ProbeError::Config(ApiError::Server { .. } | ApiError::Decode(_)) => format!(
-            "The Mattermost server at {} did not share its sign-in settings. Try again or ask its administrator.",
-            url_host(url)
-        ),
+        ProbeError::Unhealthy(_) => t!("login-unhealthy", server = url_host(url)).to_string(),
+        ProbeError::Config(ApiError::Server { .. } | ApiError::Decode(_)) => {
+            t!("login-no-config", server = url_host(url)).to_string()
+        }
         ProbeError::Config(error) => server_error(url, error),
     }
 }
@@ -6526,20 +6519,13 @@ fn server_error(url: &str, error: &ApiError) -> String {
         // Already one sentence for a person, naming what is wrong with the
         // certificate (`matty_api::error::describe_tls`).
         ApiError::Tls(text) => text.clone(),
-        ApiError::Timeout => format!(
-            "{} did not answer in time. Check the address and try again.",
-            url_host(url)
-        ),
-        ApiError::Redirected { location } if location.contains("://") => format!(
-            "That address sends Matty to {}. Enter that address instead.",
-            redirect_target(location)
-        ),
-        ApiError::InvalidUrl(_) => "That does not look like a server address.".into(),
+        ApiError::Timeout => t!("login-timeout", server = url_host(url)).to_string(),
+        ApiError::Redirected { location } if location.contains("://") => {
+            t!("login-redirected", address = redirect_target(location)).to_string()
+        }
+        ApiError::InvalidUrl(_) => t!("login-address-invalid").to_string(),
         ApiError::Network(_) => unreachable_server(url, crate::site::origin().as_deref()),
-        _ => format!(
-            "Can't reach {}. Check the address and your connection.",
-            url_host(url)
-        ),
+        _ => t!("login-unreachable-address", server = url_host(url)).to_string(),
     }
 }
 
@@ -6555,7 +6541,7 @@ fn unreachable_server(url: &str, page: Option<&str>) -> String {
         Some(page) if origin_of(url).as_deref() != Some(page) => {
             crate::t!("login-unreachable-web", server = server, origin = page).to_string()
         }
-        _ => format!("Can't reach {server}. Check the address and your connection."),
+        _ => t!("login-unreachable-address", server = server).to_string(),
     }
 }
 
@@ -6621,24 +6607,16 @@ fn sign_in_error(url: &str, with: SignInWith, error: &ApiError) -> SignInFailure
                 "api.user.check_user_login_attempts.too_many.app_error"
                 | "api.user.check_user_login_attempts.too_many_ldap.app_error",
             ),
-        ) => "This account is locked after too many failed attempts. Reset your password or ask your server's administrator to unlock it.".into(),
-        (_, Some("api.user.login.inactive.app_error")) => {
-            "This account is deactivated. Ask your server's administrator to reactivate it.".into()
-        }
-        (_, Some("api.user.login.not_verified.app_error")) => {
-            "Verify your email address first, with the link the server sent you.".into()
-        }
+        ) => t!("login-locked").to_string(),
+        (_, Some("api.user.login.inactive.app_error")) => t!("login-deactivated").to_string(),
+        (_, Some("api.user.login.not_verified.app_error")) => t!("login-not-verified").to_string(),
         (ApiError::Server { status: 401, .. }, id)
             if !matches!(with, SignInWith::Password | SignInWith::Ldap)
                 || id.is_none_or(wrong_credentials) =>
         {
             return match with {
-                SignInWith::Password => {
-                    SignInFailure::WrongPassword(t!("login-wrong-password"))
-                }
-                SignInWith::Ldap => {
-                    SignInFailure::WrongPassword(t!("login-wrong-password-ldap"))
-                }
+                SignInWith::Password => SignInFailure::WrongPassword(t!("login-wrong-password")),
+                SignInWith::Ldap => SignInFailure::WrongPassword(t!("login-wrong-password-ldap")),
                 SignInWith::Token => SignInFailure::BadToken(t!("login-token-refused")),
                 SignInWith::Browser => SignInFailure::Message(t!("login-browser-refused")),
             };
@@ -6648,15 +6626,11 @@ fn sign_in_error(url: &str, with: SignInWith, error: &ApiError) -> SignInFailure
         }
         // A Mattermost error says it in its own words, also with a 403.
         (ApiError::Server { message, .. }, Some(_)) if !message.is_empty() => message.clone(),
-        (ApiError::RateLimited, _) => {
-            t!("login-too-many").to_string()
-        }
+        (ApiError::RateLimited, _) => t!("login-too-many").to_string(),
         (ApiError::Network(_) | ApiError::Timeout, _) => {
             t!("login-unreachable", server = url_host(url)).to_string()
         }
-        (ApiError::Server { .. }, None) => {
-            t!("login-refused", server = url_host(url)).to_string()
-        }
+        (ApiError::Server { .. }, None) => t!("login-refused", server = url_host(url)).to_string(),
         (ApiError::Decode(what), _) if what == matty_api::NO_SESSION_TOKEN => {
             session_not_shown(url, crate::site::origin().as_deref())
         }

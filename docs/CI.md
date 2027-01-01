@@ -54,7 +54,10 @@ inside `check` ([release-pipeline.md](release-pipeline.md)).
 Pull requests from this repository, master and the nightly run use Karya's
 machines ([self-hosted-runners.md](self-hosted-runners.md)): macOS on the
 Mac mini's `karya-ci-macos` runners, which run as a separate `ci` user,
-and Linux on the OVH box (`KARYA_LINUX_RUNNER`). They keep `target/` warm
+and Linux on the OVH box (`KARYA_LINUX_RUNNER`), except for a pull request's
+`linux` job. That one runs on GitHub's machines: on ours it took 50 seconds, but
+waited up to half an hour behind the web build and the Linux tests of other
+merges. They keep `target/` warm
 between jobs, and `check.yml` and the nightly tests build incrementally
 there (`CARGO_INCREMENTAL`). Pull requests from forks run every job on GitHub's machines,
 so outside code never runs on ours; GitHub still asks a maintainer to

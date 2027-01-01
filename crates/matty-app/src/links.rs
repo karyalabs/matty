@@ -1073,7 +1073,6 @@ pub(crate) fn join_dialog(offer: Option<&JoinOffer>) -> Confirm {
         name: Some(t!("link-join")),
         title,
         detail: what,
-        cancel: t!("link-join-cancel"),
         action: t!("link-join"),
         ..Default::default()
     }

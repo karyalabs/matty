@@ -5212,13 +5212,21 @@ impl Engine {
             Loaded::Since {
                 channel_id,
                 posts: list,
+                since,
                 newest,
                 gap,
             } => {
                 self.channel_loaded(&channel_id, dirty);
                 let tx = self.store.write()?;
+                count_missed_replies(&tx, &list, since)?;
                 for change in list.changes() {
                     match change {
+                        PostChange::Upsert(post) if post.update_at <= since => {
+                            if let Some(post) = missed(&tx, post, since)? {
+                                events::touch_thread_list(&tx, &post.id, &post.root_id, dirty)?;
+                                posts::insert_posts(&tx, &[post])?;
+                            }
+                        }
                         PostChange::Upsert(post) => {
                             events::touch_thread_list(&tx, &post.id, &post.root_id, dirty)?;
                             posts::insert_posts(&tx, std::slice::from_ref(post))?;
@@ -7012,6 +7020,64 @@ fn first_page(conn: &Db, catch_ups: &mut CatchUps, channel_id: &str) {
     if matches!(since(conn, &posts::channel_since_key(channel_id)), Ok(None)) {
         catch_ups.ask(channel_id);
     }
+}
+
+/// Counts the replies that were missed, and those whose delete was, in an
+/// answer's posts from before `since`. A root that comes with a later change
+/// brings its own count, so this is done before any is stored.
+fn count_missed_replies(
+    conn: &Db,
+    list: &matty_api::models::PostList,
+    since: i64,
+) -> Result<(), StoreError> {
+    let replies = |post: &&Post| post.update_at <= since && !post.root_id.is_empty();
+    for post in list.posts.values().filter(replies) {
+        let root = posts::post(conn, &post.root_id)?;
+        if root.is_none_or(|root| root.update_at >= post.update_at) {
+            // The server sent its count after this reply or delete.
+            continue;
+        }
+        match posts::post(conn, &post.id)? {
+            None if !post.is_deleted() && recent(post, since) => {
+                posts::add_replies(conn, &post.root_id, 1)?;
+                posts::note_reply(conn, &post.root_id, &post.user_id, post.create_at)?;
+            }
+            Some(held) if post.is_deleted() && !held.is_deleted() => {
+                posts::add_replies(conn, &post.root_id, -1)?;
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Whether a post that is not in the cache was missed just before `since`. An
+/// older one comes for its edit or a new reply. What lies between it and the
+/// cached posts is not there, and scrolling up would skip it.
+fn recent(post: &Post, since: i64) -> bool {
+    post.create_at >= since - load::SINCE_OVERLAP_MS
+}
+
+/// What to store of `post`, which an answer has from before `since`: nothing,
+/// unless it was missed, or its last edit or pin.
+///
+/// The rest the cache knows better. The answer may be from before a reaction
+/// or a reply that came live, and does not say which unsent message it was.
+fn missed(conn: &Db, post: &Post, since: i64) -> Result<Option<Post>, StoreError> {
+    let Some(held) = posts::post(conn, &post.id)? else {
+        return Ok(recent(post, since).then(|| post.clone()));
+    };
+    let pinned = post.is_pinned != held.is_pinned && post.update_at > held.update_at;
+    if post.edit_at <= held.edit_at && !pinned {
+        return Ok(None);
+    }
+    let mut post = post.clone();
+    post.pending_post_id = held.pending_post_id;
+    post.reply_count = held.reply_count;
+    post.last_reply_at = held.last_reply_at;
+    post.participants = held.participants;
+    post.metadata.reactions = held.metadata.reactions;
+    Ok(Some(post))
 }
 
 /// Moves a channel's cursor to a live event about `post`, if the channel has
@@ -9122,6 +9188,7 @@ mod tests {
             Loaded::Since {
                 channel_id: "c1".into(),
                 posts: page(&[("between", "", 950), ("before", "", 900)], &[], ""),
+                since: 1,
                 newest: 0,
                 gap: 0,
             },
@@ -9146,6 +9213,7 @@ mod tests {
         let since = |posts| Loaded::Since {
             channel_id: "c1".into(),
             posts,
+            since: 1,
             newest: 0,
             gap: 0,
         };

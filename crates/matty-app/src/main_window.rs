@@ -227,7 +227,7 @@ pub(crate) fn offer_undo(
         toasts.push(
             id,
             Notice::new(text)
-                .action(t!("undo-delete"), move |_, cx| undo(cx))
+                .action(t!("word-undo"), move |_, cx| undo(cx))
                 .timeout(UNDO_DELETE),
             cx,
         );
@@ -252,7 +252,7 @@ pub(crate) fn say_error(text: SharedString, cx: &mut App) {
 /// and drops the rest of the markup.
 pub(crate) fn announcement_text(text: &str) -> (String, Vec<(std::ops::Range<usize>, String)>) {
     static LINK: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r"\[([^\]]+)\]\(([^)\s]+)\)|<?(https?://[^\s>]+[^\s>.,;:!?)])>?")
+        regex::Regex::new(r"\[([^\]]+)\]\(([^)\s]+)\)|<?(https?://[^\s>]+[^\s>.,;:!?)])>?") // i18n-ignore: a pattern
             .expect("a valid pattern")
     });
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -1042,17 +1042,21 @@ impl MainWindow {
             .filter(|_| preview::enabled())
             .and_then(preview::channel);
         // The display name comes from the session once sync owns it.
-        let me = if preview::enabled() { "Arya" } else { "You" };
+        let me: SharedString = if preview::enabled() {
+            "Arya".into() // i18n-ignore: preview data
+        } else {
+            t!("popout-you")
+        };
         if preview::enabled() {
             preview::seed_drafts(cx);
             if preview::seed_theme(cx) {
                 crate::apply_theme(window, cx);
             }
         }
-        let channel = cx.new(|cx| ChannelView::new(initial, me, window, cx));
+        let channel = cx.new(|cx| ChannelView::new(initial, me.clone(), window, cx));
         channel.update(cx, |channel, _| channel.set_directory(directory.clone()));
         let right_pane = cx.new(|cx| {
-            let mut pane = RightPaneView::new(me, window, cx);
+            let mut pane = RightPaneView::new(me.clone(), window, cx);
             pane.set_directory(directory.clone());
             pane
         });
@@ -2453,7 +2457,7 @@ impl MainWindow {
         let name = path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "File".to_string());
+            .unwrap_or_else(|| t!("attachments-file").to_string());
         let folder = path
             .parent()
             .map(|folder| {
@@ -2461,14 +2465,14 @@ impl MainWindow {
                     .and_then(|home| folder.strip_prefix(home).ok())
                     .map(|rest| format!("~/{}", rest.display()))
                     .unwrap_or_else(|| folder.display().to_string());
-                format!("Saved to {shown}")
+                t!("attachments-saved-to", folder = shown)
             })
-            .unwrap_or_else(|| "Saved".to_string());
+            .unwrap_or_else(|| t!("attachments-saved"));
         self.show_notice(
             format!("download.{}", path.display()),
             Notice::new(name)
                 .description(folder)
-                .action("Show in folder", {
+                .action(t!("chrome-downloads-show-tip"), {
                     let path = path.to_path_buf();
                     move |_, cx| cx.reveal_path(&path)
                 })
@@ -2484,15 +2488,17 @@ impl MainWindow {
             .permalink(post_id)
             .map(|link| crate::forward::message(comment, &link));
         let (Some(live), Some(link)) = (&self.live, link) else {
-            self.push_error(
-                "Couldn't forward the message. Try again once you're connected.",
-                cx,
-            );
+            self.push_error(t!("forward-offline"), cx);
             return;
         };
         live.send(send_online::send_command(to, link));
         let name = self.channel_name(to, cx);
-        self.toast("forward", format!("Forwarded to {name}"), 4, cx);
+        self.toast(
+            "forward",
+            t!("forward-done", name = name.to_string()),
+            4,
+            cx,
+        );
     }
 
     /// Files the sidebar's new channels into categories by the user's
@@ -2541,10 +2547,7 @@ impl MainWindow {
         });
         let watch = self.watches.get(server);
         let (Some(quote), Some(watch)) = (quote, watch) else {
-            self.push_error(
-                "Couldn't forward the message. Try again once you're connected.",
-                cx,
-            );
+            self.push_error(t!("forward-offline"), cx);
             return;
         };
         let comment = comment.trim();
@@ -2560,10 +2563,19 @@ impl MainWindow {
             .find(|channels| channels.key == *server)
             .and_then(|channels| {
                 let row = channels.channels.iter().find(|(_, row)| row.id == *to)?;
-                Some(format!("{} on {}", row.1.name, channels.name))
+                Some(t!(
+                    "forward-on-server",
+                    channel = row.1.name.to_string(),
+                    server = channels.name.to_string()
+                ))
             })
-            .unwrap_or_else(|| "the other server".to_string());
-        self.toast("forward", format!("Forwarded to {name}"), 4, cx);
+            .unwrap_or_else(|| t!("forward-the-server"));
+        self.toast(
+            "forward",
+            t!("forward-done", name = name.to_string()),
+            4,
+            cx,
+        );
     }
 
     /// The post `id` as the window shows it: in either channel pane, the
@@ -2601,7 +2613,7 @@ impl MainWindow {
             .read(cx)
             .model()
             .row(channel)
-            .map_or_else(|| "the channel".into(), |row| row.own_name().clone())
+            .map_or_else(|| t!("forward-the-channel"), |row| row.own_name().clone())
     }
 
     /// Runs the keymap row labelled `label` that the palette picked, where
@@ -2733,10 +2745,10 @@ impl MainWindow {
                     .iter()
                     .find(|(_, row)| row.id == to)
                     .map(|(_, row)| row.name.clone())
-                    .unwrap_or_else(|| "the channel".into());
+                    .unwrap_or_else(|| t!("forward-the-channel"));
                 (channels.name, name)
             })
-            .unwrap_or_else(|| ("the other server".into(), "the channel".into()));
+            .unwrap_or_else(|| (t!("forward-the-server"), t!("forward-the-channel")));
         let forward = self.forward.clone();
         let more = std::mem::take(&mut self.forward_more);
         cx.after_in(MENU_CLOSED, window, move |_, window, cx| {
@@ -3034,7 +3046,6 @@ impl MainWindow {
             } else {
                 t!("burn-confirm-receiver")
             },
-            cancel: t!("prefs-cancel"),
             action: t!("burn-confirm"),
             destructive: true,
             ..Default::default()
@@ -3066,7 +3077,6 @@ impl MainWindow {
             host: Some("move-thread.dialog".into()),
             title: t!("move-thread-title", name = name),
             detail: detail.into(),
-            cancel: t!("prefs-cancel"),
             action: t!("move-thread-confirm"),
             destructive: true,
             ..Default::default()
@@ -3493,7 +3503,7 @@ impl MainWindow {
         self.offer(
             "edit-history.restored",
             t!("notice-version-restored"),
-            t!("notice-undo"),
+            t!("word-undo"),
             6,
             cx,
             move |this, _, _| {
@@ -3519,7 +3529,7 @@ impl MainWindow {
         let text = text.into();
         let notice = Notice::new(text.clone()).timeout(Duration::from_secs(8));
         let notice = match retry {
-            Some(retry) => notice.action(t!("notice-retry"), retry),
+            Some(retry) => notice.action(t!("word-retry"), retry),
             None => notice.cancel(t!("notice-dismiss")),
         };
         self.show_notice(format!("error.{text}"), notice, cx);
@@ -4652,7 +4662,7 @@ impl MainWindow {
                 });
             }
             LoginEvent::SignIn(_) | LoginEvent::Token(_) => {
-                model.error = Some("The preview does not sign in to a server.".into());
+                model.error = Some(t!("login-preview"));
             }
             LoginEvent::Cancel => {}
         }
@@ -5350,7 +5360,7 @@ impl MainWindow {
             self.offer(
                 "close-direct",
                 t!("notice-conversation-closed"),
-                t!("notice-undo"),
+                t!("word-undo"),
                 6,
                 cx,
                 move |this, window, cx| this.open_direct(user.clone(), window, cx),
@@ -5408,7 +5418,7 @@ impl MainWindow {
         self.offer(
             "left-channel",
             t!("notice-channel-left", name = name.to_string()),
-            t!("notice-undo"),
+            t!("word-undo"),
             8,
             cx,
             move |this, window, cx| {
@@ -7076,9 +7086,7 @@ impl MainWindow {
             });
         }
         let model = LoginModel {
-            error: account
-                .is_none()
-                .then(|| "Your session expired. Sign in again.".into()),
+            error: account.is_none().then(|| t!("login-session-expired")),
             notice: account
                 .as_ref()
                 .map(|account| t!("login-signed-out", server = account.label().to_owned())),
@@ -7369,7 +7377,7 @@ impl MainWindow {
                 )
                 .when(announcement.dismissible, |bar| {
                     bar.child(
-                        ghost_icon("announcement.close", "Close announcement")
+                        ghost_icon("announcement.close", t!("banner-announcement-close"))
                             .child(glyph(
                                 LucideIcon::X,
                                 metrics::ICON_SMALL,
@@ -7471,13 +7479,13 @@ impl MainWindow {
                         .variant(ButtonVariant::Ghost)
                         .size(ButtonSize::Xs)
                         .flex_shrink_0()
-                        .aria_label("Connect your server")
+                        .aria_label(t!("banner-connect"))
                         .on_click(cx.listener(|this, _, window, cx| {
                             if !crate::open_app_from_demo() {
                                 this.sign_out(window, cx);
                             }
                         }))
-                        .child("Connect your server"),
+                        .child(t!("banner-connect")),
                 )
             })
             .when(matches!(state, ConnectionState::NeedsSecret), |row| {
@@ -7501,10 +7509,10 @@ impl MainWindow {
                             .variant(ButtonVariant::Ghost)
                             .size(ButtonSize::Xs)
                             .flex_shrink_0()
-                            .aria_label("Retry now")
+                            .aria_label(t!("banner-retry"))
                             .text_color(theme.colors.destructive)
                             .on_click(cx.listener(|this, _, _, cx| this.retry_connection(cx)))
-                            .child("Retry now"),
+                            .child(t!("banner-retry")),
                     )
                 },
             );
@@ -7599,7 +7607,7 @@ impl MainWindow {
         self.offer(
             "undo-read",
             t!("undo-read-done", name = name.to_string()),
-            t!("undo-read-undo"),
+            t!("word-undo"),
             6,
             cx,
             move |this, _, cx| this.mark_channel_unread(id.clone(), since, cx),
@@ -7628,7 +7636,7 @@ impl MainWindow {
         self.offer(
             "undo-listing",
             removed,
-            t!("pane-undo"),
+            t!("word-undo"),
             6,
             cx,
             move |this, _, cx| {
@@ -7666,7 +7674,7 @@ impl MainWindow {
         self.offer(
             "undo-unfollow",
             t!("threads-unfollowed", count = count),
-            t!("threads-unfollowed-undo"),
+            t!("word-undo"),
             6,
             cx,
             move |this, _, cx| {
@@ -7720,7 +7728,7 @@ impl MainWindow {
         self.offer(
             "undo-read-except",
             t!("read-except-done", count = ids.len()),
-            t!("undo-read-undo"),
+            t!("word-undo"),
             10,
             cx,
             move |this, _, cx| {
@@ -7769,7 +7777,6 @@ impl MainWindow {
             host: Some("mark-all-read.dialog".into()),
             title: t!("mark-all-read-title"),
             detail: t!("mark-all-read-detail", shortcut = shortcut.to_string()),
-            cancel: t!("prefs-cancel"),
             action: t!("mark-all-read-confirm"),
             body: Some(
                 Field::from_control(
@@ -7800,8 +7807,7 @@ impl MainWindow {
             host: Some("close-read.dialog".into()),
             title: t!("close-read-title", count = self.closing_read.len()),
             detail: t!("close-read-detail"),
-            cancel: t!("prefs-cancel"),
-            action: t!("close-read-confirm"),
+            action: t!("word-close"),
             ..Default::default()
         }
         .ask(&self.close_read_dialog, window, cx, move |this, _, cx| {
@@ -7892,7 +7898,7 @@ impl MainWindow {
             host: Some("reset-status.dialog".into()),
             title: t!("reset-status-title", status = from.to_string()),
             detail: t!("reset-status-detail", status = online.to_string()),
-            cancel: t!("reset-status-keep", status = from.to_string()),
+            cancel: Some(t!("reset-status-keep", status = from.to_string())),
             action: t!("reset-status-confirm", status = online.to_string()),
             body: Some(
                 Field::from_control(
@@ -8878,7 +8884,7 @@ impl MainWindow {
         self.show_notice(
             format!("undo-send.{pending}"),
             Notice::new(t!("undo-send-sending"))
-                .action(t!("undo-send-undo"), undo)
+                .action(t!("word-undo"), undo)
                 .timeout(Duration::from_secs(u64::from(seconds))),
             cx,
         );
@@ -9533,7 +9539,7 @@ impl MainWindow {
             Notice::new(t!("link-app-title"))
                 .description(t!("link-app-detail", url = shown))
                 .action(t!("link-check-open"), open)
-                .cancel(t!("link-check-back"))
+                .cancel(t!("word-cancel"))
                 .timeout(Duration::from_secs(30)),
             cx,
         );
@@ -9559,7 +9565,7 @@ impl MainWindow {
             .map(|(id, _)| id.clone())
             .or_else(|| current.map(str::to_owned));
         let Some(team_id) = team_id else {
-            self.push_error("That group message is on a team you're not on.", cx);
+            self.push_error(t!("link-group-team"), cx);
             return LinkOutcome::Dropped("a team you are not on");
         };
         let Some(live) = &self.live else {
@@ -9589,7 +9595,7 @@ impl MainWindow {
             Err(username) => {
                 tracing::warn!(username = %username, "a link opened nothing: no such person");
                 self.push_error(
-                    format!("Matty can't find @{username} on this server, so it can't open that group message."),
+                    t!("link-group-unknown", username = username.to_string()),
                     cx,
                 );
             }
@@ -9617,12 +9623,12 @@ impl MainWindow {
                 LinkOutcome::Here
             }
             None => {
-                self.push_error("Sign in to open that group message.", cx);
+                self.push_error(t!("link-group-signed-out"), cx);
                 LinkOutcome::Dropped("signed out")
             }
             Some(username) => {
                 self.push_error(
-                    format!("Matty can't find @{username} on this server, so it can't open that group message."),
+                    t!("link-group-unknown", username = username.to_string()),
                     cx,
                 );
                 LinkOutcome::Dropped("a person Matty cannot find")
@@ -9847,12 +9853,8 @@ impl MainWindow {
                             cx,
                         )
                     }
-                    Opening::OtherTeam => {
-                        self.push_error("That channel is in a team you're not on.", cx)
-                    }
-                    Opening::Closed => {
-                        self.push_error("You can't open that channel. Ask a member to add you.", cx)
-                    }
+                    Opening::OtherTeam => self.push_error(t!("link-channel-team"), cx),
+                    Opening::Closed => self.push_error(t!("link-channel-closed"), cx),
                 }
             }
         }
@@ -9863,10 +9865,10 @@ impl MainWindow {
         self.push_error(
             match query {
                 LinkQuery::Post { .. } => {
-                    "That message was deleted, or it's in a channel you can't see."
+                    t!("link-post-missing")
                 }
-                LinkQuery::Channel { .. } => "That channel doesn't exist, or you can't see it.",
-                LinkQuery::User { .. } => "No one on this server has that username.",
+                LinkQuery::Channel { .. } => t!("link-channel-missing"),
+                LinkQuery::User { .. } => t!("link-user-missing"),
             },
             cx,
         );
@@ -9951,7 +9953,6 @@ impl MainWindow {
             host: Some("leave-team.dialog".into()),
             title: t!("teams-leave-title", team = name),
             detail: t!("teams-leave-detail"),
-            cancel: t!("prefs-cancel"),
             action: t!("teams-leave-confirm"),
             destructive: true,
             ..Default::default()
@@ -9985,7 +9986,7 @@ impl MainWindow {
         }
         dialogs! {
             // Wide enough for the type filter and "Hide joined" on one line.
-            "browse", "Browse channels", browse, 140.;
+            "browse", t!("browse-title"), browse, 140.;
             "join-team", t!("teams-join-title"), join_team_view, 96.;
             "user-groups", t!("user-groups-title"), user_groups, 96.;
             "group-editor", t!("group-editor-create-title"), group_editor, 96.;
@@ -9996,9 +9997,9 @@ impl MainWindow {
             "file-preview", t!("file-preview-label"), file_preview, 200.;
             "team-settings", t!("team-settings-title"), team_settings, 120.;
             "team-invite", t!("teams-invite"), team_invite_view, 96.;
-            "new-message", "New message", new_message, 120.;
-            "create-channel", "Create channel", create_channel, 120.;
-            "forward", "Forward message", forward, 96.;
+            "new-message", t!("new-message-title"), new_message, 120.;
+            "create-channel", t!("create-channel-title"), create_channel, 120.;
+            "forward", t!("forward-label"), forward, 96.;
             "note", t!("note-label"), note_editor, 96.;
             "self-note", t!("self-note-title"), self_note, 96.;
             "memo", t!("memo-title"), memo, 96.;

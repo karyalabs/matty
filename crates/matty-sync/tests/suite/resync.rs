@@ -51,7 +51,8 @@ async fn server(last_post_at: i64) -> MockServer {
     server
 }
 
-/// A cache holding c1's posts p1 and p2, read up to 2000.
+/// A cache holding c1's posts p1 and p2, read up to 2000. Its catch-up asks
+/// from 1: ten seconds earlier, but above 0.
 fn cache(dir: &Path) -> PathBuf {
     let path = dir.join("account.sqlite");
     let store = Store::open(&path).unwrap();
@@ -101,7 +102,7 @@ fn window(store: &Store) -> Vec<String> {
 #[tokio::test(flavor = "multi_thread")]
 async fn since_adds_new_posts_and_marks_deletes() {
     let server = server(4000).await;
-    on(&server, "GET", "channels/c1/posts?since=2000")
+    on(&server, "GET", "channels/c1/posts?since=1")
         .once(ok(list(&[
             post_json("p3", 4000, 0),
             post_json("p2", 2000, 4500),
@@ -135,7 +136,7 @@ async fn nulls_and_floats_in_what_was_missed_are_merged() {
     nulls["metadata"] = Value::Null;
     nulls["root_id"] = Value::Null;
     nulls["edit_at"] = json!(0.0);
-    on(&server, "GET", "channels/c1/posts?since=2000")
+    on(&server, "GET", "channels/c1/posts?since=1")
         .once(ok(list(&[nulls, post_json("p2", 2000, 4500)])))
         .await;
     let dir = tempfile::tempdir().unwrap();
@@ -156,9 +157,12 @@ async fn one_odd_post_in_what_was_missed_reloads_the_channel() {
     let server = server(4000).await;
     let mut odd = post_json("p2", 2000, 4500);
     odd["update_at"] = json!("lately");
-    on(&server, "GET", "channels/c1/posts?since=2000")
-        .once(ok(list(&[post_json("p3", 4000, 0), odd])))
-        .await;
+    for since in [1, 2000] {
+        let path = format!("channels/c1/posts?since={since}");
+        on(&server, "GET", path)
+            .once(ok(list(&[post_json("p3", 4000, 0), odd.clone()])))
+            .await;
+    }
     on(&server, "GET", "channels/c1/posts?per_page=60")
         .once(ok(list(&[post_json("p3", 4000, 0)])))
         .await;
@@ -190,7 +194,7 @@ async fn opening_a_channel_first_does_not_hide_what_was_deleted_while_closed() {
     on(&server, "GET", unread)
         .instead(list(&[post_json("p3", 4000, 0)]))
         .await;
-    on(&server, "GET", "channels/c1/posts?since=2000")
+    on(&server, "GET", "channels/c1/posts?since=1")
         .once(ok(list(&[
             post_json("p3", 4000, 0),
             post_json("p1", 1000, 3000),
@@ -215,9 +219,10 @@ async fn a_huge_since_response_reloads_the_channel_instead() {
             post
         })
         .collect();
-    on(&server, "GET", "channels/c1/posts?since=2000")
-        .once(ok(list(&big)))
-        .await;
+    for since in [1, 2000] {
+        let path = format!("channels/c1/posts?since={since}");
+        on(&server, "GET", path).once(ok(list(&big))).await;
+    }
     on(&server, "GET", "channels/c1/posts?per_page=60")
         .once(ok(list(&[post_json("p9", 4000, 0)])))
         .await;
@@ -242,7 +247,11 @@ async fn catching_up_keeps_a_threads_reply_count() {
     // where the latest page takes its place.
     for too_long in [false, true] {
         let server = server(4000).await;
-        for (query, page) in [("since=2000", false), ("per_page=60", true)] {
+        for (query, page) in [
+            ("since=1", false),
+            ("since=2000", false),
+            ("per_page=60", true),
+        ] {
             let path = format!("channels/c1/posts?{query}");
             let mut counted = root(2);
             if too_long && !page {
@@ -308,7 +317,7 @@ async fn a_backfill_adds_the_gap_and_leaves_a_failed_send_alone() {
     changed.push(reacted);
     // The server lists newest first; the order must not matter.
     changed.reverse();
-    on(&server, "GET", "channels/c1/posts?since=2000")
+    on(&server, "GET", "channels/c1/posts?since=1")
         .once(ok(list(&changed)))
         .await;
     request("POST", "posts")
@@ -357,7 +366,7 @@ async fn a_failed_send_survives_a_channel_reset() {
     on(&server, "GET", "channels/c1/posts?per_page=60")
         .once(ok(list(&[post_json("p9", 2000 + 7 * HOUR, 0)])))
         .await;
-    request("GET", "channels/c1/posts?since=2000")
+    request("GET", "channels/c1/posts?since=1")
         .respond_with(ResponseTemplate::new(500))
         .expect(0)
         .mount(&server)
@@ -386,6 +395,26 @@ async fn a_full_since_answer_with_one_odd_post_still_reloads_the_channel() {
     full_since(true).await;
 }
 
+/// When only what is from before the cursor is too much, what came after it is
+/// merged, and the rest of the cache stays.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_burst_before_the_cursor_does_not_reload_the_channel() {
+    let server = server(4000).await;
+    let burst: Vec<Value> = (0..1000)
+        .map(|i| post_json(&format!("s{i}"), 1000 + i, 0))
+        .collect();
+    on(&server, "GET", "channels/c1/posts?since=1")
+        .once(ok(list(&burst)))
+        .await;
+    on(&server, "GET", "channels/c1/posts?since=2000")
+        .once(ok(list(&[post_json("p9", 4000, 0)])))
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = resync(&server, &cache(dir.path())).await;
+    assert_eq!(window(&store), ["p1", "p2", "p9"]);
+    server.verify().await;
+}
+
 async fn full_since(odd: bool) {
     let server = server(4000).await;
     let mut full: Vec<Value> = (0..1000)
@@ -394,9 +423,10 @@ async fn full_since(odd: bool) {
     if odd {
         full[500]["create_at"] = json!("lately");
     }
-    on(&server, "GET", "channels/c1/posts?since=2000")
-        .once(ok(list(&full)))
-        .await;
+    for since in [1, 2000] {
+        let path = format!("channels/c1/posts?since={since}");
+        on(&server, "GET", path).once(ok(list(&full))).await;
+    }
     on(&server, "GET", "channels/c1/posts?per_page=60")
         .once(ok(list(&[post_json("p9", 4000, 0)])))
         .await;

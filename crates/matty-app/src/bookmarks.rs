@@ -23,8 +23,8 @@ use crate::attachments::Upload;
 use crate::confirm::Confirm;
 use crate::fields::{FocusSoon as _, TextEntity as _, save_on_enter};
 use crate::style::{
-    self, TypeStyleExt as _, actions_row, closes, col, id, metrics, muted_icon, outline, primary,
-    row, scaled,
+    self, TypeStyleExt as _, actions_row, cancel, col, id, metrics, muted_icon, primary, row,
+    scaled,
 };
 use crate::t;
 use crate::ui::{
@@ -348,16 +348,13 @@ impl Render for BookmarkEditor {
             .child(emoji_field)
             .child(
                 actions_row(&theme)
-                    .child(
-                        outline("bookmark.edit.cancel", t!("bookmark-cancel"))
-                            .on_click(closes(&self.handle)),
-                    )
+                    .child(cancel("bookmark.edit.cancel", &self.handle))
                     .child(
                         div().debug_selector(|| "bookmark-edit-save".into()).child(
                             primary(
                                 "bookmark.edit.save",
                                 if self.editing.is_some() {
-                                    t!("bookmark-save")
+                                    t!("word-save")
                                 } else {
                                     t!("bookmark-add")
                                 },
@@ -916,8 +913,7 @@ impl BookmarksBar {
             name: Some(t!("bookmark-delete-title")),
             title,
             detail: t!("bookmark-delete-hint"),
-            cancel: t!("bookmark-cancel"),
-            action: t!("bookmark-delete"),
+            action: t!("word-delete"),
             destructive: true,
             ..Default::default()
         }

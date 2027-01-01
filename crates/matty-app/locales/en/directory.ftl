@@ -1,6 +1,5 @@
 ## Browse channels, New message, Create channel and Add members (directory.rs)
 
-directory-cancel = Cancel
 directory-search-channels = Search channels
 directory-search-people = Search people
 directory-nobody-matches = Nobody matches “{ $query }”
@@ -156,7 +155,6 @@ browse-selected = { $count ->
 }
 browse-mute = Mute
 browse-leave = Leave
-browse-cancel = Cancel
 browse-leave-confirm = { $count ->
     [one] Leave this channel? It goes from your sidebar.
    *[other] Leave these { $count } channels? They go from your sidebar.

@@ -72,7 +72,6 @@ notice-thread-emails-none = No e-mail addresses to copy in this thread.
 notice-mention-cut = Mentioned the first 20 people. Add others by hand.
 notice-mention-list-cut = The list keeps the first 50 people.
 notice-version-restored = Message restored
-notice-undo = Undo
 notice-conversation-closed = Conversation closed
 notice-channel-left = Left { $name }
 notice-waiting-put-away = Waiting on line hidden for this thread

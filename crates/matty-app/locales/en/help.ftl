@@ -11,7 +11,6 @@ help-page-mentions = Mentions
 help-page-files = Files
 help-page-commands = Commands
 help-page-matty = Only in Matty
-help-close = Close
 
 help-messaging =
     ## Sending messages

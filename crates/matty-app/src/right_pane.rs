@@ -3175,7 +3175,7 @@ impl RightPaneView {
                     div()
                         .debug_selector(|| "right-pane.older.retry".into())
                         .child(
-                            ghost_sm("right-pane.older.retry", t!("pane-older-retry")).on_click(
+                            ghost_sm("right-pane.older.retry", t!("word-retry")).on_click(
                                 cx.listener(|this, _, _, cx| {
                                     if let Some(thread) = this.thread_mut() {
                                         thread.failed_older = false;
@@ -3492,8 +3492,8 @@ impl RightPaneView {
                         },
                     )
                     .child(style::tipped(
-                        actions::tooltip_text(&t!("pane-close"), "Close right pane"),
-                        action("right-pane.close", t!("pane-close"), LucideIcon::X)
+                        actions::tooltip_text(&t!("word-close"), "Close right pane"),
+                        action("right-pane.close", t!("word-close"), LucideIcon::X)
                             .on_click(sends(RightPaneEvent::Close, cx)),
                     )),
             )
@@ -4307,14 +4307,14 @@ impl RightPaneView {
 
     /// The thread under `root` did not load.
     fn thread_failure(root: SharedString, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
-        let retry = outline_sm("right-pane.thread.retry", t!("pane-older-retry")).on_click(
-            cx.listener(move |this, _, _, cx| {
+        let retry = outline_sm("right-pane.thread.retry", t!("word-retry")).on_click(cx.listener(
+            move |this, _, _, cx| {
                 this.failed_thread = None;
                 this.loading = true;
                 cx.emit(RightPaneEvent::RetryThread(root.clone()));
                 this.notify_posts(cx);
-            }),
-        );
+            },
+        ));
         let retry = div()
             .debug_selector(|| "right-pane.thread.retry".into())
             .child(retry);
@@ -6367,7 +6367,7 @@ impl RightPaneView {
             id: "pane.reset-mine".into(),
             title: t!("pane-mine-reset-title"),
             detail: t!("pane-mine-reset-detail", count = self.resetting.len()),
-            cancel: t!("chan-no-file-back"),
+            cancel: Some(t!("chan-no-file-back")),
             action: t!("pane-mine-reset"),
             ..Default::default()
         }
@@ -6869,7 +6869,7 @@ impl RightPaneView {
         }
         if manageable {
             let (variant, label) = if managing {
-                (ButtonVariant::Secondary, t!("pane-manage-done"))
+                (ButtonVariant::Secondary, t!("word-done"))
             } else {
                 (ButtonVariant::Ghost, t!("pane-manage"))
             };
@@ -7409,7 +7409,7 @@ impl RightPaneView {
             } else {
                 t!("pane-quiet-days", count = days)
             },
-            cancel: t!("chan-no-file-back"),
+            cancel: Some(t!("chan-no-file-back")),
             action: t!("pane-quiet-send"),
             ..Default::default()
         }

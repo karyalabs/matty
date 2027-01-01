@@ -1246,13 +1246,10 @@ impl Render for InteractiveDialogView {
                     .child(
                         dialog_footer(cx)
                             .child(
-                                outline(
-                                    "interactive-dialog.cancel",
-                                    crate::t!("integration-dialog-cancel"),
-                                )
-                                .on_click(
-                                    cx.listener(|this, _, window, cx| this.cancel(window, cx)),
-                                ),
+                                outline("interactive-dialog.cancel", crate::t!("word-cancel"))
+                                    .on_click(
+                                        cx.listener(|this, _, window, cx| this.cancel(window, cx)),
+                                    ),
                             )
                             .children(buttons),
                     )

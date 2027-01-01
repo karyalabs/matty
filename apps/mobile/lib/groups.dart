@@ -329,6 +329,7 @@ class _GroupEditScreenState extends State<GroupEditScreen> {
           position: '',
           admin: false,
           guest: false,
+          lastOnline: 0,
           serverAdmin: false,
         ),
       for (final person in others ?? const <PersonRow>[])

@@ -63,7 +63,7 @@ fn replace_toast(id: &'static str, notice: Notice, cx: &mut App) {
 /// `undo` (#2145).
 pub(super) fn say_with_undo(text: SharedString, undo: impl Fn(&mut App) + 'static, cx: &mut App) {
     let notice = Notice::new(text)
-        .action(t!("undo-delete"), move |_, cx| undo(cx))
+        .action(t!("word-undo"), move |_, cx| undo(cx))
         .timeout(crate::main_window::UNDO_DELETE);
     replace_toast("settings.undo", notice, cx);
 }
@@ -395,7 +395,7 @@ pub(super) fn open_settings_file(cx: &mut App) {
         settings::change(cx, |settings| *settings = settings.with_imported(imported));
         // Every preference changed at once, so one click puts them back.
         let notice = Notice::new(t!("prefs-transfer-done"))
-            .action(t!("undo-read-undo"), move |_, cx| {
+            .action(t!("word-undo"), move |_, cx| {
                 settings::change(cx, |settings| *settings = previous.clone())
             })
             .timeout(std::time::Duration::from_secs(15));

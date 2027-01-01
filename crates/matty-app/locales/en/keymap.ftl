@@ -117,7 +117,6 @@ menu-hide = Hide Matty
 menu-hide-others = Hide others
 menu-show-all = Show all
 menu-quit = Quit Matty
-menu-undo = Undo
 menu-redo = Redo
 menu-cut = Cut
 menu-copy = Copy

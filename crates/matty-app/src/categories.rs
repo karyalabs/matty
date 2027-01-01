@@ -8,7 +8,7 @@ use gpui_kit::{
 
 use crate::confirm::Confirm;
 use crate::fields::{FocusSoon as _, TextEntity as _, save_on_enter};
-use crate::style::{actions_row, closes, outline, primary};
+use crate::style::{actions_row, cancel, primary};
 use crate::t;
 use crate::ui::{
     dialog::{DialogHandle, dialog, dialog_popup, dialog_title},
@@ -163,10 +163,7 @@ impl CategoryDialogs {
             )
             .child(
                 actions_row(&theme)
-                    .child(
-                        outline("category.name.cancel", t!("category-cancel"))
-                            .on_click(closes(&self.name)),
-                    )
+                    .child(cancel("category.name.cancel", &self.name))
                     .child(
                         primary("category.name.save", action)
                             .disabled(!usable)
@@ -192,8 +189,7 @@ impl CategoryDialogs {
             name: Some(t!("category-delete-title")),
             title: t!("category-delete-heading", name = name.to_string()),
             detail: t!("category-delete-description"),
-            cancel: t!("category-cancel"),
-            action: t!("category-delete"),
+            action: t!("word-delete"),
             destructive: true,
             ..Default::default()
         }

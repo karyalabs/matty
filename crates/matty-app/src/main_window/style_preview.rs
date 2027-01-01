@@ -425,11 +425,11 @@ pub(super) fn scene(look: &Look, caption: SharedString, theme: &UiTheme) -> Div 
         .child(
             group()
                 .child(button(
-                    t!("prefs-preview-save"),
+                    t!("word-save"),
                     Some(c.primary),
                     c.primary_foreground,
                 ))
-                .child(button(t!("prefs-preview-cancel"), None, c.foreground)),
+                .child(button(t!("word-cancel"), None, c.foreground)),
         )
         .child(
             group()

@@ -753,8 +753,8 @@ impl Render for PdfViewer {
             id: "pdf.leave".into(),
             title: t!("pdf-leave"),
             detail: t!("pdf-leave-detail"),
-            cancel: t!("pdf-leave-stay"),
-            action: t!("pdf-leave-close"),
+            cancel: Some(t!("pdf-leave-stay")),
+            action: t!("word-close"),
             destructive: true,
             ..Confirm::default()
         }
@@ -920,6 +920,7 @@ fn words() -> PdfWords {
         not_opened: t!("pdf-not-opened", address = "{address}"),
         other_file: t!("pdf-other-file", path = "{path}"),
         print: PrintWords {
+            cancel: t!("word-cancel"),
             printer: t!("pdf-print-printer"),
             pages: t!("pdf-pages"),
             which: t!("pdf-print-which"),
@@ -937,7 +938,6 @@ fn words() -> PdfWords {
             color: t!("pdf-print-color"),
             as_it_is: t!("pdf-print-as-it-is"),
             gray: t!("pdf-print-gray"),
-            cancel: t!("pdf-print-cancel"),
             print: t!("pdf-print"),
             not_allowed: t!("pdf-print-not-allowed"),
             looking: t!("pdf-print-looking"),

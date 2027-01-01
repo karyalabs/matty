@@ -8,8 +8,7 @@
 //! `en-XA` is English with every letter accented and each string bracketed,
 //! so text that skipped [`t!`](crate::t) stands out on screen, and `ar-XB`
 //! is the same from right to left. A test also fails on hard-coded strings
-//! in any file that uses [`t!`](crate::t): once a file is localized, it
-//! stays so.
+//! in any file, but for the few it names that show none.
 
 use std::cell::RefCell;
 use std::sync::OnceLock;
@@ -244,15 +243,26 @@ pub fn install_builtin(cx: &mut gpui_kit::App) {
             if matches!(text, UiText::MessageFailed) {
                 return Some(crate::t!("chan-not-sent-row"));
             }
-            with_strings(|strings| component(strings.own.as_ref()?, text))
+            component_text(text)
         });
     }
 }
 
-/// `bundle`'s string for a word gpuicn draws, by its key.
-fn component(bundle: &FluentBundle<FluentResource>, text: &UiText) -> Option<SharedString> {
+/// The current language's own string for a word gpuicn draws, by its key;
+/// `None` in English.
+fn component_text(text: &UiText) -> Option<SharedString> {
+    with_strings(|strings| strings.own.is_some().then_some(()))?;
+    // Not inside `with_strings`: the names of days and months are texts too.
     let args = component_args(text);
-    format(bundle, &format!("ui-{}", text.key()), &args).map(Into::into)
+    with_strings(|strings| component(strings.own.as_ref()?, text, &args))
+}
+
+fn component(
+    bundle: &FluentBundle<FluentResource>,
+    text: &UiText,
+    args: &[(&str, FluentValue<'_>)],
+) -> Option<SharedString> {
+    format(bundle, &format!("ui-{}", text.key()), args).map(Into::into)
 }
 
 /// The values a word gpuicn draws carries, by the names a translation has
@@ -391,7 +401,7 @@ pub fn pseudo(text: &str) -> String {
 }
 
 /// The UI text for a Fluent id, in the current locale:
-/// `t!("emoji-manager-done")`, or with named values,
+/// `t!("word-done")`, or with named values,
 /// `t!("emoji-manager-listed", count = 3)`.
 #[macro_export]
 macro_rules! t {
@@ -413,7 +423,7 @@ mod tests {
 
     #[test]
     fn english_formats_values_and_pseudo_marks_everything() {
-        assert_eq!(t!("emoji-manager-done"), "Done");
+        assert_eq!(t!("word-done"), "Done");
         assert_eq!(t!("emoji-manager-listed", count = 3), "On this server (3)");
         assert_eq!(
             t!("emoji-manager-name-taken", name = "shipit"),
@@ -491,7 +501,7 @@ mod tests {
         for text in components(&word) {
             covered.insert(format!("ui-{}", text.key()));
             assert_eq!(
-                component(&bundle, &text),
+                component(&bundle, &text, &component_args(&text)),
                 Some(text.english()),
                 "ui-{}",
                 text.key()
@@ -501,6 +511,24 @@ mod tests {
         for id in listed.captures_iter(english) {
             assert!(covered.contains(&id[1]), "gpuicn has no {}", &id[1]);
         }
+    }
+
+    /// gpuicn's words in a language of their own, also those that hold the
+    /// name of a day or month, which is a text itself.
+    #[test]
+    fn components_read_in_a_translation() {
+        let german = Locale {
+            tag: "de",
+            pseudo: false,
+        };
+        let english = english_source();
+        assert_eq!(component_text(&UiText::Close), None);
+        let strings = Strings::from_sources(german, Some(english), english);
+        STRINGS.with(|cell| *cell.borrow_mut() = Some(strings));
+        for text in components(&|| "Ada".into()) {
+            assert_eq!(component_text(&text), Some(text.english()));
+        }
+        STRINGS.with(|cell| *cell.borrow_mut() = None);
     }
 
     /// One of each word gpuicn draws, and more where its form depends on a
@@ -701,20 +729,71 @@ mod tests {
         }
     }
 
-    /// A file that uses `t!` has no UI text outside it: a string literal
-    /// with a word in it, outside tests, logs and element ids.
+    /// Files that put no words of their own on screen, each with what its
+    /// English is. Everything else is read for words that skip `t!`.
+    const NOT_SHOWN: [(&str, &str); 17] = [
+        ("preview.rs", "made-up data"),
+        ("actions.rs", "keys of the keymap, which `name_of` words"),
+        ("contrast.rs", "the table in docs/accessibility/contrast.md"),
+        ("web_keys.rs", "the browser's names for keys"),
+        (
+            "report.rs",
+            "a bug report, in English, and the system's name in About",
+        ),
+        ("logging.rs", "the log"),
+        ("fd_limit.rs", "the log"),
+        ("instance.rs", "the log, and a folder"),
+        ("instance/windows.rs", "the log"),
+        ("browser.rs", "the log"),
+        ("lockfile.rs", "Cargo.lock"),
+        ("login_item.rs", "files for the system"),
+        ("url_handler.rs", "files for the system"),
+        ("secrets.rs", "names in the keychain"),
+        ("idle/linux.rs", "D-Bus names"),
+        ("web_storage.rs", "the log"),
+        ("web_clipboard.rs", "the browser's names"),
+    ];
+
+    /// No file has UI text outside `t!`: a string literal with a word in
+    /// it, outside tests, logs and element ids.
     #[test]
-    fn localized_files_have_no_hard_coded_strings() {
-        let literal = regex::Regex::new(r#""((?:[^"\\]|\\.)*)""#).unwrap();
+    fn no_file_has_hard_coded_strings() {
+        // To its closing quote, or to the backslash that carries it on.
+        let literal = regex::Regex::new(r#""((?:[^"\\]|\\.)*)(?:"|\\$)"#).unwrap();
         let lookup = regex::Regex::new(r"(?:^|[^\w])t!\(").unwrap();
-        let wordy = regex::Regex::new(r"[A-Za-z]{2,}[ ,!?…]|^[A-Z][a-z]").unwrap();
-        let uses_t = regex::Regex::new(r"(?m)^use crate::t;").unwrap();
+        let wordy = regex::Regex::new(r"[A-Za-z]{2,}[ ,!?…]| \(?[A-Za-z]{2,}|^[A-Z][a-z]").unwrap();
+        // A test module with its body; rustfmt closes it in the first column.
+        let tests = regex::Regex::new(
+            r"(?ms)^#\[cfg\((?:all\()?test\b[^\n]*\n(?:#\[[^\n]*\n)*(?:pub(?:\(crate\))? )?mod \w+ \{.*?^\}$",
+        )
+        .unwrap();
+        // A log call, which may run over several lines: its text, and what
+        // its parentheses hold up to three deep.
+        let inside = (0..3).fold(String::new(), |deeper, _| {
+            format!(r#"(?:[^"()]|"(?:[^"\\]|\\.)*"|\({deeper}\))*"#)
+        });
+        let logged = regex::Regex::new(&format!(r"tracing::\w+!\({inside}\)")).unwrap();
+        let blank = |cut: &regex::Captures| "\n".repeat(cut[0].matches('\n').count());
+        // The pattern of a match arm, which compares and shows nothing.
+        let pattern =
+            regex::Regex::new(r#"^\s*(?:\| )?(?:Some\()?"[^"]*"\)?(?: \| "[^"]*")*(?: =>| if |$)"#)
+                .unwrap();
+        // A name for a machine: `NameOwnerChanged`.
+        let identifier = regex::Regex::new(r"^[A-Z]\w*[a-z][A-Z]\w*$").unwrap();
+        // A key of an action or a keymap row, a log line, or what a bug says
+        // when it stops Matty: the literal with the call that takes it.
+        let keyed = regex::Regex::new(
+            r#"(?:shortcut_for|refused_offline|say_offline|scheduling_unavailable|LinkOutcome::Dropped|\.expect|panic!|Error::other)\("[^"]*"|failure\.action\(\) [!=]= Some\("[^"]*"|action: "[a-z ]*"(?: \| "[a-z ]*")*"#,
+        )
+        .unwrap();
         let mut found = Vec::new();
         for (file, source) in sources() {
-            if !uses_t.is_match(&source) {
+            if file.ends_with("_tests.rs") || NOT_SHOWN.iter().any(|(name, _)| *name == file) {
                 continue;
             }
-            let code = source.split("#[cfg(test)]").next().unwrap_or_default();
+            let code = tests.replace_all(&source, blank);
+            let code = logged.replace_all(&code, blank);
+            let code = keyed.replace_all(&code, blank);
             for (number, line) in code.lines().enumerate() {
                 let trimmed = line.trim_start();
                 // Names, keys and log text are not UI text; a line that
@@ -722,15 +801,22 @@ mod tests {
                 let skipped = trimmed.starts_with("//")
                     || trimmed.starts_with("#[")
                     || lookup.is_match(line)
-                    || line.contains("tracing::")
                     || line.contains("i18n-ignore")
                     || line.contains("debug_struct(")
                     || trimmed.starts_with(".field(");
                 if skipped {
                     continue;
                 }
-                for text in literal.captures_iter(line) {
-                    if wordy.is_match(&text[1]) {
+                let compared = pattern.find(line).map_or(0, |arm| {
+                    // A literal alone on its line is a value.
+                    let alone = line.len() == arm.end() && !trimmed.starts_with('|');
+                    if alone { 0 } else { arm.end() }
+                });
+                for text in literal.captures_iter(&line[compared..]) {
+                    let name = &text[1] == "Matty"
+                        || text[1].starts_with("data:")
+                        || identifier.is_match(&text[1]);
+                    if wordy.is_match(&text[1]) && !name {
                         found.push(format!("{file}:{}: {}", number + 1, &text[1]));
                     }
                 }
@@ -743,19 +829,19 @@ mod tests {
         );
     }
 
+    /// Each source file by its path under `src/`.
     fn sources() -> Vec<(String, String)> {
         let mut files = Vec::new();
-        let mut dirs = vec![std::path::PathBuf::from(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/src"
-        ))];
+        let src = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src"));
+        let mut dirs = vec![src.to_owned()];
         while let Some(dir) = dirs.pop() {
             for entry in std::fs::read_dir(&dir).unwrap().flatten() {
                 let path = entry.path();
                 if path.is_dir() {
                     dirs.push(path);
                 } else if path.extension().is_some_and(|e| e == "rs") {
-                    let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                    let name = path.strip_prefix(src).unwrap().to_string_lossy();
+                    let name = name.replace('\\', "/");
                     files.push((name, std::fs::read_to_string(&path).unwrap()));
                 }
             }

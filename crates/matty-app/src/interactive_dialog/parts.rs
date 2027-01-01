@@ -7,6 +7,7 @@ use matty_api::models::Dialog;
 
 use super::*;
 use crate::style::{UI, metrics, muted_icon, scaled};
+use crate::t;
 use crate::ui::collapsible::{collapsible, collapsible_trigger};
 
 /// Something the form shows.
@@ -338,7 +339,7 @@ impl InteractiveDialogView {
             .child(
                 Button::new(id!("interactive-dialog.submit.{index}"))
                     .aria_label(if sends {
-                        format!("{label} (sending)").into()
+                        t!("text-button-sending", name = label.to_string())
                     } else {
                         label.clone()
                     })

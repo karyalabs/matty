@@ -13,7 +13,7 @@ use gpui_kit::{
 
 use crate::fields::{FocusSoon as _, TextEntity as _, save_on_enter};
 use crate::style::{
-    self, TypeStyleExt as _, actions_row, cancel, col, outline_sm, primary, row, scaled,
+    self, TypeStyleExt as _, actions_row, closes, col, outline, outline_sm, primary, row, scaled,
 };
 use crate::t;
 use crate::ui::{
@@ -341,7 +341,7 @@ impl EmojiManager {
                                 .label(if confirming {
                                     t!("emoji-manager-delete-confirm")
                                 } else {
-                                    t!("emoji-manager-delete")
+                                    t!("word-delete")
                                 })
                                 .aria_label(t!(
                                     "emoji-manager-delete-label",
@@ -374,11 +374,9 @@ impl Render for EmojiManager {
                     .child(t!("emoji-manager-description")),
             )
             .child(col(&theme, 4.).pt(theme.space(2.)).child(form).child(list))
-            .child(actions_row(&theme).child(cancel(
-                "emoji.manage.done",
-                t!("emoji-manager-done"),
-                &self.dialog,
-            )));
+            .child(actions_row(&theme).child(
+                outline("emoji.manage.done", t!("word-done")).on_click(closes(&self.dialog)),
+            ));
         let element = dialog("emoji.manage", &self.dialog, popup, window, cx);
         if self.focus_name && self.dialog.is_open() {
             self.focus_name = false;

@@ -66,6 +66,11 @@ pub fn change_my_notify(change: MyNotifyChange) {
     session().change_my_notify(change);
 }
 
+/// Lets others see when the user was last online, or keeps it from them.
+pub fn share_last_online(on: bool) {
+    session().share_last_online(on);
+}
+
 /// Has the server send the user a test notification, as a direct message from
 /// its system bot.
 pub fn send_test_notification() {

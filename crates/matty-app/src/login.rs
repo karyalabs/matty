@@ -1206,7 +1206,7 @@ impl LoginView {
                 this.model.error = None;
                 cx.emit(LoginEvent::CancelSso);
             }))
-            .child(t!("login-cancel"));
+            .child(t!("word-cancel"));
         let retry = Button::new("login.browser.retry")
             .variant(ButtonVariant::Default)
             .size(ButtonSize::Lg)
@@ -1222,7 +1222,7 @@ impl LoginView {
                 theme.colors.primary_foreground,
                 &theme,
             ))
-            .child(t!("login-retry"));
+            .child(t!("word-retry"));
         style::col(&theme, 4.)
             .children(self.scheme_notice(cx))
             .child(status_row)
@@ -1325,7 +1325,7 @@ impl LoginView {
             .child(
                 div()
                     .text(style::LABEL, theme.colors.muted_foreground, theme)
-                    .child("OR"),
+                    .child(t!("login-or")),
             )
             .child(rule())
     }
@@ -1428,7 +1428,7 @@ impl Render for LoginView {
             .when(self.model.adding, |column| {
                 column.child(
                     div().flex().justify_center().child(
-                        ghost("login.cancel", t!("login-cancel"))
+                        ghost("login.cancel", t!("word-cancel"))
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(LoginEvent::Cancel))),
                     ),
                 )
