@@ -228,3 +228,6 @@ jobs:
           [[ "$TRAIN" == success || "$TRAIN" == skipped ]]
           # Left out only when the change was looked at and can't reach the app.
           [[ "$TOUCHED $PHONE" == "success true success" || "$TOUCHED $PHONE" == "success false skipped" ]]
+      # The few lines that matter of each failed job's log, as annotations.
+      - if: ${{ failure() }}
+        uses: karyalabs/.github/actions/explain-failure@main
