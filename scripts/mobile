@@ -29,7 +29,7 @@ tools="$root/target/mobile-tools"
 export PATH="$tools/bin:$PATH"
 
 # The Flutter that CI uses.
-flutter_version="$(sed -n 's/^ *FLUTTER_VERSION: *"\{0,1\}\([0-9.]*\).*/\1/p' "$root/.github/workflows/mobile.yml")"
+flutter_version="$(sed -n 's/^ *VERSION: *\([0-9.]*\).*/\1/p' "$root/.github/actions/flutter/action.yml")"
 
 need_flutter() {
 	command -v flutter >/dev/null && return

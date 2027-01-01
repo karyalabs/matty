@@ -124,7 +124,10 @@ void main() {
     await tester.pump();
     expect(mayTap(), isTrue);
     await tester.tap(find.text('Save'));
-    await waitFor(tester, () => server.message(id) == 'Today:\n- [x] Notes\n- [x] Tag');
+    const ticked = 'Today:\n- [x] Notes\n- [x] Tag';
+    await waitFor(tester, () => server.message(id) == ticked);
+    // Quoted from what the phone has, which comes back a moment later.
+    await waitFor(tester, () => core.channels['town']!.last.source == ticked);
     await tester.pumpAndSettle();
 
     await tester.enterText(find.byType(TextField), 'About this');

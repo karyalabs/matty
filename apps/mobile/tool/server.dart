@@ -632,6 +632,16 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   /// What a message says.
   String message(String id) => _posts.firstWhere((post) => post['id'] == id)['message']! as String;
 
+  var _last = DateTime(0);
+
+  /// Now, or just after the last message when that was this very millisecond:
+  /// of messages with one time, none is the newest.
+  DateTime _later() {
+    final now = DateTime.now();
+    final after = _last.add(const Duration(milliseconds: 1));
+    return _last = now.isAfter(after) ? now : after;
+  }
+
   /// Someone else sends a message, perhaps with a file, or in a thread, or
   /// with what the server read from its link in [embeds] and [images], or for
   /// the people in [mentions].
@@ -651,7 +661,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     String type = '',
   }) {
     final id = 'said$_started-${_posts.length}';
-    final post = _post(id, user, channel, text, at ?? DateTime.now(), root: root);
+    final post = _post(id, user, channel, text, at ?? _later(), root: root);
     post['type'] = type;
     post['metadata'] = {'embeds': embeds, 'images': images, ...metadata};
     post['props'] = {
