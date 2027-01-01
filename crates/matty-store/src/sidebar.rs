@@ -856,23 +856,25 @@ pub(crate) fn teams_with_counts<'a>(
     // unread thread makes the team unread. Threads in direct messages
     // belong to no team, as on the server.
     if mode == UnreadMode::CollapsedThreads {
-        // CROSS JOIN keeps SQLite to this order: from the few unread threads,
-        // not from every channel.
-        let mut threads = conn.prepare_cached(
-            "SELECT th.team_id, SUM(th.unread_mentions), MAX(th.unread_replies > 0)
-             FROM threads th
-             CROSS JOIN channels ch ON ch.id = th.channel_id AND ch.team_id = th.team_id
-             CROSS JOIN channel_members m ON m.channel_id = ch.id AND m.user_id = ?1
-             WHERE th.is_following = 1 AND th.delete_at = 0 AND ch.delete_at = 0
-               AND (th.unread_replies > 0 OR th.unread_mentions > 0)
-             GROUP BY th.team_id",
-        )?;
-        let mut rows = threads.query([user_id])?;
-        while let Some(row) = rows.next()? {
-            let team_id: String = row.get(0)?;
-            if let Some(team) = result.iter_mut().find(|team| team.id == team_id) {
-                team.mentions += row.get::<_, i64>(1)?;
-                team.has_unreads |= row.get::<_, bool>(2)?;
+        for following in crate::posts::followed_kinds(conn)? {
+            // CROSS JOIN keeps SQLite to this order: from the few unread
+            // threads, not from every channel.
+            let mut threads = conn.prepare_cached(&format!(
+                "SELECT th.team_id, SUM(th.unread_mentions), MAX(th.unread_replies > 0)
+                 FROM threads th
+                 CROSS JOIN channels ch ON ch.id = th.channel_id AND ch.team_id = th.team_id
+                 CROSS JOIN channel_members m ON m.channel_id = ch.id AND m.user_id = ?1
+                 WHERE th.is_following = {following} AND th.delete_at = 0 AND ch.delete_at = 0
+                   AND (th.unread_replies > 0 OR th.unread_mentions > 0)
+                 GROUP BY th.team_id",
+            ))?;
+            let mut rows = threads.query([user_id])?;
+            while let Some(row) = rows.next()? {
+                let team_id: String = row.get(0)?;
+                if let Some(team) = result.iter_mut().find(|team| team.id == team_id) {
+                    team.mentions += row.get::<_, i64>(1)?;
+                    team.has_unreads |= row.get::<_, bool>(2)?;
+                }
             }
         }
     }

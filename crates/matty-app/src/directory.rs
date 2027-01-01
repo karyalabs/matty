@@ -23,7 +23,6 @@ use crate::ui::{
     dialog::{DialogHandle, dialog_description, dialog_title},
     field::Field,
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
-    input_group::{InputGroup, InputGroupAddon, InputGroupText},
     radio_group::{RadioGroup, RadioItem},
     select::{Select, SelectEvent, SelectItem, SelectState},
     tag::Tag,
@@ -1402,16 +1401,8 @@ impl CreateChannelView {
         let prefix = self.prefix.clone().unwrap_or_else(|| "~".into());
         if self.editing_url {
             let problem = crate::channel_settings::url_problem(&self.handle_text(cx));
-            let group = InputGroup::new("create-channel.url.group", Input::new(&self.url)).addon(
-                InputGroupAddon::new("create-channel.url.prefix").child(
-                    InputGroupText::new()
-                        .min_w_0()
-                        .max_w(theme.space(64.))
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .child(div().truncate().child(prefix)),
-                ),
-            );
+            let group =
+                crate::channel_settings::url_group("create-channel.url", &self.url, prefix, theme);
             let field = Field::from_control("create-channel.url", group)
                 .label(t!("channel-edit-url-label"));
             return Some(

@@ -286,6 +286,16 @@ pub(crate) enum Loaded {
         /// answer carried it.
         total: Option<i64>,
     },
+    /// A team's unread threads, for its badge, when the cache had none beyond
+    /// the first page of its list.
+    UnreadThreads {
+        team_id: String,
+        threads: Vec<UserThread>,
+        /// Whether all could be read, as [`whole`] says it.
+        whole: bool,
+        /// As in [`Loaded::Threads`].
+        asked: usize,
+    },
     /// A resync finished.
     Resynced,
     /// The server has a queued post.
@@ -460,6 +470,18 @@ impl<T: HasName> Named for Vec<T> {
 impl Named for SidebarCategories {
     fn drop_unnamed(&mut self) -> bool {
         self.categories.drop_unnamed()
+    }
+}
+
+impl Named for UserThreads {
+    fn drop_unnamed(&mut self) -> bool {
+        self.threads.drop_unnamed()
+    }
+}
+
+impl HasName for UserThread {
+    fn has_name(&self) -> bool {
+        !self.id.is_empty()
     }
 }
 
@@ -1182,15 +1204,28 @@ pub(crate) async fn threads_since(
     team_id: &str,
     since: Option<i64>,
 ) -> Result<UserThreads, ApiError> {
-    let mut query = ThreadsQuery {
+    let query = ThreadsQuery {
         since,
         deleted: since.is_some(),
         ..ThreadsQuery::default()
     };
+    if since.is_some() {
+        return all_threads(client, user_id, team_id, query).await;
+    }
+    client.user_threads(user_id, team_id, &query).await
+}
+
+/// The threads of `query`, page after page.
+async fn all_threads(
+    client: &Client,
+    user_id: &str,
+    team_id: &str,
+    mut query: ThreadsQuery,
+) -> Result<UserThreads, ApiError> {
     let mut all = client.user_threads(user_id, team_id, &query).await?;
     let mut count = all.threads.len();
-    // A page holds 25 threads or, on current servers, 60.
-    while since.is_some() && count >= 25 {
+    // A page holds 25 threads or, on current servers, 60 or as many as asked.
+    while count >= 25 {
         let last = all.threads.last().map(|thread| thread.id.clone());
         if last == query.before {
             break;
@@ -1237,8 +1272,8 @@ pub(crate) struct ResyncPlan {
     pub(crate) behind: Vec<(String, i64)>,
     /// [`crate::catch_up::CatchUps::gap`] now.
     pub(crate) gap: u64,
-    /// Under Collapsed Reply Threads, each team's thread-list `since`.
-    pub(crate) threads: Vec<(String, Option<i64>)>,
+    /// The thread lists, under Collapsed Reply Threads.
+    pub(crate) threads: Vec<ThreadListPlan>,
     /// The count of `ThreadWords` now.
     pub(crate) asked: usize,
 }
@@ -1289,30 +1324,76 @@ pub(crate) async fn resync(client: Client, plan: ResyncPlan, results: UnboundedS
         let _ = results.send(message);
     }
 
-    let mut threads =
-        futures_util::stream::iter(plan.threads.into_iter().map(|(team_id, since)| {
-            let client = client.clone();
-            let user_id = plan.user_id.clone();
-            async move {
-                let changed = threads_since(&client, &user_id, &team_id, since).await;
-                (team_id, changed)
+    thread_lists(&client, &plan.user_id, plan.threads, plan.asked, &results).await;
+    let _ = results.send(Loaded::Resynced);
+}
+
+/// A team, its thread-list `since`, and whether its older unread threads are
+/// still to be stored.
+pub(crate) type ThreadListPlan = (String, Option<i64>, bool);
+
+/// Catches up the thread lists of `teams`.
+pub(crate) async fn thread_lists(
+    client: &Client,
+    user_id: &str,
+    teams: Vec<ThreadListPlan>,
+    asked: usize,
+    results: &UnboundedSender<Loaded>,
+) {
+    use futures_util::StreamExt as _;
+
+    futures_util::stream::iter(teams)
+        .for_each_concurrent(4, async |plan| {
+            let team_id = plan.0.clone();
+            if let Err(error) = thread_list(client, user_id, plan, asked, results).await {
+                tracing::warn!(%team_id, %error, "could not catch up threads");
             }
-        }))
-        .buffer_unordered(4);
-    while let Some((team_id, outcome)) = threads.next().await {
-        match outcome {
-            Ok(threads) => {
-                let _ = results.send(Loaded::Threads {
-                    team_id,
-                    threads: threads.threads,
-                    asked: plan.asked,
-                    total: Some(threads.total),
-                });
+        })
+        .await;
+}
+
+/// Catches up a team's thread list, and then, for its badge, reads the unread
+/// threads that are not in it.
+pub(crate) async fn thread_list(
+    client: &Client,
+    user_id: &str,
+    (team_id, since, unread): ThreadListPlan,
+    asked: usize,
+    results: &UnboundedSender<Loaded>,
+) -> Result<(), ApiError> {
+    let page = threads_since(client, user_id, &team_id, since).await?;
+    let all = since.is_none() && page.total <= page.threads.len() as i64;
+    let _ = results.send(Loaded::Threads {
+        team_id: team_id.clone(),
+        threads: page.threads,
+        asked,
+        total: Some(page.total),
+    });
+    if !unread {
+        return Ok(());
+    }
+    let (mut threads, mut every) = (Vec::new(), true);
+    if !all {
+        let query = ThreadsQuery {
+            unread: true,
+            per_page: 200,
+            ..ThreadsQuery::default()
+        };
+        match whole(all_threads(client, user_id, &team_id, query)).await {
+            Ok((unread, whole)) => (threads, every) = (unread.threads, whole),
+            Err(error) => {
+                tracing::warn!(%team_id, %error, "could not read the unread threads");
+                return Ok(());
             }
-            Err(error) => tracing::warn!(%team_id, %error, "could not catch up threads"),
         }
     }
-    let _ = results.send(Loaded::Resynced);
+    let _ = results.send(Loaded::UnreadThreads {
+        team_id,
+        threads,
+        whole: every,
+        asked,
+    });
+    Ok(())
 }
 
 /// How many posts a post list holds as the server sent it, decodable or not.

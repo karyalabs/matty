@@ -4070,6 +4070,12 @@ impl MainWindow {
         // Phone and email: the server decides whether it sends either.
         let mut away = Group::new("preferences.push", t!("prefs-phone-email")).synced();
         let mut away_rare = Vec::new();
+        let threads_row = |id: &'static str, label, prop: &'static str| {
+            let all = props.get(prop).is_none_or(|v| v == "all");
+            switch_row(id, label, all, prop, THREADS)
+                .description(t!("prefs-desktop-threads-detail"))
+                .rare(!all)
+        };
         if features.push_notifications {
             away = away.row(
                 Row::new("preferences.push", t!("prefs-push-label"))
@@ -4081,19 +4087,9 @@ impl MainWindow {
                     .also(t!("prefs-push")),
             );
             if threads_on {
-                let all = props.get("push_threads").is_none_or(|v| v == "all");
-                away_rare.push(
-                    switch_row(
-                        "preferences.push-threads",
-                        t!("prefs-push-threads"),
-                        all,
-                        "push_threads",
-                        THREADS,
-                    )
-                    .description(t!("prefs-desktop-threads-detail"))
-                    .also(t!("prefs-push"))
-                    .rare(!all),
-                );
+                let id = "preferences.push-threads";
+                let row = threads_row(id, t!("prefs-push-threads"), "push_threads");
+                away_rare.push(row.also(t!("prefs-push")));
             }
             away_rare.push(
                 Row::new("preferences.push-status", t!("prefs-push-status"))
@@ -4124,19 +4120,9 @@ impl MainWindow {
                 .also(t!("prefs-email")),
             );
             if threads_on && on("email", true) {
-                let all = props.get("email_threads").is_none_or(|v| v == "all");
-                away_rare.push(
-                    switch_row(
-                        "preferences.email-threads",
-                        t!("prefs-email-threads"),
-                        all,
-                        "email_threads",
-                        THREADS,
-                    )
-                    .description(t!("prefs-desktop-threads-detail"))
-                    .also(t!("prefs-email"))
-                    .rare(!all),
-                );
+                let id = "preferences.email-threads";
+                let row = threads_row(id, t!("prefs-email-threads"), "email_threads");
+                away_rare.push(row.also(t!("prefs-email")));
             }
             if features.email_batching && on("email", true) {
                 let interval = settings::get(cx).email_interval;

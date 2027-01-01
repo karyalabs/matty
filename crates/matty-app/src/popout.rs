@@ -1595,6 +1595,22 @@ impl PopOutView {
         }
     }
 
+    /// Asks the main window to show `post`, in its thread if it is a reply.
+    fn ask_show(&self, channel: &SharedString, post: &SharedString, cx: &mut Context<Self>) {
+        let live = self.live.as_ref();
+        let root = live.and_then(|live| live.collapsed_root(post));
+        let (channel, post) = (channel.clone(), post.clone());
+        let root = root.map(Into::into);
+        self.ask(
+            Ask::Show {
+                channel,
+                post,
+                root,
+            },
+            cx,
+        )
+    }
+
     /// Hands `ask` to the main window.
     fn ask(&self, ask: Ask, cx: &mut Context<Self>) {
         if self.host == Host::Split {

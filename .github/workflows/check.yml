@@ -259,7 +259,7 @@ jobs:
     if: ${{ !cancelled() && !inputs.hosted }}
     needs: [linux, macos, deny, web, touched, phone, release-train]
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 2
     steps:
       - env:
           RESULTS: linux=${{ needs.linux.result }} deny=${{ needs.deny.result }} web=${{ needs.web.result }}
