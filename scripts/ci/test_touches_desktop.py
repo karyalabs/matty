@@ -14,8 +14,9 @@ script = module_from_spec(spec_from_loader(loader.name, loader))
 loader.exec_module(script)
 # A path that climbs out of a crate: "../../docs/x.md" in any spelling.
 OUTSIDE = re.compile(r'"(/?(?:[\w.-]+/)*\.\./[^"\n]*)"')
-# One given from the top of the repository, as in root.join("docs/x.md").
-FROM_ROOT = re.compile(r'"((?:apps|site|server-plugin|push-relay|scripts|docs|\.agents|\.claude)(?:/[^"\n]*)?|[\w-]+\.md)"')
+# One given from the top of the repository, as in root.join("docs/x.md") or
+# format!("{root}/docs/x.md").
+FROM_ROOT = re.compile(r'"(?:\{\w*\}/)?((?:apps|site|server-plugin|push-relay|scripts|docs|\.agents|\.claude)(?:/[^"\n]*)?|[\w-]+\.md)"')
 
 
 class TouchesDesktop(unittest.TestCase):
@@ -51,6 +52,8 @@ class TouchesDesktop(unittest.TestCase):
                     found.add(path)
         self.assertIn("docs/markdown-deviations.md", found)
         self.assertIn("docs/accessibility/contrast.md", found)
+        # Whoever names a folder can read all that is in it.
+        found |= {f"{path}/any" for path in found if (ROOT / path).is_dir() and path != "."}
         self.assertEqual([file for file in sorted(found) if not script.touches([file])], [])
 
 

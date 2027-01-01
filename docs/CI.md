@@ -10,7 +10,7 @@ Three workflows, one required check, no merge queue and no CI labels.
 | `security.yml` | 04:41 UTC and by hand | known security flaws in everything Matty, gpuicn and gpui-icons depend on, also Go, Dart and npm packages, the Android app's libraries and GitHub actions ([below](#known-security-flaws)) | no: it keeps the issue "Known security flaws in dependencies" and comments there when a flaw is new or its fix came out |
 
 The phone app's checks (`phone-check.yml`, on GitHub's machines) are part of
-`check`, so they block a merge. They take about 5 minutes and are left out only
+`check`, so they block a merge. They take about 3 minutes and are left out only
 when a pull request changes nothing the app is built from
 ([mobile.md](mobile.md)). `scripts/ci/touches-phone.py` decides that from the
 crates' own manifests. They used to run for `apps/mobile` and `matty-mobile`
@@ -55,7 +55,8 @@ while the site deploy waited behind them. The two docs
 that tests read (`docs/accessibility/contrast.md`,
 `docs/markdown-deviations.md`) still start it. `site.yml` builds and deploys
 the website on GitHub's machines, so a site change is live about a minute
-after merge.
+after merge. `macos` does not run for such a change before the merge either, so
+nightly is its first run of the desktop tests.
 
 Release checks `after-merge.yml` for the exact commit it releases
 ([releasing.md](releasing.md)), and the release train verifies its own PRs
