@@ -47,7 +47,7 @@ What the change touches decides what else to run:
 
 | Touched | Also |
 | --- | --- |
-| `matty-app`, `matty-web`, or a dependency of either | the browser type-check (skill `web-build`): **pull request CI does not build for the web** |
+| `matty-app`, `matty-web`, or a dependency of either | the browser type-check, `scripts/web check` (skill `web-build`): a pull request runs it too, but builds and measures the app only after the merge |
 | `matty-api`, `matty-sync`, `matty-store` | the live suites against a real server (skill `live-server`) |
 | window chrome, focus, keymap | the walk in [first-minutes.md](docs/journeys/first-minutes.md) (skill `run-matty`) |
 | a new control, screen or word on the desktop | the suite's `tab_walk::`, `screen_reader::` and `localization::`, and `cargo test -p matty-app --lib i18n::`; a look with `MATTY_LOCALE=ar-XB`, which mirrors most of the window ([what it doesn't](docs/journeys/persian-rtl.md)) |
@@ -129,7 +129,7 @@ Some choices look like mistakes and are not. Read
 - `MATTY_NO_USAGE_COUNT=1` belongs in every run of a release build, or it
   counts as an install. Unset it for `cargo test`: a usage test needs it off.
 - Code under `cfg(target_family = "wasm")` is not seen by native clippy, and
-  desktop-only code in shared files breaks the web build after merge.
+  desktop-only code in shared files turns the pull request's `web` job red.
 - `Window::on_next_frame` callbacks, and so `focus_soon`, do not run by themselves
   in tests. Call `window.simulate_next_frame(cx)`, then check focus by typing and
   reading the field.

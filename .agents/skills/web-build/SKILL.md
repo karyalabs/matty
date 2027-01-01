@@ -1,12 +1,12 @@
 ---
 name: web-build
-description: Type-check, build, serve and test Matty in the browser (WebAssembly). Use after touching matty-app, matty-web or a shared dependency, because pull request CI does not build for the web, and when master's web job is red.
+description: Type-check, build, serve and test Matty in the browser (WebAssembly). Use after touching matty-app, matty-web or a shared dependency, because a pull request only type-checks it, and when master's web job is red.
 ---
 
 # The browser build
 
-Pull request checks never compile for the web. A desktop-only call in shared
-code merges green and turns master red, so check it here.
+A pull request type-checks the browser app (`web` in check.yml) and no more. The
+linked app and its size are checked after the merge, and nobody runs it there.
 
 ## Type-check (minutes)
 
