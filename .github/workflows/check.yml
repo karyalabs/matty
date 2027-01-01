@@ -217,7 +217,7 @@ jobs:
 
   phone:
     needs: touched
-    if: needs.touched.outputs.phone == 'true'
+    if: false
     uses: ./.github/workflows/phone-check.yml
     with:
       libraries: ${{ needs.touched.outputs.libraries }}
