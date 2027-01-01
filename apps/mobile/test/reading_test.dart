@@ -802,10 +802,14 @@ void main() {
     for (final kept in Directory('${folder.path}/accounts').listSync()) {
       kept.deleteSync(recursive: true);
     }
+    // Or the channel would be there before it is opened, names and all.
+    final posts = Completer<void>();
+    server.messages = posts.future;
     await start(tester);
     await waitFor(tester, () => core.loaded && shows('Town Square'));
     // The server is slow to say who wrote them.
     final held = server.holds['POST users/ids'] = Completer();
+    posts.complete();
     const text = 'Lunch is at one today.';
     await tester.tap(find.text('Town Square'));
     Future<void> come() async {
