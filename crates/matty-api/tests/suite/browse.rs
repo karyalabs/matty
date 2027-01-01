@@ -137,6 +137,7 @@ async fn browsing_creating_and_team_people_use_the_expected_requests() {
             display_name: "Ship it".into(),
             purpose: String::new(),
             kind: "P".into(),
+            default_category_name: String::new(),
         })
         .await
         .unwrap();
@@ -153,6 +154,12 @@ async fn channel_settings_use_the_expected_requests() {
     on(&server, "PUT", "channels/c1/patch").and(body_json(json!({ "header": "Ship it" }))).once(json!({
             "id": "c1", "team_id": "t1", "type": "O", "name": "c1", "display_name": "C1", "header": "Ship it"
         })).await;
+    let shared =
+        json!({ "disable_join_leave_messages": true, "default_category_name": "Projects" });
+    on(&server, "PUT", "channels/c2/patch")
+        .and(body_json(shared.clone()))
+        .once(shared)
+        .await;
     on(&server, "PUT", "channels/c1/members/me1/notify_props")
         .and(body_json(
             json!({ "mark_unread": "mention", "desktop": "all" }),
@@ -168,6 +175,15 @@ async fn channel_settings_use_the_expected_requests() {
         client.patch_channel("c1", &patch).await.unwrap().header,
         "Ship it"
     );
+    // For everyone: no joins and leaves, and where people who join find it.
+    let patch = matty_api::ChannelPatch {
+        disable_join_leave_messages: Some(true),
+        default_category_name: Some("Projects".into()),
+        ..matty_api::ChannelPatch::default()
+    };
+    let saved = client.patch_channel("c2", &patch).await.unwrap();
+    assert!(saved.disable_join_leave_messages);
+    assert_eq!(saved.default_category_name, "Projects");
     let props = std::collections::HashMap::from([
         ("mark_unread".to_string(), "mention".to_string()),
         ("desktop".to_string(), "all".to_string()),

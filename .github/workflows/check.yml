@@ -12,6 +12,7 @@ name: Check
 #   and the app icon through actool.
 # - deny: advisories, bans, licenses and sources, and the release train's
 #   tests.
+# - web: the browser app type-checks.
 # - phone: the phone app's checks and tests, when the change can reach it.
 # - check: green when all of them passed. This is the required check.
 #
@@ -152,6 +153,25 @@ jobs:
       - run: python3 -B scripts/ci/test_touches_desktop.py
       - run: python3 -B scripts/ci/test_pick_mac.py
 
+  # What only the browser compiles. It links nothing: after-merge.yml builds the
+  # app and measures it.
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: karyalabs/.github/actions/rust-toolchain@v1
+        with:
+          toolchain: nightly-2026-11-28
+          components: rust-src
+          targets: wasm32-unknown-unknown
+      - uses: ./.github/actions/build-cache
+        with:
+          name: check-web
+          vendored: all
+          target: target/web
+      - run: scripts/web check
+
   # Which of the two apps the change can reach. After a merge mobile.yml runs
   # the phone's checks by itself, and macos always runs.
   touched:
@@ -236,12 +256,12 @@ jobs:
     # A hosted run only fills the cache. GitHub drops its Mac job when no Mac
     # is free, and that must not report Nightly as failing.
     if: ${{ !cancelled() && !inputs.hosted }}
-    needs: [linux, macos, deny, touched, phone, release-train]
+    needs: [linux, macos, deny, web, touched, phone, release-train]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
       - env:
-          RESULTS: linux=${{ needs.linux.result }} deny=${{ needs.deny.result }}
+          RESULTS: linux=${{ needs.linux.result }} deny=${{ needs.deny.result }} web=${{ needs.web.result }}
           TRAIN: ${{ needs.release-train.result }}
           TOUCHED: ${{ needs.touched.result }}
           PHONE: ${{ needs.touched.outputs.phone }} ${{ needs.phone.result }}
@@ -250,9 +270,12 @@ jobs:
           echo "$RESULTS release-train=$TRAIN" | tr ' ' '\n'
           echo "touched=$TOUCHED; touched and result: phone $PHONE, macos $MACOS"
           # Only success passes: a job no machine picked up ends as "abandoned".
-          [[ "$RESULTS" == "linux=success deny=success" ]]
+          [[ "$RESULTS" == "linux=success deny=success web=success" ]]
           [[ "$TRAIN" == success || "$TRAIN" == skipped ]]
           # Left out only when the change was looked at and can't reach the app.
           [[ "$TOUCHED" == success ]]
           [[ "$PHONE" == "true success" || "$PHONE" == "false skipped" ]]
           [[ "$MACOS" == "true success" || "$MACOS" == "false skipped" ]]
+      # The few lines that matter of each failed job's log, as annotations.
+      - if: ${{ failure() }}
+        uses: karyalabs/.github/actions/explain-failure@main

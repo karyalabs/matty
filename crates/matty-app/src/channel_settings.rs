@@ -13,10 +13,11 @@ use gpui_kit::{
 use crate::channel::{ChannelNotifications, NotifyLevel};
 use crate::fields::{TextEntity as _, focus_once, save_on_enter};
 use crate::style::{
-    self, TypeStyleExt as _, actions_row, cancel, col, ghost, id, metrics, one_line, primary, row,
-    scaled,
+    self, TypeStyleExt as _, actions_row, cancel, col, ghost, id, metrics, one_line, outline_sm,
+    primary, row, scaled,
 };
 use crate::t;
+use crate::ui::theme::locale::DirectionalStyled as _;
 use crate::ui::{
     alert::{Alert, AlertVariant},
     collapsible::collapsible,
@@ -37,6 +38,8 @@ pub enum ChannelField {
     Name,
     Header,
     Purpose,
+    /// The sidebar category people find the channel in once they join.
+    DefaultCategory,
     /// Names the private channel a group message becomes.
     ConvertGroup,
 }
@@ -70,6 +73,12 @@ impl ChannelField {
                 label: t!("channel-edit-purpose-label"),
                 placeholder: t!("channel-edit-purpose-placeholder"),
             },
+            Self::DefaultCategory => FieldWords {
+                title: t!("channel-default-category-title"),
+                description: t!("channel-default-category-description"),
+                label: t!("channel-default-category-label"),
+                placeholder: t!("channel-default-category-placeholder"),
+            },
             Self::ConvertGroup => FieldWords {
                 title: t!("channel-convert-group-title"),
                 description: t!("channel-convert-group-description"),
@@ -93,8 +102,57 @@ impl ChannelField {
             Self::Name | Self::ConvertGroup => 64,
             Self::Header => 1024,
             Self::Purpose => 250,
+            Self::DefaultCategory => crate::categories::MAX_NAME,
         }
     }
+}
+
+/// The names of the categories a channel can go to by default: the ones
+/// people made, since each person has Favorites and Channels of their own.
+pub fn category_names<'a>(
+    categories: impl Iterator<Item = (crate::sidebar::CategoryKind, &'a SharedString)>,
+) -> Vec<SharedString> {
+    let mut names: Vec<SharedString> = Vec::new();
+    for (kind, name) in categories {
+        if kind == crate::sidebar::CategoryKind::Custom && !names.contains(name) {
+            names.push(name.clone());
+        }
+    }
+    names
+}
+
+/// The user's own categories under the box for a default one: a press puts
+/// the name in the box.
+pub fn category_choice(
+    names: &[SharedString],
+    input: &Entity<InputState>,
+    theme: &UiTheme,
+) -> Option<gpui_kit::AnyElement> {
+    if names.is_empty() {
+        return None;
+    }
+    let buttons = names.iter().enumerate().map(|(index, name)| {
+        let (input, value) = (input.clone(), name.clone());
+        outline_sm(id!("channel.category.{index}"), name.clone())
+            .on_click(move |_, window, cx| input.set_text(value.clone(), window, cx))
+    });
+    Some(
+        col(theme, 1.5)
+            .child(
+                div()
+                    .muted(theme)
+                    .child(t!("channel-default-category-yours")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .mirror_row(theme.direction)
+                    .flex_wrap()
+                    .gap(theme.space(1.5))
+                    .children(buttons),
+            )
+            .into_any_element(),
+    )
 }
 
 /// What the dialog decided.
@@ -162,6 +220,8 @@ pub struct ChannelEditView {
     /// (id, name), `None` until the server says.
     teams: Option<Vec<(SharedString, SharedString)>>,
     team: Option<SharedString>,
+    /// For [`ChannelField::DefaultCategory`]: the categories there are.
+    categories: Vec<SharedString>,
     /// The end of the channel's address, editable while renaming.
     url: Entity<InputState>,
     /// The address up to `url`, when Rename channel knows it.
@@ -189,6 +249,7 @@ impl ChannelEditView {
             focus_input: false,
             teams: None,
             team: None,
+            categories: Vec::new(),
             url,
             url_prefix: None,
             url_initial: String::new(),
@@ -234,6 +295,11 @@ impl ChannelEditView {
         self.url_locked = handle == matty_model::rights::DEFAULT_CHANNEL;
         self.url.set_text(handle, window, cx);
         cx.notify();
+    }
+
+    /// The user's categories, to pick from in place of typing one.
+    pub fn set_categories(&mut self, categories: Vec<SharedString>) {
+        self.categories = categories;
     }
 
     /// The new handle for the address, when the user changed it.
@@ -430,6 +496,9 @@ impl Render for ChannelEditView {
             .children(self.url_field(&theme, cx))
             .children(self.header_preview(&theme, cx))
             .children(self.team_choice(cx))
+            .when(field == ChannelField::DefaultCategory, |dialog| {
+                dialog.children(category_choice(&self.categories, &self.input, &theme))
+            })
             .child(
                 h_flex()
                     .justify_between()

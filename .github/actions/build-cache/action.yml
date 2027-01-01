@@ -15,6 +15,9 @@ inputs:
       "all" keeps every patched crate, not only GPUI's. GPUI is built on some of
       the others, so without them it is built again whatever is kept.
     default: gpui
+  target:
+    description: Where the job builds.
+    default: target
 runs:
   using: composite
   steps:
@@ -33,6 +36,7 @@ runs:
       uses: Swatinem/rust-cache@v2
       with:
         shared-key: ${{ inputs.name }}
+        workspaces: ". -> ${{ inputs.target }}"
         # New GPUI patches rebuild GPUI and all that uses it.
         key: ${{ hashFiles('patches/**') }}
         save-if: ${{ inputs.save }}
@@ -58,16 +62,16 @@ runs:
           echo "paths<<END"
           echo "${{ runner.temp }}/vendor-times"
           for part in .fingerprint build deps; do
-            echo "target/*/$part/*gpui*"
-            echo "target/*/*/$part/*gpui*"
+            echo "${{ inputs.target }}/*/$part/*gpui*"
+            echo "${{ inputs.target }}/*/*/$part/*gpui*"
           done
           if [[ "$VENDORED" == all ]]; then
             # Cargo.lock gives no source for what is built from a folder. Cargo
             # has one folder in build/ for each crate.
             awk '/^name = /{name=$3} /^source = /{name=""} /^$/{if (name) print name; name=""} END{if (name) print name}' Cargo.lock |
               tr -d '"' | grep -v '^matty' | while read -r crate; do
-                echo "target/*/build/$crate"
-                echo "target/*/*/build/$crate"
+                echo "${{ inputs.target }}/*/build/$crate"
+                echo "${{ inputs.target }}/*/*/build/$crate"
               done
           fi
           echo "END"
