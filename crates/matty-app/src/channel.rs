@@ -522,6 +522,8 @@ pub(crate) fn header_menu_icon(id: &str) -> Option<LucideIcon> {
         "header" | "purpose" => LucideIcon::Pencil,
         "rename" => LucideIcon::PencilLine,
         "banner" => LucideIcon::Flag,
+        "joins" => LucideIcon::UserRoundArrowLeft,
+        "default-category" => LucideIcon::Folder,
         "add-members" => LucideIcon::UserPlus,
         "manage-members" => LucideIcon::Users,
         "create-like" => LucideIcon::CopyPlus,
@@ -538,6 +540,10 @@ pub(crate) fn header_menu_icon(id: &str) -> Option<LucideIcon> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChannelTask {
     Banner,
+    /// Leave joins and leaves out for everyone, or show them again.
+    Joins,
+    /// The sidebar category people find it in once they join.
+    DefaultCategory,
     CreateLike,
     Convert,
     ConvertGroup,
@@ -556,6 +562,14 @@ impl ChannelTask {
                     Self::Banner,
                     open && rights.banner && channel.banner.is_some(),
                 ),
+                (
+                    Self::DefaultCategory,
+                    open && rights.edit && channel.default_category.is_some(),
+                ),
+                (
+                    Self::Joins,
+                    open && rights.edit && channel.joins_off.is_some(),
+                ),
                 (Self::CreateLike, true),
                 (Self::Convert, open && rights.convert),
                 (Self::Archive, open && rights.archive),
@@ -571,6 +585,8 @@ impl ChannelTask {
     fn menu_name(self) -> &'static str {
         match self {
             Self::Banner => "banner",
+            Self::Joins => "joins",
+            Self::DefaultCategory => "default-category",
             Self::CreateLike => "create-like",
             Self::Convert => "convert",
             Self::ConvertGroup => "convert-group",
@@ -585,6 +601,11 @@ impl ChannelTask {
     pub(crate) fn label(self, channel: Option<&ChannelModel>) -> SharedString {
         match self {
             Self::Banner => t!("chan-menu-banner"),
+            Self::Joins if channel.is_some_and(|c| c.joins_off == Some(true)) => {
+                t!("chan-menu-joins-show-all")
+            }
+            Self::Joins => t!("chan-menu-joins-hide-all"),
+            Self::DefaultCategory => t!("chan-menu-default-category"),
             Self::CreateLike => t!("chan-menu-create-like"),
             Self::Convert if channel.is_some_and(|c| c.kind == ChannelKind::Private) => {
                 t!("chan-menu-convert-public")
@@ -1789,6 +1810,12 @@ pub struct ChannelModel {
     /// license offers banners (Enterprise Advanced); it shows under the
     /// header when on with text and a color.
     pub banner: Option<matty_api::models::ChannelBanner>,
+    /// Joins and leaves stay out for everyone; `None` where the server
+    /// has no such setting.
+    pub joins_off: Option<bool>,
+    /// The sidebar category people find it in once they join, empty for
+    /// none; `None` where the server has no such setting.
+    pub default_category: Option<SharedString>,
     /// Shared with other servers: the header marks it, as Mattermost does.
     pub shared: bool,
 }
@@ -3121,6 +3148,10 @@ pub enum ChannelEvent {
     SetHeader(SharedString),
     /// The user changed the purpose; the view already shows it.
     SetPurpose(SharedString),
+    /// Joins and leaves stay out of the channel for everyone, or not.
+    SetJoinsOff(bool),
+    /// The sidebar category people find the channel in once they join.
+    SetDefaultCategory(SharedString),
     /// The user saved the channel's banner; the view already shows it.
     SetBanner(matty_api::models::ChannelBanner),
     /// The user confirmed leaving the channel from its header menu.
@@ -5756,6 +5787,9 @@ impl ChannelView {
             || model.created != details.created
             || model.rights != details.rights
             || model.delete_others != details.delete_others
+            || model.banner != details.banner
+            || model.joins_off != details.joins_off
+            || model.default_category != details.default_category
             || self.apps != details.apps;
         let changed = rows_changed
             || model.members != details.members
@@ -5778,7 +5812,14 @@ impl ChannelView {
             let guests_changed = (model.guests > 0) != (details.guests > 0);
             model.guests = details.guests;
             model.timezones = details.timezones;
-            let menu_changed = model.rights != details.rights || guests_changed;
+            let menu_changed = model.rights != details.rights
+                || guests_changed
+                || model.joins_off != details.joins_off
+                || model.default_category.is_some() != details.default_category.is_some()
+                || model.banner.is_some() != details.banner.is_some();
+            model.banner = details.banner;
+            model.joins_off = details.joins_off;
+            model.default_category = details.default_category;
             model.rights = details.rights;
             model.delete_others = details.delete_others;
             crate::apps::remember(cx.entity_id(), &details.apps, cx);
@@ -6972,8 +7013,8 @@ impl ChannelView {
                 Self::toggle_integrations,
             ),
         ];
-        // Only while the account shows them at all (#1722).
-        if settings.join_leave {
+        // Only while the account (#1722) and the channel show them at all.
+        if settings.join_leave && model.is_none_or(|model| model.joins_off != Some(true)) {
             shown.push(toggle(
                 "activity",
                 hidden.activity,
@@ -7063,6 +7104,10 @@ impl ChannelView {
         }
         match task {
             ChannelTask::Banner => self.edit_banner(window, cx),
+            ChannelTask::Joins => self.toggle_joins_for_all(cx),
+            ChannelTask::DefaultCategory => {
+                self.edit_channel(ChannelField::DefaultCategory, window, cx)
+            }
             ChannelTask::CreateLike => cx.emit(ChannelEvent::CreateLike),
             ChannelTask::Convert => self.convert.open(window, cx),
             ChannelTask::ConvertGroup => self.edit_channel(ChannelField::ConvertGroup, window, cx),
@@ -7088,8 +7133,14 @@ impl ChannelView {
             ChannelField::Name => model.name.to_string(),
             ChannelField::Header => model.header.clone().unwrap_or_default().to_string(),
             ChannelField::Purpose => model.purpose.clone().unwrap_or_default().to_string(),
+            ChannelField::DefaultCategory => {
+                model.default_category.clone().unwrap_or_default().into()
+            }
             ChannelField::ConvertGroup => String::new(),
         };
+        let categories = crate::channel_settings::category_names(
+            (self.categories.iter()).map(|target| (target.kind, &target.name)),
+        );
         let link = (field == ChannelField::Name)
             .then(|| model.link.clone())
             .flatten();
@@ -7098,6 +7149,7 @@ impl ChannelView {
             if let Some(link) = link {
                 edit.set_link(&link, window, cx);
             }
+            edit.set_categories(categories);
         });
         if field == ChannelField::ConvertGroup {
             cx.emit(ChannelEvent::FindCommonTeams);
@@ -7251,10 +7303,30 @@ impl ChannelView {
                 }
                 event
             }
+            ChannelField::DefaultCategory => {
+                if model.default_category.as_ref() == Some(&value) {
+                    return;
+                }
+                model.default_category = Some(value.clone());
+                ChannelEvent::SetDefaultCategory(value)
+            }
             ChannelField::ConvertGroup => return,
         };
         self.notify_posts(cx);
         cx.emit(event);
+    }
+
+    /// Leaves joins and leaves out of the channel for everyone, or shows
+    /// them again.
+    fn toggle_joins_for_all(&mut self, cx: &mut Context<Self>) {
+        if let Some(model) = self.model_mut()
+            && let Some(off) = model.joins_off
+        {
+            model.joins_off = Some(!off);
+            self.rebuild_header_menu(cx);
+            self.notify_posts(cx);
+            cx.emit(ChannelEvent::SetJoinsOff(!off));
+        }
     }
 
     /// Opens the banner dialog on the channel's saved banner.
@@ -14314,6 +14386,14 @@ mod tests {
                 ChannelTask::Archive
             ]
         );
+        channel.joins_off = Some(true);
+        channel.default_category = Some("Projects".into());
+        assert!(ChannelTask::of(&channel).contains(&ChannelTask::Joins));
+        assert!(ChannelTask::of(&channel).contains(&ChannelTask::DefaultCategory));
+        channel.rights.edit = false;
+        assert!(!ChannelTask::of(&channel).contains(&ChannelTask::Joins));
+        assert!(!ChannelTask::of(&channel).contains(&ChannelTask::DefaultCategory));
+        channel.rights.edit = true;
         channel.archived = true;
         assert_eq!(ChannelTask::of(&channel), [ChannelTask::CreateLike]);
         channel.archived = false;
