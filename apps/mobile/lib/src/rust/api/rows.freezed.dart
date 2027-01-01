@@ -3336,8 +3336,7 @@ class CoreEvent_Activity extends CoreEvent {
  final  PlatformInt64? mentionsFrom;
 /// They could not be loaded, or without `mentions_known` none could.
  final  bool mentionsFailed;
-/// The server has said which mentions there are in this team, even if
-/// none.
+/// The server has said which mentions there are, even if none.
  final  bool mentionsKnown;
 /// Between mentions and threads together, nothing is missing until
 /// this moment.
