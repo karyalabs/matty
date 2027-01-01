@@ -35,6 +35,10 @@ pub enum ApiError {
     /// The TLS handshake failed, usually because of the server's certificate.
     #[error("{0}")]
     Tls(String),
+    /// What answered does not speak TLS, as a server set up without https.
+    /// A certificate Matty doesn't trust is [`ApiError::Tls`].
+    #[error("the server does not speak TLS")]
+    NoTls,
     /// The request timed out.
     #[error("the server did not answer in time")]
     Timeout,
@@ -173,6 +177,7 @@ impl ApiError {
                 "This server needs an authentication secret, or a different one.".into()
             }
             ApiError::Tls(text) => text.clone(),
+            ApiError::NoTls => NO_SECURE_CONNECTION.into(),
             ApiError::InvalidUrl(_) => "That does not look like a server address.".into(),
             ApiError::Io(_) => {
                 "Check that the folder has room and that Matty may write to it.".into()
@@ -193,7 +198,7 @@ impl ApiError {
             return ApiError::Timeout;
         }
         if let Some(tls) = tls_cause(&error) {
-            return ApiError::Tls(tls);
+            return tls;
         }
         if error.is_decode() {
             return ApiError::Decode(error.to_string());
@@ -201,6 +206,8 @@ impl ApiError {
         ApiError::Network(chain(&error))
     }
 }
+
+const NO_SECURE_CONNECTION: &str = "Couldn't make a secure connection to this server. Ask its administrator to check its HTTPS settings.";
 
 fn chain(error: &(dyn std::error::Error + 'static)) -> String {
     let mut text = error.to_string();
@@ -215,7 +222,7 @@ fn chain(error: &(dyn std::error::Error + 'static)) -> String {
 
 /// The browser does not say why a connection failed.
 #[cfg(target_family = "wasm")]
-pub(crate) fn tls_cause(_: &(dyn std::error::Error + 'static)) -> Option<String> {
+pub(crate) fn tls_cause(_: &(dyn std::error::Error + 'static)) -> Option<ApiError> {
     None
 }
 
@@ -224,11 +231,15 @@ pub(crate) fn tls_cause(_: &(dyn std::error::Error + 'static)) -> Option<String>
 /// `std::io::Error::source` skips the error it wraps, and hyper nests one
 /// `io::Error` inside another, so wrapped errors are followed with `get_ref`.
 #[cfg(not(target_family = "wasm"))]
-pub(crate) fn tls_cause(error: &(dyn std::error::Error + 'static)) -> Option<String> {
+pub(crate) fn tls_cause(error: &(dyn std::error::Error + 'static)) -> Option<ApiError> {
     let mut source: Option<&(dyn std::error::Error + 'static)> = Some(error);
     while let Some(cause) = source {
         if let Some(rustls) = cause.downcast_ref::<rustls::Error>() {
-            return Some(describe_tls(rustls));
+            return Some(match rustls {
+                // The first bytes back were not a TLS record.
+                rustls::Error::InvalidMessage(_) => ApiError::NoTls,
+                error => ApiError::Tls(describe_tls(error)),
+            });
         }
         source = match cause
             .downcast_ref::<std::io::Error>()
@@ -257,9 +268,7 @@ fn describe_tls(error: &rustls::Error) -> String {
         Error::InvalidCertificate(_) => {
             "Matty couldn't verify this server's certificate. Ask its administrator to check it.".into()
         }
-        _ => {
-            "Couldn't make a secure connection to this server. Ask its administrator to check its HTTPS settings.".into()
-        }
+        _ => NO_SECURE_CONNECTION.into(),
     }
 }
 
