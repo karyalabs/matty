@@ -175,11 +175,13 @@ Color _color(ActionLook look, ColorScheme colors) => switch (look) {
 class const _Facts(final List<PartFact> facts) extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
+    // In large text half of the width cuts words in two.
+    final halves = MediaQuery.textScalerOf(context).scale(16) < 24;
     final rows = <Widget>[];
     for (var index = 0; index < facts.length; index++) {
       final fact = facts[index];
       final next = facts.elementAtOrNull(index + 1);
-      if (fact.short && next != null && next.short) {
+      if (halves && fact.short && next != null && next.short) {
         index++;
         rows.add(
           Row(
