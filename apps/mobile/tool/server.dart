@@ -148,6 +148,9 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     if (id == 'ada') ...{'auth_service': directory ? 'ldap' : '', ..._profile},
   };
 
+  /// When people were last online, in milliseconds since 1970.
+  final lastOnline = <String, int>{};
+
   /// What people like to be called.
   final nicknames = <String, String>{};
 
@@ -1838,7 +1841,11 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         200,
         [
           for (final id in body! as List)
-            {'user_id': id, 'status': id == 'bea' ? 'online' : 'away'},
+            {
+              'user_id': id,
+              'status': id == 'bea' ? 'online' : 'away',
+              'last_activity_at': lastOnline[id] ?? 0,
+            },
         ],
       ),
       ('GET', ['channels', _, 'posts'])

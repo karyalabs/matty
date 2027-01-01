@@ -72,13 +72,13 @@ use crate::api::rows::{
     AccessToken, Acknowledgements, ActivityKind, ActivityRow, AdminNote, AuthorizedApp, AutoReply,
     BannerSettings, Bookmark, Bookmarks, Burn, Card, CardField, ChannelAbout, ChannelKind,
     ChannelNotify, ChannelRow, ChannelSection, ClearAfter, CoreEvent, Device, Display,
-    DisplayChange, DraftFile, DraftRow, EmojiChoice, FileKind, FileRow, FlagForm, ForwardHome,
-    ForwardPlace, FoundFile, GifChoice, ImageTile, LinkPlace, LinkStep, Me, Meeting, Mfa, Moves,
-    MyNotify, MyNotifyChange, NotifyChange, NotifyLevel, NotifyWhen, OpenChannel, OwnEmoji,
-    PasswordProblem, PasswordRules, PersonRow, PostChanges, PostRow, Presence, Preview, Priority,
-    Profile, ProfileLocks, ProfileProblems, ReactionChip, Replier, ReplyTo, RichBlock,
-    ScheduledRow, SendPriority, ServerPages, StatusLine, StatusOffer, TeamTab, Transfer, Version,
-    Webhook, ZoneChoice,
+    DisplayChange, DraftFile, DraftRow, EmailEvery, EmojiChoice, FileKind, FileRow, FlagForm,
+    ForwardHome, ForwardPlace, FoundFile, GifChoice, ImageTile, LinkPlace, LinkStep, LooseReplies,
+    Me, Meeting, Mfa, Moves, MyNotify, MyNotifyChange, NotifyChange, NotifyLevel, NotifyWhen,
+    OpenChannel, OwnEmoji, PasswordProblem, PasswordRules, PersonRow, PostChanges, PostRow,
+    Presence, Preview, Priority, Profile, ProfileLocks, ProfileProblems, ReactionChip, Replier,
+    ReplyTo, RichBlock, ScheduledRow, SendPriority, ServerPages, StatusLine, StatusOffer, TeamTab,
+    Transfer, Version, Webhook, ZoneChoice,
 };
 use crate::display::{self, Settings};
 use crate::interactive::{self, Answer, Interactive};
@@ -487,6 +487,8 @@ fn open(
             offers_tokens: false,
             notifies_phones: false,
             sends_email: false,
+            batches_email: false,
+            highlights: false,
             replies_by_itself: false,
             zone_props: None,
             takes_flags: false,
@@ -494,6 +496,7 @@ fn open(
             flagging: HashMap::new(),
             password_rules: matty_api::PasswordRules::default(),
             presence: HashMap::new(),
+            last_online: HashMap::new(),
             previews: HashMap::new(),
             drafts: HashMap::new(),
             scheduled: Arc::default(),
@@ -1242,8 +1245,28 @@ impl Session {
             MyNotifyChange::Replies(all) => {
                 set("push_threads", if all { "all" } else { "mention" })
             }
+            MyNotifyChange::LooseReplies(which) => set(
+                "comments",
+                match which {
+                    LooseReplies::Any => "any",
+                    LooseReplies::Started => "root",
+                    LooseReplies::Never => "never",
+                },
+            ),
             MyNotifyChange::FirstName(name) => on("first_name", name),
             MyNotifyChange::Everyone(everyone) => on("channel", everyone),
+            MyNotifyChange::FollowEveryone(follow) => {
+                on("channel_mention_auto_follow_threads", follow)
+            }
+            MyNotifyChange::AddHighlights(typed) => add_keywords(
+                &state.me.username,
+                &state.notify_props,
+                KeywordList::Highlight,
+                &typed,
+            ),
+            MyNotifyChange::RemoveHighlight(word) => {
+                remove_keyword(&state.notify_props, KeywordList::Highlight, &word)
+            }
             MyNotifyChange::AddKeywords(typed) => add_keywords(
                 &state.me.username,
                 &state.notify_props,
@@ -1256,6 +1279,23 @@ impl Session {
             MyNotifyChange::Email(email) => on("email", email),
             MyNotifyChange::EmailReplies(all) => {
                 set("email_threads", if all { "all" } else { "mention" })
+            }
+            // This one is a preference, as the server has it.
+            MyNotifyChange::EmailEvery(every) => {
+                let seconds = match every {
+                    EmailEvery::Once => "30",
+                    EmailEvery::Quarter => "900",
+                    EmailEvery::Hour => "3600",
+                };
+                self.send(Command::SetPreferences {
+                    preferences: vec![matty_api::models::Preference {
+                        user_id: String::new(),
+                        category: "notifications".to_owned(),
+                        name: "email_interval".to_owned(),
+                        value: seconds.to_owned(),
+                    }],
+                });
+                return;
             }
             MyNotifyChange::AutoReply(reply) => {
                 let mut props = on("auto_responder_active", reply.on);
@@ -1280,6 +1320,14 @@ impl Session {
         let next = presence::chosen_zone(props, zone, presence::device_zone());
         self.send(zone_request(next.clone()));
         state.zone_props = Some(next);
+    }
+
+    /// Lets others see when the user was last online, or keeps it from them.
+    pub fn share_last_online(&self, on: bool) {
+        self.send(Request::SetUserProp {
+            key: LAST_ONLINE.to_owned(),
+            value: if on { "true" } else { "false" }.to_owned(),
+        });
     }
 
     /// Asks the server for what the phone may have missed.
@@ -1416,7 +1464,12 @@ impl Session {
     pub fn people(&self, user_ids: &[String]) -> Vec<PersonRow> {
         let mut state = lock(&self.state);
         let known = user_ids.iter().filter_map(|id| state.users.get(id));
-        let rows: Vec<PersonRow> = known.map(|user| state.person(user)).collect();
+        let rows: Vec<PersonRow> = known
+            .map(|user| PersonRow {
+                last_online: state.last_online(user),
+                ..state.person(user)
+            })
+            .collect();
         for row in &rows {
             state.ask_avatar(&row.id);
         }
@@ -1768,6 +1821,13 @@ impl Session {
 /// What a server is called until its admin says otherwise.
 const MATTERMOST: &str = "Mattermost";
 
+/// The user's `props` entry that lets others see when they were last online.
+const LAST_ONLINE: &str = "show_last_active";
+
+fn shares_last_online(user: &User) -> bool {
+    user.props.get(LAST_ONLINE).map(String::as_str) != Some("false")
+}
+
 /// The open team's followed threads, latest reply first.
 #[derive(Default)]
 struct Followed {
@@ -2027,6 +2087,9 @@ struct State {
     offers_tokens: bool,
     notifies_phones: bool,
     sends_email: bool,
+    batches_email: bool,
+    /// The server keeps words that only stand out.
+    highlights: bool,
     replies_by_itself: bool,
     /// The user's time zone as the server has it, once it is known.
     zone_props: Option<HashMap<String, String>>,
@@ -2039,6 +2102,8 @@ struct State {
     password_rules: matty_api::PasswordRules,
     /// Statuses by user id.
     presence: HashMap<String, Presence>,
+    /// When people were last online, as the server said with their presence.
+    last_online: HashMap<String, i64>,
     /// The last message of each direct and group message, by channel id.
     previews: HashMap<String, Post>,
     /// By channel and the thread they reply to.
@@ -2548,6 +2613,9 @@ impl State {
                     home |= recent != self.me.recent_statuses;
                     self.me.recent_statuses = recent;
                     self.display.account = Some(preferences);
+                    let notify = self.my_notify(&self.me.username);
+                    home |= notify != self.me.notify;
+                    self.me.notify = notify;
                     display = true;
                     names |= self.names.settle();
                 }
@@ -2624,6 +2692,8 @@ impl State {
                     self.offers_tokens = server.access_tokens;
                     self.notifies_phones = server.push_notifications;
                     self.sends_email = server.email_notifications;
+                    self.batches_email = server.email_batching;
+                    self.highlights = server.licensed;
                     self.replies_by_itself = server.automatic_replies;
                     self.takes_flags = server.content_flagging;
                     self.ask_flagging();
@@ -2651,6 +2721,10 @@ impl State {
                             presence::Presence::OutOfOffice => Presence::Out,
                         };
                         self.presence.insert(status.user_id.clone(), presence);
+                        if status.last_activity_at > 0 {
+                            self.last_online
+                                .insert(status.user_id.clone(), status.last_activity_at);
+                        }
                     }
                     home = true;
                 }
@@ -4339,10 +4413,21 @@ impl State {
             position: user.position.trim().to_owned(),
             status: user.custom_status().as_ref().and_then(status_line),
             clock: clock(user),
+            last_online: 0,
             bot: user.is_bot,
             guest: self.tags_guests && has_role(user, "system_guest"),
             server_admin: has_role(user, "system_admin"),
         }
+    }
+
+    /// When someone was last online, as far as Mattermost's own apps say: not
+    /// for a bot, someone who is here, or who keeps it to themselves.
+    fn last_online(&self, user: &User) -> i64 {
+        let here = self.presence(&user.id) == Some(Presence::Online);
+        if here || user.is_bot || !shares_last_online(user) {
+            return 0;
+        }
+        self.last_online.get(&user.id).copied().unwrap_or(0)
     }
 
     fn people(&mut self, users: &[User], with_me: bool) -> Vec<PersonRow> {
@@ -4438,6 +4523,7 @@ impl State {
             mfa,
             has_tokens,
             notify: self.my_notify(&user.username),
+            shares_last_online: shares_last_online(user),
             zone: self.zone_choice(),
             display: self.me.display.clone(),
             server_version: self.me.server_version.clone(),
@@ -5003,13 +5089,34 @@ impl State {
                 _ => NotifyWhen::Away,
             },
             replies: prop("push_threads").is_none_or(|value| value == "all"),
+            loose_replies: match prop("comments") {
+                Some("any") => LooseReplies::Any,
+                Some("root") => LooseReplies::Started,
+                _ => LooseReplies::Never,
+            },
             first_name: prop("first_name") == Some("true"),
             everyone: prop("channel").is_none_or(|value| value == "true"),
+            follow_everyone: prop("channel_mention_auto_follow_threads")
+                .is_none_or(|value| value == "true"),
             keywords: keywords(username, props, KeywordList::Mention),
+            highlights: self
+                .highlights
+                .then(|| keywords(username, props, KeywordList::Highlight)),
             email: self
                 .sends_email
                 .then(|| prop("email").is_none_or(|value| value == "true")),
             email_replies: prop("email_threads").is_none_or(|value| value == "all"),
+            email_every: (self.sends_email && self.batches_email).then(|| {
+                let account = self.display.account.as_deref().unwrap_or_default();
+                let chosen = account
+                    .iter()
+                    .find(|p| p.category == "notifications" && p.name == "email_interval");
+                match chosen.map(|p| p.value.as_str()) {
+                    Some("900") => EmailEvery::Quarter,
+                    Some("3600") => EmailEvery::Hour,
+                    _ => EmailEvery::Once,
+                }
+            }),
             auto_reply: self.replies_by_itself.then(|| AutoReply {
                 on: prop("auto_responder_active") == Some("true"),
                 message: prop("auto_responder_message")

@@ -76,6 +76,7 @@ impl Settings {
                 server.collapsed_threads,
                 CollapsedThreads::DefaultOn | CollapsedThreads::DefaultOff
             ),
+            open_at_newest: chosen(ADVANCED, "unread_scroll_position") == Some("start_from_newest"),
             group_unreads: chosen(SIDEBAR, "show_unread_section")
                 .map_or(server.unread_section_default, |value| value == "true"),
         })
@@ -115,6 +116,15 @@ pub fn command(change: DisplayChange) -> Command {
         DisplayChange::LinkPreviews(on) => switch(DISPLAY, "link_previews", on),
         DisplayChange::CollapsePreviews(on) => switch(DISPLAY, "collapse_previews", on),
         DisplayChange::Joins(on) => switch(ADVANCED, "join_leave", on),
+        DisplayChange::OpenAtNewest(on) => preference(
+            ADVANCED,
+            "unread_scroll_position",
+            if on {
+                "start_from_newest"
+            } else {
+                "start_from_left_off"
+            },
+        ),
         DisplayChange::GroupUnreads(on) => switch(SIDEBAR, "show_unread_section", on),
     };
     Command::SetPreferences {
