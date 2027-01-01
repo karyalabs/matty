@@ -173,9 +173,17 @@ pub fn forget_other_memberships(
 /// post marked unread elsewhere, has a newer `last_update_at` and wins.
 pub fn upsert_channel_members(conn: &Connection, members: &[ChannelMember]) -> Result<()> {
     // Not older on both clocks: the server's state from after the stored one.
+    // Or with more read than here: a view here has this computer's time, past
+    // that of the post it did not know of, and the server's view of both has
+    // the post's. But not when it has fewer mentions and a post came after
+    // that view: the post can be a mention that the answer is from before.
     let fresh = "(excluded.last_update_at = 0
                   OR excluded.last_update_at >= channel_members.last_update_at
-                  OR excluded.last_viewed_at >= channel_members.last_viewed_at)";
+                  OR excluded.last_viewed_at > channel_members.last_viewed_at
+                  OR (excluded.msg_count > channel_members.msg_count
+                      AND (excluded.mention_count >= channel_members.mention_count
+                           OR excluded.last_viewed_at >= (SELECT last_post_at FROM channels
+                                                          WHERE id = excluded.channel_id))))";
     let read_state = [
         "last_viewed_at",
         "msg_count",
@@ -1182,8 +1190,16 @@ pub fn count_post(
     }
     if post.by_me {
         conn.prepare_cached(
-            "UPDATE channel_members SET msg_count = msg_count + ?5,
-                 msg_count_root = msg_count_root + ?3 * ?5,
+            // A membership viewed at the post's time or later, that came
+            // before its event, has the post read already: it has read more
+            // than the channel's count so far.
+            "UPDATE channel_members SET
+                 msg_count = CASE WHEN last_viewed_at < ?4 THEN msg_count + ?5
+                     ELSE MAX(msg_count, MIN(msg_count + ?5,
+                         (SELECT total_msg_count FROM channels WHERE id = ?1))) END,
+                 msg_count_root = CASE WHEN last_viewed_at < ?4 THEN msg_count_root + ?3 * ?5
+                     ELSE MAX(msg_count_root, MIN(msg_count_root + ?3 * ?5,
+                         (SELECT total_msg_count_root FROM channels WHERE id = ?1))) END,
                  last_viewed_at = MAX(last_viewed_at, ?4),
                  last_update_at = MAX(last_update_at, ?6)
              WHERE channel_id = ?1 AND user_id = ?2",

@@ -239,6 +239,7 @@ impl Engine {
         self.channel_loaded(&channel_id, dirty);
         let tx = self.store.write()?;
         count_missed_replies(&tx, &list, since)?;
+        let mut gone = Vec::new();
         for change in list.changes() {
             match change {
                 PostChange::Upsert(post) if post.update_at <= since => {
@@ -254,6 +255,9 @@ impl Engine {
                 }
                 PostChange::Deleted { id, root_id, .. } => {
                     if let Some(post) = list.posts.get(id) {
+                        if !root_id.is_empty() {
+                            gone.push(post);
+                        }
                         // Kept as deleted even when the cache never
                         // had it: an older answer still on its way
                         // may bring it.
@@ -265,6 +269,11 @@ impl Engine {
                     posts::mark_deleted(&tx, id, delete_at)?;
                 }
             }
+        }
+        // Once their roots, which come along, have the server's counts.
+        for reply in gone {
+            events::touch_thread_list(&tx, &reply.root_id, "", dirty)?;
+            posts::missed_reply_deleted(&tx, reply)?;
         }
         if newest > 0 {
             // The channel's time can be past its newest post's, and
@@ -618,9 +627,10 @@ impl Engine {
         }
         if missed && let Some(session) = &mut self.session {
             session.catch_ups.missed();
-            if session.was_connected {
+            if session.was_connected || session.told_early {
                 // Even a resumed stream can miss channel events,
                 // so every reconnect catches up (WsSignal docs).
+                // So does a first one that took longer than the load.
                 dirty.resync = true;
             } else {
                 // What was read before the first connection.
