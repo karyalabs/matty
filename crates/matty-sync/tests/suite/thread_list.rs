@@ -264,7 +264,7 @@ async fn two_pages(server: &MockServer) {
         .and(query_param_is_missing("since"))
         .answer(list((0..60).collect()))
         .await;
-    on(server, "GET", format!("{route}?since=1000"))
+    on(server, "GET", format!("{route}?since=1"))
         .answer(list(Vec::new()))
         .await;
     on(server, "GET", format!("{route}?unread=true"))
@@ -419,7 +419,7 @@ async fn every_changed_thread_comes_however_many_there_are() {
         .and(query_param_is_missing("before"))
         .answer(json!({"threads": changed(0..60), "total": 61}))
         .await;
-    on(&server, "GET", format!("{route}?before=root59&since=500"))
+    on(&server, "GET", format!("{route}?before=root59&since=1"))
         .answer(json!({"threads": changed(60..61), "total": 61}))
         .await;
     let store = Store::open_in_memory().unwrap();
@@ -434,6 +434,39 @@ async fn every_changed_thread_comes_however_many_there_are() {
         team_id: "t1".into(),
     });
     wait_for!(changes, ChangeSet::ThreadList { threads, .. } if threads.len() == 61);
+}
+
+/// Asked for deleted threads, the server counts the deleted replies of the
+/// others as unread. It is asked for the right count then.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deleted_reply_is_not_unread_after_a_reconnect() {
+    let answer = |unread: i64| {
+        json!({"threads": [{"id": "root", "reply_count": 1, "last_reply_at": 900,
+            "last_viewed_at": 1, "participants": [], "unread_replies": unread,
+            "unread_mentions": 0, "post": {"id": "root", "channel_id": "c1", "user_id": "ada",
+            "root_id": "", "create_at": 100, "update_at": 100, "message": "root"}}], "total": 1})
+    };
+    let server = server().await;
+    let route = format!("users/{ME}/teams/t1/threads?since=1");
+    on(&server, "GET", route.as_str())
+        .and(query_param_is_missing("deleted"))
+        .answer(answer(1))
+        .await;
+    on(&server, "GET", format!("{route}&deleted=true"))
+        .answer(answer(2))
+        .await;
+    let store = Store::open_in_memory().unwrap();
+    let since = posts::threads_since_key("t1");
+    posts::set_cursor(store.conn(), &since, "500").unwrap();
+    let (sync, changes) = common::opened_over(store, &server);
+    sync.send(Command::OpenThreadList {
+        team_id: "t1".into(),
+    });
+    let list = wait_for!(
+        changes,
+        ChangeSet::ThreadList { threads, .. } if !threads.is_empty() => threads
+    );
+    assert_eq!(list[0].unread_replies, 1);
 }
 
 /// A list that did not load says so and loads on Retry, rather than read as

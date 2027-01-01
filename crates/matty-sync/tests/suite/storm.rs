@@ -540,6 +540,16 @@ async fn answer(
                 threads.drain(..at.map_or(0, |at| at + 1));
             }
             threads.truncate(number("per_page", 60));
+            if yes("deleted") {
+                // As the real one: deleted replies count as unread then.
+                for thread in &mut threads {
+                    let root = thread["id"].as_str().unwrap().to_owned();
+                    let viewed = thread["last_viewed_at"].as_i64().unwrap();
+                    let unread =
+                        (server.posts.iter()).filter(|p| p.root == root && p.create_at > viewed);
+                    thread["unread_replies"] = unread.count().into();
+                }
+            }
             (200, json!({"total": total, "threads": threads}))
         }
         ("PUT", ["users", _, "teams", "t1", "threads", root, "read", at]) => {
