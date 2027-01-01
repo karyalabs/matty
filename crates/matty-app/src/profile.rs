@@ -26,7 +26,7 @@ use crate::ui::{
     popover::popover_popup,
     theme::UiTheme,
 };
-use crate::{channel, clock, hidden_users, settings, t, user_notes};
+use crate::{clock, hidden_users, settings, t, user_notes};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use matty_api::models::User;
@@ -278,7 +278,7 @@ pub fn channel_clock_summary(
                 LocalTime {
                     minutes: there.hour() as u16 * 60 + there.minute() as u16,
                     people: people_count,
-                    late: channel::late_hour(there.hour()),
+                    late: matty_model::presence::late_hour(there.hour()),
                 }
             });
     }
@@ -343,7 +343,7 @@ pub fn clock_elsewhere(zone: &str, viewer: &TimeZone, at: Timestamp) -> Option<(
     let there = at.to_zoned(zone);
     Some((
         there.hour() as u16 * 60 + there.minute() as u16,
-        channel::late_hour(there.hour()),
+        matty_model::presence::late_hour(there.hour()),
     ))
 }
 

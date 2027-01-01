@@ -301,6 +301,17 @@ pub struct Gates {
     /// Users with the permission may make personal access tokens
     /// (`EnableUserAccessTokens`).
     pub access_tokens: bool,
+    /// Tokens can expire (11.9): the most days one may last
+    /// (`MaximumPersonalAccessTokenLifetimeDays`), 0 for no limit. `None`
+    /// on an older server.
+    pub token_lifetime_days: Option<u32>,
+    /// A channel can leave out joins and leaves for everyone (12.0).
+    pub channel_join_leave: bool,
+    /// A channel can name the sidebar category people find it in
+    /// (`EnableChannelCategorySorting`).
+    pub default_categories: bool,
+    /// A token can be given a new secret (11.10).
+    pub token_rotation: bool,
     /// Profiles show when someone was last online, unless they turned
     /// sharing it off (`EnableLastActiveTime`).
     pub last_active: bool,
@@ -738,6 +749,11 @@ impl ServerCapabilities {
             mfa: flag(config, "EnableMultifactorAuthentication"),
             mfa_required: flag(config, "EnforceMultifactorAuthentication"),
             access_tokens: flag(config, "EnableUserAccessTokens"),
+            token_lifetime_days: number(config, "MaximumPersonalAccessTokenLifetimeDays")
+                .and_then(|days| days.try_into().ok()),
+            channel_join_leave: version >= Version::new(12, 0, 0),
+            default_categories: flag(config, "EnableChannelCategorySorting"),
+            token_rotation: version >= Version::new(11, 10, 0),
             last_active: flag(config, "EnableLastActiveTime"),
             incoming_webhooks: flag(config, "EnableIncomingWebhooks"),
             outgoing_webhooks: flag(config, "EnableOutgoingWebhooks"),

@@ -1169,6 +1169,26 @@ pub(crate) trait WindowHost: Sized + 'static {
                     cx,
                 );
             }
+            ChannelEvent::SetJoinsOff(off) => {
+                self.change_channel(
+                    &here,
+                    ChannelPatch {
+                        disable_join_leave_messages: Some(*off),
+                        ..Default::default()
+                    },
+                    cx,
+                );
+            }
+            ChannelEvent::SetDefaultCategory(name) => {
+                self.change_channel(
+                    &here,
+                    ChannelPatch {
+                        default_category_name: Some(name.to_string()),
+                        ..Default::default()
+                    },
+                    cx,
+                );
+            }
             ChannelEvent::SetBanner(banner) => {
                 self.change_channel(
                     &here,

@@ -736,6 +736,12 @@ impl IntegrationsView {
                 team_id: self.team_id.clone(),
                 user_id,
                 description: t!("integrations-token-description", username = username).to_string(),
+                expires_at: matty_model::tokens::longest(
+                    crate::priority::Features::read(cx)
+                        .token_lifetime_days
+                        .unwrap_or_default(),
+                    &crate::clock::now(),
+                ),
             },
         ));
         cx.notify();

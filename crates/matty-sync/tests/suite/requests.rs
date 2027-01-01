@@ -53,6 +53,7 @@ async fn a_new_token_shows_its_secret_when_the_lists_do_not_load() {
 
     sync.send(Request::CreateAccessToken {
         description: "ci".into(),
+        expires_at: 0,
     });
     let (created, tokens) = wait_for!(
         changes, ChangeSet::AccessTokens { created, tokens } => (created.unwrap(), tokens)
@@ -70,6 +71,7 @@ async fn a_new_token_shows_its_secret_when_the_lists_do_not_load() {
             team_id: "t1".into(),
             user_id: "bot".into(),
             description: "ci".into(),
+            expires_at: 0,
         },
     ));
     let all = wait_for!(changes, ChangeSet::Integrations(all) => all);

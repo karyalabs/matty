@@ -89,7 +89,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 964641595;
+  int get rustContentHash => 1700918818;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -413,6 +413,7 @@ abstract class RustLibApi extends BaseApi {
     required String postId,
     required String message,
     required List<String> removed,
+    required List<String> added,
   });
 
   List<EmojiChoice> crateApiActionsEmojiChoices();
@@ -1193,7 +1194,16 @@ abstract class RustLibApi extends BaseApi {
     required String tag,
   });
 
+  List<Task> crateApiWritingTasksIn({required String text});
+
   String? crateApiTeamsTeamNameProblem({required String name});
+
+  TheirTime? crateApiWritingTheirTime({required String channelId});
+
+  String crateApiWritingTickTasks({
+    required String text,
+    required List<bool> ticks,
+  });
 
   Future<void> crateApiActionsToggleReaction({
     required String postId,
@@ -1230,6 +1240,11 @@ abstract class RustLibApi extends BaseApi {
   });
 
   Future<void> crateApiActionsWatchChannel({required String channelId});
+
+  String crateApiWritingWithQuote({
+    required String written,
+    required String text,
+  });
 
   String crateApiAccountWithSecret({
     required String account,
@@ -3670,6 +3685,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required String postId,
     required String message,
     required List<String> removed,
+    required List<String> added,
   }) {
     return handler.executeSync(
       SyncTask(
@@ -3679,6 +3695,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(postId, serializer);
           sse_encode_String(message, serializer);
           sse_encode_list_String(removed, serializer);
+          sse_encode_list_String(added, serializer);
           return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 82)!;
         },
         codec: SseCodec(
@@ -3686,7 +3703,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: null,
         ),
         constMeta: kCrateApiActionsEditMessageConstMeta,
-        argValues: [account, postId, message, removed],
+        argValues: [account, postId, message, removed, added],
         apiImpl: this,
       ),
     );
@@ -3694,7 +3711,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiActionsEditMessageConstMeta => const TaskConstMeta(
     debugName: "edit_message",
-    argNames: ["account", "postId", "message", "removed"],
+    argNames: ["account", "postId", "message", "removed", "added"],
   );
 
   @override
@@ -10098,6 +10115,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  List<Task> crateApiWritingTasksIn({required String text}) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(text, serializer);
+          return pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 286,
+          )!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_task,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiWritingTasksInConstMeta,
+        argValues: [text],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiWritingTasksInConstMeta =>
+      const TaskConstMeta(debugName: "tasks_in", argNames: ["text"]);
+
+  @override
   String? crateApiTeamsTeamNameProblem({required String name}) {
     return handler.executeSync(
       SyncTask(
@@ -10107,7 +10151,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 286,
+            funcId: 287,
           )!;
         },
         codec: SseCodec(
@@ -10125,6 +10169,64 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "team_name_problem", argNames: ["name"]);
 
   @override
+  TheirTime? crateApiWritingTheirTime({required String channelId}) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(channelId, serializer);
+          return pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 288,
+          )!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_box_autoadd_their_time,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiWritingTheirTimeConstMeta,
+        argValues: [channelId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiWritingTheirTimeConstMeta =>
+      const TaskConstMeta(debugName: "their_time", argNames: ["channelId"]);
+
+  @override
+  String crateApiWritingTickTasks({
+    required String text,
+    required List<bool> ticks,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(text, serializer);
+          sse_encode_list_bool(ticks, serializer);
+          return pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 289,
+          )!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiWritingTickTasksConstMeta,
+        argValues: [text, ticks],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiWritingTickTasksConstMeta =>
+      const TaskConstMeta(debugName: "tick_tasks", argNames: ["text", "ticks"]);
+
+  @override
   Future<void> crateApiActionsToggleReaction({
     required String postId,
     required String name,
@@ -10138,7 +10240,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 287,
+            funcId: 290,
             port: port_,
           );
         },
@@ -10173,7 +10275,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 288,
+            funcId: 291,
             port: port_,
           );
         },
@@ -10203,7 +10305,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 289,
+            funcId: 292,
             port: port_,
           );
         },
@@ -10234,7 +10336,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 290,
+            funcId: 293,
           )!;
         },
         codec: SseCodec(
@@ -10261,7 +10363,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 291,
+            funcId: 294,
             port: port_,
           );
         },
@@ -10289,7 +10391,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 292,
+            funcId: 295,
           )!;
         },
         codec: SseCodec(
@@ -10330,7 +10432,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 293,
+            funcId: 296,
             port: port_,
           );
         },
@@ -10369,7 +10471,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 294,
+              funcId: 297,
               port: port_,
             );
           },
@@ -10402,7 +10504,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 295,
+            funcId: 298,
             port: port_,
           );
         },
@@ -10421,6 +10523,39 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "watch_channel", argNames: ["channelId"]);
 
   @override
+  String crateApiWritingWithQuote({
+    required String written,
+    required String text,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(written, serializer);
+          sse_encode_String(text, serializer);
+          return pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 299,
+          )!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiWritingWithQuoteConstMeta,
+        argValues: [written, text],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiWritingWithQuoteConstMeta => const TaskConstMeta(
+    debugName: "with_quote",
+    argNames: ["written", "text"],
+  );
+
+  @override
   String crateApiAccountWithSecret({
     required String account,
     required String secret,
@@ -10434,7 +10569,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 296,
+            funcId: 300,
           )!;
         },
         codec: SseCodec(
@@ -10462,7 +10597,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 297,
+            funcId: 301,
             port: port_,
           );
         },
@@ -10489,7 +10624,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 298,
+            funcId: 302,
             port: port_,
           );
         },
@@ -11132,6 +11267,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  TheirTime dco_decode_box_autoadd_their_time(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_their_time(raw);
+  }
+
+  @protected
   Transfer dco_decode_box_autoadd_transfer(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_transfer(raw);
@@ -11260,8 +11401,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ChannelAbout dco_decode_channel_about(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 21)
-      throw Exception('unexpected arr length: expect 21 but see ${arr.length}');
+    if (arr.length != 23)
+      throw Exception('unexpected arr length: expect 23 but see ${arr.length}');
     return ChannelAbout(
       banner: dco_decode_opt_box_autoadd_admin_note(arr[0]),
       bannerSettings: dco_decode_opt_box_autoadd_banner_settings(arr[1]),
@@ -11273,17 +11414,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       shared: dco_decode_bool(arr[7]),
       canPost: dco_decode_bool(arr[8]),
       deactivated: dco_decode_bool(arr[9]),
-      canEdit: dco_decode_bool(arr[10]),
-      canAdd: dco_decode_bool(arr[11]),
-      canRemove: dco_decode_bool(arr[12]),
-      canSetAdmins: dco_decode_bool(arr[13]),
-      canArchive: dco_decode_bool(arr[14]),
-      archived: dco_decode_bool(arr[15]),
-      canUnarchive: dco_decode_bool(arr[16]),
-      canConvert: dco_decode_bool(arr[17]),
-      notify: dco_decode_channel_notify(arr[18]),
-      words: dco_decode_list_String(arr[19]),
-      bookmarks: dco_decode_bookmarks(arr[20]),
+      remote: dco_decode_bool(arr[10]),
+      noSharedTeam: dco_decode_bool(arr[11]),
+      canEdit: dco_decode_bool(arr[12]),
+      canAdd: dco_decode_bool(arr[13]),
+      canRemove: dco_decode_bool(arr[14]),
+      canSetAdmins: dco_decode_bool(arr[15]),
+      canArchive: dco_decode_bool(arr[16]),
+      archived: dco_decode_bool(arr[17]),
+      canUnarchive: dco_decode_bool(arr[18]),
+      canConvert: dco_decode_bool(arr[19]),
+      notify: dco_decode_channel_notify(arr[20]),
+      words: dco_decode_list_String(arr[21]),
+      bookmarks: dco_decode_bookmarks(arr[22]),
     );
   }
 
@@ -12877,6 +13020,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<Task> dco_decode_list_task(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_task).toList();
+  }
+
+  @protected
   List<TeamTab> dco_decode_list_team_tab(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_team_tab).toList();
@@ -13376,6 +13525,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TextFile? dco_decode_opt_box_autoadd_text_file(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_text_file(raw);
+  }
+
+  @protected
+  TheirTime? dco_decode_opt_box_autoadd_their_time(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_their_time(raw);
   }
 
   @protected
@@ -14205,6 +14360,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Task dco_decode_task(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return Task(
+      ticked: dco_decode_bool(arr[0]),
+      text: dco_decode_String(arr[1]),
+    );
+  }
+
+  @protected
   TeamAbout dco_decode_team_about(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -14280,6 +14447,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TextInput dco_decode_text_input(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return TextInput.values[raw as int];
+  }
+
+  @protected
+  TheirTime dco_decode_their_time(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return TheirTime(
+      clock: dco_decode_i_32(arr[0]),
+      atNight: dco_decode_bool(arr[1]),
+      morning: dco_decode_i_64(arr[2]),
+    );
   }
 
   @protected
@@ -15083,6 +15263,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  TheirTime sse_decode_box_autoadd_their_time(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_their_time(deserializer));
+  }
+
+  @protected
   Transfer sse_decode_box_autoadd_transfer(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_transfer(deserializer));
@@ -15224,6 +15410,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_shared = sse_decode_bool(deserializer);
     var var_canPost = sse_decode_bool(deserializer);
     var var_deactivated = sse_decode_bool(deserializer);
+    var var_remote = sse_decode_bool(deserializer);
+    var var_noSharedTeam = sse_decode_bool(deserializer);
     var var_canEdit = sse_decode_bool(deserializer);
     var var_canAdd = sse_decode_bool(deserializer);
     var var_canRemove = sse_decode_bool(deserializer);
@@ -15246,6 +15434,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       shared: var_shared,
       canPost: var_canPost,
       deactivated: var_deactivated,
+      remote: var_remote,
+      noSharedTeam: var_noSharedTeam,
       canEdit: var_canEdit,
       canAdd: var_canAdd,
       canRemove: var_canRemove,
@@ -17366,6 +17556,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<Task> sse_decode_list_task(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <Task>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_task(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<TeamTab> sse_decode_list_team_tab(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -18187,6 +18389,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_box_autoadd_text_file(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  TheirTime? sse_decode_opt_box_autoadd_their_time(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_their_time(deserializer));
     } else {
       return null;
     }
@@ -19197,6 +19412,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Task sse_decode_task(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_ticked = sse_decode_bool(deserializer);
+    var var_text = sse_decode_String(deserializer);
+    return Task(ticked: var_ticked, text: var_text);
+  }
+
+  @protected
   TeamAbout sse_decode_team_about(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_id = sse_decode_String(deserializer);
@@ -19288,6 +19511,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_i_32(deserializer);
     return TextInput.values[inner];
+  }
+
+  @protected
+  TheirTime sse_decode_their_time(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_clock = sse_decode_i_32(deserializer);
+    var var_atNight = sse_decode_bool(deserializer);
+    var var_morning = sse_decode_i_64(deserializer);
+    return TheirTime(
+      clock: var_clock,
+      atNight: var_atNight,
+      morning: var_morning,
+    );
   }
 
   @protected
@@ -20119,6 +20355,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_their_time(
+    TheirTime self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_their_time(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_transfer(
     Transfer self,
     SseSerializer serializer,
@@ -20239,6 +20484,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.shared, serializer);
     sse_encode_bool(self.canPost, serializer);
     sse_encode_bool(self.deactivated, serializer);
+    sse_encode_bool(self.remote, serializer);
+    sse_encode_bool(self.noSharedTeam, serializer);
     sse_encode_bool(self.canEdit, serializer);
     sse_encode_bool(self.canAdd, serializer);
     sse_encode_bool(self.canRemove, serializer);
@@ -22088,6 +22335,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_task(List<Task> self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_task(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_team_tab(List<TeamTab> self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
@@ -22850,6 +23106,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_their_time(
+    TheirTime? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_their_time(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -23608,6 +23877,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_task(Task self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_bool(self.ticked, serializer);
+    sse_encode_String(self.text, serializer);
+  }
+
+  @protected
   void sse_encode_team_about(TeamAbout self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.id, serializer);
@@ -23663,6 +23939,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_text_input(TextInput self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_their_time(TheirTime self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.clock, serializer);
+    sse_encode_bool(self.atNight, serializer);
+    sse_encode_i_64(self.morning, serializer);
   }
 
   @protected

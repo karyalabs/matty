@@ -1,8 +1,10 @@
 //! Who acknowledged a message that asks for it (#220), and who has yet to.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use matty_api::models::{Post, PostAcknowledgement, User};
+
+use crate::mentions::at_names;
 
 /// How long after acknowledging the server lets the user take it back, as
 /// the web app offers "Remove acknowledgement".
@@ -17,28 +19,11 @@ pub fn acknowledged(post: &Post) -> impl Iterator<Item = &PostAcknowledgement> +
 /// The usernames `text` mentions with `@name`, lowercase, in order, once
 /// each (#1756). A trailing dot or colon is the sentence's, not the name's.
 pub fn mentioned_usernames(text: &str) -> Vec<String> {
-    let mut names: Vec<String> = Vec::new();
-    // A message can name thousands of people: looking each up among the
-    // ones before it took the square of their number.
-    let mut seen: HashSet<String> = HashSet::new();
     // Code notifies nobody.
     let text = matty_notify::mention::without_code(text);
-    let mut rest = text.as_ref();
-    while let Some(at) = rest.find('@') {
-        let before = rest[..at].chars().next_back();
-        rest = &rest[at + 1..];
-        if before.is_some_and(|c| c.is_alphanumeric() || c == '_') {
-            continue;
-        }
-        let end = rest
-            .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ':')))
-            .unwrap_or(rest.len());
-        let name = rest[..end].trim_end_matches(['.', ':']).to_lowercase();
-        if !name.is_empty() && seen.insert(name.clone()) {
-            names.push(name);
-        }
-    }
-    names
+    at_names(std::iter::once(text.as_ref()), |c| {
+        c.is_alphanumeric() || c == '_'
+    })
 }
 
 /// Who `post` mentions by name and has not acknowledged it, in that order

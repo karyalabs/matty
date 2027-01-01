@@ -9,6 +9,7 @@ use gpui_kit::{
     Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 
+use crate::channel_settings::category_choice;
 use crate::fields::{TextEntity as _, field_hinting, focus_once, save_on_enter, toggle};
 use crate::profile::UserProfile;
 use crate::right_pane::list_for;
@@ -197,15 +198,7 @@ pub enum DirectoryEvent {
     MessageGroup(Vec<UserProfile>),
     /// Create a channel; sync owns the server side and the window adds
     /// the row meanwhile.
-    Create {
-        name: SharedString,
-        /// The end of its address, `…/channels/{url}`.
-        url: SharedString,
-        purpose: Option<SharedString>,
-        private: bool,
-        /// The channel it was started from, if any (#1688).
-        like: Option<Like>,
-    },
+    Create(Box<ChannelDraft>),
     /// "Create channel" in Browse channels: the create dialog instead.
     OpenCreate,
     /// Ask the server for people matching this name: New message lists
@@ -1243,6 +1236,20 @@ impl Render for NewMessageView {
     }
 }
 
+/// The channel the Create channel dialog asks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChannelDraft {
+    pub name: SharedString,
+    /// The end of its address, `…/channels/{url}`.
+    pub url: SharedString,
+    pub purpose: Option<SharedString>,
+    /// The category people who join find it in; may be empty.
+    pub category: SharedString,
+    pub private: bool,
+    /// The channel it was started from, if any (#1688).
+    pub like: Option<Like>,
+}
+
 /// What "New channel like this" (#1688) carries over that the dialog
 /// has no field for: the header, and the sidebar category to file the
 /// new channel in.
@@ -1255,6 +1262,8 @@ pub struct Like {
     pub private: bool,
     /// A custom or favorites category; the default Channels needs no move.
     pub category: Option<SharedString>,
+    /// The category people who join find it in.
+    pub default_category: Option<SharedString>,
 }
 
 /// The "Create channel" dialog: name, purpose, public or private.
@@ -1269,6 +1278,10 @@ pub struct CreateChannelView {
     /// The address up to the handle, `{server}/{team}/channels/`.
     prefix: Option<SharedString>,
     purpose: Entity<InputState>,
+    /// The category people who join find it in, where the server has those.
+    category: Entity<InputState>,
+    /// The user's own categories, to pick one from.
+    categories: Vec<SharedString>,
     private: bool,
     /// Which kinds the team's roles let the user make (#1282).
     rights: crate::teams::TeamRights,
@@ -1283,8 +1296,10 @@ impl CreateChannelView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let name = field_hinting(t!("create-channel-name-placeholder"), window, cx);
         let purpose = field_hinting(t!("create-channel-purpose-placeholder"), window, cx);
+        let category = field_hinting(t!("channel-default-category-placeholder"), window, cx);
         let url = cx.new(|cx| InputState::new(window, cx));
         let subscriptions = vec![
+            cx.subscribe(&category, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe(&name, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe(&url, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe(&purpose, |_, _, _: &InputEvent, cx| cx.notify()),
@@ -1296,6 +1311,8 @@ impl CreateChannelView {
             editing_url: false,
             prefix: None,
             purpose,
+            category,
+            categories: Vec::new(),
             private: false,
             rights: crate::teams::TeamRights::default(),
             handle: DialogHandle::new(false),
@@ -1320,11 +1337,17 @@ impl CreateChannelView {
         self.editing_url = false;
         self.name.set_text(name, window, cx);
         self.purpose.set_text("", window, cx);
+        self.category.set_text("", window, cx);
         // Public unless only private channels are allowed.
         self.private = !rights.create_public && rights.create_private;
         self.handle.open(window, cx);
         self.focus_name = true;
         cx.notify();
+    }
+
+    /// The user's own categories, to pick the default one from.
+    pub fn set_categories(&mut self, categories: Vec<SharedString>) {
+        self.categories = categories;
     }
 
     /// The dialog filled in from another channel (#1688): its purpose
@@ -1341,6 +1364,9 @@ impl CreateChannelView {
         self.open(prefix, rights, "", window, cx);
         if let Some(purpose) = like.purpose.clone() {
             self.purpose.set_text(purpose, window, cx);
+        }
+        if let Some(category) = like.default_category.clone() {
+            self.category.set_text(category, window, cx);
         }
         let allowed = if like.private {
             rights.create_private
@@ -1366,6 +1392,33 @@ impl CreateChannelView {
         let handle = self.handle_text(cx);
         !self.name.read(cx).value().trim().is_empty()
             && crate::channel_settings::url_problem(&handle).is_none()
+            && !self.category_too_long(cx)
+    }
+
+    fn category_too_long(&self, cx: &App) -> bool {
+        self.category.typed(cx).chars().count() > crate::categories::MAX_NAME
+    }
+
+    /// The default category, where the server has those.
+    fn category_field(&self, theme: &UiTheme, cx: &mut Context<Self>) -> Option<gpui_kit::Div> {
+        if !crate::priority::Features::read(cx).default_categories {
+            return None;
+        }
+        let field = Field::new("create-channel.category", &self.category)
+            .label(t!("create-channel-category"));
+        let field = if self.category_too_long(cx) {
+            field.error(t!(
+                "channel-edit-too-long",
+                max = crate::categories::MAX_NAME
+            ))
+        } else {
+            field.description(t!("create-channel-category-hint"))
+        };
+        Some(col(theme, 2.).child(field).children(category_choice(
+            &self.categories,
+            &self.category,
+            theme,
+        )))
     }
 
     /// Edit beside the address: the handle becomes a box of its own.
@@ -1427,13 +1480,14 @@ impl CreateChannelView {
         let purpose = self.purpose.typed(cx);
         let purpose = (!purpose.is_empty()).then(|| purpose.into());
         self.handle.close(window, cx);
-        cx.emit(DirectoryEvent::Create {
+        cx.emit(DirectoryEvent::Create(Box::new(ChannelDraft {
             name,
             url,
             purpose,
+            category: self.category.typed(cx).into(),
             private: self.private,
             like: self.like.take(),
-        });
+        })));
     }
 }
 
@@ -1443,6 +1497,7 @@ impl Render for CreateChannelView {
         focus_once(&mut self.focus_name, &self.name, window, cx);
         let address = self.address(&theme, cx);
         let can_create = self.can_create(cx);
+        let category = self.category_field(&theme, cx);
         col(&theme, 4.)
             .child(
                 col(&theme, 1.)
@@ -1470,6 +1525,7 @@ impl Render for CreateChannelView {
                     .label(t!("create-channel-purpose"))
                     .description(t!("create-channel-purpose-hint")),
             )
+            .children(category)
             .child(
                 col(&theme, 2.)
                     .child(

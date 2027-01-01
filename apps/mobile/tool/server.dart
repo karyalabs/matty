@@ -144,12 +144,16 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     'update_at': 1,
     'delete_at': 0,
     'is_bot': id == 'helper',
+    'timezone': {'useAutomaticTimezone': 'false', 'manualTimezone': ?zones[id]},
     'last_picture_update': ?_pictures[id]?.$1,
     if (id == 'ada') ...{'auth_service': directory ? 'ldap' : '', ..._profile},
   };
 
   /// When people were last online, in milliseconds since 1970.
   final lastOnline = <String, int>{};
+
+  /// Where people are, as they say.
+  final zones = <String, String>{};
 
   /// What people like to be called.
   final nicknames = <String, String>{};
@@ -606,6 +610,12 @@ class FakeServer._(final HttpServer _http, final bool _log) {
 
   /// The id of the message that came last.
   String get last => _posts.last['id']! as String;
+
+  /// What each message saying [text] answers, empty for one in the channel.
+  List<Object?> placesOf(String text) => [
+    for (final post in _posts)
+      if (post['message'] == text) post['root_id'],
+  ];
 
   /// What a message says.
   String message(String id) => _posts.firstWhere((post) => post['id'] == id)['message']! as String;
@@ -2181,6 +2191,13 @@ class FakeServer._(final HttpServer _http, final bool _log) {
           _change(id, 'post_edited', {
             for (final MapEntry(:key, :value) in (body! as Map<String, Object?>).entries)
               if (const {'message', 'props'}.contains(key)) key: value,
+            if (body case {'file_ids': final List<Object?> files}) ...{
+              'file_ids': files,
+              'metadata': {
+                ...?(now['metadata'] as Map<String, Object?>?),
+                'files': [for (final file in files) _info(file! as String, id)],
+              },
+            },
             // Only its text makes it an edited one.
             if ((body as Map).containsKey('message'))
               'edit_at': DateTime.now().millisecondsSinceEpoch,

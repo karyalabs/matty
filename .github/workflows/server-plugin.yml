@@ -49,3 +49,18 @@ jobs:
           name: matty-server-plugin
           path: target/server-plugin/*.tar.gz
           if-no-files-found: error
+
+  report:
+    needs: [server-plugin]
+    if: ${{ !cancelled() && github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      checks: read
+      issues: write
+    steps:
+      - uses: karyalabs/.github/actions/report-failure@main
+        with:
+          title: The server plugin is failing on master
+          needs: ${{ toJSON(needs) }}
