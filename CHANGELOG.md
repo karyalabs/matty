@@ -9,6 +9,10 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+## [1.8.1] - 2027-01-01
+
+Fixes a message that could stop the web app. If you host Matty's web app yourself, please update soon. It also brings more suggestions while you type, quoting from selected words, and many small fixes.
+
 ### Added
 
 - Personal access tokens show when they expire, and you choose that when you create one. On a server that limits how long a token may last, creating one failed before. "Regenerate" gives a token a new secret without making a new one (needs Mattermost 11.10).
@@ -32,6 +36,7 @@ Fixed, Removed.
 
 ### Fixed
 
+- Web: a message with a code block left open in a list could stop the whole app for everyone who opened the channel, also after a reload. Such a message now shows as it was typed.
 - Matty no longer closes when you select several messages and then right-click one, press its **More**, or quote it.
 - The cache size limit in **Settings > Advanced** holds for every server you are signed in to. A server you had not opened since Matty started kept everything it was sent.
 - On Linux, when Matty can't open its window, which usually means that the graphics driver is missing, it now says so and names the package to install. It ended without a word. Started without a desktop, as over `ssh`, it says that too and ends.

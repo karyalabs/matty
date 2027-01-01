@@ -1,0 +1,25 @@
+diff --git a/src/text/format/markdown.rs b/src/text/format/markdown.rs
+index 064fc6ac35c1dde91bd9886780a177df9736a716..779ae81b6895eaf1840351dd5f8194301c46af2b 100644
+--- a/src/text/format/markdown.rs
++++ b/src/text/format/markdown.rs
+@@ -20,7 +20,8 @@ use crate::text::{
+     },
+ };
+ 
+-/// Run the `markdown` parser, catching a panic inside it.
++/// Run the `markdown` parser, catching a panic inside it where the platform can;
++/// on the web nothing can, so an error is as good as a panic to the callers.
+ ///
+ /// `markdown` 1.0.0 panics on some inputs (wooorm/markdown-rs#275), and the
+ /// text being parsed often comes from outside the app, so the panic must not
+@@ -83,8 +84,8 @@ fn plain_text_root(source: &str) -> Node {
+ pub(crate) fn parse(source: &str, cx: &mut NodeContext) -> Result<ParsedDocument, SharedString> {
+     let options = cx.markdown_extensions.parse_options();
+     let mut root = match to_mdast(source, &options) {
+-        Some(result) => result?,
+-        None => return Ok(ast_to_document(source, plain_text_root(source), cx)),
++        Some(Ok(root)) => root,
++        _ => return Ok(ast_to_document(source, plain_text_root(source), cx)),
+     };
+     let mut prose = options;
+     prose.constructs.math_text = false;
