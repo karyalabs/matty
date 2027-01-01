@@ -10,6 +10,7 @@ mod diff;
 mod entities;
 mod fence;
 mod flavor;
+mod from_html;
 mod html;
 mod line;
 mod parse;
@@ -24,6 +25,7 @@ pub use fence::{Fences, code_fence};
 pub use flavor::{
     ImageDimensions, close_fences_with_trailing_text, image_dimensions, mattermost_strong,
 };
+pub use from_html::{Pasted, markdown_from_html};
 pub use html::to_html;
 pub use line::{LineSpan, Marks, first_line};
 pub use parse::{MAX_DEPTH, parse, parse_source, parse_with};

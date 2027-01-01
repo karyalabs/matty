@@ -11168,6 +11168,57 @@ mod tests {
         });
     }
 
+    /// What a page or a document copied keeps its links and lists, and an
+    /// address stays an address.
+    #[gpui_kit::test]
+    fn formatted_text_pastes_as_markdown(cx: &mut TestAppContext) {
+        let (view, cx) = open(small(vec![post("p:1", "Today")]), cx);
+        view.update_in(cx, |view, window, cx| {
+            view.composer
+                .update(cx, |composer, cx| composer.focus(window, cx))
+        });
+        let list = "<ul><li><a href=\"https://example.com/plan\">Plan</a></li><li>Notes</li></ul>";
+        for (typed, text, html, draft) in [
+            (
+                "See ",
+                "the plan",
+                "<a href=\"https://example.com/plan\">the plan</a>",
+                "See [the plan](https://example.com/plan)",
+            ),
+            (
+                "See",
+                "Plan\nNotes",
+                list,
+                "See\n- [Plan](https://example.com/plan)\n- Notes\n\n",
+            ),
+            ("`", "the plan", "<b>the plan</b>", "`the plan"),
+            (
+                "",
+                "https://example.com/plan",
+                "<a href=\"https://example.com/plan\">The plan</a>",
+                "https://example.com/plan",
+            ),
+        ] {
+            view.update_in(cx, |view, window, cx| {
+                view.composer.update(cx, |composer, cx| {
+                    composer.set_value(typed.to_string(), window, cx);
+                    composer.set_selection(typed.len()..typed.len(), cx);
+                })
+            });
+            let copied = gpui_kit::ClipboardString::new(text.to_string());
+            cx.write_to_clipboard(gpui_kit::ClipboardItem {
+                entries: vec![gpui_kit::ClipboardEntry::String(
+                    copied.with_html_bytes(html.as_bytes()),
+                )],
+            });
+            cx.simulate_keystrokes("secondary-v");
+            cx.run_until_parked();
+            view.read_with(cx, |view, cx| {
+                assert_eq!(view.composer.read(cx).value(cx), draft, "{html}")
+            });
+        }
+    }
+
     /// With "Open unread channels at: The newest message" on, new messages
     /// win over the place the reader left.
     #[gpui_kit::test]
