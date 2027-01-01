@@ -114,12 +114,10 @@ jobs:
             sleep $((attempt * 15))
           done
       - name: Build the tests while it starts
-        run: cargo test --locked -p matty-api -p matty-store -p matty-sync -p matty-mobile --no-run
+        run: scripts/ci/live-tests --no-run
       - run: scripts/dev-server up
       - run: python3 scripts/seed.py --server "$MATTY_TEST_SERVER"
-      - run: cargo test --locked -p matty-api -p matty-store -p matty-sync
-      # Last: it leaves the server with a channel that the others don't expect.
-      - run: cargo test --locked -p matty-mobile
+      - run: scripts/ci/live-tests
       - name: Show the server logs
         if: failure()
         run: docker compose -f docker/compose.yml logs --no-color | tail -n 200

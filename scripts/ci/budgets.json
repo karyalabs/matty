@@ -1,18 +1,18 @@
 {
   "check.yml pull_request": {
     "linux": {"seconds": 133},
-    "macos": {"tests": 2735, "ignored": 0},
-    "macos on karya-ci-macos": {"seconds": 309, "sometimes": true},
+    "macos": {"tests": 2770, "ignored": 0},
+    "macos on karya-ci-macos": {"seconds": 169, "sometimes": true},
     "macos on macos-15": {"seconds": 900, "sometimes": true},
     "deny": {"seconds": 40},
-    "web": {"seconds": 143, "sometimes": true},
-    "phone / mobile": {"seconds": 239, "sometimes": true},
-    "phone / test": {"seconds": 276, "tests": 153, "sometimes": true}
+    "web": {"seconds": 139, "sometimes": true},
+    "phone / mobile": {"seconds": 220, "sometimes": true},
+    "phone / test": {"seconds": 265, "tests": 157, "sometimes": true}
   },
   "after-merge.yml push": {
-    "check / linux": {"seconds": 500, "tests": 2758, "ignored": 0},
-    "check / macos": {"seconds": 180, "tests": 2736, "ignored": 0},
-    "web": {"seconds": 410},
-    "integration": {"seconds": 240, "tests": 892, "ignored": 0}
+    "check / linux": {"seconds": 500, "tests": 2792, "ignored": 0},
+    "check / macos": {"seconds": 173, "tests": 2771, "ignored": 0},
+    "web": {"seconds": 399},
+    "integration": {"seconds": 300, "tests": 85, "ignored": 0}
   }
 }
