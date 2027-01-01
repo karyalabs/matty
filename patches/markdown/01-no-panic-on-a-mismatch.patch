@@ -1,0 +1,24 @@
+diff --git a/src/to_mdast.rs b/src/to_mdast.rs
+index 059287c444be51c62cb497aef2a1149cdbe9f6cc..5f6dfd3c0335caf30322d54dc5991febbb18d416 100644
+--- a/src/to_mdast.rs
++++ b/src/to_mdast.rs
+@@ -1814,10 +1814,16 @@ fn on_mismatch_error(
+                 }
+             );
+         }
+-        unreachable!("mismatched (non-jsx): {:?} / {:?}", left.name, right.name);
+-    } else {
+-        unreachable!("mismatched (non-jsx): document / {:?}", right.name);
+     }
++
++    // A bug in the tokenizer (wooorm/markdown-rs#275). An error and not a
++    // panic: on the web nothing can catch one.
++    Err(message::Message {
++        place: Some(Box::new(message::Place::Point(right.point.to_unist()))),
++        reason: format!("Mismatched {:?}", right.name),
++        rule_id: Box::new("mismatch".into()),
++        source: Box::new("markdown-rs".into()),
++    })
+ }
+ 
+ /// Format a JSX tag, ignoring its attributes.

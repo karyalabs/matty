@@ -337,6 +337,9 @@ pub struct Switcher {
     held: Option<SharedString>,
     /// The server takes long, so the list no longer waits for it.
     waited: bool,
+    /// The team's channels were asked for and have not come yet, for as long
+    /// as the list waits for them.
+    channels_awaited: Option<gpui_kit::Task<()>>,
     /// The rows that can be picked, in order.
     enabled: Vec<SharedString>,
     _pause: Option<gpui_kit::Task<()>>,
@@ -385,6 +388,7 @@ impl Switcher {
             people: Vec::new(),
             held: None,
             waited: false,
+            channels_awaited: None,
             enabled: Vec::new(),
             _pause: None,
             preparing: None,
@@ -472,9 +476,26 @@ impl Switcher {
         }
     }
 
+    /// The window asked for the team's public channels: what is typed may be
+    /// one of them, so the list waits a moment before it offers to search.
+    pub fn await_channels(&mut self, cx: &mut Context<Self>) {
+        self.channels_awaited = Some(cx.after(PATIENCE, |this, cx| {
+            this.channels_awaited = None;
+            if this.held.is_some() {
+                this.relist(cx);
+            }
+        }));
+        // Else the lookup of a name holds the list already.
+        if self.query.trim_start().starts_with(['~', '#']) {
+            self.refresh(cx);
+        }
+    }
+
     /// The team's public channels the user is not in have come.
     pub fn joinable_came(&mut self, cx: &mut Context<Self>) {
-        if self.list.handle.is_open() && !self.joinable(self.query.trim(), cx).is_empty() {
+        self.channels_awaited = None;
+        let matches = || !self.joinable(self.query.trim(), cx).is_empty();
+        if self.list.handle.is_open() && (self.held.is_some() || matches()) {
             self.relist(cx);
         }
     }
@@ -727,14 +748,15 @@ impl Switcher {
             let above = self.add_actions(&query, &wanted, &mut items, cx);
             // Nothing here has the name and the server is still asked: the
             // rest comes once it has answered, or Enter would miss the person
-            // by a moment.
-            let looking = !local && above == 0 && found.is_empty() && self.lookup.waiting();
-            if looking && kept.is_none() && !self.waited {
+            // or the channel by a moment.
+            let asked = (self.lookup.waiting() && !self.waited) || self.channels_awaited.is_some();
+            let looking = !local && above == 0 && found.is_empty() && asked;
+            if looking && kept.is_none() {
                 self.held = items
                     .iter()
                     .find(|item| !item.disabled)
                     .map(|item| item.value.clone());
-                items = vec![people::looking()];
+                items = vec![people::looking(&query)];
             } else {
                 people::insert(found, below + above, &mut items, kept);
             }

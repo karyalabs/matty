@@ -1,6 +1,6 @@
 ---
 name: patch-gpui
-description: Add, change or drop one of Matty's patches to GPUI (patches/gpui) or to another vendored crate such as gpui-base, cosmic-text, fontdb, syntect, onig_sys or wgpu-hal. Use when a bug or a cost is inside GPUI itself, or prepare-gpui.py refuses to run.
+description: Add, change or drop one of Matty's patches to GPUI (patches/gpui) or to another vendored crate such as gpui-base, cosmic-text, fontdb, syntect, onig_sys, wgpu-hal or markdown. Use when a bug or a cost is inside GPUI itself, or prepare-gpui.py refuses to run.
 ---
 
 # Patching GPUI

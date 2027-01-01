@@ -9,6 +9,14 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+### Fixed
+
+- The quick switcher no longer lists a channel you have just read as unread.
+
+## [1.8.1] - 2027-01-01
+
+Fixes a message that could stop the web app. If you host Matty's web app yourself, please update soon. It also brings more suggestions while you type, quoting from selected words, and many small fixes.
+
 ### Added
 
 - Personal access tokens show when they expire, and you choose that when you create one. On a server that limits how long a token may last, creating one failed before. "Regenerate" gives a token a new secret without making a new one (needs Mattermost 11.10).
@@ -32,6 +40,8 @@ Fixed, Removed.
 
 ### Fixed
 
+- Web: a message with a code block left open in a list could stop the whole app for everyone who opened the channel, also after a reload. Such a message now shows as it was typed.
+- Matty no longer closes when you select several messages and then right-click one, press its **More**, or quote it.
 - The cache size limit in **Settings > Advanced** holds for every server you are signed in to. A server you had not opened since Matty started kept everything it was sent.
 - On Linux, when Matty can't open its window, which usually means that the graphics driver is missing, it now says so and names the package to install. It ended without a word. Started without a desktop, as over `ssh`, it says that too and ends.
 - When the server has a problem, Matty says so where it used to look as if there was nothing: saved messages, recent mentions, pinned messages, a channel's files and its members, and the replies of a thread each say why they didn't load, with **Retry**. A file that didn't upload says why as well. Before, saved messages and mentions looked empty, and the files kept loading.
@@ -56,7 +66,6 @@ Fixed, Removed.
 - A shortcut that opens a dialog, such as Ctrl+Shift+N, closes the command palette or the quick switcher when pressed in one. The dialog used to open behind it.
 - Text copied from a web page or a document keeps its links, lists, tables, bold and code when you paste it into a message, written as Markdown, as in Mattermost. **Ctrl+Shift+V** (**Cmd+Shift+V** on a Mac) still pastes the words alone.
 - A message from a webhook that chose an emoji as its picture shows that emoji. It showed a plain webhook sign.
-- The quick switcher no longer lists a channel you have just read as unread.
 - **@channel**, **@all** and **@here** from someone who may not use them no longer notify or highlight, as in Mattermost.
 
 ## [1.8.0] - 2027-01-01
@@ -1782,7 +1791,8 @@ karyalabs organization.
 The beta 3 review fixes (#612). Earlier betas: see the
 [GitHub releases](https://github.com/karyalabs/matty/releases).
 
-[Unreleased]: https://github.com/karyalabs/matty/compare/v1.8.0...HEAD
+[Unreleased]: https://github.com/karyalabs/matty/compare/v1.8.1...HEAD
+[1.8.1]: https://github.com/karyalabs/matty/releases/tag/v1.8.1
 [1.8.0]: https://github.com/karyalabs/matty/releases/tag/v1.8.0
 [1.7.0]: https://github.com/karyalabs/matty/releases/tag/v1.7.0
 [1.6.0]: https://github.com/karyalabs/matty/releases/tag/v1.6.0

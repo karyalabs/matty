@@ -206,7 +206,7 @@ pub(crate) fn open<H: PostHost>(
     window: &mut Window,
     cx: &mut Context<H>,
 ) {
-    let selected = crate::ui::message::selection_copy_text(window, cx);
+    let selected = crate::channel::selected_text(host, window, cx);
     let place = host.menu_place(post, cx);
     let mut rows = Vec::new();
     // First, as it is about the words the user just picked (#1557). The
