@@ -1677,7 +1677,7 @@ pub(crate) trait PostHost:
         cx: &mut Context<Self>,
     ) -> Option<String> {
         let body = self.shown_post(id)?.body.clone();
-        let mut selected = crate::ui::message::selection_copy_text(window, cx);
+        let mut selected = channel::selected_text(self, window, cx);
         if selected.trim().is_empty() {
             selected = std::mem::take(&mut self.menu_selection);
         }
