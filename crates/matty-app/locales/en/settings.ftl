@@ -98,6 +98,8 @@ prefs-colors-linen = Linen
 prefs-colors-tide = Tide
 prefs-colors-dusk = Dusk
 prefs-colors-ember = Ember
+# The file a style is exported to when it has no name.
+prefs-style-file-unnamed = My style
 prefs-theme-about-graphite = Quiet ink on grey
 prefs-theme-about-porcelain = Cool white, lapis accent
 prefs-theme-about-harbor = Navy sidebar, blue accent

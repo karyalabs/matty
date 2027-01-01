@@ -34,6 +34,7 @@ use super::{
 };
 use crate::contrast::{over, ratio};
 use crate::mattermost_theme::{self, BLACK, Theme, WHITE};
+use crate::t;
 use crate::ui::color_picker::{MAX_CHROMA, Oklch};
 use crate::ui::theme::ThemeMode;
 
@@ -194,8 +195,10 @@ pub fn export(style: &StyleSpec, name: Option<&str>, fonts: &Fonts) -> String {
 
 /// The name a style file suggests for `name`: safe on every platform.
 pub fn file_name(name: Option<&str>) -> String {
+    let unnamed = t!("prefs-style-file-unnamed");
     let stem: String = name
-        .unwrap_or("")
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or(&unnamed)
         .chars()
         .map(|c| {
             if c.is_alphanumeric() || c == '-' || c == '_' || c == ' ' {
@@ -206,7 +209,6 @@ pub fn file_name(name: Option<&str>) -> String {
         })
         .collect();
     let stem = stem.trim();
-    let stem = if stem.is_empty() { "My style" } else { stem };
     format!("{stem}.matty-style.json")
 }
 

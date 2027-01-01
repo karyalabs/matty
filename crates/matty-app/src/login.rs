@@ -1325,7 +1325,7 @@ impl LoginView {
             .child(
                 div()
                     .text(style::LABEL, theme.colors.muted_foreground, theme)
-                    .child("OR"),
+                    .child(t!("login-or")),
             )
             .child(rule())
     }

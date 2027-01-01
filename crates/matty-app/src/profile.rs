@@ -476,7 +476,7 @@ impl TalkedAt {
 /// `channel` when there is one.
 pub fn find_query(username: &str, channel: Option<&str>) -> String {
     match channel {
-        Some(channel) => format!("from:{username} in:{channel}"),
+        Some(channel) => format!("from:{username} in:{channel}"), // i18n-ignore: a search
         None => format!("from:{username}"),
     }
 }

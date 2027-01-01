@@ -26,7 +26,7 @@ impl PdfViewer {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Self {
-        unreachable!("no file opens in the viewer in this build")
+        unreachable!("no file opens in the viewer in this build") // i18n-ignore: a panic
     }
 
     pub(crate) fn file(&self) -> &SharedString {

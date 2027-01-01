@@ -8,9 +8,22 @@ login-wrong-password = Wrong email, username or password.
 login-wrong-password-ldap = Wrong AD/LDAP username or password.
 login-token-refused = The server didn't accept that token. Check that you copied all of it and that it is still active.
 login-browser-refused = The server didn't accept the browser sign-in. Try again.
+login-locked = This account is locked after too many failed attempts. Reset your password or ask your server's administrator to unlock it.
+login-deactivated = This account is deactivated. Ask your server's administrator to reactivate it.
+login-not-verified = Verify your email address first, with the link the server sent you.
+login-session-expired = Your session expired. Sign in again.
+login-no-thread = Matty could not start its network thread. Quit and open it again.
+login-preview = The preview does not sign in to a server.
 login-server-trouble = { $server } is having trouble right now. Try again in a minute.
 login-refused = { $server } didn't accept the sign-in. Check the address and try again.
 login-unreachable = Can't reach { $server }. Check your connection and try again.
+# Checking the server's address, before the sign-in.
+login-unreachable-address = Can't reach { $server }. Check the address and your connection.
+login-timeout = { $server } did not answer in time. Check the address and try again.
+login-redirected = That address sends Matty to { $address }. Enter that address instead.
+login-not-mattermost = { $server } answered, but it is not a Mattermost server. Check the address.
+login-unhealthy = The Mattermost server at { $server } says it is not working right now. Try again later or ask its administrator.
+login-no-config = The Mattermost server at { $server } did not share its sign-in settings. Try again or ask its administrator.
 # In a browser: { $origin } is the address of the page Matty runs on.
 login-unreachable-web = Can't reach { $server } from this page. Check the address and your connection. If both are fine, the server's admin has to allow { $origin }.
 # In a browser, on an https page, for a server address that starts with http://.
@@ -55,6 +68,8 @@ login-password-show = Show password
 login-password-hide = Hide password
 login-sign-in = Sign in
 login-continue-with = Continue with { $provider }
+# Between the ways to sign in.
+login-or = OR
 login-token-show = Use a personal access token
 login-token-hide-toggle = Hide personal access token
 login-token-show-toggle = Use a personal access token instead
