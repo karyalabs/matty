@@ -501,6 +501,24 @@ async fn the_channels_with_the_newest_posts_catch_up_and_the_rest_when_they_open
     );
 }
 
+/// The server times a post before it sends it, so one can come after a later
+/// one. When the socket drops between the two, the time of the last post seen
+/// is past the one that was missed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_post_and_an_edit_timed_before_the_last_one_seen_are_not_missed() {
+    let town = Town::new(1).await;
+    town.add(post("edited", "c000", 100_000));
+    let (sync, changes) = town.launch(&["c000"]).await;
+    town.live(post("seen", "c000", 200_000)).await;
+    town.add(post("late", "c000", 199_900));
+    town.change("c000", |posts| {
+        let post = posts.get_mut("edited").unwrap();
+        (post.message, post.edit_at, post.update_at) = ("late edit".into(), 199_800, 199_800);
+    });
+    reconnect(&sync, &changes).await;
+    shows(&changes, "c000", &["c000-old", "late edit", "late", "seen"]).await;
+}
+
 /// A delete does not move a channel's time, so nothing tells Matty of one it
 /// missed. A restart, a reconnect and a post that arrives before the channel
 /// opens all leave that to find.
@@ -572,7 +590,7 @@ async fn a_catch_up_that_failed_or_was_cut_short_starts_again_at_the_same_place(
     town.slow.store(false, Ordering::Relaxed);
     let (_sync, changes) = town.launch(&["c000"]).await;
     let last = town.asks.lock().unwrap().last().cloned();
-    assert_eq!(last, Some(("c000".to_owned(), 1000)));
+    assert_eq!(last, Some(("c000".to_owned(), 1)));
     shows(&changes, "c000", &["c000-old", "missed", "live"]).await;
 }
 

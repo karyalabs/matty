@@ -1202,6 +1202,11 @@ pub(crate) async fn threads_since(
 
 /// A `since` gap longer than this reloads the channel's latest page instead.
 pub(crate) const MAX_GAP_MS: i64 = 6 * 60 * 60 * 1000;
+/// How far before the last change it has seen a catch-up starts. The server
+/// times a post before it sends it, so one with an earlier time can come later,
+/// and is missed when the socket drops between the two. What comes again
+/// changes nothing in the cache.
+const SINCE_OVERLAP_MS: i64 = 10 * 1000;
 /// Posts in the page that replaces a channel's cache after a long gap.
 pub(crate) const RESET_PAGE: u32 = 60;
 
@@ -1333,7 +1338,9 @@ pub(crate) async fn catch_up(
         let Some(since) = since.filter(|since| newest - since <= MAX_GAP_MS) else {
             return Ok(None);
         };
-        let path = format!("channels/{channel_id}/posts?since={since}&skipFetchThreads=true");
+        // Without a time above 0 the server sends the latest page instead.
+        let from = since.saturating_sub(SINCE_OVERLAP_MS).max(1);
+        let path = format!("channels/{channel_id}/posts?since={from}&skipFetchThreads=true");
         let posts: PostList = match client.get_bytes(&path, None).await? {
             Fetched::Fresh { bytes, .. } if bytes.len() > MAX_SINCE_BYTES => return Ok(None),
             Fetched::Fresh { bytes, .. } => {
