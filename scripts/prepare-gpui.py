@@ -124,17 +124,22 @@ def download(url, sha256, name):
     """The file at `url`, checked against `sha256`. A copy stays in
     target/downloads: CI clears vendor/ before each job but keeps target/."""
     kept = ROOT / "target/downloads" / url.rsplit("/", 1)[1]
-    if kept.exists():
+    try:
         data = kept.read_bytes()
         if hashlib.sha256(data).hexdigest() == sha256:
             return data
+    except OSError:
+        pass  # Not kept, or not readable: get it again.
     # Without a timeout, one dead address of the server costs 75 seconds
     # before the next is tried.
     data = urllib.request.urlopen(url, timeout=15).read()
     if hashlib.sha256(data).hexdigest() != sha256:
         raise SystemExit(f"{name} does not match its pinned checksum")
-    kept.parent.mkdir(parents=True, exist_ok=True)
-    kept.write_bytes(data)
+    try:
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        kept.write_bytes(data)
+    except OSError as error:
+        print(f"Could not keep {kept.name} for the next run: {error}")
     return data
 
 
