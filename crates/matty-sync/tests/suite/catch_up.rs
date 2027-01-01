@@ -1006,7 +1006,7 @@ async fn a_first_page_tells_of_a_delete_before_it() {
     missed_delete(false).await;
 }
 
-async fn missed_delete(news: bool) {
+async fn missed_delete(live: bool) {
     let town = Town::new(1).await;
     town.forget_posts();
     town.failing.store(true, Ordering::Relaxed);
@@ -1029,18 +1029,17 @@ async fn missed_delete(news: bool) {
 
     town.slow.store(false, Ordering::Relaxed);
     town.delete("doomed", "c000", 1600);
-    let (sync, changes) = town.launch(&[]).await;
     // Long after, past what a catch-up asks for again.
-    if news {
-        town.live(post("live", "c000", 200_000)).await;
+    let news = post("news", "c000", 200_000);
+    if !live {
+        town.add(news.clone());
+    }
+    let (sync, changes) = town.launch(&[]).await;
+    if live {
+        town.live(news).await;
     }
     open(&sync, "c000");
-    let shown: &[_] = if news {
-        &["c000-old", "live"]
-    } else {
-        &["c000-old"]
-    };
-    shows(&changes, "c000", shown).await;
+    shows(&changes, "c000", &["c000-old", "news"]).await;
 }
 
 /// An event the cache could not store does not come again. The channel's
