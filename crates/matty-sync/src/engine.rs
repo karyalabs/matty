@@ -1,6 +1,7 @@
 //! The loop on the sync thread: apply what arrives to the store in batches,
 //! then publish what changed.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -2365,15 +2366,16 @@ impl Engine {
                 } => {
                     // `in:#channel`, `from:@person` and `from:Ada` read
                     // the way they were meant (#2186).
-                    // Only `from:` needs the people, all of the server's.
-                    let people = if terms.contains("from:") {
-                        sidebar::all_users(&tx)?
-                    } else {
-                        Vec::new()
-                    };
+                    let failed = Cell::new(None);
                     let tidied = search_terms::tidy(&terms, |name| {
-                        search_terms::username_for(name, &people)
+                        username_for(&tx, name).unwrap_or_else(|error| {
+                            failed.set(Some(error));
+                            None
+                        })
                     });
+                    if let Some(error) = failed.take() {
+                        return Err(error);
+                    }
                     let asks_server = connected(self.session.as_ref());
                     if !asks_server || (cached_first && page == 0) {
                         searches.push(CachedSearch {
@@ -6024,6 +6026,16 @@ fn archived_among(
         }
     }
     Ok(archived)
+}
+
+/// The username `name` in a search stands for, as
+/// [`search_terms::username_for`] has it. Most name someone by username,
+/// which is one look at an index; only another name needs every person.
+fn username_for(conn: &Db, name: &str) -> Result<Option<String>, StoreError> {
+    if name.is_empty() || sidebar::user_by_username(conn, name)?.is_some() {
+        return Ok(None);
+    }
+    Ok(search_terms::username_for(name, &sidebar::all_users(conn)?))
 }
 
 /// A message search answered from the cache: every word (as the start of

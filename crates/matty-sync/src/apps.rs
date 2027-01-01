@@ -10,18 +10,19 @@
 //! [`DIALOG_URL`]; its submission comes back here instead of going to
 //! `actions/dialogs/submit`, and the App's field errors show on the form.
 //! An App's text after a call shows as an ephemeral message, as the web
-//! app shows it. Servers without the Apps plugin answer 404, which is
-//! remembered for a while so channels open without asking again.
+//! app shows it. Servers without the Apps plugin answer 404, or 501 with
+//! plugins turned off, which is remembered for a while so channels open
+//! without asking again.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use matty_api::Client;
 use matty_api::models::{
     AppBinding, AppCall, AppCallRequest, AppCallResponse, AppContext, AppField, AppForm,
     AppResponseKind, AppSelectOption, Dialog, DialogElement, OpenDialogRequest, Post,
     PostActionOption, SubmitDialogRequest, SubmitDialogResponse,
 };
+use matty_api::{ApiError, Client};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
@@ -43,7 +44,7 @@ const MISSING_FOR: Duration = Duration::from_secs(10 * 60);
 /// A call that answers with another call is followed this many times.
 const MAX_HOPS: usize = 3;
 
-/// Servers whose Apps plugin answered 404, and when.
+/// Servers without the Apps plugin, and when they said so.
 static MISSING: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
 
 /// What the window asks of the Apps framework.
@@ -364,8 +365,11 @@ async fn bindings(
                 bindings: Arc::from(bindings),
             }]));
         }
-        // No Apps plugin: nothing to show, and nothing to say.
-        Err(error) if error.is_not_found() => note_missing(&client),
+        // No Apps plugin, or plugins turned off altogether (501): nothing
+        // to show, and nothing to say.
+        Err(ApiError::Server {
+            status: 404 | 501, ..
+        }) => note_missing(&client),
         Err(error) => tracing::warn!(%error, "could not load App bindings"),
     }
 }
