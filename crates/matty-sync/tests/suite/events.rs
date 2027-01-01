@@ -17,7 +17,7 @@ use matty_store::sidebar;
 use matty_store::{Store, posts};
 use matty_sync::{ChangeSet, Command};
 
-fn post(id: &str, channel: &str, root: &str, user: &str, at: i64) -> Post {
+pub(crate) fn post(id: &str, channel: &str, root: &str, user: &str, at: i64) -> Post {
     Post {
         id: id.into(),
         channel_id: channel.into(),
@@ -131,7 +131,7 @@ fn event(event: WsEvent) -> Command {
     Command::Event(Box::new(event))
 }
 
-fn posted(post: Post, mentions: &[&str]) -> Command {
+pub(crate) fn posted(post: Post, mentions: &[&str]) -> Command {
     event(WsEvent::Posted(Box::new(Posted {
         post,
         mentions: mentions.iter().map(|m| (*m).to_owned()).collect(),
@@ -254,6 +254,18 @@ async fn my_own_post_counts_as_read() {
     assert_eq!(unreads(&store, "c1", UnreadMode::AllPosts), (0, 0));
     let channel = sidebar::channel(store.conn(), "c1").unwrap().unwrap();
     assert_eq!((channel.total_msg_count, channel.last_post_at), (3, 20));
+}
+
+/// A page of the channel's posts can bring a post before its event does. It
+/// is still counted and told of, once.
+#[tokio::test]
+async fn a_post_loaded_before_its_event_still_counts() {
+    // The cache has `r1`, newer than the channel's last post.
+    let r1 = || posted(post("r1", "c1", "", "u2", 10), &[ME]);
+    let (seen, store, _dir) = run(vec![r1(), r1()]).await;
+    assert_eq!(unreads(&store, "c1", UnreadMode::AllPosts), (1, 1));
+    let arrived = seen.iter().filter(|c| matches!(c, ChangeSet::Arrived(_)));
+    assert_eq!(arrived.count(), 1);
 }
 
 #[tokio::test]

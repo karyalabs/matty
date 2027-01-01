@@ -4393,7 +4393,7 @@ impl Engine {
             }
             Loaded::Team {
                 team_id,
-                channels,
+                mut channels,
                 members,
                 categories,
                 users,
@@ -4404,6 +4404,9 @@ impl Engine {
                 let tx = self.store.write()?;
                 sidebar::upsert_users(&tx, &users)?;
                 sidebar::upsert_users(&tx, &group_users)?;
+                for channel in &mut channels {
+                    self.read_asks.totals.complete(&tx, channel)?;
+                }
                 sidebar::upsert_channels(&tx, &channels)?;
                 // A membership that did not decode is not a channel left.
                 if let Some(me) = self.me.as_ref().filter(|_| whole) {
@@ -5029,7 +5032,7 @@ impl Engine {
                 member,
             } => {
                 let tx = self.store.write()?;
-                events::keep_counts(&tx, &mut channel)?;
+                self.read_asks.totals.complete(&tx, &mut channel)?;
                 // A group message made a channel leaves every team's
                 // messages section.
                 let was_direct = sidebar::upsert_channels(&tx, std::slice::from_ref(&*channel))?;
@@ -9366,6 +9369,7 @@ mod tests {
             kind: "O".into(),
             total_msg_count: 3,
             total_msg_count_root: 3,
+            last_post_at: 90,
             ..Channel::default()
         };
         let unread = ChannelMember {
@@ -9395,6 +9399,7 @@ mod tests {
         let older = Channel {
             total_msg_count: 2,
             total_msg_count_root: 2,
+            last_post_at: 50,
             ..channel
         };
         let fetched = Loaded::Channel {
