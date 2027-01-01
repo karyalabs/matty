@@ -324,3 +324,19 @@ jobs:
             walk
             emulator.log
           retention-days: 7
+
+  report:
+    needs: [checks, build]
+    if: ${{ !cancelled() && github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      checks: read
+      issues: write
+    steps:
+      - uses: karyalabs/.github/actions/report-failure@main
+        with:
+          title: The phone app is failing on master
+          needs: ${{ toJSON(needs) }}
+          may-be-cancelled: '^build .iphone'
