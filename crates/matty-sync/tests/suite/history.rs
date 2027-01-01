@@ -373,12 +373,15 @@ async fn a_long_read_back_keeps_a_bounded_window() {
 
     // Fifteen pages up: 960 posts read, never more than 600 held.
     let mut shown = Vec::new();
-    for _ in 0..15 {
+    for page in 1..=15 {
         sync.send(Command::LoadOlder {
             channel_id: "c1".into(),
         });
-        shown = ids(&next(&changes, |c| matches!(c, ChangeSet::Posts { .. })).await);
-        assert!(shown.len() <= 600, "{} posts loaded", shown.len());
+        // The posts may also come again for another reason than this page.
+        while shown.first() != Some(&Pages::id(all - 60 * (page + 1))) {
+            shown = ids(&next(&changes, |c| matches!(c, ChangeSet::Posts { .. })).await);
+            assert!(shown.len() <= 600, "{} posts loaded", shown.len());
+        }
     }
     assert_eq!(shown.len(), 600);
     assert_eq!(shown.first().unwrap(), &Pages::id(all - 960));
