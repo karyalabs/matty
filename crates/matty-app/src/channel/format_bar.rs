@@ -324,8 +324,9 @@ pub(crate) fn clean_link(pasted: &str) -> Option<String> {
 }
 
 /// Pastes text the way the message box prefers it: a link over selected
-/// text, copied cells as a table, code in a fence, an address without its
-/// tracking. `false` leaves it to go in as it is.
+/// text, copied cells as a table, the formatting of a page or a document as
+/// Markdown, code in a fence, an address without its tracking. `false` leaves
+/// it to go in as it is.
 pub(crate) fn paste_text(
     composer: &Entity<ComposerState>,
     item: &gpui_kit::ClipboardItem,
@@ -334,6 +335,7 @@ pub(crate) fn paste_text(
 ) -> bool {
     paste_link_over_selection(composer, item, window, cx)
         || paste_table(composer, item, window, cx)
+        || paste_formatted(composer, item, window, cx)
         || paste_code(composer, item, window, cx)
         || paste_clean_link(composer, item, window, cx)
 }
@@ -477,6 +479,42 @@ pub(crate) fn paste_table(
     let above = line_break_before(&value, selection.start);
     let below = blank_line_after(&value, selection.end);
     insert(composer, format!("{above}{table}{below}"), window, cx);
+    true
+}
+
+/// Pastes what was copied from a page or a document with its links, lists and
+/// emphasis, as Mattermost does; `false` leaves the paste to the composer.
+fn paste_formatted(
+    composer: &Entity<ComposerState>,
+    item: &gpui_kit::ClipboardItem,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let copied = item.entries().iter().find_map(|entry| match entry {
+        gpui_kit::ClipboardEntry::String(copied) => Some(copied),
+        _ => None,
+    });
+    let Some((text, html)) = copied.and_then(|copied| Some((&copied.text, copied.html.as_ref()?)))
+    else {
+        return false;
+    };
+    let (value, selection) = draft(composer, cx);
+    // An address is pasted as one: some browsers copy it as a link with the
+    // page's title.
+    if is_url(text.trim()) || in_code(&value, selection.start) {
+        return false;
+    }
+    let Some(pasted) = matty_markdown::markdown_from_html(html) else {
+        return false;
+    };
+    let text = if pasted.block {
+        let above = line_break_before(&value, selection.start);
+        let below = blank_line_after(&value, selection.end);
+        format!("{above}{}{below}", pasted.markdown)
+    } else {
+        pasted.markdown
+    };
+    insert(composer, text, window, cx);
     true
 }
 

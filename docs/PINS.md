@@ -11,7 +11,7 @@ silently**: a pin change is its own pull request that updates this table.
 | gpuicn | `=0.18.4` (tag `v0.18.4`), crate mode, `syntect` on native | crates.io `gpuicn` | 2027-01-01, release automation |
 | GPUI Kit | `gpui-kit =1.1.0` (`69b14e8`), features `gpui-pre` (Kit's name for "use GPUI"; it pulls the official crates), `x11` and `component` | gpuicn `release-pins.toml` `[gpui_kit]` | 2026-12-21, Claude for Arya |
 | GPUI runtime | `gpui_platform =0.3.0` (official GPUI, zed-industries/gpui tag `v0.3.0`, `531fd5d`) | gpuicn `release-pins.toml` `[gpui]` | 2026-12-16, Claude for Arya |
-| GPUI patches | Upstream v0.3.0 with Matty’s forty-seven local patches | [Pinned commit, order and expected tree](../patches/gpui/series.json) | 2026-12-31, Claude for Arya |
+| GPUI patches | Upstream v0.3.0 with Matty’s forty-eight local patches | [Pinned commit, order and expected tree](../patches/gpui/series.json) | 2026-12-31, Claude for Arya |
 | GPUI Kit patches | `gpui-base` 1.1.0 from crates.io with Matty's local patches (no break right after a link's `https://`, #2151; dragging text into and out of a selection; a box saying that its text may be moved; text drawn for the first time redraws the whole window to learn the selection order only while a selection runs across texts; a wrapped line's row widths read from the glyphs at its wraps; opening or closing a dialog redraws only the view it is in; a scrollbar fades without the view around it being drawn again; the pieces of a right-to-left line, such as code between words, go from right to left; tabs in such a line widen to the left) | [patches/gpui-base](../patches/gpui-base) and the checksum in `scripts/prepare-gpui.py` | 2026-12-25, Claude for Arya |
 | gpui-icons | `=0.11.0` (Lucide 1.89.0) | gpuicn `release-pins.toml` `[gpui_icons]` | 2026-12-16, Claude for Arya |
 | IBM Plex Sans and Mono fonts | Google Fonts static instances (Plex Sans v23, Plex Mono v20; Mono Medium given the typographic family name "IBM Plex Mono" so it joins its family), `crates/matty-app/assets/fonts` | Google Fonts API, OFL | 2026-11-07, Claude for Arya |
@@ -230,6 +230,11 @@ back. Each has a test in GPUI's own crate, which Matty's CI does not run: on a
 Mac, `cargo test -p gpui_platform_apple --features font-kit --lib text_system` in
 `vendor/gpui`, on Windows `cargo test -p gpui_platform_windows --lib direct_write`.
 Matty's own fix, not yet proposed upstream.
+
+`48-formatted-paste.patch` reads the HTML that other applications copy beside
+the text, as `ClipboardString::html`, on every system. GPUI takes the text
+alone, so a pasted link lost its address. Matty writes it as Markdown
+(`matty_markdown::markdown_from_html`). Drop it when GPUI reads HTML itself.
 
 The same script also unpacks GPUI Kit's `gpui-base` crate at the version
 Cargo.lock names, checks it against the crates.io checksum kept in the

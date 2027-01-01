@@ -43,6 +43,7 @@ Fixed, Removed.
 - **Recent mentions** lists the messages that mention you in all your teams, newest first. It only looked at the team you were in, and stopped after 60.
 - **Saved** holds your 1,000 newest saved messages. It stopped after 60.
 - A shortcut that opens a dialog, such as Ctrl+Shift+N, closes the command palette or the quick switcher when pressed in one. The dialog used to open behind it.
+- Text copied from a web page or a document keeps its links, lists, tables, bold and code when you paste it into a message, written as Markdown, as in Mattermost. **Ctrl+Shift+V** (**Cmd+Shift+V** on a Mac) still pastes the words alone.
 
 ## [1.8.0] - 2027-01-01
 
