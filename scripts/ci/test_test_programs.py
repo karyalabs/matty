@@ -30,7 +30,7 @@ class TestPrograms(unittest.TestCase):
                              f"cat '{folder}/messages'; {build}\n")
             cargo.chmod(0o755)
             done = subprocess.run([SCRIPT, "--workspace"], capture_output=True, text=True,
-                                  env=dict(os.environ, PATH=f"{folder}:{os.environ['PATH']}"))
+                                  env=dict(os.environ, MATTY_TEST_LIMIT="2", PATH=f"{folder}:{os.environ['PATH']}"))
             return done.returncode, done.stdout + done.stderr
 
     def test_passes_when_every_program_does(self):
@@ -55,6 +55,15 @@ class TestPrograms(unittest.TestCase):
         code, output = self.run_with({"one": PASSES, "two": "echo 'running 2 tests'; exit 0"})
         self.assertEqual(code, 1)
         self.assertIn("did not say that all its tests ran", output)
+
+    def test_a_program_that_hangs_is_red_and_shows_what_it_said(self):
+        code, output = self.run_with({"one": PASSES, "two": "echo 'test waits has been running'; sleep 60"})
+        self.assertEqual(code, 1)
+        self.assertIn("two ran out of time after 2 s", output)
+        self.assertIn("test waits has been running", output.split("=" * 20)[1])
+
+    def test_a_process_that_a_test_left_behind_holds_nothing_up(self):
+        self.assertEqual(self.run_with({"one": "sleep 60 & " + PASSES})[0], 0)
 
     def test_lines_of_a_program_started_by_a_test_do_not_count(self):
         inner = ("echo 'running 2 tests'; echo 'running 1 test'; "

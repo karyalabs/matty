@@ -8,19 +8,24 @@ slowest first. It is for CI; on your own machine use `cargo test`.
 
     scripts/ci/test-programs --workspace --locked
 
-It fails when the build fails, when a program or a doc test fails or is killed,
-and when a program does not say that it ran all of its tests. Nothing is tried
-again. What failed is printed once more at the end."""
+It fails when the build fails, when a program or a doc test fails, is killed or
+takes longer than 15 minutes, and when a program does not say that it ran all
+of its tests. Nothing is tried again. What failed is printed again at the end."""
 import json
+import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 # The ones that take longest, so that none of them is left for the end.
 SLOWEST = ["matty-app", "matty-sync", "matty-store", "matty-mobile", "matty-api"]
+# Seconds for each program, so that one that hangs still shows what it said.
+LIMIT = int(os.environ.get("MATTY_TEST_LIMIT", "900"))
 STARTED = re.compile(r"^running (\d+) tests?$", re.M)
 ENDED = re.compile(r"test result: (\w+)\. (\d+) passed; (\d+) failed; (\d+) ignored; (\d+) measured")
 
@@ -48,11 +53,21 @@ def build(arguments):
 
 
 def run(name, command, folder):
+    """(name, exit code or None when its time ran out, output, seconds)."""
     started = time.monotonic()
-    done = subprocess.run(command, cwd=folder, stdin=subprocess.DEVNULL,
-                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    output = done.stdout.decode(errors="replace")
-    return name, done.returncode, output, time.monotonic() - started
+    # Into a file: a pipe would stay open as long as anything a test left running.
+    with tempfile.TemporaryFile() as output:
+        program = subprocess.Popen(command, cwd=folder, stdin=subprocess.DEVNULL,
+                                   stdout=output, stderr=output, start_new_session=True)
+        try:
+            code = program.wait(LIMIT)
+        except subprocess.TimeoutExpired:
+            os.killpg(program.pid, signal.SIGKILL)
+            program.wait()
+            code = None
+        output.seek(0)
+        said = output.read().decode(errors="replace")
+    return name, code, said, time.monotonic() - started
 
 
 def count(output):
@@ -83,7 +98,9 @@ def main():
         for job in as_completed([pool.submit(run, *job) for job in jobs]):
             name, code, output, seconds = job.result()
             why, counts = None, count(output)
-            if code:
+            if code is None:
+                why = f"ran out of time after {LIMIT} s"
+            elif code:
                 why = f"was killed by signal {-code}" if code < 0 else f"ended with {code}"
             elif name != documents:
                 if counts:
