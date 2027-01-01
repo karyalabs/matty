@@ -1700,3 +1700,18 @@ async fn an_answer_that_is_not_stored_counts_no_post() {
     .await;
     assert_eq!(told(&seen, &store), ((1, 0), 1));
 }
+
+/// An answer that is not stored must not forget a post either.
+#[tokio::test]
+async fn an_answer_that_is_not_stored_forgets_no_post() {
+    let (_, store, _d) = run(vec![
+        channel_updated(2, 10, 100),
+        posted(post("p", "c1", "", "u2", 30), &[]),
+        channel_updated(4, 30, 50),
+        channel_updated(3, 25, 100),
+        posted(post("q", "c1", "", "u2", 25), &[]),
+    ])
+    .await;
+    let got = unreads(&store, "c1", UnreadMode::AllPosts);
+    assert_eq!(got, (2, 0));
+}

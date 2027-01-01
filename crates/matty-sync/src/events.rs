@@ -777,6 +777,7 @@ fn count_new(
                 create_at: post.create_at,
                 is_root,
                 by_me: post.user_id == me,
+                sent_here: false,
                 mentions_me,
                 urgent: mentions_me
                     && post

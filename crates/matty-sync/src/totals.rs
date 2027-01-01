@@ -76,7 +76,7 @@ impl Totals {
                 .insert(channel.id.clone(), (held, Instant::now()));
         }
         if let Some(posts) = self.arrived.get_mut(&channel.id) {
-            posts.retain(|post| post.create_at > held);
+            posts.retain(|post| !taken || post.create_at > held);
             for post in &*posts {
                 channel.total_msg_count += 1;
                 channel.total_msg_count_root += i64::from(post.is_root);

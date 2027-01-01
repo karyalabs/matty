@@ -1110,6 +1110,9 @@ pub struct NewPost {
     pub is_root: bool,
     /// The user wrote it, so it is read.
     pub by_me: bool,
+    /// Sent from here, so the server has the channel read up to it. A post
+    /// under the user's name can also be a webhook's, which reads nothing.
+    pub sent_here: bool,
     /// It mentions the user (always true in a direct message).
     pub mentions_me: bool,
     /// It is an urgent-priority mention.
@@ -1149,10 +1152,19 @@ pub fn count_post(
         conn.prepare_cached(
             "UPDATE channel_members SET msg_count = msg_count + ?5,
                  msg_count_root = msg_count_root + ?3 * ?5,
-                 last_viewed_at = MAX(last_viewed_at, ?4)
+                 last_viewed_at = MAX(last_viewed_at, ?4),
+                 last_update_at = MAX(last_update_at, ?6)
              WHERE channel_id = ?1 AND user_id = ?2",
         )?
-        .execute(params![channel_id, user_id, root, post.create_at, counts])?;
+        .execute(params![
+            channel_id,
+            user_id,
+            root,
+            post.create_at,
+            counts,
+            // A membership from before the send must not undo it.
+            if post.sent_here { post.create_at } else { 0 }
+        ])?;
     } else if post.mentions_me {
         conn.prepare_cached(
             // The server's change of the membership for this mention is

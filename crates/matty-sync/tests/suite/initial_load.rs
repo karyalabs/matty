@@ -544,3 +544,71 @@ async fn a_post_counts_once_when_its_event_crosses_the_first_load() {
     assert_eq!(count("b"), (5, 5), "the post the answer lacked");
     drop(sync);
 }
+
+/// My send is confirmed while the teams' older answer is on its way; its
+/// own event comes after that answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn my_own_send_stays_read_while_the_teams_load() {
+    let b = json!({"id": "b", "team_id": "t1", "type": "O", "name": "b", "display_name": "b",
+        "total_msg_count": 4, "total_msg_count_root": 4, "last_post_at": 10});
+    let mine = json!({"channel_id": "b", "user_id": ME, "msg_count": 4, "msg_count_root": 4,
+        "last_viewed_at": 10, "last_update_at": 10, "notify_props": {"mark_unread": "all"}});
+    // Both answers are from before the send: the same as the cache.
+    let server = server_with(
+        Duration::ZERO,
+        Some(
+            request("GET", "users/me/teams/t1/channels")
+                .respond_with(ok(json!([b])).set_delay(Duration::from_millis(1200))),
+        ),
+    )
+    .await;
+    Mock::given(wiremock::matchers::method("GET"))
+        .and(wiremock::matchers::path(format!(
+            "/api/v4/users/{ME}/teams/t1/channels/members"
+        )))
+        .respond_with(ok(json!([mine])))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let sent = matty_api::models::Post {
+        pending_post_id: "me:1".into(),
+        ..crate::events::post("p", "b", "", ME, 20)
+    };
+    request("POST", "posts")
+        .respond_with(ok(json!(sent)))
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("account.sqlite");
+    let store = Store::open(&path).unwrap();
+    sidebar::upsert_channels(store.conn(), &[serde_json::from_value(b).unwrap()]).unwrap();
+    sidebar::upsert_channel_members(store.conn(), &[serde_json::from_value(mine).unwrap()])
+        .unwrap();
+    posts::set_cursor(store.conn(), "me", ME).unwrap();
+    let (sync, changes) = spawned_over(store, &server);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    sync.send(Command::SendPost {
+        pending_post_id: "me:1".into(),
+        channel_id: "b".into(),
+        root_id: String::new(),
+        message: "post p".into(),
+        file_ids: Vec::new(),
+        local_files: Vec::new(),
+        props: Default::default(),
+        kind: String::new(),
+        priority: None,
+    });
+    let unread = || {
+        let store = Store::open(&path).unwrap();
+        let c = sidebar::channel(store.conn(), "b").unwrap().unwrap();
+        let m = sidebar::channel_member(store.conn(), "b", ME)
+            .unwrap()
+            .unwrap();
+        c.total_msg_count - m.msg_count
+    };
+    wait_for!(changes, ChangeSet::Connection(Connection::Loaded));
+    sync.send(crate::events::posted(sent, &[]));
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    assert_eq!(unread(), 0, "only my own post is new");
+    drop(sync);
+}
