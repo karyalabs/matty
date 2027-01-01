@@ -1,12 +1,14 @@
 //! Opening a database: where it lives, connection settings and migration.
 
 use std::cell::RefCell;
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use matty_model::sidebar::{TeamWithUnreads, UnreadMode};
 use rusqlite::config::DbConfig;
-use rusqlite::{Connection, OpenFlags, OptionalExtension as _, Transaction, TransactionBehavior};
+use rusqlite::types::{Value, ValueRef};
+use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 
 use crate::Result;
 use crate::migrations::{LATEST_VERSION, migrate_to};
@@ -112,7 +114,8 @@ impl Store {
                     return Self::rebuild_open(path, why);
                 }
                 Ok(None) => {
-                    gone(std::fs::remove_file(suspected(path)))?;
+                    // Else it is only read whole once more.
+                    let _ = std::fs::remove_file(suspected(path));
                     return Ok((store, None));
                 }
                 // Not known, then: looked at again the next time.
@@ -163,7 +166,7 @@ impl Store {
         carried: Carried,
     ) -> Result<(Self, Option<Rebuilt>)> {
         finish_rebuild(path)?;
-        gone(std::fs::remove_file(suspected(path)))?;
+        let _ = std::fs::remove_file(suspected(path));
         let rebuilt = Rebuilt {
             why,
             kept_as,
@@ -371,24 +374,36 @@ fn probe(conn: &Connection) -> Result<()> {
 /// index does not count, as in [`probe`]: it is taken off when nothing else is
 /// wrong, and the engine builds it again.
 fn read_whole(conn: &Connection) -> Result<Option<String>> {
-    let first = |check: &str| match conn.query_row(check, [], |row| row.get::<_, String>(0)) {
-        Ok(said) if said == "ok" => Ok(None),
-        Ok(said) => Ok(Some(said)),
-        Err(error) => {
-            let error = crate::StoreError::from(error);
-            if error.is_damaged() {
-                Ok(Some(error.to_string()))
-            } else {
-                Err(error)
-            }
+    let check = |of: &str| -> Result<Vec<String>> {
+        let said: rusqlite::Result<Vec<String>> = conn
+            .prepare(&format!("PRAGMA integrity_check({of})"))
+            .and_then(|mut check| check.query_map([], |row| row.get(0))?.collect());
+        match said.map_err(crate::StoreError::from) {
+            Err(error) if error.is_damaged() => Ok(vec![error.to_string()]),
+            Err(error) => Err(error),
+            // One answer can hold many lines, with a title.
+            Ok(said) => Ok(said
+                .iter()
+                .flat_map(|said| said.lines())
+                .filter(|line| *line != "ok" && !line.starts_with("***"))
+                .map(str::to_owned)
+                .collect()),
         }
     };
-    let Some(wrong) = first("PRAGMA integrity_check(1)")? else {
+    let mut wrong = check("100000")?;
+    // Lost room, which harms nothing.
+    wrong.retain(|said| !said.ends_with(": never used"));
+    if wrong.is_empty() {
         return Ok(None);
+    }
+    // Neither shows when a table is checked by itself: the list of free pages,
+    // and a page that two hold, of which one would give it away.
+    let shared = |said: &String| {
+        let said = said.to_ascii_lowercase();
+        said.contains("freelist") || said.contains("2nd reference")
     };
-    // The list of free pages comes first, and belongs to no table.
-    if wrong.contains("freelist") {
-        return Ok(Some(wrong));
+    if let Some(at) = wrong.iter().position(shared) {
+        return Ok(Some(wrong.swap_remove(at)));
     }
     let tables: Vec<String> = conn
         .prepare(
@@ -400,11 +415,13 @@ fn read_whole(conn: &Connection) -> Result<Option<String>> {
         .collect::<rusqlite::Result<_>>()?;
     for table in tables {
         let name = table.replace('"', "\"\"");
-        if let Some(wrong) = first(&format!("PRAGMA integrity_check(\"{name}\")"))? {
+        if let Some(wrong) = check(&format!("\"{name}\""))?.into_iter().next() {
             return Ok(Some(format!("{table}: {wrong}")));
         }
     }
-    crate::search_index::remove(conn)?;
+    // Not dropped: that frees its pages, and there is no telling now that they
+    // are all its own.
+    crate::search_index::forget(conn)?;
     Ok(None)
 }
 
@@ -649,20 +666,13 @@ fn salvage(conn: &Connection, aside: &Path) -> Carried {
     {
         return carried;
     }
-    let sends = copy_readable(conn, "outbox", "1");
-    if sends > 0 {
-        carried.sends = sends;
-        // Each one's row in the channel. By itself when one is on a damaged
-        // page.
-        let sent = "SELECT pending_post_id FROM main.outbox";
-        if copy_rows(conn, "posts", &format!("id IN ({sent})")).is_err() {
-            for row in 0..sends {
-                let one = format!("id = ({sent} ORDER BY seq LIMIT 1 OFFSET {row})");
-                let _ = copy_rows(conn, "posts", &one);
-            }
-        }
+    carried.sends = rescue(conn, "outbox", &["pending_post_id"], "1").unwrap_or(0);
+    if carried.sends > 0 {
+        // Each one's row in the channel.
+        let shown = "id IN (SELECT pending_post_id FROM main.outbox)";
+        let _ = rescue(conn, "posts", &["id"], shown);
     }
-    carried.drafts = copy_readable(conn, "drafts", "1");
+    carried.drafts = rescue(conn, "drafts", &["channel_id", "root_id"], "1").unwrap_or(0);
     let delete = crate::outbox::DELETE_PREFIX;
     let marks = format!(
         "substr(key, 1, {}) = {} OR substr(key, 1, {}) = {}",
@@ -671,7 +681,7 @@ fn salvage(conn: &Connection, aside: &Path) -> Carried {
         delete.len(),
         quoted(delete)
     );
-    carried.marks = copy_readable(conn, "sync_cursors", &marks);
+    carried.marks = rescue(conn, "sync_cursors", &["key"], &marks).unwrap_or(0);
     let _ = conn.execute("DETACH DATABASE damaged", []);
     // A file SQLite made to read the `-wal` file, not part of the copy. One
     // that was there may be in use.
@@ -681,75 +691,118 @@ fn salvage(conn: &Connection, aside: &Path) -> Carried {
     carried
 }
 
-/// The most rows [`copy_readable`] asks for one by one where it cannot tell
-/// which there are.
-const ROWS_TRIED: usize = 20_000;
+/// The rows [`rescue`] asks for one by one, by their number from 1, on top of
+/// those an index knows of.
+const ROWS_TRIED: i64 = 5_000;
 
-/// [`copy_rows`], and when a page of the table is damaged, every row that can
-/// still be read: from the first up to the damage, from the last down to it,
-/// and whatever answers in between.
-fn copy_readable(conn: &Connection, table: &str, filter: &str) -> usize {
-    if let Ok(copied) = copy_rows(conn, table, &format!("({filter}) ORDER BY rowid")) {
-        return copied;
-    }
-    let mut copied = 0;
-    let mut copy = |row: i64| {
-        copied += copy_rows(conn, table, &format!("rowid = {row} AND ({filter})")).unwrap_or(0);
-    };
-    let next = |from: i64, down: bool| -> rusqlite::Result<Option<i64>> {
-        let (than, order) = if down { ("<", "DESC") } else { (">", "ASC") };
-        let ask = format!(
-            "SELECT rowid FROM damaged.{table} NOT INDEXED
-             WHERE rowid {than} ?1 ORDER BY rowid {order} LIMIT 1"
-        );
-        conn.query_row(&ask, [from], |row| row.get(0)).optional()
-    };
-    let (mut first, mut last) = (0, i64::MAX);
-    loop {
-        match next(first, false) {
-            Ok(Some(row)) => {
-                copy(row);
-                first = row;
-            }
-            // That was all: only what is beside the rows was damaged.
-            Ok(None) => return copied,
-            Err(_) => break,
-        }
-    }
-    while let Ok(Some(row)) = next(last, true)
-        && row > first
-    {
-        copy(row);
-        last = row;
-    }
-    for row in (first..last).skip(1).take(ROWS_TRIED) {
-        copy(row);
-    }
-    copied
-}
-
-/// Copies the rows of `damaged.<table>` that match `filter` into `table`,
-/// column by column, all or none of them; none when the two do not have
-/// the same columns.
-fn copy_rows(conn: &Connection, table: &str, filter: &str) -> Result<usize> {
-    let columns = |schema: &str| -> Result<Vec<String>> {
-        Ok(conn
-            .prepare("SELECT name FROM pragma_table_info(?1, ?2)")?
-            .query_map([table, schema], |row| row.get(0))?
-            .collect::<rusqlite::Result<_>>()?)
-    };
-    let names = columns("main")?;
-    if names.is_empty() || names != columns("damaged")? {
+/// Copies every row of `damaged.<table>` that matches `filter` and can still
+/// be read into `table`, and says how many. `key` are the columns that tell two
+/// rows apart; `filter` is over those.
+///
+/// A damaged page does not only end a read with an error. Rows that are out
+/// of order make a search miss others, or go round in a circle. So no way
+/// of reading is trusted to have found all: the table is read through from its
+/// first row and from its last, and then asked for each row by number.
+fn rescue(conn: &Connection, table: &str, key: &[&str], filter: &str) -> Result<usize> {
+    let names = columns(conn, table, "main")?;
+    if names.is_empty() || names != columns(conn, table, "damaged")? {
         return Ok(0);
     }
-    let names = names.join(", ");
-    Ok(conn.execute(
-        &format!(
-            "INSERT OR IGNORE INTO main.{table} ({names})
-             SELECT {names} FROM damaged.{table} WHERE {filter}"
-        ),
-        [],
-    )?)
+    let key: Vec<usize> = names
+        .iter()
+        .enumerate()
+        .filter(|(_, name)| key.contains(&name.as_str()))
+        .map(|(at, _)| at)
+        .collect();
+    let mut found: Vec<Vec<Value>> = Vec::new();
+    let mut seen = HashSet::new();
+    let mut keep = |row: &rusqlite::Row<'_>| -> rusqlite::Result<()> {
+        let row = (0..names.len())
+            .map(|at| {
+                Ok(match row.get_ref(at)? {
+                    ValueRef::Null => Value::Null,
+                    ValueRef::Integer(number) => Value::Integer(number),
+                    ValueRef::Real(number) => Value::Real(number),
+                    ValueRef::Text(text) => Value::Text(String::from_utf8_lossy(text).into_owned()),
+                    ValueRef::Blob(blob) => Value::Blob(blob.to_vec()),
+                })
+            })
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if seen.insert(
+            key.iter()
+                .map(|at| format!("{:?}", row[*at]))
+                .collect::<Vec<_>>(),
+        ) {
+            found.push(row);
+        }
+        Ok(())
+    };
+    let listed = names.join(", ");
+    let rows = format!("SELECT {listed} FROM damaged.{table} NOT INDEXED WHERE ({filter})");
+    for order in ["ASC", "DESC"] {
+        // Up to the first page that cannot be read.
+        let _ = conn
+            .prepare(&format!("{rows} ORDER BY rowid {order}"))
+            .and_then(|mut all| {
+                let mut all = all.query([])?;
+                while let Some(row) = all.next()? {
+                    keep(row)?;
+                }
+                Ok(())
+            });
+    }
+    let mut numbers: BTreeSet<i64> = (1..=ROWS_TRIED).collect();
+    for order in ["ASC", "DESC"] {
+        let first = names[key[0]].as_str();
+        let _ = conn
+            .prepare(&format!(
+                "SELECT rowid FROM damaged.{table} INDEXED BY sqlite_autoindex_{table}_1
+                 WHERE ({filter}) ORDER BY {first} {order}"
+            ))
+            .and_then(|mut all| {
+                let mut all = all.query([])?;
+                while let Some(row) = all.next()? {
+                    numbers.insert(row.get(0)?);
+                }
+                Ok(())
+            });
+    }
+    if let Ok(mut one) = conn.prepare(&format!("{rows} AND rowid = ?1")) {
+        for number in numbers {
+            let _ = one.query_row([number], &mut keep);
+        }
+    }
+    // The order of sends is the order they go in. Their number means nothing
+    // else, and a damaged one may be another's too.
+    let seq = names
+        .iter()
+        .position(|name| table == "outbox" && name == "seq");
+    if let Some(seq) = seq {
+        found.sort_by_key(|row| match row[seq] {
+            Value::Integer(number) => number,
+            _ => i64::MAX,
+        });
+        for row in &mut found {
+            row[seq] = Value::Null;
+        }
+    }
+    let places = vec!["?"; names.len()].join(", ");
+    let mut insert = conn.prepare(&format!(
+        "INSERT OR IGNORE INTO main.{table} ({listed}) VALUES ({places})"
+    ))?;
+    let copied = found.into_iter().map(|row| {
+        // One that the damage made something no column takes is left out.
+        insert.execute(rusqlite::params_from_iter(row)).unwrap_or(0)
+    });
+    Ok(copied.sum())
+}
+
+/// The names of the columns of `table` in the database attached as `schema`.
+fn columns(conn: &Connection, table: &str, schema: &str) -> Result<Vec<String>> {
+    Ok(conn
+        .prepare("SELECT name FROM pragma_table_info(?1, ?2)")?
+        .query_map([table, schema], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
 }
 
 /// Runs `step` until it stops reporting SQLITE_BUSY, for at most
