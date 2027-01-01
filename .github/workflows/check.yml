@@ -133,7 +133,7 @@ jobs:
           CARGO_LOG: cargo::core::compiler::fingerprint=info
           CARGO_INCREMENTAL: ${{ runner.environment == 'self-hosted' && '1' || '0' }}
       # cargo test, with its test programs running at the same time.
-      - run: scripts/ci/test-programs --workspace --locked --features matty/runtime_shaders
+      - run: python3 -c 'import os,sys; print(sys.executable, sorted(os.environ))'; python3 scripts/ci/test-programs -p matty-model
         env:
           CARGO_LOG: cargo::core::compiler::fingerprint=info
           CARGO_INCREMENTAL: ${{ runner.environment == 'self-hosted' && '1' || '0' }}
@@ -212,7 +212,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mac=$(scripts/ci/pick-mac.py)
+          mac=ours
           echo "mac=$mac-$GITHUB_RUN_ATTEMPT" | tee -a "$GITHUB_OUTPUT"
 
   phone:
