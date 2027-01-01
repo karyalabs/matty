@@ -2,9 +2,10 @@
 //! `~channels` and `:emoji:`, and whom a message reaches: the rules both apps
 //! share. Each app draws the suggestions its own way.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use matty_api::models::{Group, Post};
+use serde_json::Value;
 
 /// Mattermost asks before a channel-wide mention in a channel with more
 /// members than this (`Constants.NOTIFY_ALL_MEMBERS`).
@@ -286,6 +287,24 @@ fn outside_code(text: &str) -> impl Iterator<Item = &str> {
     text.lines()
         .filter(move |line| !fences.code_line(line))
         .flat_map(|line| line.split('`').step_by(2))
+}
+
+/// The property of a message whose @all, @channel and @here notify nobody,
+/// because its writer may not use them. The server leaves it to the apps to
+/// set it and to follow it.
+const WIDE_OFF: &str = "mentionHighlightDisabled";
+
+/// Whether the @all, @channel and @here in `post` are only words.
+pub fn wide_off(post: &Post) -> bool {
+    post.props.get(WIDE_OFF) == Some(&Value::Bool(true))
+}
+
+/// Adds to the `props` of a new message that its @all, @channel and @here
+/// are only words, when `text` has one and its writer `may` not use them.
+pub fn note_wide_off(props: &mut HashMap<String, Value>, text: &str, may: bool) {
+    if !may && mentions_channel_wide(text) {
+        props.insert(WIDE_OFF.to_owned(), Value::Bool(true));
+    }
 }
 
 /// Whether `text` says @all, @channel or @here outside code, as the web
@@ -575,6 +594,18 @@ mod tests {
         assert_eq!(find("up", &[]), ["up_arrow_ta", "thumbsup"]);
         assert_eq!(find("ta", &["up_arrow_ta"])[0], "up_arrow_ta");
         assert!(find("t", &[]).is_empty());
+    }
+
+    #[test]
+    fn a_wide_mention_its_writer_may_not_use_is_noted() {
+        let noted = |text: &str, may: bool| {
+            let mut post = Post::default();
+            note_wide_off(&mut post.props, text, may);
+            wide_off(&post)
+        };
+        assert!(noted("@channel lunch", false));
+        assert!(!noted("@channel lunch", true));
+        assert!(!noted("`@channel` is for admins", false));
     }
 
     #[test]

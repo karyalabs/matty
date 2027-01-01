@@ -13,6 +13,7 @@ use gpui_kit::{
     App, ClipboardItem, Context, Entity, Image, KeyDownEvent, SharedString, Task, Window,
 };
 use matty_api::ChannelPatch;
+use matty_model::mentions::note_wide_off;
 use matty_sync::{Command, Request};
 
 use crate::attachments::{AttachmentStatus, Downloads, FileDownload};
@@ -822,6 +823,12 @@ pub(crate) trait WindowHost: Sized + 'static {
             return;
         };
         let (file_ids, local_files) = live.take_files(send.files);
+        let mut props = send_props(send.unfurl);
+        note_wide_off(
+            &mut props,
+            send.text,
+            !live.wide_mentions_off(&send.channel),
+        );
         live.send(Command::SendPost {
             pending_post_id: pending,
             channel_id: send.channel.clone(),
@@ -829,7 +836,7 @@ pub(crate) trait WindowHost: Sized + 'static {
             message: send.text.to_string(),
             file_ids,
             local_files,
-            props: send_props(send.unfurl),
+            props,
             kind: if send.burn {
                 "burn_on_read".into()
             } else {
