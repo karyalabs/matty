@@ -53,7 +53,8 @@ use crate::interactive_dialog::InteractiveDialogView;
 use crate::later::Later as _;
 use crate::links::{JoinOffer, LinkedPost};
 use crate::live::{
-    AccessTokens, Arrival, ChannelUpdate, CheckFailure, Live, RefusedIn, ResetStatus, Update,
+    AccessTokens, Arrival, ChannelUpdate, CheckFailure, CheckedServer, Live, RefusedIn,
+    ResetStatus, Update,
 };
 use crate::login::{
     Answered, ErrorAt, LoginEvent, LoginModel, LoginStep, LoginView, SignInFailure, SignInMethods,
@@ -4457,13 +4458,21 @@ impl MainWindow {
                     let _ = this.update(cx, |this, _| {
                         if this.login_server.as_ref() == Some(&url) {
                             this.login_secret = secret.filter(|_| checked.is_ok());
+                            if let Ok(found) = &checked {
+                                this.login_server = Some(found.url.clone());
+                            }
                         }
                     });
                     let _ = view.update_in(cx, |view, window, cx| {
                         let mut model = view.model().clone();
                         model.busy = false;
                         match checked {
-                            Ok((capabilities, brand_image)) => {
+                            Ok(CheckedServer {
+                                url,
+                                capabilities,
+                                brand_image,
+                            }) => {
+                                view.found_server(&url, window, cx);
                                 model.step = LoginStep::Methods(Answered {
                                     name: capabilities
                                         .site_name
@@ -4473,6 +4482,11 @@ impl MainWindow {
                                     methods: live::methods(&capabilities, &url, brand_image),
                                 });
                                 model.error = None;
+                            }
+                            Err(CheckFailure::Plain(url)) => {
+                                let server = live::url_host(&url);
+                                model.error = Some(t!("login-plain", server = server));
+                                model.plain = Some(url);
                             }
                             Err(CheckFailure::Secret(error)) => {
                                 model.error = Some(error);

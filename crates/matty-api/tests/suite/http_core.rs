@@ -294,6 +294,107 @@ async fn a_probe_pings_then_reads_the_config() {
     );
 }
 
+/// The address bar of someone signed out holds `/login`, where the web app
+/// answers the ping with its page.
+#[tokio::test]
+async fn a_page_of_the_web_app_leads_to_its_server() {
+    let server = probed(ok(json!({"status": "OK"}))).await;
+    wiremock::Mock::given(wiremock::matchers::path_regex("^/(login|dev/drafts)/"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw("<!doctype html>", "text/html"))
+        .mount(&server)
+        .await;
+    for page in ["", "/login", "/dev/drafts"] {
+        let found = Client::find_server(&format!("{}{page}", server.uri()), None).await;
+        assert_eq!(
+            found.map(|found| found.url).unwrap(),
+            server.uri(),
+            "{page}"
+        );
+    }
+    // Nothing above it is Mattermost either: the first answer counts.
+    let other = MockServer::start().await;
+    let error = Client::find_server(&format!("{}/login", other.uri()), None).await;
+    assert!(matches!(
+        error.err(),
+        Some(ProbeError::Ping(ApiError::Server { status: 404, .. }))
+    ));
+}
+
+#[tokio::test]
+async fn a_server_without_https_is_used_only_on_this_computer() {
+    let server = probed(ok(json!({"status": "OK"}))).await;
+    let port = server.address().port();
+    let found = Client::find_server(&format!("https://localhost:{port}"), None).await;
+    assert_eq!(
+        found.map(|found| found.url).unwrap(),
+        format!("http://localhost:{port}")
+    );
+
+    // A name for the network's side of this computer, if it has one.
+    let Some(ip) = network_address() else { return };
+    let server = {
+        let listener = std::net::TcpListener::bind((ip, 0)).unwrap();
+        MockServer::builder().listener(listener).start().await
+    };
+    on(&server, "GET", "system/ping")
+        .answer(json!({"status": "OK"}))
+        .await;
+    on(&server, "GET", "config/client")
+        .answer(ok(written::<Value>("config_client_team")))
+        .await;
+    on(&server, "GET", "license/client")
+        .answer(ok(written::<Value>("license_client_unlicensed")))
+        .await;
+    let typed = server.uri().replace("http://", "https://");
+    let error = Client::find_server(&typed, Some("open sesame")).await;
+    let Some(ProbeError::Plain(url)) = error.err() else {
+        panic!("a server on plain http has to be reported");
+    };
+    assert_eq!(url, server.uri());
+    // The secret waits until the person has chosen http.
+    for request in server.received_requests().await.unwrap() {
+        assert!(!format!("{:?}", request.headers).contains("open sesame"));
+    }
+}
+
+/// The address other computers reach this one at. Nothing is sent.
+fn network_address() -> Option<std::net::IpAddr> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("192.0.2.1:9").ok()?;
+    let ip = socket.local_addr().ok()?.ip();
+    (!ip.is_loopback() && !ip.is_unspecified()).then_some(ip)
+}
+
+/// A certificate no one vouches for may be someone in between: http would
+/// hand them the password.
+#[tokio::test]
+async fn a_wrong_certificate_never_leads_to_http() {
+    // One port that answers both: TLS with the bad certificate, and plain
+    // http with a real server.
+    let tls = self_signed_server().await;
+    let plain = probed(ok(json!({"status": "OK"}))).await.address().port();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut from, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut first = [0];
+                let _ = from.peek(&mut first).await;
+                let to = if first[0] == 0x16 { tls } else { plain };
+                let mut to = tokio::net::TcpStream::connect(("127.0.0.1", to))
+                    .await
+                    .unwrap();
+                let _ = tokio::io::copy_bidirectional(&mut from, &mut to).await;
+            });
+        }
+    });
+    let error = Client::find_server(&format!("https://localhost:{port}"), None).await;
+    assert!(matches!(
+        error.err(),
+        Some(ProbeError::Ping(ApiError::Tls(_)))
+    ));
+}
+
 #[tokio::test]
 async fn a_probe_reports_a_config_that_fails_after_a_good_ping() {
     let server = MockServer::start().await;

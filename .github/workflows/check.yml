@@ -133,6 +133,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 scripts/prepare-gpui.py
+      - name: Cargo compiles every Rust file
+        run: python3 -B scripts/check-orphans.py
       - uses: ./.github/actions/cargo-deny
       - run: python3 -B scripts/ci/test_train.py
       - run: python3 -B scripts/ci/test_release_plan.py
