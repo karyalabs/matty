@@ -9,6 +9,10 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+### Fixed
+
+- The quick switcher no longer lists a channel you have just read as unread.
+
 ## [1.8.1] - 2027-01-01
 
 Fixes a message that could stop the web app. If you host Matty's web app yourself, please update soon. It also brings more suggestions while you type, quoting from selected words, and many small fixes.

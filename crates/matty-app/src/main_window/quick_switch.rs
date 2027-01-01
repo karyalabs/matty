@@ -21,10 +21,23 @@ impl MainWindow {
         let welcome = self.welcome.read(cx).handle.clone();
         welcome.close(window, cx);
         let elsewhere = self.elsewhere(cx);
+        self.switcher_follows_sidebar(cx);
         self.switcher.update(cx, |switcher, cx| {
             switcher.set_elsewhere(elsewhere, cx);
             switcher.open(window, cx);
         });
+    }
+
+    /// Gives the switcher the sidebar as it is now. The sidebar moves its
+    /// selection and clears unread marks by itself, ahead of sync, whose
+    /// snapshot then changes nothing and is not passed on.
+    pub(super) fn switcher_follows_sidebar(&self, cx: &mut Context<Self>) {
+        let model = self.sidebar.read(cx).model();
+        if self.switcher.read(cx).model() != model {
+            let model = model.clone();
+            self.switcher
+                .update(cx, |switcher, cx| switcher.set_model(&model, cx));
+        }
     }
 
     pub(super) fn elsewhere(&self, cx: &Context<Self>) -> Elsewhere {
