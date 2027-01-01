@@ -9,6 +9,10 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+### Changed
+
+- Screenshots, WebP pictures and GIFs in messages are ready sooner, and the desktop app does less work for each message that arrives.
+
 ## [1.8.0] - 2027-01-01
 
 Matty speaks to screen readers, shows the forms and layouts that Mattermost 12 integrations send, and writes Hebrew, Arabic and other scripts as they should be. What you do without a connection now reaches the server once it is back, and Matty keeps working when a file, a picture or an answer from the server is damaged.

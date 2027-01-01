@@ -239,6 +239,23 @@ zlib-rs = { opt-level = 3 }
 miniz_oxide = { opt-level = 3 }
 zune-jpeg = { opt-level = 3 }
 fearless_simd = { opt-level = 3 }
+# Pictures in messages. At "s" a PNG screenshot took 2.6 times as long to
+# decode, a WebP photo 1.5 times and a GIF 1.2 times.
+image = { opt-level = 3 }
+png = { opt-level = 3 }
+fdeflate = { opt-level = 3 }
+crc32fast = { opt-level = 3 }
+simd-adler32 = { opt-level = 3 }
+image-webp = { opt-level = 3 }
+gif = { opt-level = 3 }
+weezl = { opt-level = 3 }
+# The cache: SQLite and what reads and writes it. Most steps of
+# crates/matty-sync/benches/large.rs take 10 to 20% less time than at "s".
+libsqlite3-sys = { opt-level = 3 }
+rusqlite = { opt-level = 3 }
+serde_json = { opt-level = 3 }
+matty-store = { opt-level = 3 }
+matty-sync = { opt-level = 3 }
 # Only starts the app, but thin LTO finishes all other crates at the level of
 # this one: with "s" here a PDF's pages took 1.3 to 1.7 times as long, though
 # their crates are built for speed. It adds 0.25 MB.
@@ -276,6 +293,10 @@ gpui-component = { opt-level = "s" }
 gpuicn = { opt-level = "s" }
 kurbo = { opt-level = "s" }
 miniz_oxide = { opt-level = "s" }
+fdeflate = { opt-level = "s" }
+crc32fast = { opt-level = "s" }
+simd-adler32 = { opt-level = "s" }
+weezl = { opt-level = "s" }
 # The largest crate, and everything waits for it: 16 units build in a third
 # of the time on 4 cores.
 matty-app = { codegen-units = 16 }
