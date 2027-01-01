@@ -8,7 +8,7 @@ silently**: a pin change is its own pull request that updates this table.
 | Dependency | Pin | Source of truth | Checked |
 | --- | --- | --- | --- |
 | Rust toolchain | 1.101.0 (`rust-toolchain.toml`; MSRV 1.100) | gpuicn `release-pins.toml` `[rust]` | 2026-12-25, Claude for Arya |
-| gpuicn | `=0.18.3` (tag `v0.18.3`), crate mode, `syntect` on native | crates.io `gpuicn` | 2026-12-30, release automation |
+| gpuicn | `=0.18.4` (tag `v0.18.4`), crate mode, `syntect` on native | crates.io `gpuicn` | 2027-01-01, release automation |
 | GPUI Kit | `gpui-kit =1.1.0` (`69b14e8`), features `gpui-pre` (Kit's name for "use GPUI"; it pulls the official crates), `x11` and `component` | gpuicn `release-pins.toml` `[gpui_kit]` | 2026-12-21, Claude for Arya |
 | GPUI runtime | `gpui_platform =0.3.0` (official GPUI, zed-industries/gpui tag `v0.3.0`, `531fd5d`) | gpuicn `release-pins.toml` `[gpui]` | 2026-12-16, Claude for Arya |
 | GPUI patches | Upstream v0.3.0 with Matty’s forty-seven local patches | [Pinned commit, order and expected tree](../patches/gpui/series.json) | 2026-12-31, Claude for Arya |
@@ -36,8 +36,9 @@ commit from zed-industries/gpui, applies [the series](../patches/gpui/series.jso
 in a private Git index and checks the resulting Git tree before installing
 it in ignored `vendor/gpui`. Repeat runs work offline. Writing the same
 code again keeps its file times (`target/gpui.times`), so cargo doesn't
-build GPUI again. If the checkout has
-changed, move that directory aside to preserve any edits and run again.
+build GPUI again. When a pull moves the pin or the patches, it writes only the
+files that differ. It never touches a checkout with edits: it stops and names
+them.
 
 The first five patches preserve Apple video surface formats, scoped redraws
 (including Matty’s `App::set_nested_view_caching` call), Linux fallback

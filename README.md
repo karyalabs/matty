@@ -284,28 +284,28 @@ still get patches. CI tests against Mattermost 12.0, 11.7, 10.11 and 10.5.
 
 ## Building from source
 
-Matty builds with the Rust toolchain pinned in `rust-toolchain.toml`
-(rustup installs it on the first build).
+You need [rustup](https://rustup.rs), which installs the Rust version in
+`rust-toolchain.toml` on the first build, and Python 3. On macOS or Linux:
+
+```sh
+MATTY_PREVIEW=1 scripts/dev   # made-up data, no server needed
+scripts/dev                   # your own server
+```
+
+`scripts/dev` says what your computer still needs, such as Linux packages,
+writes the patched GPUI into `vendor/`, and builds and starts Matty. The first
+build takes some minutes, later ones seconds. It can also patch the open app as
+you edit its code; see [docs/dev-loop.md](docs/dev-loop.md).
+
+To use Cargo directly, which is also the way on Windows:
 
 ```sh
 python3 scripts/prepare-gpui.py   # first, and again after pulling
 cargo run -p matty
 ```
 
-Cargo fails until `prepare-gpui.py` has written the patched GPUI into
-`vendor/`.
-
-Linux needs the X11, Wayland and fontconfig headers. On Debian or Ubuntu:
-`libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig-dev`.
-
-To try the interface without a server, use the preview fixtures:
-
-```sh
-MATTY_PREVIEW=1 cargo run -p matty
-```
-
-`scripts/dev` in place of `cargo run` patches the open app as you edit its
-code; see [docs/dev-loop.md](docs/dev-loop.md).
+Cargo fails until `prepare-gpui.py` has run. On macOS without Xcode's Metal
+toolchain, add `--features matty/runtime_shaders`.
 
 `MATTY_PREVIEW=activity` adds an unread divider, typing and new arrivals,
 `MATTY_PREVIEW=failures` shows unsent messages to retry, and

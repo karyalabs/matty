@@ -27,7 +27,6 @@ chan-copy-unfinished-done = Unfinished items copied
 chan-new-list-unfinished = Start a new list from unfinished
 chan-tick-tasks-title = Tick tasks
 chan-tick-tasks-description = Saving edits your message, so everyone sees the new ticks.
-chan-tick-tasks-save = Save
 chan-tick-tasks-add = Add a task
 chan-tick-tasks-add-placeholder = Add a task at the end…
 chan-tick-tasks-too-long = The message would be too long to save with that task.
@@ -59,8 +58,6 @@ chan-edit-hint = Enter to save · Escape to cancel
 chan-edit-too-long = Your edit is longer than this server allows. Use { $max } characters or fewer.
 chan-edit-uploading = Your files haven't all uploaded yet. Wait for them, or remove them, then save.
 chan-edit-mention-note = Edits don't send notifications, so an @mention here won't notify anyone.
-chan-cancel = Cancel
-chan-save-edit = Save
 chan-delete-description = { $replies ->
         [0] It is removed for everyone in { $place }. This cannot be undone.
         [one] It is removed for everyone in { $place }, along with its reply. This cannot be undone.
@@ -77,7 +74,6 @@ chan-discard-description = It has not been sent, so nobody else has seen it. Thi
 chan-discard = Discard
 chan-delete-label = Delete message
 chan-delete-title = Delete this message?
-chan-delete = Delete
 # Deleting messages picked together (#1889).
 chan-delete-many-label = Delete messages
 chan-delete-many-title = Delete { $count } messages?
@@ -273,7 +269,6 @@ chan-newer-failed = Couldn't load newer messages.
 chan-loading-older = Loading older messages
 chan-loading-older-text = Loading older messages…
 chan-older-failed = Couldn't load older messages.
-chan-retry = Retry
 # Above the message box when several messages didn't send (#1882).
 chan-not-sent-count = { $count } messages not sent
 chan-retry-all = Retry all
@@ -503,7 +498,6 @@ chan-groups-description = { $count ->
 chan-edit-history = View edit history
 # After the Edited marker of a message the user just edited, for a few
 # seconds: puts the old text back.
-chan-edit-undo = Undo
 chan-edit-undo-label = Undo your edit
 # Read out by screen readers when an edit is saved; { $keys } is the key,
 # such as Ctrl+Z.
@@ -517,7 +511,6 @@ file-preview-label = File preview
 file-preview-detail = A preview of the downloaded file.
 file-preview-cut = The first { $lines } lines. The downloaded file has the rest.
 file-preview-reveal = Show in folder
-file-preview-close = Close
 file-preview-copy = Copy text
 file-preview-copy-first = Copy the first { $lines } lines
 file-preview-copied = Copied
@@ -614,12 +607,10 @@ chan-jump-date-title = Jump to date
 chan-jump-date-description = Pick a day to read the channel from its first message.
 chan-jump-date-looking = Looking for messages…
 chan-jump-date-none = No messages from { $from } to { $to }.
-chan-jump-date-cancel = Cancel
 chan-jump-date-first = Go to the first message
 chan-jump-date-empty = This channel has no messages yet.
 
 undo-send-sending = Sending…
-undo-send-undo = Undo
 undo-read-done = Marked { $name } as read
 read-except-done = { $count ->
         [one] Marked 1 channel as read. Mentions and direct messages stay unread.
@@ -629,11 +620,8 @@ palette-read-except = { $count ->
         [one] Mark read except mentions (1 channel)
        *[other] Mark read except mentions ({ $count } channels)
     }
-undo-read-undo = Undo
-undo-delete = Undo
 my-links-removed = Removed “{ $name }” from your links
 chan-deleting = Deleting…
-chan-deleting-undo = Undo
 chan-deleting-now = Delete now
 chan-deleting-undo-label = Undo deleting “{ $text }”
 chan-deleting-now-label = Delete “{ $text }” now
@@ -669,7 +657,6 @@ reacted-your-message = Your message
 file-rename-title = Rename file
 file-rename-description = The file uploads again under its new name.
 file-rename-label = File name
-file-rename-cancel = Cancel
 file-rename-save = Rename
 file-rename-place = File { $at } of { $count }
 file-rename-earlier = Move earlier
@@ -759,7 +746,6 @@ chan-held-time-sent = { $count ->
     [one] Sent the message you set to go later
    *[other] Sent { $count } messages you set to go later
 }
-chan-held-cancel = Cancel
 chan-held-sent = { $count ->
     [one] Sent your message to { $name }, who just came online
    *[other] Sent { $count } messages to { $name }, who just came online

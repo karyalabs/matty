@@ -81,6 +81,13 @@ class _DisplayScreenState extends State<DisplayScreen> {
                           },
                   ),
                 ),
+                Setting(
+                  icon: LucideIcons.history,
+                  title: 'Share when I was last online',
+                  about: 'Others see it on your profile while you are away.',
+                  value: me.sharesLastOnline,
+                  onChanged: core.online ? (on) => rust.shareLastOnline(on_: on) : null,
+                ),
                 const Divider(),
                 const ListHeading('Messages'),
                 if (display.mayChooseThreads)
@@ -91,6 +98,13 @@ class _DisplayScreenState extends State<DisplayScreen> {
                     value: display.threads,
                     onChanged: change(DisplayChange.threads),
                   ),
+                _Choice(
+                  LucideIcons.arrowDownToLine,
+                  'Open unread channels at',
+                  value: display.openAtNewest,
+                  choices: const [(false, 'Where I left off'), (true, 'The newest message')],
+                  onChanged: change(DisplayChange.openAtNewest),
+                ),
                 if (display.linkPreviews case final previews?) ...[
                   Setting(
                     icon: LucideIcons.link,

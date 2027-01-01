@@ -481,7 +481,7 @@ impl<H: PostHost> Builder<'_, H> {
         let post = self.post;
         let waiting = waiting_to_send(post, self.place.away);
         let retry = (post.status == PostStatus::Failed)
-            .then(|| self.act("retry", t!("chan-retry"), Act::Retry))
+            .then(|| self.act("retry", t!("word-retry"), Act::Retry))
             .flatten();
         let edit = waiting
             .then(|| self.act("edit", t!("chan-edit"), Act::Edit))

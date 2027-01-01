@@ -41,9 +41,7 @@ threads-quiet-count = { $count ->
    *[other] { $count } threads quiet for { $days } days
 }
 threads-unfollow-quiet = Unfollow them
-threads-unfollowed-undo = Undo
 threads-more-failed = Couldn't load more threads.
-threads-retry = Retry
 threads-loading = Loading threads
 threads-loading-text = Loading threads…
 threads-loading-more = Loading more threads

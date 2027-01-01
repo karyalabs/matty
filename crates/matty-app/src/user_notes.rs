@@ -598,9 +598,9 @@ impl Render for NoteEditor {
                             })
                             .child(format!("{length} / {max}")),
                     )
-                    .child(cancel("note.cancel", t!("note-cancel"), &self.handle))
+                    .child(cancel("note.cancel", &self.handle))
                     .child(
-                        primary("note.save", t!("note-save"))
+                        primary("note.save", t!("word-save"))
                             .disabled(length > max)
                             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                     ),

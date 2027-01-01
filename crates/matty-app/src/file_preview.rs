@@ -268,7 +268,7 @@ impl Render for FilePreviewView {
                             .on_click(move |_, _, cx| cx.reveal_path(&path)),
                     )
                     .child(
-                        primary("file-preview.close", t!("file-preview-close"))
+                        primary("file-preview.close", t!("word-close"))
                             .on_click(closes(&self.handle)),
                     ),
             )
