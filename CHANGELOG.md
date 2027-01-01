@@ -25,6 +25,8 @@ Fixed, Removed.
 ### Fixed
 
 - On Linux, when Matty can't open its window, which usually means that the graphics driver is missing, it now says so and names the package to install. It ended without a word. Started without a desktop, as over `ssh`, it says that too and ends.
+- When the server has a problem, Matty says so where it used to look as if there was nothing: saved messages, recent mentions, pinned messages, a channel's files and its members, and the replies of a thread each say why they didn't load, with **Retry**. A file that didn't upload says why as well. Before, saved messages and mentions looked empty, and the files kept loading.
+- Web: Matty says that you're offline a few seconds after the connection to your server is lost, as the desktop app does. It could stay silent for half a minute, and asked the server for your channels again with every try to reconnect.
 - Enter closes the welcome that shows after the first sign-in, and Ctrl+K or Cmd+K, which it tells you about, goes on from it. Before, the welcome stayed over the channel you picked.
 - A page copied from the browser works as the server address, such as the `/login` page you get when you are signed out. Matty said that it was not a Mattermost server.
 - A message, reply or edit that was sent at the moment the connection dropped could stay missing. It now comes when the connection is back.

@@ -345,6 +345,8 @@ chan-members-count =
         [one] 1 member
        *[other] { $count } members
     }
+# In place of the count while it has not come from the server.
+chan-members = Members
 chan-pinned-tip = Pinned messages
 chan-files-tip = Channel files
 chan-pinned-count =

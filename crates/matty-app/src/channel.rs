@@ -898,6 +898,15 @@ pub(crate) fn shown_time(
     }
 }
 
+/// "12 members", or "Members" while the count has not come: a channel the
+/// user sees has someone in it.
+fn members_label(members: usize) -> SharedString {
+    match members {
+        0 => t!("chan-members"),
+        members => t!("chan-members-count", count = members),
+    }
+}
+
 /// The time a row shows for `post`, drawn as `status` (see
 /// [`crate::post_row::SendGrace`]).
 pub(crate) fn post_time(post: &Post, status: PostStatus, away: bool, cx: &App) -> SharedString {
@@ -7604,7 +7613,7 @@ impl ChannelView {
         let mut items = vec![
             emit(
                 "channel.members",
-                t!("chan-members-count", count = model.members),
+                members_label(model.members),
                 LucideIcon::Users,
                 ChannelEvent::OpenInfo,
             ),
@@ -7793,13 +7802,13 @@ impl ChannelView {
         };
         let counts = self.header_counts_shown(&theme).then(|| {
             let members = (!direct).then(|| {
-                let label = t!("chan-members-count", count = channel.members);
+                let label = members_label(channel.members);
                 let tip = actions::tooltip_text(&label, "Channel info"); // i18n-ignore: a keymap row label
                 count(
                     "channel.header.members",
                     (label, tip),
                     LucideIcon::Users,
-                    Some(channel.members),
+                    (channel.members > 0).then_some(channel.members),
                     crate::chrome::Panel::Info,
                     ChannelEvent::OpenInfo,
                 )

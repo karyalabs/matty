@@ -2220,7 +2220,7 @@ pub(crate) trait PostHost:
             cx.emit(PostEvent::upload(upload).into());
         }
         // The box has no place for why a file was left out.
-        if let Some(notice) = editing.added.notice().cloned() {
+        if let Some(notice) = editing.added.notice() {
             cx.emit(PostEvent::Notice(notice).into());
         }
         self.remeasure(cx);
@@ -2320,6 +2320,19 @@ pub(crate) trait PostHost:
             self.schedule_draft_save(cx);
         }
         cx.notify();
+    }
+
+    /// Why the file `id` did not upload, where this view holds it.
+    fn say_upload_failed(&mut self, id: &str, why: &SharedString, cx: &mut Context<Self>) {
+        if let Some(editing) = self.editing.as_mut().filter(|edit| edit.added.has(id)) {
+            editing.added.set_failure(id, why.clone());
+            if let Some(notice) = editing.added.notice() {
+                cx.emit(PostEvent::Notice(notice).into());
+            }
+        } else if self.tray.has(id) {
+            self.tray.set_failure(id, why.clone());
+            cx.notify();
+        }
     }
 
     /// Sync could not reach the server for a file: it waits and uploads
