@@ -735,10 +735,6 @@ class const PersonHead(final PersonRow person, {super.key}) extends StatelessWid
     final PersonRow(:id, :name, :username, :fullName, :position, :presence, :clock) = person;
     final text = TextTheme.of(context);
     final quiet = text.bodyMedium!.copyWith(color: ColorScheme.of(context).onSurfaceVariant);
-    final theirs = clock == null
-        ? null
-        : TimeOfDay.fromDateTime(DateTime.timestamp().add(Duration(seconds: clock)));
-    final elsewhere = clock != null && clock != DateTime.now().timeZoneOffset.inSeconds;
     return Padding(
       padding: const .symmetric(horizontal: 16),
       child: Column(
@@ -769,8 +765,8 @@ class const PersonHead(final PersonRow person, {super.key}) extends StatelessWid
           Text(
             [
               if (!person.bot) ?presenceWord(presence),
-              if (theirs != null && elsewhere)
-                '${MaterialLocalizations.of(context).formatTimeOfDay(theirs, alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context))} for them',
+              if (clock != null && clock != DateTime.now().timeZoneOffset.inSeconds)
+                '${clockOf(context, clock)} for them',
             ].join(' · '),
             textAlign: .center,
             style: quiet,

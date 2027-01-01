@@ -526,6 +526,42 @@ void main() {
     await stop(tester);
   });
 
+  testWidgets('a direct message says that it is late for the other one', (tester) async {
+    await begin(tester);
+    // Where it is past two at night now.
+    final hour = DateTime.timestamp().hour;
+    final ahead = hour > 14 ? 26 - hour : 2 - hour;
+    server.zones['cyd'] = 'Etc/GMT${ahead > 0 ? '-' : '+'}${ahead.abs()}';
+    server.schedules = true;
+    await enter(tester);
+    await tester.tap(find.text('Messages'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cyd Moreau'));
+    await waitFor(tester, () => find.textContaining("It's 2:").evaluate().isNotEmpty);
+    await tester.enterText(find.byType(EditableText), 'No hurry');
+    await tester.pump();
+    await tester.longPress(find.byTooltip('Send'));
+    await waitFor(tester, () => find.textContaining('9:00 AM for').evaluate().isNotEmpty);
+    await stop(tester);
+  });
+
+  testWidgets('nothing can be written where the server takes no messages', (tester) async {
+    await begin(tester);
+    server
+      ..config['RestrictDirectMessage'] = 'team'
+      ..answers['GET channels/dm/common_teams'] = <Object>[];
+    await enter(tester);
+    await tester.tap(find.text('Messages'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cyd Moreau'));
+    await waitFor(
+      tester,
+      () => find.textContaining('You no longer share a team').evaluate().isNotEmpty,
+    );
+    expect(find.byType(EditableText), findsNothing);
+    await stop(tester);
+  });
+
   testWidgets('unread channels are grouped at the top of Home', (tester) async {
     await begin(tester);
     await enter(tester);

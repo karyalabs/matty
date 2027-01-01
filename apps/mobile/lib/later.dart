@@ -13,12 +13,13 @@ import 'parts.dart';
 import 'priority.dart';
 import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/rows.dart';
+import 'src/rust/api/writing.dart' show theirTime;
 import 'theme.dart';
 
 /// Asks when a new message is sent, and whether again in the weeks after. Gives
 /// each time.
-Future<List<DateTime>?> pickSendTimes(BuildContext context) async {
-  final chosen = await openSheet<(DateTime?, int)>(context, (_) => const _SendTimesSheet());
+Future<List<DateTime>?> pickSendTimes(BuildContext context, ChannelRow channel) async {
+  final chosen = await openSheet<(DateTime?, int)>(context, (_) => _SendTimesSheet(channel));
   if (chosen == null || !context.mounted) return null;
   final (time, weeks) = chosen;
   final at = time ?? await pickTime(context, title: _title);
@@ -33,7 +34,7 @@ Future<List<DateTime>?> pickSendTimes(BuildContext context) async {
 
 const _title = 'Send later';
 
-class const _SendTimesSheet() extends StatefulWidget {
+class const _SendTimesSheet(final ChannelRow channel) extends StatefulWidget {
   @override
   State<_SendTimesSheet> createState() => _SendTimesSheetState();
 }
@@ -59,10 +60,7 @@ class _SendTimesSheetState extends State<_SendTimesSheet> {
   Widget build(BuildContext context) {
     final text = TextTheme.of(context);
     final colors = ColorScheme.of(context);
-    final times = sendTimes(
-      DateTime.now(),
-      (at) => Moment(at.millisecondsSinceEpoch).time(context),
-    );
+    final times = _offered(context, widget.channel);
     return SheetRows([
       const SheetTitle(_title),
       for (final (at, label) in [...times, (null, 'Another time')])
@@ -92,14 +90,30 @@ class _SendTimesSheetState extends State<_SendTimesSheet> {
   }
 }
 
-/// Asks when a message is sent: today, tomorrow or on Monday, or another time.
-/// The wheels for that begin at [start].
-Future<DateTime?> pickSendTime(BuildContext context, {DateTime? start}) => pickMoment(
-  context,
-  title: _title,
-  choices: sendTimes(DateTime.now(), (at) => Moment(at.millisecondsSinceEpoch).time(context)),
-  start: start,
-);
+/// Asks when a message to [channel] is sent: today, tomorrow or on Monday, or
+/// another time. The wheels for that begin at [start].
+Future<DateTime?> pickSendTime(BuildContext context, ChannelRow channel, {DateTime? start}) =>
+    pickMoment(context, title: _title, choices: _offered(context, channel), start: start);
+
+/// The times offered, and the next morning of someone whose clock differs.
+List<(DateTime, String)> _offered(BuildContext context, ChannelRow channel) {
+  final now = DateTime.now();
+  final times = sendTimes(now, (at) => Moment(at.millisecondsSinceEpoch).time(context));
+  final there = theirTime(channelId: channel.id);
+  if (there == null || there.clock == now.timeZoneOffset.inSeconds) return times;
+  final morning = Moment(there.morning);
+  final nine = MaterialLocalizations.of(context).formatTimeOfDay(
+    const TimeOfDay(hour: 9, minute: 0),
+    alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+  );
+  return [
+    ...times,
+    (
+      .fromMillisecondsSinceEpoch(there.morning),
+      '$nine for ${isolated(channel.name)}, ${morning.coming(context)} for you',
+    ),
+  ];
+}
 
 /// The times offered to send a message at, as on the desktop: in an hour, at
 /// 13:00 and 17:00 while those are half an hour away, and the next morning and
@@ -121,6 +135,52 @@ List<(DateTime, String)> sendTimes(DateTime now, String Function(DateTime at) cl
     if (now.weekday != DateTime.sunday)
       (monday, '${now.weekday == DateTime.monday ? 'Next Monday' : 'Monday'} at ${clock(monday)}'),
   ];
+}
+
+/// Above the box to write in: that it is late at night for the other person.
+class const LateNote(final ChannelRow channel, {super.key}) extends StatefulWidget {
+  @override
+  State<LateNote> createState() => _LateNoteState();
+}
+
+class _LateNoteState extends State<LateNote> {
+  // The time it says goes on while the conversation is open.
+  late final _tick = Timer.periodic(const Duration(seconds: 20), (_) => setState(() {}));
+
+  @override
+  void initState() {
+    super.initState();
+    _tick;
+  }
+
+  @override
+  void dispose() {
+    _tick.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final there = theirTime(channelId: widget.channel.id);
+    if (there == null || !there.atNight) return const SizedBox.shrink();
+    final colors = ColorScheme.of(context);
+    return Container(
+      padding: const .symmetric(horizontal: 16, vertical: 8),
+      decoration: BoxDecoration(border: Border(top: Divider.createBorderSide(context))),
+      child: Row(
+        spacing: 8,
+        children: [
+          Icon(LucideIcons.moon, size: 16, color: colors.onSurfaceVariant),
+          Expanded(
+            child: Text(
+              "It's ${clockOf(context, there.clock)} for ${isolated(widget.channel.name)}.",
+              style: TextTheme.of(context).bodySmall!.copyWith(color: colors.onSurfaceVariant),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// Above the box to write in: what the server sends there later. It leads to
@@ -253,7 +313,7 @@ Future<void> _showActions(BuildContext context, ScheduledRow row) {
           LucideIcons.calendarClock,
           'Change time',
           () async {
-            final at = await pickSendTime(screen, start: _start(row));
+            final at = await pickSendTime(screen, channel, start: _start(row));
             if (at == null || !core.goesTo(account, 'Change it again.')) return;
             rust.changeScheduled(
               account: account,
@@ -326,7 +386,11 @@ class _EditScheduledScreenState extends State<EditScheduledScreen> with ForAccou
   }
 
   Future<void> _pickTime() async {
-    final at = await pickSendTime(context, start: .fromMillisecondsSinceEpoch(_at));
+    final at = await pickSendTime(
+      context,
+      widget.row.channel!,
+      start: .fromMillisecondsSinceEpoch(_at),
+    );
     if (at != null && mounted) setState(() => _at = at.millisecondsSinceEpoch);
   }
 

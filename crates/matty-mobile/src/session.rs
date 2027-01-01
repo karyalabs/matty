@@ -78,7 +78,7 @@ use crate::api::rows::{
     OpenChannel, OwnEmoji, PasswordProblem, PasswordRules, PersonRow, PostChanges, PostRow,
     Presence, Preview, Priority, Profile, ProfileLocks, ProfileProblems, ReactionChip, Replier,
     ReplyTo, RichBlock, ScheduledRow, SendPriority, ServerPages, StatusLine, StatusOffer, TeamTab,
-    Transfer, Version, Webhook, ZoneChoice,
+    TheirTime, Transfer, Version, Webhook, ZoneChoice,
 };
 use crate::display::{self, Settings};
 use crate::interactive::{self, Answer, Interactive};
@@ -424,6 +424,8 @@ fn open(
             everyone: Vec::new(),
             looked_for: String::new(),
             dms_within_team: false,
+            dms_across_servers: false,
+            unshared: HashSet::new(),
             ready: Vec::new(),
             demo_picture: None,
             joining: None,
@@ -668,7 +670,7 @@ impl Session {
     }
 
     pub fn open_channel(&self, channel_id: String) {
-        let mine = {
+        let (mine, asks_teams) = {
             // The "New messages" line stays where it was when the channel
             // opened, although opening it marks it read.
             let mut state = lock(&self.state);
@@ -681,8 +683,13 @@ impl Session {
             state.read_until.insert(channel_id.clone(), read_until);
             state.read_to.insert(channel_id.clone(), newest);
             state.opened.insert(channel_id.clone());
-            mine
+            (mine, state.asks_common_teams(&channel_id))
         };
+        if asks_teams {
+            self.send(Request::CommonTeams {
+                channel_id: channel_id.clone(),
+            });
+        }
         self.send(Command::OpenChannel {
             channel_id: channel_id.clone(),
         });
@@ -1180,6 +1187,25 @@ impl Session {
             state.dropped.insert(post_id.clone(), moving);
         }
         self.send(Command::DeletePost { post_id });
+    }
+
+    /// The time where the other person of a direct message is. None for a
+    /// bot, for the user's own notes, and when nobody knows.
+    pub fn their_time(&self, channel_id: &str) -> Option<TheirTime> {
+        let state = lock(&self.state);
+        let with = state.channel(channel_id)?.dm_user.as_ref()?;
+        let user = state.users.get(&with.id).unwrap_or(with);
+        if user.is_bot || user.id == state.me.id {
+            return None;
+        }
+        let zone = presence::time_zone(&user.timezone)?;
+        let now = jiff::Timestamp::now();
+        let there = now.to_zoned(jiff::tz::TimeZone::get(zone).ok()?);
+        Some(TheirTime {
+            clock: there.offset().seconds(),
+            at_night: presence::late_hour(there.hour()),
+            morning: presence::their_morning(zone, now)?,
+        })
     }
 
     /// How long a burn-on-read message to a channel lasts once it is read.
@@ -1910,6 +1936,10 @@ struct State {
     looked_for: String,
     /// People can only be written to within a team.
     dms_within_team: bool,
+    /// People of other servers can be written to.
+    dms_across_servers: bool,
+    /// The conversations with nobody left in a team the user is in.
+    unshared: HashSet<String>,
     /// Channels to open once the sidebar has them, and who they were asked for
     /// by.
     ready: Vec<(String, Vec<String>)>,
@@ -2650,7 +2680,17 @@ impl State {
                     self.me.has_details = server.profile_attributes;
                     self.me.verifies_email = server.email_verification;
                     self.me.can_deactivate = server.gates.deactivation;
-                    self.dms_within_team = server.gates.dms_within_team;
+                    let limits = (server.gates.dms_within_team, server.shared_channel_dms);
+                    if limits != (self.dms_within_team, self.dms_across_servers) {
+                        (self.dms_within_team, self.dms_across_servers) = limits;
+                        for channel_id in self.opened.iter() {
+                            if self.asks_common_teams(channel_id) {
+                                let channel_id = channel_id.clone();
+                                self.sync.send(Request::CommonTeams { channel_id });
+                            }
+                        }
+                        about.extend(self.open.keys().cloned());
+                    }
                     self.moves = server.move_threads.clone();
                     self.site = server
                         .site_name
@@ -3069,15 +3109,25 @@ impl State {
                 ChangeSet::CommonTeams {
                     channel_id,
                     team_ids,
-                } => events.push(CoreEvent::CommonTeams {
-                    channel_id,
-                    teams: self
-                        .teams
-                        .iter()
-                        .filter(|team| team_ids.contains(&team.id))
-                        .map(|team| (team.id.clone(), team.name.clone()))
-                        .collect(),
-                }),
+                } => {
+                    let changed = if team_ids.is_empty() {
+                        self.unshared.insert(channel_id.clone())
+                    } else {
+                        self.unshared.remove(&channel_id)
+                    };
+                    if changed {
+                        about.insert(channel_id.clone());
+                    }
+                    events.push(CoreEvent::CommonTeams {
+                        channel_id,
+                        teams: self
+                            .teams
+                            .iter()
+                            .filter(|team| team_ids.contains(&team.id))
+                            .map(|team| (team.id.clone(), team.name.clone()))
+                            .collect(),
+                    });
+                }
                 ChangeSet::ProfileAttributes {
                     user_id,
                     attributes,
@@ -4981,6 +5031,15 @@ impl State {
         with.is_some_and(|user| self.users.get(&user.id).unwrap_or(user).delete_at != 0)
     }
 
+    /// Whether the server takes messages in a conversation only while someone
+    /// in it shares a team with the user, which it has to be asked. Offline,
+    /// the next opening asks.
+    fn asks_common_teams(&self, channel_id: &str) -> bool {
+        self.dms_within_team
+            && self.online
+            && (self.channel(channel_id)).is_some_and(|it| matches!(it.kind.as_str(), "D" | "G"))
+    }
+
     /// The open channels that Home does not list, as they are in another team.
     fn open_elsewhere(&self) -> HashSet<String> {
         let mut elsewhere: HashSet<String> = self.open.keys().cloned().collect();
@@ -5036,6 +5095,8 @@ impl State {
             shared: channel.shared,
             can_post: !shared || rights.post,
             deactivated: self.has_left(channel_id),
+            remote: !shared && channel.shared && !self.dms_across_servers,
+            no_shared_team: !shared && self.dms_within_team && self.unshared.contains(channel_id),
             can_edit: shared && rights.edit,
             can_add: people,
             // Everyone in the team stays in its first channel, and groups on

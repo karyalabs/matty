@@ -7,12 +7,18 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
+import 'rows.dart';
+
 // These functions are ignored because they are not marked as `pub`: `code_block`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `eq`, `fmt`, `fmt`
 
 /// Puts `format` on what is selected, or takes it off when it has it.
 Selected formatText({required Selected text, required TextFormat format}) =>
     RustLib.instance.api.crateApiWritingFormatText(text: text, format: format);
+
+/// The time where the other person of a direct message is, if anyone knows.
+TheirTime? theirTime({required String channelId}) =>
+    RustLib.instance.api.crateApiWritingTheirTime(channelId: channelId);
 
 /// What is written, around what is selected in it.
 class Selected {
