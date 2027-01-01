@@ -10,6 +10,7 @@
 #   k:keys to press (xdotool names)     t:text to type
 #   p:command to run from the palette   s:seconds to wait
 #   c:x,y click   r:x,y right-click     h:x,y rest the pointer there
+#   d:x,y x,y drag from one point to the next, such as over words to select them
 #   w:n wheel notches down, or up when negative              o:WxH show the window that just opened
 
 [DesktopSignIn | Sign in | One 400px card under the wordmark, never a wizard. The server first, then whatever that server offers.]
@@ -79,6 +80,7 @@ find-jumpdate | Jump to date | 1 | | p:Jump to date
 
 [DesktopMessages | Messages | Posts, what they carry, and what you can do to them.]
 msg-hover | Hover toolbar | 1 | | h:600,240
+msg-quote | Words selected in a message | 1 | | d:522,340 580,341 613,340
 msg-menu | Message menu | 1 | | r:420,235
 msg-menu-more | Message menu, More | 1 | | r:420,235; k:Up Up Right
 msg-menu-remind | Message menu, Remind me | 1 | | r:420,235; k:Down Down Down Down Down Right

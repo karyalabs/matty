@@ -15,6 +15,7 @@ Fixed, Removed.
 - In Channel info and the command palette, people who may edit a channel can hide its join and leave messages for everyone (needs Mattermost 12), and choose a default category: the place in the sidebar where people who join find the channel. "Create channel" asks for a default category too.
 - When a plugin of the server blocks a file you send or download, Matty says why in the plugin's own words. Other short notices from plugins show too (needs Mattermost 11.5).
 - The channel switcher also lists the team's public channels you are not in. Enter joins and opens them.
+- Select words in a message and a **Quote** button comes up beside them. It puts them as a quote in the box below, as in Mattermost.
 
 ### Changed
 
