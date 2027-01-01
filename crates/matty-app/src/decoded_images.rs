@@ -1893,26 +1893,12 @@ fn shrunk(picture: DynamicImage, max_side: u32) -> Result<RgbaImage, String> {
 /// `picture` scaled to `max_side`, with the processor's vector instructions.
 #[cfg(not(target_family = "wasm"))]
 fn scaled_fast(picture: DynamicImage, max_side: u32) -> Result<RgbaImage, String> {
-    use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer, images};
-
     let see_through = picture.color().has_alpha();
     let pixels = picture.into_rgba8();
-    let (width, height) = pixels.dimensions();
-    let (wide, high) = scaled_size(width, height, max_side);
+    let size = pixels.dimensions();
+    let (wide, high) = scaled_size(size.0, size.1, max_side);
     let mut small = RgbaImage::new(wide, high);
-
-    let from = images::ImageRef::new(width, height, &pixels, PixelType::U8x4).map_err(err)?;
-    let (width, height) = small.dimensions();
-    let mut to =
-        images::Image::from_slice_u8(width, height, &mut small, PixelType::U8x4).map_err(err)?;
-    let options = ResizeOptions::new()
-        .resize_alg(ResizeAlg::Convolution(FilterType::Bilinear))
-        // Weighed by its opacity, or the color behind a clear pixel would
-        // bleed into the edge beside it.
-        .use_alpha(see_through);
-    Resizer::new()
-        .resize(&from, &mut to, &options)
-        .map_err(err)?;
+    matty_shrink::shrink(&pixels, size, &mut small, (wide, high), see_through)?;
     Ok(small)
 }
 

@@ -344,6 +344,7 @@ The workspace is split into crates under `crates/`:
 | `matty-store` | SQLite cache. |
 | `matty-markdown` | Mattermost's Markdown flavor, parsed for the view. |
 | `matty-notify` | Notifications, badges and sounds per platform. |
+| `matty-shrink` | Scales pictures down. Apart so that it is fast in development builds too. |
 | `matty-spell` | Spell checking for the composer. |
 | `matty-update` | The in-app updater and the usage count. |
 | `matty-web` | Matty in the browser. |

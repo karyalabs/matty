@@ -1,0 +1,16 @@
+[package]
+name = "matty-shrink"
+description = "Scales a picture down with the processor's vector instructions."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# Scales pictures down about ten times as fast as `image`.
+fast_image_resize = { version = "5.5", default-features = false, features = ["only_u8x4"] }
