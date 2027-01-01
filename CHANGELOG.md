@@ -21,6 +21,8 @@ Fixed, Removed.
 - **Next unread** at the end of a channel stays inside a narrow pane when it names a group message with many people. Both of its ends were cut off before.
 - In a form from an integration, a button that opens another form looks like a button again, and shows when the keyboard is on it.
 - In a narrow window, **Settings** explains each choice in full. Longer explanations were cut off after two lines.
+- The title at the start of a group message with many people wraps in a narrow pane. It ran out of it.
+- A long private note, a message shown over the sidebar and the message in **Report message** end in "…" when they are shortened. They stopped in the middle of a word.
 
 ## [1.8.1] - 2027-01-01
 
