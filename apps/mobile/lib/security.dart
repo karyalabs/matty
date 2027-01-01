@@ -67,13 +67,12 @@ class _SecurityScreenState extends State<SecurityScreen> with Waits, ForAccount 
 
   @override
   Widget build(BuildContext context) {
-    void open(Widget screen) =>
-        Navigator.push(context, MaterialPageRoute<void>(builder: (_) => screen));
+    void open(Widget screen) => openScreen(context, screen);
     final core = Core.of(context);
     final service = core.me?.signIn ?? '';
     final devices = core.devices;
     return Screen(
-      appBar: AppBar(titleSpacing: 0, title: const Text('Security'), bottom: const BarLine()),
+      appBar: topBar('Security'),
       body: ListView(
         padding: rowsPadding(context),
         children: [
@@ -208,10 +207,8 @@ class _PasswordScreenState extends State<PasswordScreen> with ForAccount {
     builder: (context, _) {
       final problem = _problem;
       return Screen(
-        appBar: AppBar(
-          titleSpacing: 0,
-          title: const Text('Change password'),
-          bottom: const BarLine(),
+        appBar: topBar(
+          'Change password',
           actions: [BarButton('Save', onPressed: _ready ? _change : null)],
         ),
         body: ListView(

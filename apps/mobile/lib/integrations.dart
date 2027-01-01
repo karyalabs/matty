@@ -327,9 +327,9 @@ class _ChoiceScreenState extends State<ChoiceScreen> {
         ? _found
         : widget.choices.where((choice) => choice.label.toLowerCase().contains(typed)).toList();
     return Screen(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: Text(widget.title),
+      appBar: topBar(
+        widget.title,
+        line: false,
         actions: [
           if (widget.many)
             BarButton('Done', onPressed: () => Navigator.pop(context, _chosen))
@@ -700,7 +700,7 @@ class _FormScreenState extends State<FormScreen> with ForAccount, FillsIn {
         if (popped) _core.closeForm(_form.number);
       },
       child: Screen(
-        appBar: AppBar(titleSpacing: 0, title: Text(_form.title), bottom: const BarLine()),
+        appBar: topBar(_form.title),
         body: SingleChildScrollView(
           controller: _scroll,
           keyboardDismissBehavior: .onDrag,

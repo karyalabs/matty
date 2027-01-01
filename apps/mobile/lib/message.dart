@@ -716,10 +716,7 @@ class const Blocks(final List<RichBlock> blocks, {super.key}) extends StatelessW
           button: true,
           label: 'Show all of the code',
           child: GestureDetector(
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute<void>(builder: (_) => WholeCode(code, language: language)),
-            ),
+            onTap: () => openScreen(context, WholeCode(code, language: language)),
             child: Container(
               width: .infinity,
               decoration: ShapeDecoration(
@@ -1136,7 +1133,7 @@ Future<void> showMessageMenu(
     void flag() {
       final form = rust.flagForm();
       if (form == null) return;
-      Navigator.push(screen, MaterialPageRoute<void>(builder: (_) => FlagScreen(post, form)));
+      openScreen(screen, FlagScreen(post, form));
     }
 
     void copy(String text, String done) {

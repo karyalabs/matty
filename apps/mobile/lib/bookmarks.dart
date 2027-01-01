@@ -49,10 +49,7 @@ VoidCallback? _menu(BuildContext screen, String channelId, Bookmark bookmark) {
       (
         LucideIcons.pencil,
         'Edit bookmark',
-        () => Navigator.push(
-          screen,
-          MaterialPageRoute<void>(builder: (_) => BookmarkScreen(channelId, bookmark: bookmark)),
-        ),
+        () => openScreen(screen, BookmarkScreen(channelId, bookmark: bookmark)),
       ),
   ];
   final last = (rights?.canDelete ?? false) ? ('Delete bookmark', delete) : null;
@@ -179,18 +176,13 @@ class _BookmarksScreenState extends State<BookmarksScreen> with ForAccount {
     final file = isFile ? await pickFile(context) : null;
     if (isFile && file == null) return;
     if (!mayGo('Add it again.') || !mounted) return;
-    await Navigator.push(
-      context,
-      MaterialPageRoute<void>(builder: (_) => BookmarkScreen(widget.channelId, file: file)),
-    );
+    await openScreen(context, BookmarkScreen(widget.channelId, file: file));
   }
 
   @override
   Widget build(BuildContext context) => Screen(
-    appBar: AppBar(
-      titleSpacing: 0,
-      title: const Text('Bookmarks'),
-      bottom: const BarLine(),
+    appBar: topBar(
+      'Bookmarks',
       actions: [if (_bookmarks?.canAdd ?? false) BarButton('Add', onPressed: _add)],
     ),
     body: _rows.isEmpty
@@ -258,7 +250,7 @@ class const BookmarkScreen(
   State<BookmarkScreen> createState() => _BookmarkScreenState();
 }
 
-class _BookmarkScreenState extends State<BookmarkScreen> with ForAccount {
+class _BookmarkScreenState extends State<BookmarkScreen> with ForAccount, Saves {
   late final _link = TextEditingController(text: widget.bookmark?.link);
   late final _name = TextEditingController(text: widget.bookmark?.name ?? widget.file?.name);
 
@@ -268,7 +260,6 @@ class _BookmarkScreenState extends State<BookmarkScreen> with ForAccount {
     null => ('', ''),
   };
   BookmarkProblem? _problem;
-  bool _saving = false;
 
   /// The bookmarks there were before this one was sent.
   Set<String>? _known;
@@ -316,22 +307,17 @@ class _BookmarkScreenState extends State<BookmarkScreen> with ForAccount {
               ? row.name == name && row.emojiName == _emoji.$1
               : !known.contains(row.id)),
     );
-    if (saved()) return Navigator.pop(context);
-    // What was wrong the last time.
-    ScaffoldMessenger.of(context).removeCurrentSnackBar();
-    setState(() => _saving = true);
-    rust.saveBookmark(
-      account: account,
-      channelId: widget.channelId,
-      bookmarkId: before?.id,
-      name: _name.text,
-      link: _isFile ? '' : _link.text,
-      emoji: _emoji.$1,
+    await save(
+      saved,
+      () => rust.saveBookmark(
+        account: account,
+        channelId: widget.channelId,
+        bookmarkId: before?.id,
+        name: _name.text,
+        link: _isFile ? '' : _link.text,
+        emoji: _emoji.$1,
+      ),
     );
-    await core.answered(() => !mounted || saved(), const Duration(seconds: 30));
-    if (!mounted) return;
-    if (!saved()) return setState(() => _saving = false);
-    Navigator.pop(context);
   }
 
   Future<void> _pickEmoji() async {
@@ -344,12 +330,10 @@ class _BookmarkScreenState extends State<BookmarkScreen> with ForAccount {
   Widget build(BuildContext context) {
     final (emojiName, emoji) = _emoji;
     return Screen(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: Text(widget.bookmark == null ? 'Add bookmark' : 'Edit bookmark'),
-        bottom: const BarLine(),
+      appBar: topBar(
+        widget.bookmark == null ? 'Add bookmark' : 'Edit bookmark',
         actions: [
-          BarButton(widget.bookmark == null ? 'Add' : 'Save', onPressed: _saving ? null : _save),
+          BarButton(widget.bookmark == null ? 'Add' : 'Save', onPressed: saving ? null : _save),
         ],
       ),
       body: ListView(

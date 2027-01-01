@@ -251,14 +251,14 @@ class _ChannelsTabState extends State<ChannelsTab> {
                                   label: 'Threads',
                                   note: core.unreadThreads > 0 ? '${core.unreadThreads} new' : null,
                                   strong: core.unreadThreads > 0,
-                                  onTap: () => _push(context, const ThreadsScreen()),
+                                  onTap: () => openScreen(context, const ThreadsScreen()),
                                 ),
                               if (core.drafts.isNotEmpty || core.scheduled.isNotEmpty)
                                 HomeRow(
                                   icon: LucideIcons.pencilLine,
                                   label: 'Drafts',
                                   note: core.drafts.isEmpty ? null : '${core.drafts.length}',
-                                  onTap: () => _push(context, const DraftsScreen()),
+                                  onTap: () => openScreen(context, const DraftsScreen()),
                                 ),
                               HomeRow(
                                 icon: LucideIcons.bookmark,
@@ -309,9 +309,6 @@ class _ChannelsTabState extends State<ChannelsTab> {
   }
 }
 
-void _push(BuildContext context, Widget screen) =>
-    Navigator.push(context, MaterialPageRoute<void>(builder: (_) => screen));
-
 /// Opens the search, and looks like the box there.
 class const _SearchButton() extends StatelessWidget {
   @override
@@ -319,7 +316,7 @@ class const _SearchButton() extends StatelessWidget {
     button: true,
     label: 'Search',
     child: GestureDetector(
-      onTap: () => _push(context, const SearchScreen('')),
+      onTap: () => openScreen(context, const SearchScreen('')),
       child: const AbsorbPointer(
         child: ExcludeFocus(child: ExcludeSemantics(child: SearchBox('Search'))),
       ),
@@ -340,13 +337,17 @@ class const _AddButton() extends StatelessWidget {
         context,
         (_, close) => [
           for (final (icon, label, act) in [
-            (LucideIcons.squarePen, 'New message', () => _push(context, const NewMessageScreen())),
+            (
+              LucideIcons.squarePen,
+              'New message',
+              () => openScreen(context, const NewMessageScreen()),
+            ),
             if (rights.browse) (LucideIcons.hash, 'Browse channels', () => openBrowse(context)),
             if (rights.createPublic || rights.createPrivate)
               (
                 LucideIcons.plus,
                 'Create channel',
-                () => _push(context, const CreateChannelScreen()),
+                () => openScreen(context, const CreateChannelScreen()),
               ),
             if (rights.invite)
               (LucideIcons.userPlus, 'Invite people', () => openInvite(context, team)),
@@ -364,7 +365,7 @@ class const NewMessageButton({super.key}) extends StatelessWidget {
   @override
   Widget build(BuildContext context) => IconButton(
     tooltip: 'New message',
-    onPressed: () => _push(context, const NewMessageScreen()),
+    onPressed: () => openScreen(context, const NewMessageScreen()),
     icon: const Icon(LucideIcons.squarePen, size: 24),
   );
 }
