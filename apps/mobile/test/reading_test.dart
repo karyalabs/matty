@@ -244,14 +244,11 @@ void main() {
         .expand((section) => section.channels)
         .firstWhere((channel) => channel.id == 'design');
     server.refusesReplies = true;
-    Future<void> open() =>
-        openConversation(tester.element(find.byType(Shell)), design, rootId: 'post3');
-    unawaited(open());
-    await waitFor(tester, () => shows('This could not be loaded. Go back and try again.'));
-    await tester.pageBack();
-    await tester.pumpAndSettle();
+    unawaited(openConversation(tester.element(find.byType(Shell)), design, rootId: 'post3'));
+    const again = 'This could not be loaded. Try again';
+    await waitFor(tester, () => shows(again));
     server.refusesReplies = false;
-    unawaited(open());
+    await tester.tap(find.text(again));
     await waitFor(tester, () => find.byType(Message).evaluate().isNotEmpty);
     await stop(tester);
   });
@@ -628,13 +625,12 @@ void main() {
     await browse(tester);
     await waitFor(tester, () => shows('Lunch'));
     await tester.tap(find.text('Lunch'));
-    const notLoaded = 'This could not be loaded. Go back and try again.';
-    await waitFor(tester, () => shows(notLoaded));
+    const again = 'This could not be loaded. Try again';
+    await waitFor(tester, () => shows(again));
     expect(find.byType(ConversationStart), findsNothing);
 
     // Neither do its other lists wait for ever, whether that is known before
     // their screen is there or after.
-    const again = 'This could not be loaded. Try again';
     await tester.tap(find.byTooltip('Channel details'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Files'));
@@ -658,10 +654,15 @@ void main() {
       await tester.pageBack();
       await tester.pumpAndSettle();
     }
+    // It fails again, then not.
+    await tester.tap(find.text(again));
+    await tester.pump();
+    expect(find.text(again), findsNothing);
+    await waitFor(tester, () => shows(again));
     server.broken = '';
-    await tester.pageBack();
+    await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Lunch'));
+    await tester.tap(find.text(again));
     await waitFor(tester, () => find.byType(ConversationStart).evaluate().isNotEmpty);
     await stop(tester);
   });
