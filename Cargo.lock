@@ -3832,9 +3832,9 @@ dependencies = [
 
 [[package]]
 name = "gpuicn"
-version = "0.18.3"
+version = "0.18.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e182b70f0a2c7dfc5d9ac5e40cc1db1dd6974c0b113407ccdd60fccdabfd1d52"
+checksum = "1b153100b346216859723489c496980379f5d9d0a86bac354ad358ac5a672414"
 dependencies = [
  "gpui-icons",
  "gpui-kit",
@@ -8300,7 +8300,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0d204abcbdf8e88729306a8d0ca01a79d8a49969fe1f84696909d6dbc4321c1a"
 dependencies = [
  "foldhash",
- "hashbrown 0.16.1",
+ "hashbrown 0.17.1",
 ]
 
 [[package]]
@@ -9937,7 +9937,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.48.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
