@@ -2412,5 +2412,15 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     return post;
   }
 
+  /// Goes away while someone is connected.
+  Future<void> vanish() async {
+    for (final socket in _sockets) {
+      // Its other end may not answer any more.
+      unawaited(socket.close());
+    }
+    _sockets.clear();
+    await stop();
+  }
+
   Future<void> stop() => _http.close(force: true);
 }

@@ -1533,14 +1533,14 @@ Future<void> openList(
   await Navigator.push(
     context,
     MaterialPageRoute<void>(
-      settings: RouteSettings(arguments: _Opened(failed)),
+      settings: RouteSettings(arguments: _Opened(failed, load)),
       builder: builder,
     ),
   );
 }
 
-/// How [openList] opened a screen.
-class const _Opened(final bool failed);
+/// How [openList] opened a screen, and what asks for its list.
+class const _Opened(final bool failed, final VoidCallback load);
 
 /// What a screen or a part of one makes for itself. It goes away with it.
 mixin Owns<T extends StatefulWidget> on State<T> {
@@ -1576,15 +1576,63 @@ mixin Waits<T extends StatefulWidget> on Owns<T> {
     hear(Core.read(context).failures.stream, (_) => setState(() => failed = true));
   }
 
-  /// Failed, or did before this screen was there.
-  bool get _gaveUp => switch (ModalRoute.settingsOf(context)?.arguments) {
-    _Opened(failed: true) => true,
-    _ => failed,
+  /// It was asked for again here, so how the screen opened says nothing now.
+  bool _again = false;
+
+  _Opened? get _opened => switch (ModalRoute.settingsOf(context)?.arguments) {
+    final _Opened opened => opened,
+    _ => null,
   };
 
-  Widget waiting() => _gaveUp
-      ? const EmptyNote('This could not be loaded. Go back and try again.')
-      : const Waiting();
+  /// Asks for what this screen shows. A screen that [openList] does not open
+  /// says how.
+  void ask() => _opened?.load();
+
+  void _askAgain() {
+    if (!mounted) return;
+    setState(() {
+      _again = true;
+      failed = false;
+    });
+    ask();
+  }
+
+  /// Failed, or did before this screen was there.
+  bool get _gaveUp => failed || !_again && (_opened?.failed ?? false);
+
+  Widget waiting() => _gaveUp ? _NotLoaded(_askAgain) : const Waiting();
+}
+
+/// Stands for what could not be loaded. It is asked for [again] at a touch, and
+/// by itself once the phone is back online.
+class const _NotLoaded(final VoidCallback again) extends StatefulWidget {
+  @override
+  State<_NotLoaded> createState() => _NotLoadedState();
+}
+
+class _NotLoadedState extends State<_NotLoaded> {
+  late bool _online = Core.read(context).online;
+
+  @override
+  Widget build(BuildContext context) {
+    final online = Core.watch(context, #online, (core) => core.online);
+    if (online && !_online) {
+      _online = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? widget.again() : null);
+      return const Waiting();
+    }
+    _online = online;
+    if (!online) return const EmptyNote('This shows here once you reconnect.');
+    return Container(
+      width: .infinity,
+      padding: const .all(16),
+      alignment: .topCenter,
+      child: TextButton(
+        onPressed: widget.again,
+        child: const Text('This could not be loaded. Try again', textAlign: .center),
+      ),
+    );
+  }
 }
 
 /// A form that closes once the server has what it sent.
