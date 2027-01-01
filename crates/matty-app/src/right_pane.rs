@@ -397,6 +397,9 @@ pub struct SearchModel {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SearchHints {
     pub channels: Vec<(SharedString, SharedString)>,
+    /// Direct and group messages, their handle being `@` and their people;
+    /// the user id is a direct message's person.
+    pub conversations: Vec<(SharedString, SharedString, Option<SharedString>)>,
     pub people: Vec<(SharedString, SharedString, SharedString)>,
     /// Today in the user's time zone, for the dates `on:`, `before:` and
     /// `after:` suggest (#207).
@@ -407,6 +410,8 @@ pub struct SearchHints {
 /// typed, and how it reads.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Suggestion {
+    /// Where in the search `insert` starts, over all that follows.
+    start: usize,
     insert: SharedString,
     label: SharedString,
     detail: SharedString,
@@ -450,8 +455,9 @@ pub(crate) fn weekday(day: jiff::civil::Weekday) -> SharedString {
 /// yesterday and the five days before, by name, each inserting the date as
 /// the server reads it (`on:2026-11-05`). What was typed narrows them by
 /// name or by date.
-fn date_suggestions(prefix: &str, typed: &str, today: jiff::civil::Date) -> Vec<Suggestion> {
-    let typed = typed.to_lowercase();
+fn date_suggestions(typed: &search_terms::Typed<'_>, today: jiff::civil::Date) -> Vec<Suggestion> {
+    let (prefix, start) = (typed.term, typed.start);
+    let typed = typed.name.to_lowercase();
     (0..7)
         .filter_map(|back| {
             let date = today.checked_sub(jiff::Span::new().days(back)).ok()?;
@@ -463,6 +469,7 @@ fn date_suggestions(prefix: &str, typed: &str, today: jiff::civil::Date) -> Vec<
             let iso = date.strftime("%Y-%m-%d").to_string();
             (iso.starts_with(&typed) || label.to_lowercase().starts_with(&typed)).then(|| {
                 Suggestion {
+                    start,
                     insert: format!("{prefix}{iso}").into(),
                     label: label.into(),
                     detail: crate::clock::long_date(date, false, false).into(),
@@ -550,21 +557,24 @@ fn suggestions(query: &str, hints: &SearchHints) -> Vec<Suggestion> {
     };
     // `-from:` and `-in:` leave a person or a channel out, and suggest the
     // same names.
-    let (mark, options): (_, Vec<_>) = match typed.naming {
+    let options: Vec<_> = match typed.naming {
         Naming::Day => {
-            return hints.today.map_or_else(Vec::new, |today| {
-                date_suggestions(typed.term, typed.name, today)
-            });
+            return hints
+                .today
+                .map_or_else(Vec::new, |today| date_suggestions(&typed, today));
         }
         Naming::Person => {
             let people = hints.people.iter();
             let people = people.map(|(handle, shown, id)| (handle, shown, Some(id)));
-            ('@', people.collect())
+            people.collect()
         }
         Naming::Channel => {
             let channels = hints.channels.iter();
             let channels = channels.map(|(handle, shown)| (handle, shown, None));
-            ('~', channels.collect())
+            let conversations = hints.conversations.iter();
+            let conversations =
+                conversations.map(|(handle, shown, user_id)| (handle, shown, user_id.as_ref()));
+            channels.chain(conversations).collect()
         }
     };
     options
@@ -572,9 +582,16 @@ fn suggestions(query: &str, hints: &SearchHints) -> Vec<Suggestion> {
         .filter(|(handle, shown, _)| typed.suggests(handle, shown).is_some())
         .take(SUGGESTIONS)
         .map(|(handle, shown, user_id)| Suggestion {
+            start: typed.start,
             insert: format!("{}{handle}", typed.term).into(),
             label: shown.clone(),
-            detail: format!("{mark}{handle}").into(),
+            detail: match typed.naming {
+                // A group's name already lists its people.
+                Naming::Channel if handle.contains(',') => SharedString::default(),
+                Naming::Channel if handle.starts_with('@') => handle.clone(),
+                Naming::Channel => format!("~{handle}").into(),
+                _ => format!("@{handle}").into(),
+            },
             user_id: user_id.cloned(),
         })
         .collect()
@@ -1980,8 +1997,8 @@ impl RightPaneView {
                         if let Some(pick) =
                             this.suggestion_at.and_then(|at| this.suggestions.get(at))
                         {
-                            let insert = pick.insert.clone();
-                            this.accept_suggestion(insert, window, cx);
+                            let pick = pick.clone();
+                            this.accept_suggestion(pick, window, cx);
                             return;
                         }
                         this.suggestions.clear();
@@ -2408,15 +2425,13 @@ impl RightPaneView {
     /// Puts a suggestion in place of the word being typed.
     fn accept_suggestion(
         &mut self,
-        insert: SharedString,
+        Suggestion { start, insert, .. }: Suggestion,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.search.update(cx, |input, cx| {
             let value = input.value().to_string();
-            let keep = value
-                .rfind(char::is_whitespace)
-                .map_or("", |at| &value[..=at]);
+            let keep = value.get(..start).unwrap_or_default();
             input.set_value(format!("{keep}{insert} "), window, cx);
             input.focus(window, cx);
         });
@@ -6121,7 +6136,7 @@ impl RightPaneView {
                 .iter()
                 .enumerate()
                 .map(|(index, suggestion)| {
-                    let insert = suggestion.insert.clone();
+                    let pick = suggestion.clone();
                     Button::new(id!("right-pane.search.suggestion.{index}"))
                         .variant(lit(self.suggestion_at == Some(index), ButtonVariant::Ghost))
                         .w_full()
@@ -6149,7 +6164,7 @@ impl RightPaneView {
                                 ),
                         )
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            this.accept_suggestion(insert.clone(), window, cx)
+                            this.accept_suggestion(pick.clone(), window, cx)
                         }))
                 }),
         )
@@ -8430,6 +8445,10 @@ mod tests {
                 ("town-square".into(), "Town Square".into()),
                 ("random".into(), "Random".into()),
             ],
+            conversations: vec![
+                ("@ada".into(), "Ada Lovelace".into(), Some("u1".into())),
+                ("@ada,bob,me".into(), "Ada Lovelace, Bob".into(), None),
+            ],
             people: vec![
                 ("ada".into(), "Ada Lovelace".into(), "u1".into()),
                 ("alan".into(), "Alan Turing".into(), "u2".into()),
@@ -8446,7 +8465,13 @@ mod tests {
         assert_eq!(inserts("from:@tur"), ["from:alan"]);
         assert_eq!(inserts("in:squ"), ["in:town-square"]);
         assert_eq!(inserts("in:#squ"), ["in:town-square"]);
-        assert_eq!(inserts("in:"), ["in:town-square", "in:random"]);
+        let all = ["in:town-square", "in:random", "in:@ada", "in:@ada,bob,me"];
+        assert_eq!(inserts("in:"), all);
+        assert_eq!(inserts("in:@"), all[2..]);
+        assert_eq!(inserts("in:bo"), all[3..]);
+        // A capital and a space, as the server reads them.
+        assert_eq!(inserts("deploy From: @tur"), ["From: alan"]);
+        assert_eq!(suggestions("deploy From: @tur", &hints)[0].start, 7);
         // A finished word, a plain word and an exact match suggest nothing.
         assert!(inserts("from:ada ").is_empty());
         assert!(inserts("lunch").is_empty());

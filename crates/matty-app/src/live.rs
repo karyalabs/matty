@@ -2814,6 +2814,9 @@ impl Live {
     /// public and private channels, and the people Matty has seen.
     pub fn search_hints(&self) -> SearchHints {
         let team = self.team.as_deref().into_iter();
+        let team_conversations = (team.clone())
+            .flat_map(|team| self.channels_of(team))
+            .filter(|channel| matches!(channel.kind.as_str(), "D" | "G"));
         let channels = team
             .flat_map(|team| self.channels_of(team))
             .filter(|channel| matches!(channel.kind.as_str(), "O" | "P"))
@@ -2822,6 +2825,17 @@ impl Live {
                     channel.name.clone().into(),
                     channel.display_name.clone().into(),
                 )
+            })
+            .collect();
+        let conversations = team_conversations
+            .map(|channel| (channel, self.sidebar_name(channel)))
+            .filter_map(|(channel, name)| {
+                let handle = channel.in_search(&self.me.1)?.into();
+                Some((
+                    handle,
+                    name.into(),
+                    channel.dm_user_id.clone().map(Into::into),
+                ))
             })
             .collect();
         let mut people: Vec<_> = self
@@ -2839,6 +2853,7 @@ impl Live {
         people.sort();
         SearchHints {
             channels,
+            conversations,
             people,
             today: Some(Timestamp::now().to_zoned(self.zone.clone()).date()),
         }
@@ -6251,6 +6266,7 @@ impl Live {
             // `~` mentions and links use the URL name.
             row = row.handle(channel.name.clone());
         }
+        row.in_search = channel.in_search(&self.me.1).map(Into::into);
         row.shared = channel.shared;
         row.active_at = channel.active_at;
         row.purpose = Some(channel.purpose.trim())
@@ -7828,6 +7844,8 @@ pub(crate) mod tests {
         let mut group = channel("gm", "G", 0, 0);
         group.display_name = "me, zed, ada".into();
         let update = live.apply(&change::sidebar("t1", [section("c", vec![group])]));
+        // The server finds a group by everyone in it.
+        assert_eq!(live.search_hints().conversations[0].0, "@zed,ada,me");
         // People Matty hasn't loaded keep their usernames.
         assert_eq!(
             update.categories.unwrap()[0].rows[0].name.as_ref(),

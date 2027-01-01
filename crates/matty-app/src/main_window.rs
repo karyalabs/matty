@@ -5990,9 +5990,7 @@ impl MainWindow {
         cx.notify();
     }
 
-    /// Searches for what `username` wrote (#1528), in `channel` when it is
-    /// a channel with a name to search in; a direct or group message has
-    /// none, so that searches everywhere.
+    /// Searches for what `username` wrote (#1528), in `channel` when given.
     fn find_messages_of(
         &mut self,
         username: &str,
@@ -6000,10 +5998,7 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let handle = channel.and_then(|channel| {
-            let row = self.live.as_ref()?.row(&channel)?;
-            (!row.kind.is_direct()).then_some(row.handle?)
-        });
+        let handle = channel.and_then(|channel| self.live.as_ref()?.row(&channel)?.in_search);
         let query = profile::find_query(username, handle.as_deref());
         self.search(query.into(), window, cx);
     }
@@ -6016,7 +6011,7 @@ impl MainWindow {
             .live
             .as_ref()
             .and_then(|live| live.row(channel))
-            .and_then(|row| search_scope(row.kind, row.handle?))
+            .and_then(|row| search_scope(&row))
         else {
             return;
         };
@@ -6026,10 +6021,9 @@ impl MainWindow {
     }
 
     /// "Search in this category" (#1759): the search field with an `in:`
-    /// for each of the category's channels, waiting for the words. Group
-    /// messages have no name for `in:` and stay out; past
-    /// [`CATEGORY_SEARCH_MAX`] channels the rest stay out too, and a notice
-    /// says so.
+    /// for each of the category's channels, waiting for the words. Past
+    /// [`CATEGORY_SEARCH_MAX`] channels the rest stay out, and a notice says
+    /// so.
     fn search_category(
         &mut self,
         ids: &[SharedString],
@@ -6042,7 +6036,7 @@ impl MainWindow {
         let scopes: Vec<String> = ids
             .iter()
             .filter_map(|id| live.row(id))
-            .filter_map(|row| search_scope(row.kind, row.handle?))
+            .filter_map(|row| search_scope(&row))
             .collect();
         if scopes.is_empty() {
             return;
@@ -6078,7 +6072,7 @@ impl MainWindow {
         let scope = live
             .row_on_any_team(channel)
             .0
-            .and_then(|row| search_scope(row.kind, row.handle?))
+            .and_then(|row| search_scope(&row))
             .unwrap_or_default();
         self.search(format!("{scope}on:{day}").into(), window, cx); // i18n-ignore
     }
@@ -10785,7 +10779,7 @@ pub(crate) fn mine_query(live: &Live, channel: Option<&SharedString>) -> Option<
         Some(channel) => {
             // A pop-out's channel may be on another team.
             let row = live.row_on_any_team(channel).0?;
-            search_scope(row.kind, row.handle?)?
+            search_scope(&row)?
         }
         None => String::new(),
     };
@@ -10798,22 +10792,16 @@ pub(crate) fn mentions_query(live: &Live, channel: &SharedString) -> Option<Stri
     let me = live.me_user()?;
     // A pop-out's channel may be on another team.
     let row = live.row_on_any_team(channel).0?;
-    let scope = search_scope(row.kind, row.handle?)?;
+    let scope = search_scope(&row)?;
     Some(format!("\"@{}\" {scope}", me.username).trim().to_string()) // i18n-ignore
 }
 
 /// The most channels "Search in this category" names (#1759).
 const CATEGORY_SEARCH_MAX: usize = 20;
 
-/// What "Search in this channel" types for a channel of `kind` with the
-/// URL name (or, for a direct message, the username) `handle`.
-fn search_scope(kind: crate::sidebar::ChannelKind, handle: SharedString) -> Option<String> {
-    use crate::sidebar::ChannelKind;
-    match kind {
-        ChannelKind::Public | ChannelKind::Private => Some(format!("in:{handle} ")),
-        ChannelKind::Direct { .. } => Some(format!("in:@{handle} ")),
-        _ => None,
-    }
+/// What "Search in this channel" types for the channel or conversation `row`.
+fn search_scope(row: &ChannelRow) -> Option<String> {
+    Some(format!("in:{} ", row.in_search.as_ref()?)) // i18n-ignore: a search
 }
 
 /// Puts `thread` first in `recent`, once, keeping ten (#1632). A thread
@@ -11182,25 +11170,6 @@ mod tests {
         assert_eq!(recent[1].root, "11");
         assert_eq!(recent.iter().filter(|seen| seen.root == "5").count(), 1);
         assert_eq!(super::thread_excerpt("**Plant** sale\nmore"), "Plant sale");
-    }
-
-    #[test]
-    fn search_in_this_channel_types_its_scope() {
-        use crate::sidebar::{ChannelKind, Presence};
-        assert_eq!(
-            super::search_scope(ChannelKind::Public, "town-square".into()).as_deref(),
-            Some("in:town-square ")
-        );
-        assert_eq!(
-            super::search_scope(
-                ChannelKind::Direct {
-                    presence: Presence::Offline
-                },
-                "ada".into()
-            )
-            .as_deref(),
-            Some("in:@ada ")
-        );
     }
 
     #[test]

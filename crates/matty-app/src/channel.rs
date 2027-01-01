@@ -6876,8 +6876,7 @@ impl ChannelView {
         if model.is_some_and(|model| model.first_unread.is_some()) {
             find.push(run("copy-new", t!("chan-copy-new"), Self::copy_new));
         }
-        // A group message has no name for `in:` to take.
-        if model.is_some() && !group {
+        if model.is_some() {
             let search = if is_channel {
                 t!("chan-search-here-channel")
             } else {

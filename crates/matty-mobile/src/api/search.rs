@@ -82,8 +82,7 @@ pub fn search_between(terms: String, first: String, last: String) -> String {
     }
 }
 
-/// How a search in one channel begins, such as `in:design `. Empty for a group
-/// message, which has no address to search in.
+/// How a search in one channel begins, such as `in:design `.
 #[frb(sync)]
 pub fn search_in_channel(channel_id: String) -> String {
     session().search_in(&channel_id)

@@ -117,6 +117,25 @@ pub struct SidebarChannel {
     pub purpose: String,
 }
 
+impl SidebarChannel {
+    /// What search's `in:` takes for it, as the server reads it: a channel's
+    /// URL name, `@` and the person of a direct message, or `@` and everyone
+    /// in a group message, `me` too, whom its name may leave out. `None` until
+    /// its people are known.
+    pub fn in_search(&self, me: &str) -> Option<String> {
+        match self.kind.as_str() {
+            "D" => Some(format!("@{}", self.dm_user.as_ref()?.username)),
+            "G" => {
+                let others = self.display_name.split(',').map(str::trim);
+                let mut people: Vec<&str> = others.filter(|name| *name != me).collect();
+                people.push(me);
+                Some(format!("@{}", people.join(",")))
+            }
+            _ => Some(self.name.clone()),
+        }
+    }
+}
+
 /// A category and its channels, in sidebar order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SidebarSection {
