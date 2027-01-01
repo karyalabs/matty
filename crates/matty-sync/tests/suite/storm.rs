@@ -1059,9 +1059,17 @@ async fn storm(seed: u64) -> Result<(), String> {
     }
     let mut app = launch(&world, &path, &url, "t0");
     // Nobody writes before the first load of a new account has ended.
+    // The app waits up to a minute between its tries, so after some bad luck
+    // the faults stop until it has.
+    let (asked, trouble) = (Instant::now(), lock(&world).trouble);
     while !app.screen.lock().unwrap().loaded {
         tokio::time::sleep(Duration::from_millis(10)).await;
+        if asked.elapsed() > Duration::from_secs(5) && lock(&world).trouble > 0 {
+            lock(&world).trouble = 0;
+            app.sync.send(Command::Reconnect);
+        }
     }
+    lock(&world).trouble = trouble;
     let mut open = "";
     let mut written: Vec<(String, String, Instant)> = Vec::new();
     let mut lost = Vec::new();
