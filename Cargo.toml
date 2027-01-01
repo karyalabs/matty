@@ -89,6 +89,7 @@ matty-model = { path = "crates/matty-model" }
 matty-store = { path = "crates/matty-store" }
 matty-sync = { path = "crates/matty-sync" }
 matty-markdown = { path = "crates/matty-markdown" }
+matty-shrink = { path = "crates/matty-shrink" }
 matty-notify = { path = "crates/matty-notify" }
 matty-app = { path = "crates/matty-app" }
 matty-update = { path = "crates/matty-update" }
@@ -175,12 +176,22 @@ regex-automata = { opt-level = 1 }
 fluent-bundle = { opt-level = 1 }
 fluent-syntax = { opt-level = 1 }
 # Every window test decodes the pictures in the preview's messages.
-image = { opt-level = 1 }
-png = { opt-level = 1 }
+image = { opt-level = 3 }
+png = { opt-level = 3 }
+gif = { opt-level = 3 }
+image-webp = { opt-level = 3 }
 fdeflate = { opt-level = 1 }
 simd-adler32 = { opt-level = 1 }
 crc32fast = { opt-level = 1 }
-fast_image_resize = { opt-level = 1 }
+# Scaling those down: fast_image_resize is compiled partly inside matty-shrink.
+fast_image_resize = { opt-level = 3 }
+matty-shrink = { opt-level = 3 }
+# Drawing the icons and other SVG pictures.
+tiny-skia = { opt-level = 3 }
+tiny-skia-path = { opt-level = 3 }
+resvg = { opt-level = 1 }
+usvg = { opt-level = 1 }
+bytemuck = { opt-level = 3 }
 harfrust = { opt-level = 3 }
 cosmic-text = { opt-level = 3 }
 # Coloring code has a time limit, set for a release build.

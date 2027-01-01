@@ -1013,7 +1013,7 @@ impl MainWindow {
         // their pane is open beside the place, drawer or docked.
         let panel = if self.right_pane_open && !full {
             match self.right_pane.read(cx).content() {
-                Some(RightPaneContent::Mentions(_)) => Some(Panel::Mentions),
+                Some(RightPaneContent::Mentions { .. }) => Some(Panel::Mentions),
                 Some(RightPaneContent::Saved(_)) => Some(Panel::Saved),
                 Some(RightPaneContent::Pinned { .. }) => Some(Panel::Pinned),
                 Some(RightPaneContent::ChannelInfo(_)) => Some(Panel::Info),
