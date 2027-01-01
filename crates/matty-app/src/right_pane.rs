@@ -202,7 +202,7 @@ impl ListedPost {
         match content {
             RightPaneContent::Pinned { posts, .. }
             | RightPaneContent::Saved(posts)
-            | RightPaneContent::Mentions(posts)
+            | RightPaneContent::Mentions { posts, .. }
             | RightPaneContent::Unreads(posts)
             | RightPaneContent::EditHistory(posts) => posts,
             _ => &[],
@@ -629,7 +629,11 @@ pub enum RightPaneContent {
     /// The user's saved posts across channels, newest first.
     Saved(Vec<ListedPost>),
     /// Posts that mention the user, newest first.
-    Mentions(Vec<ListedPost>),
+    Mentions {
+        posts: Vec<ListedPost>,
+        /// Older ones exist, and whether they are being loaded.
+        more: Option<bool>,
+    },
     /// The unread digest (#223): each unread channel's first unread
     /// posts, channel by channel.
     Unreads(Vec<ListedPost>),
@@ -647,7 +651,7 @@ impl RightPaneContent {
         match self {
             Self::Pinned { posts, .. }
             | Self::Saved(posts)
-            | Self::Mentions(posts)
+            | Self::Mentions { posts, .. }
             | Self::Unreads(posts)
             | Self::EditHistory(posts) => Some(posts),
             _ => None,
@@ -658,7 +662,7 @@ impl RightPaneContent {
     pub fn popped_listing(&self) -> Option<PoppedListing> {
         match self {
             Self::Saved(_) => Some(PoppedListing::Saved),
-            Self::Mentions(_) => Some(PoppedListing::Mentions),
+            Self::Mentions { .. } => Some(PoppedListing::Mentions),
             Self::Pinned { .. } => Some(PoppedListing::Pinned),
             Self::ChannelFiles { .. } => Some(PoppedListing::Files),
             Self::Search(model) if !model.query.is_empty() => Some(PoppedListing::Search),
@@ -2762,7 +2766,7 @@ impl RightPaneView {
         if !to_thread && !matches!(content, Some(RightPaneContent::Saved(_))) {
             self.saved_done_tab = false;
         }
-        if !to_thread && !matches!(content, Some(RightPaneContent::Mentions(_))) {
+        if !to_thread && !matches!(content, Some(RightPaneContent::Mentions { .. })) {
             self.mentions_done_tab = false;
             self.mentions_later_tab = false;
         }
@@ -2819,7 +2823,7 @@ impl RightPaneView {
         // Back keep it, another listing empties it.
         let listing_key: Option<SharedString> = match &content {
             Some(RightPaneContent::Saved(_)) => Some("saved".into()),
-            Some(RightPaneContent::Mentions(_)) => Some("mentions".into()),
+            Some(RightPaneContent::Mentions { .. }) => Some("mentions".into()),
             Some(RightPaneContent::Unreads(_)) => Some("unreads".into()),
             Some(RightPaneContent::ChannelFiles { channel_name, .. }) => {
                 Some(format!("files:{channel_name}").into())
@@ -2844,7 +2848,7 @@ impl RightPaneView {
         if let Some(
             RightPaneContent::Saved(posts)
             | RightPaneContent::Pinned { posts, .. }
-            | RightPaneContent::Mentions(posts),
+            | RightPaneContent::Mentions { posts, .. },
         ) = &content
         {
             self.listed_text = posts
@@ -3451,7 +3455,7 @@ impl RightPaneView {
             Some(RightPaneContent::Search(_)) => t!("pane-back-search"),
             Some(RightPaneContent::Saved(_)) => t!("pane-back-saved"),
             Some(RightPaneContent::Pinned { .. }) => t!("pane-back-pinned"),
-            Some(RightPaneContent::Mentions(_)) => t!("pane-back-mentions"),
+            Some(RightPaneContent::Mentions { .. }) => t!("pane-back-mentions"),
             Some(RightPaneContent::ChannelFiles { .. }) => t!("pane-back-files"),
             _ => t!("pane-back"),
         };
@@ -5383,7 +5387,8 @@ impl RightPaneView {
         {
             return Self::load_failure(why.clone(), cx);
         }
-        if items.is_empty() {
+        // Older ones may still match.
+        if items.is_empty() && more.is_none() {
             let (glyph, title, detail) = empty;
             // The server could not be searched: the same words again may do.
             let again = match &self.content {
@@ -6087,7 +6092,7 @@ impl RightPaneView {
     /// Marks every mention on Recent handled, those the filters show
     /// and that are loaded, and asks the window to offer Undo (#1715).
     fn handle_all_mentions(&mut self, cx: &mut Context<Self>) {
-        let Some(RightPaneContent::Mentions(posts)) = &self.content else {
+        let Some(RightPaneContent::Mentions { posts, .. }) = &self.content else {
             return;
         };
         let now = crate::channel::now_ms();
@@ -7876,7 +7881,7 @@ impl Render for RightPaneView {
                         cx,
                     ))
             }
-            Some(RightPaneContent::Mentions(posts)) => {
+            Some(RightPaneContent::Mentions { posts, more }) => {
                 let (done, to_do): (Vec<_>, Vec<_>) = posts
                     .iter()
                     .cloned()
@@ -7933,7 +7938,7 @@ impl Render for RightPaneView {
                         root.child(self.mention_filters(!marking || counts == (0, 0), cx))
                             .child(self.mention_filter_row(handle, cx))
                     })
-                    .child(self.listing("right-pane.mentions", &shown, empty, None, cx))
+                    .child(self.listing("right-pane.mentions", &shown, empty, more, cx))
             }
             Some(RightPaneContent::Unreads(posts)) => {
                 // Typing narrows it, and Mentions keeps to what asks
