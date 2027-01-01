@@ -1423,6 +1423,14 @@ impl PostHost for RightPaneView {
     const EDIT_UPLOADS: &'static str = EDIT_UPLOAD_PREFIX;
     const COMMANDS: crate::slash::Place = crate::slash::Place::Thread;
 
+    fn came_back(&mut self) {
+        // Without an older page, it is the whole thread that failed, which
+        // only its own question brings.
+        if let Some(thread) = self.thread_mut().filter(|thread| thread.older) {
+            thread.failed_older = false;
+        }
+    }
+
     fn posts(&self) -> impl DoubleEndedIterator<Item = &Post> {
         self.open_thread()
             .into_iter()

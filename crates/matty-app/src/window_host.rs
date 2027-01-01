@@ -13,7 +13,7 @@ use gpui_kit::{
     App, ClipboardItem, Context, Entity, Image, KeyDownEvent, SharedString, Task, Window,
 };
 use matty_api::ChannelPatch;
-use matty_model::mentions::note_wide_off;
+use matty_model::mentions::{note_groups_off, note_wide_off};
 use matty_sync::{Command, Request};
 
 use crate::attachments::{AttachmentStatus, Downloads, FileDownload};
@@ -828,6 +828,12 @@ pub(crate) trait WindowHost: Sized + 'static {
             &mut props,
             send.text,
             !live.wide_mentions_off(&send.channel),
+        );
+        note_groups_off(
+            &mut props,
+            send.text,
+            crate::user_groups::UserGroups::read(cx),
+            !live.group_mentions_off(&send.channel),
         );
         live.send(Command::SendPost {
             pending_post_id: pending,

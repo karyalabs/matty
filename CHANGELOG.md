@@ -19,11 +19,14 @@ Fixed, Removed.
 - When two Mattys start with the same damaged cache on a slow disk, the second waits until the first has repaired it. It used to give up after 5 seconds and run without a cache.
 - A message that was deleted while you were offline goes away when you are back. It could stay if it came just before the connection dropped, in a channel that was opening for the first time.
 - The quick switcher no longer lists a channel you have just read as unread.
+- Older messages that could not load because the connection dropped load by themselves once it is back. They waited for a press on "Retry".
+- When the server kept failing while a channel's older and newer messages were both missing, Matty asked for them again without end. Now it stops and offers "Retry".
 - **Next unread** at the end of a channel stays inside a narrow pane when it names a group message with many people. Both of its ends were cut off before.
 - In a form from an integration, a button that opens another form looks like a button again, and shows when the keyboard is on it.
 - In a narrow window, **Settings** explains each choice in full. Longer explanations were cut off after two lines.
 - The title at the start of a group message with many people wraps in a narrow pane. It ran out of it.
 - A long private note, a message shown over the sidebar and the message in **Report message** end in "…" when they are shortened. They stopped in the middle of a word.
+- A mention of a user group from someone who may not use group mentions no longer notifies or highlights, as in Mattermost.
 
 ## [1.8.1] - 2027-01-01
 

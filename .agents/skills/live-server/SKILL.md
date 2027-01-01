@@ -23,10 +23,12 @@ Everything else: `docs/dev-server.md`.
 ```sh
 MATTY_TEST_SERVER=http://localhost:8065 \
   MATTY_TEST_PASSWORD='Password1!' \
-  cargo test --locked -p matty-api -p matty-store -p matty-sync
+  scripts/ci/live-tests
 ```
 
-The phone app has one too: the same variables with `cargo test -p matty-mobile`.
+That is what CI runs: the live tests of `matty-api`, `matty-sync` and the phone app, which
+comes last because it leaves a channel behind. Before a second run,
+`scripts/dev-server reset`, then seed again.
 
 **Without `MATTY_TEST_SERVER` these tests return at once and count as passed.**
 A green run proves nothing about the server unless the variable was set.

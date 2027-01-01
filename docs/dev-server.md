@@ -90,14 +90,14 @@ contain that server's ids.
 
 ## Integration tests
 
-The live suites of `matty-api` and `matty-sync` run against this server when
-`MATTY_TEST_SERVER` is set, and return at once otherwise:
+The live tests of `matty-api`, `matty-sync` and `matty-mobile` run against this
+server when `MATTY_TEST_SERVER` is set, and return at once otherwise:
 
 ```sh
 scripts/dev-server up && scripts/seed.py
 python3 scripts/prepare-gpui.py   # Cargo fails without it
 MATTY_TEST_SERVER=http://localhost:8065 MATTY_TEST_PASSWORD='Password1!' \
-    cargo test -p matty-api -p matty-store -p matty-sync
+    scripts/ci/live-tests
 ```
 
 The sync engine's suite is `crates/matty-sync/tests/integration/`. Each test
