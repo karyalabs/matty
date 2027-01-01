@@ -99,12 +99,18 @@ fn group() -> SharedString {
     t!("switcher-group-people")
 }
 
-/// "Looking for people…", which can't be picked.
-pub(super) fn looking() -> CommandItem {
-    CommandItem::new(LOOKING, t!("switcher-looking"))
-        .group(group())
-        .icon(gpui_icons::LucideIcon::Users)
-        .disabled(true)
+/// "Looking for people…", which can't be picked. After a "~" it is channels
+/// that are looked for.
+pub(super) fn looking(query: &str) -> CommandItem {
+    let item = if query.starts_with(['~', '#']) {
+        CommandItem::new(LOOKING, t!("switcher-looking-channels"))
+            .icon(gpui_icons::LucideIcon::Hash)
+    } else {
+        CommandItem::new(LOOKING, t!("switcher-looking"))
+            .group(group())
+            .icon(gpui_icons::LucideIcon::Users)
+    };
+    item.disabled(true)
 }
 
 /// Where the people found go in `items`, the places for what is typed: after
