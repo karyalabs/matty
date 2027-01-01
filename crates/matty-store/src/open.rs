@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use matty_model::sidebar::{TeamWithUnreads, UnreadMode};
 use rusqlite::config::DbConfig;
-use rusqlite::{Connection, Transaction, TransactionBehavior};
+use rusqlite::{Connection, OpenFlags, OptionalExtension as _, Transaction, TransactionBehavior};
 
 use crate::Result;
 use crate::migrations::{LATEST_VERSION, migrate_to};
@@ -22,6 +22,8 @@ pub const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 pub struct Store {
     conn: Connection,
     sidebars: RefCell<SidebarCache>,
+    /// Where it was opened; `None` in memory.
+    path: Option<PathBuf>,
 }
 
 impl Store {
@@ -31,7 +33,8 @@ impl Store {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let store = Self::setup(Connection::open(path)?, LATEST_VERSION)?;
+        let mut store = Self::setup(Connection::open(path)?, LATEST_VERSION)?;
+        store.path = Some(path.to_owned());
         // Tidying up only: the store opens whatever comes of it.
         crate::outbox::drop_stray_copies(&store.conn, path, crate::outbox::STRAY_AFTER).ok();
         Ok(store)
@@ -69,7 +72,18 @@ impl Store {
     /// once, so the file is opened, judged and replaced under a lock that
     /// other processes see ([`RebuildLock`]): the one that waited finds the
     /// new database. Where the lock cannot be had, nothing is moved.
+    ///
+    /// Opening does not read every page. One that an earlier run found
+    /// damaged on its way ([`Store::note_damage`]) is read whole here, and
+    /// begun again only if that finds damage too.
     pub fn open_or_rebuild(path: &Path) -> Result<(Self, Option<Rebuilt>)> {
+        let opened = Self::open_and_mend(path);
+        // What was met here is dealt with.
+        crate::take_damage_seen();
+        opened
+    }
+
+    fn open_and_mend(path: &Path) -> Result<(Self, Option<Rebuilt>)> {
         // From before the first look: a connection that has the damaged
         // file open while another Matty moves it aside goes on to write the
         // new database's `-wal` file into the copy.
@@ -84,11 +98,26 @@ impl Store {
         if lock.is_some() {
             finish_rebuild(path)?;
         }
+        // Asked before this opens it: another Matty that has the file open
+        // would go on to write what is typed there into the copy.
+        let suspect = lock.is_some() && suspected(path).exists() && nobody_has_open(path);
         let opened = Self::open(path).and_then(|store| {
             probe(&store.conn)?;
             Ok(store)
         });
         let damage = match opened {
+            Ok(store) if suspect => match read_whole(&store.conn) {
+                Ok(Some(why)) => {
+                    drop(store);
+                    return Self::rebuild_open(path, why);
+                }
+                Ok(None) => {
+                    gone(std::fs::remove_file(suspected(path)))?;
+                    return Ok((store, None));
+                }
+                // Not known, then: looked at again the next time.
+                Err(_) => return Ok((store, None)),
+            },
             Ok(store) => return Ok((store, None)),
             Err(error) if error.is_damaged() && lock.is_some() => error,
             Err(error) => return Err(error),
@@ -102,16 +131,65 @@ impl Store {
         let Ok(kept_as) = move_aside(path) else {
             return Err(damage);
         };
+        Self::open_rebuilt(path, damage.to_string(), kept_as, carried)
+    }
+
+    /// Begins again a database that opens, and in which only some pages are
+    /// damaged (`why`). It is still good for most things, so it is used as
+    /// it is when it cannot be replaced, or when another Matty came to it in
+    /// the meantime. The next start tries again.
+    fn rebuild_open(path: &Path, why: String) -> Result<(Self, Option<Rebuilt>)> {
+        let before = written(path);
+        let carried = Self::rebuild_beside(path);
+        let as_it_was = || before == written(path) && nobody_has_open(path);
+        if let Ok(carried) = carried
+            && as_it_was()
+            && let Ok(kept_as) = move_aside(path)
+        {
+            return Self::open_rebuilt(path, why, kept_as, carried);
+        }
+        // Should the database ever go, this must not take its place.
+        for suffix in SQLITE_FILES {
+            let _ = std::fs::remove_file(with_suffix(&rebuilding(path), suffix));
+        }
+        Ok((Self::open(path)?, None))
+    }
+
+    /// Opens the database that took the place of the one now at `kept_as`.
+    fn open_rebuilt(
+        path: &Path,
+        why: String,
+        kept_as: PathBuf,
+        carried: Carried,
+    ) -> Result<(Self, Option<Rebuilt>)> {
         finish_rebuild(path)?;
-        let store = Self::open(path)?;
+        gone(std::fs::remove_file(suspected(path)))?;
         let rebuilt = Rebuilt {
-            why: damage.to_string(),
+            why,
             kept_as,
             sends: carried.sends,
             drafts: carried.drafts,
             marks: carried.marks,
         };
-        Ok((store, Some(rebuilt)))
+        Ok((Self::open(path)?, Some(rebuilt)))
+    }
+
+    /// Leaves a mark beside the database when something on this thread met
+    /// damage in it since this was last asked, so that the next
+    /// [`Store::open_or_rebuild`] reads it whole. Whether the mark is new.
+    pub fn note_damage(&self) -> Result<bool> {
+        if !crate::take_damage_seen() {
+            return Ok(false);
+        }
+        let Some(path) = &self.path else {
+            return Ok(false);
+        };
+        let mark = suspected(path);
+        if mark.exists() {
+            return Ok(false);
+        }
+        std::fs::write(mark, [])?;
+        Ok(true)
     }
 
     /// A private database in memory, for tests.
@@ -167,7 +245,11 @@ impl Store {
         // compiled again for the next post.
         conn.set_prepared_statement_cache_capacity(128);
         let sidebars = RefCell::new(SidebarCache::new(&mut conn)?);
-        Ok(Self { conn, sidebars })
+        Ok(Self {
+            conn,
+            sidebars,
+            path: None,
+        })
     }
 
     /// The underlying connection.
@@ -284,6 +366,72 @@ fn probe(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Reads every page of every table and index, which takes seconds for a large
+/// cache, and says what is wrong with the first that is damaged. The search
+/// index does not count, as in [`probe`]: it is taken off when nothing else is
+/// wrong, and the engine builds it again.
+fn read_whole(conn: &Connection) -> Result<Option<String>> {
+    let first = |check: &str| match conn.query_row(check, [], |row| row.get::<_, String>(0)) {
+        Ok(said) if said == "ok" => Ok(None),
+        Ok(said) => Ok(Some(said)),
+        Err(error) => {
+            let error = crate::StoreError::from(error);
+            if error.is_damaged() {
+                Ok(Some(error.to_string()))
+            } else {
+                Err(error)
+            }
+        }
+    };
+    let Some(wrong) = first("PRAGMA integrity_check(1)")? else {
+        return Ok(None);
+    };
+    // The list of free pages comes first, and belongs to no table.
+    if wrong.contains("freelist") {
+        return Ok(Some(wrong));
+    }
+    let tables: Vec<String> = conn
+        .prepare(
+            "SELECT name FROM sqlite_schema
+             WHERE type = 'table' AND rootpage > 0
+                 AND name NOT LIKE 'posts~_search%' ESCAPE '~'",
+        )?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for table in tables {
+        let name = table.replace('"', "\"\"");
+        if let Some(wrong) = first(&format!("PRAGMA integrity_check(\"{name}\")"))? {
+            return Ok(Some(format!("{table}: {wrong}")));
+        }
+    }
+    crate::search_index::remove(conn)?;
+    Ok(None)
+}
+
+/// Whether no connection, here or in another process, has the database at
+/// `path` open: one in WAL mode keeps a lock on the file while it does. Asking
+/// writes nothing to the database or its `-wal` file.
+fn nobody_has_open(path: &Path) -> bool {
+    let ask = || -> rusqlite::Result<()> {
+        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        conn.busy_timeout(Duration::ZERO)?;
+        conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
+        conn.query_row("PRAGMA locking_mode = EXCLUSIVE", [], |_| Ok(()))?;
+        conn.query_row("SELECT count(*) FROM sqlite_schema", [], |_| Ok(()))
+    };
+    ask().is_ok()
+}
+
+/// How long the database at `path` and its `-wal` file are and when they were
+/// written, to see whether anyone did since.
+fn written(path: &Path) -> [Option<(u64, std::time::SystemTime)>; 2] {
+    ["", "-wal"].map(|suffix| {
+        let file = std::fs::metadata(with_suffix(path, suffix)).ok()?;
+        // An empty one comes and goes with each look.
+        (file.len() > 0).then_some((file.len(), file.modified().ok()?))
+    })
+}
+
 /// What [`Store::open_or_rebuild`] did about a damaged file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rebuilt {
@@ -328,6 +476,11 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
 /// Where the database that takes a damaged one's place is made.
 fn rebuilding(database: &Path) -> PathBuf {
     with_suffix(database, ".rebuilding")
+}
+
+/// The mark of [`Store::note_damage`].
+fn suspected(database: &Path) -> PathBuf {
+    with_suffix(database, ".suspect")
 }
 
 /// Moves a finished new database into the place the damaged one left. That
@@ -496,13 +649,20 @@ fn salvage(conn: &Connection, aside: &Path) -> Carried {
     {
         return carried;
     }
-    if let Ok(sends) = copy_rows(conn, "outbox", "1 ORDER BY seq") {
+    let sends = copy_readable(conn, "outbox", "1");
+    if sends > 0 {
         carried.sends = sends;
-        // Each one's row in the channel.
-        let shown = "id IN (SELECT pending_post_id FROM damaged.outbox)";
-        let _ = copy_rows(conn, "posts", shown);
+        // Each one's row in the channel. By itself when one is on a damaged
+        // page.
+        let sent = "SELECT pending_post_id FROM main.outbox";
+        if copy_rows(conn, "posts", &format!("id IN ({sent})")).is_err() {
+            for row in 0..sends {
+                let one = format!("id = ({sent} ORDER BY seq LIMIT 1 OFFSET {row})");
+                let _ = copy_rows(conn, "posts", &one);
+            }
+        }
     }
-    carried.drafts = copy_rows(conn, "drafts", "1").unwrap_or(0);
+    carried.drafts = copy_readable(conn, "drafts", "1");
     let delete = crate::outbox::DELETE_PREFIX;
     let marks = format!(
         "substr(key, 1, {}) = {} OR substr(key, 1, {}) = {}",
@@ -511,7 +671,7 @@ fn salvage(conn: &Connection, aside: &Path) -> Carried {
         delete.len(),
         quoted(delete)
     );
-    carried.marks = copy_rows(conn, "sync_cursors", &marks).unwrap_or(0);
+    carried.marks = copy_readable(conn, "sync_cursors", &marks);
     let _ = conn.execute("DETACH DATABASE damaged", []);
     // A file SQLite made to read the `-wal` file, not part of the copy. One
     // that was there may be in use.
@@ -519,6 +679,53 @@ fn salvage(conn: &Connection, aside: &Path) -> Carried {
         let _ = std::fs::remove_file(index);
     }
     carried
+}
+
+/// The most rows [`copy_readable`] asks for one by one where it cannot tell
+/// which there are.
+const ROWS_TRIED: usize = 20_000;
+
+/// [`copy_rows`], and when a page of the table is damaged, every row that can
+/// still be read: from the first up to the damage, from the last down to it,
+/// and whatever answers in between.
+fn copy_readable(conn: &Connection, table: &str, filter: &str) -> usize {
+    if let Ok(copied) = copy_rows(conn, table, &format!("({filter}) ORDER BY rowid")) {
+        return copied;
+    }
+    let mut copied = 0;
+    let mut copy = |row: i64| {
+        copied += copy_rows(conn, table, &format!("rowid = {row} AND ({filter})")).unwrap_or(0);
+    };
+    let next = |from: i64, down: bool| -> rusqlite::Result<Option<i64>> {
+        let (than, order) = if down { ("<", "DESC") } else { (">", "ASC") };
+        let ask = format!(
+            "SELECT rowid FROM damaged.{table} NOT INDEXED
+             WHERE rowid {than} ?1 ORDER BY rowid {order} LIMIT 1"
+        );
+        conn.query_row(&ask, [from], |row| row.get(0)).optional()
+    };
+    let (mut first, mut last) = (0, i64::MAX);
+    loop {
+        match next(first, false) {
+            Ok(Some(row)) => {
+                copy(row);
+                first = row;
+            }
+            // That was all: only what is beside the rows was damaged.
+            Ok(None) => return copied,
+            Err(_) => break,
+        }
+    }
+    while let Ok(Some(row)) = next(last, true)
+        && row > first
+    {
+        copy(row);
+        last = row;
+    }
+    for row in (first..last).skip(1).take(ROWS_TRIED) {
+        copy(row);
+    }
+    copied
 }
 
 /// Copies the rows of `damaged.<table>` that match `filter` into `table`,
@@ -616,6 +823,7 @@ pub fn forget(database: &Path, media: Option<&Path>) -> std::io::Result<()> {
         }
     }
     note(std::fs::remove_file(RebuildLock::path(database)));
+    note(std::fs::remove_file(suspected(database)));
     if let Some(media) = media {
         note(std::fs::remove_dir_all(media));
     }

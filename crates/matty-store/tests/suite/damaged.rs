@@ -90,8 +90,8 @@ fn with_unsent(path: &Path) {
     posts::set_cursor(store.conn(), "since:c1", "5").unwrap();
 }
 
-/// Overwrites the page where `item`, a table or an index, begins.
-fn spoil(path: &Path, item: &str) {
+/// The page where `item`, a table or an index, begins, from 0.
+fn root_page(path: &Path, item: &str) -> usize {
     let conn = rusqlite::Connection::open(path).unwrap();
     let root: isize = conn
         .query_row(
@@ -100,13 +100,20 @@ fn spoil(path: &Path, item: &str) {
             |row| row.get(0),
         )
         .unwrap();
+    root.cast_unsigned() - 1
+}
+
+/// Overwrites the page where `item`, a table or an index, begins.
+fn spoil(path: &Path, item: &str) {
+    let root = root_page(path, item);
+    let conn = rusqlite::Connection::open(path).unwrap();
     let page: isize = conn
         .query_row("PRAGMA page_size", [], |row| row.get(0))
         .unwrap();
     drop(conn);
-    let (root, page) = (root.cast_unsigned(), page.cast_unsigned());
+    let page = page.cast_unsigned();
     let mut bytes = std::fs::read(path).unwrap();
-    bytes[(root - 1) * page..root * page].fill(0xA5);
+    bytes[root * page..(root + 1) * page].fill(0xA5);
     std::fs::write(path, bytes).unwrap();
 }
 
@@ -708,4 +715,239 @@ fn a_lock_that_is_never_let_go_does_not_keep_a_database_shut() {
     let (_store, rebuilt) = Store::open_or_rebuild(&path).unwrap();
     assert_eq!(rebuilt, None);
     drop(held);
+}
+
+/// Leaves the mark that an engine leaves when it meets damage.
+fn suspect(path: &Path) -> PathBuf {
+    let mark = PathBuf::from(format!("{}.suspect", path.display()));
+    std::fs::write(&mark, []).unwrap();
+    mark
+}
+
+/// A cache of a few hundred pages: many posts, some of them long, and enough
+/// sends, drafts and marks that each kind is on several pages.
+fn large(path: &Path) {
+    let mut store = Store::open(path).unwrap();
+    let tx = store.write().unwrap();
+    let long = |n: i64| {
+        format!(
+            "{n} {}",
+            "word ".repeat(if n % 50 == 0 { 2000 } else { 40 })
+        )
+    };
+    let made = (0..1000).map(|n| matty_api::models::Post {
+        id: format!("p{n}"),
+        channel_id: format!("c{}", n % 7),
+        message: long(n),
+        create_at: n,
+        ..Default::default()
+    });
+    posts::insert_posts(&tx, &made.collect::<Vec<_>>()).unwrap();
+    for n in 0..60 {
+        let outgoing = Outgoing {
+            pending_post_id: format!("me:{n}"),
+            channel_id: "c1".into(),
+            message: long(n),
+            created_at: n,
+            ..Outgoing::default()
+        };
+        outbox::push(&tx, &outgoing).unwrap();
+        let draft = Draft {
+            channel_id: format!("c{n}"),
+            message: long(n),
+            ..Draft::default()
+        };
+        posts::upsert_draft(&tx, &draft).unwrap();
+        posts::set_cursor(&tx, &format!("since:c{n}"), "5").unwrap();
+        unsent::keep(&tx, unsent::Read::Channel, &format!("c{n}"), n).unwrap();
+    }
+    tx.commit().unwrap();
+}
+
+fn spoil_page(whole: &[u8], page: usize, path: &Path) {
+    let mut bytes = whole.to_vec();
+    bytes[page * 4096..(page + 1) * 4096].fill(0xA5);
+    std::fs::write(path, bytes).unwrap();
+}
+
+/// Whichever page is damaged, a cache with the mark opens whole again, and all
+/// that was typed comes along except what is on that very page. Two kinds of
+/// page lead to others, and without one SQLite reads nothing of them, here as
+/// little as before: the few that say which tables there are, and the first
+/// of a table. What they led to is still in the copy.
+#[test]
+fn a_bad_page_anywhere_is_healed_and_costs_only_what_is_on_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("account.sqlite");
+    large(&path);
+    let whole = std::fs::read(&path).unwrap();
+    let pages = whole.len() / 4096;
+    assert!(pages > 200, "{pages}");
+    let roots: Vec<usize> = ["outbox", "drafts", "sync_cursors"]
+        .map(|table| root_page(&path, table))
+        .to_vec();
+    // In four parts at once, each on a file of its own.
+    let part = |part: usize| {
+        let path = dir.path().join(format!("{part}.sqlite"));
+        let (mut found_by_mark, mut of_schema, mut lost) = (0, 0, [0; 3]);
+        for page in (part..pages).step_by(4) {
+            spoil_page(&whole, page, &path);
+            let unmarked =
+                Store::open_or_rebuild(&path).is_ok_and(|(_, rebuilt)| rebuilt.is_none());
+            found_by_mark += usize::from(unmarked);
+            let _ = matty_store::forget(&path, None);
+            spoil_page(&whole, page, &path);
+            let mark = suspect(&path);
+            let (store, rebuilt) = Store::open_or_rebuild(&path).unwrap();
+            let rebuilt = rebuilt.unwrap_or_else(|| panic!("page {page} was not found"));
+            assert!(!mark.exists());
+            let schema = "SELECT count(*) FROM sqlite_schema";
+            if rusqlite::Connection::open(&rebuilt.kept_as)
+                .unwrap()
+                .query_row(schema, [], |_| Ok(()))
+                .is_err()
+            {
+                of_schema += 1;
+            } else {
+                let left = [rebuilt.sends, rebuilt.drafts, rebuilt.marks];
+                let gone = left.map(|left| 60 - left);
+                let most = if roots.contains(&page) { 60 } else { 35 };
+                assert!(gone.iter().sum::<usize>() <= most, "page {page}: {gone:?}");
+                assert!(gone.iter().filter(|gone| **gone > 0).count() <= 1);
+                for (lost, gone) in lost.iter_mut().zip(gone) {
+                    *lost += usize::from(gone > 0);
+                }
+            }
+            assert_eq!(count(store.conn(), "outbox"), rebuilt.sends as i64);
+            drop(store);
+            matty_store::forget(&path, None).unwrap();
+        }
+        (found_by_mark, of_schema, lost)
+    };
+    let parts = std::thread::scope(|scope| {
+        let parts = [0, 1, 2, 3].map(|n| {
+            scope.spawn({
+                let part = &part;
+                move || part(n)
+            })
+        });
+        parts.map(|part| part.join().unwrap())
+    });
+    let found_by_mark: usize = parts.iter().map(|part| part.0).sum();
+    let of_schema: usize = parts.iter().map(|part| part.1).sum();
+    let lost: usize = parts.iter().flat_map(|part| part.2).sum();
+    assert!(found_by_mark > 100, "{found_by_mark}");
+    assert!(of_schema < 15, "{of_schema}");
+    // Only the pages of the three tables themselves cost anything.
+    assert!(lost < pages / 4, "{lost}");
+}
+
+#[test]
+fn a_cache_that_was_only_suspected_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("account.sqlite");
+    large(&path);
+    let store = Store::open(&path).unwrap();
+    search_index::build(store.conn()).unwrap();
+    drop(store);
+    let mark = suspect(&path);
+    let (store, rebuilt) = Store::open_or_rebuild(&path).unwrap();
+    assert_eq!(rebuilt, None);
+    assert!(!mark.exists());
+    assert_eq!(count(store.conn(), "posts"), 1000);
+    assert!(search_index::exists(store.conn()).unwrap());
+    drop(store);
+
+    // Damage in the search index alone costs the index.
+    spoil(&path, "posts_search_data");
+    suspect(&path);
+    let (store, rebuilt) = Store::open_or_rebuild(&path).unwrap();
+    assert_eq!(rebuilt, None);
+    assert_eq!(count(store.conn(), "posts"), 1000);
+    assert!(!search_index::exists(store.conn()).unwrap());
+}
+
+/// The list of free pages belongs to no table, and every write may need it.
+#[test]
+fn a_damaged_list_of_free_pages_is_healed() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("account.sqlite");
+    large(&path);
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch("DELETE FROM posts").unwrap();
+    drop(conn);
+    let whole = std::fs::read(&path).unwrap();
+    let first = u32::from_be_bytes(whole[32..36].try_into().unwrap());
+    assert!(first > 0);
+    spoil_page(&whole, first as usize - 1, &path);
+    suspect(&path);
+    let rebuilt = Store::open_or_rebuild(&path).unwrap().1.unwrap();
+    assert_eq!((rebuilt.sends, rebuilt.drafts, rebuilt.marks), (60, 60, 60));
+}
+
+/// A page of posts that [`Store::open_or_rebuild`] finds only with the mark.
+fn with_a_bad_page_of_posts(path: &Path) {
+    large(path);
+    let whole = std::fs::read(path).unwrap();
+    let page = whole
+        .chunks(4096)
+        .position(|page| page.windows(8).any(|part| part == b"777 word"))
+        .unwrap();
+    spoil_page(&whole, page, path);
+}
+
+/// Another Matty goes on writing to the file it has open.
+#[test]
+fn a_damaged_cache_that_is_in_use_is_not_moved() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("account.sqlite");
+    with_a_bad_page_of_posts(&path);
+    let other = Store::open(&path).unwrap();
+    let mark = suspect(&path);
+    let (store, rebuilt) = Store::open_or_rebuild(&path).unwrap();
+    assert_eq!(rebuilt, None);
+    assert!(mark.exists(), "for the next start");
+    posts::set_cursor(other.conn(), "unsent_x", "v").unwrap();
+    drop((store, other));
+    let (_, rebuilt) = Store::open_or_rebuild(&path).unwrap();
+    assert_eq!(rebuilt.unwrap().marks, 61);
+}
+
+/// What opens is still good for most things.
+#[test]
+fn a_damaged_cache_that_cannot_be_replaced_is_used_as_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("account.sqlite");
+    with_a_bad_page_of_posts(&path);
+    let mark = suspect(&path);
+    let in_the_way = PathBuf::from(format!("{}.rebuilding-journal", path.display()));
+    std::fs::create_dir(&in_the_way).unwrap();
+    std::fs::write(in_the_way.join("file"), []).unwrap();
+    let (store, rebuilt) = Store::open_or_rebuild(&path).unwrap();
+    assert_eq!(rebuilt, None);
+    assert!(mark.exists());
+    assert_eq!(outbox::for_channel(store.conn(), "c1").unwrap().len(), 60);
+}
+
+/// Any read or write that meets the damage leaves the mark, once.
+#[test]
+fn damage_met_while_running_is_healed_at_the_next_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("account.sqlite");
+    with_a_bad_page_of_posts(&path);
+    let (store, rebuilt) = Store::open_or_rebuild(&path).unwrap();
+    assert_eq!(rebuilt, None);
+    assert!(!store.note_damage().unwrap());
+    let read = (0..1000).any(|n| posts::post(store.conn(), &format!("p{n}")).is_err());
+    assert!(read);
+    assert!(store.note_damage().unwrap());
+    assert!(!store.note_damage().unwrap());
+    drop(store);
+    let (store, rebuilt) = Store::open_or_rebuild(&path).unwrap();
+    let rebuilt = rebuilt.unwrap();
+    assert_eq!((rebuilt.sends, rebuilt.drafts, rebuilt.marks), (60, 60, 60));
+    // Reading the damaged file did not count against the new one.
+    assert!(!store.note_damage().unwrap());
+    drop(store);
+    assert_eq!(Store::open_or_rebuild(&path).unwrap().1, None);
 }

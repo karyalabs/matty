@@ -26,6 +26,7 @@ Fixed, Removed.
 - A page copied from the browser works as the server address, such as the `/login` page you get when you are signed out. Matty said that it was not a Mattermost server.
 - A message, reply or edit that was sent at the moment the connection dropped could stay missing. It now comes when the connection is back.
 - After signing in, the badges on Threads and on your teams count the mentions in all your unread threads. Those in threads further down the list, and in teams you had not opened yet, were left out.
+- Damage in the middle of the cache file, as after a power cut or on a failing disk, no longer keeps some channels from loading at every start. Matty notices it, and at the next start begins a new cache with your unsent messages and drafts.
 
 ## [1.8.0] - 2027-01-01
 
