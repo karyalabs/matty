@@ -23,7 +23,7 @@ use gpui_kit::{
     IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window, div,
     prelude::FluentBuilder as _,
 };
-use matty_api::models::{DialogElement, OpenDialogRequest, SubmitDialogResponse};
+use matty_api::models::{Dialog, DialogElement, OpenDialogRequest, SubmitDialogResponse};
 use matty_model::dialogs::{self, Problem};
 pub use matty_model::dialogs::{FieldValue, default_choices, problem, submitted};
 use serde_json::Value;
@@ -508,6 +508,67 @@ impl Shown {
         }
         self.errors = errors;
     }
+
+    /// Shows what the integration found wrong.
+    fn refused(&mut self, answer: SubmitDialogResponse) {
+        let errors = answer.errors.into_iter();
+        self.set_errors(errors.map(|(name, error)| (name, error.into())).collect());
+        self.error = (!answer.error.is_empty()).then(|| crate::offline::reason(&answer.error));
+    }
+
+    /// `form`, which the integration answered with.
+    fn next(&self, form: &Dialog) -> Arc<OpenDialogRequest> {
+        Arc::new(OpenDialogRequest {
+            trigger_id: String::new(),
+            url: self.request.url.clone(),
+            dialog: form.clone(),
+        })
+    }
+
+    /// What is in the fields, by their names.
+    fn step(&self, cx: &App) -> impl Iterator<Item = (String, Value)> {
+        (self.fields.iter()).map(|field| (field.element.name.clone(), field.submitted(cx)))
+    }
+
+    /// Its integration is to get `submission`.
+    fn message(&self, submission: HashMap<String, Value>) -> DialogSubmit {
+        let dialog = &self.request.dialog;
+        DialogSubmit {
+            number: self.number,
+            url: self.request.url.clone(),
+            callback_id: dialog.callback_id.clone(),
+            state: dialog.state.clone(),
+            submission,
+            cancelled: false,
+            refresh: false,
+        }
+    }
+
+    /// Sends the values so far to the dialog's `source_url`, for the form
+    /// again, and answers whether it could. `changed` is the field that asks.
+    fn ask_again(
+        &mut self,
+        why: Waits,
+        changed: Option<&str>,
+        cx: &mut Context<InteractiveDialogView>,
+    ) -> bool {
+        let url = self.request.dialog.source_url.clone();
+        if url.is_empty() || self.waits.is_some() {
+            return false;
+        }
+        let mut submission = self.carried.clone();
+        submission.extend(self.step(cx));
+        if let Some(name) = changed {
+            submission.insert("selected_field".to_owned(), Value::String(name.to_owned()));
+        }
+        cx.emit(InteractiveDialogEvent::Submit(DialogSubmit {
+            url,
+            refresh: true,
+            ..self.message(submission)
+        }));
+        self.waits = Some(why);
+        true
+    }
 }
 
 impl EventEmitter<InteractiveDialogEvent> for InteractiveDialogView {}
@@ -696,11 +757,7 @@ impl InteractiveDialogView {
                     opener: shown.opener.take(),
                     entered_first: waited == Some(Waits::Returned),
                 };
-                let request = Arc::new(OpenDialogRequest {
-                    trigger_id: String::new(),
-                    url: shown.request.url.clone(),
-                    dialog: form.clone(),
-                });
+                let request = shown.next(form);
                 // The field the user is in keeps the focus.
                 let focused = before.fields.iter().find(|field| {
                     (field.focus_handle(cx)).is_some_and(|focus| focus.contains_focused(window, cx))
@@ -710,21 +767,14 @@ impl InteractiveDialogView {
                 self.focus_first = false;
                 self.renumbered(number);
             } else if !answer.accepted() {
-                let errors = answer.errors.into_iter();
-                shown.set_errors(errors.map(|(name, error)| (name, error.into())).collect());
-                shown.error =
-                    (!answer.error.is_empty()).then(|| crate::offline::reason(&answer.error));
+                shown.refused(answer);
             }
         } else if let Some(form) = answer.next_form() {
             // A multi-step dialog (Mattermost 11): the next step goes to the
             // same integration, with this step's values sent along again.
             let mut carried = std::mem::take(&mut shown.carried);
             carried.extend(std::mem::take(&mut shown.sent));
-            let request = Arc::new(OpenDialogRequest {
-                trigger_id: String::new(),
-                url: shown.request.url.clone(),
-                dialog: form.clone(),
-            });
+            let request = shown.next(form);
             let before = Before {
                 carried,
                 ..Before::default()
@@ -737,9 +787,7 @@ impl InteractiveDialogView {
                 self.handle.close(window, cx);
             }
         } else {
-            let errors = answer.errors.into_iter();
-            shown.set_errors(errors.map(|(name, error)| (name, error.into())).collect());
-            shown.error = (!answer.error.is_empty()).then(|| crate::offline::reason(&answer.error));
+            shown.refused(answer);
             self.focus_invalid = true;
         }
         self.open_early(|| sources, window, cx);
@@ -768,29 +816,16 @@ impl InteractiveDialogView {
                     .map(|problem| (field.element.name.clone(), problem_text(problem)))
             })
             .collect();
-        let step: HashMap<String, Value> = shown
-            .fields
-            .iter()
-            .map(|field| (field.element.name.clone(), field.submitted(cx)))
-            .collect();
-        let mut submission = shown.carried.clone();
-        submission.extend(step.clone());
+        let step: HashMap<String, Value> = shown.step(cx).collect();
         shown.error = None;
         shown.set_errors(errors);
         self.focus_invalid = !shown.errors.is_empty();
         if shown.errors.is_empty() {
             shown.waits = Some(Waits::Sent);
             shown.sent = step;
-            let dialog = &shown.request.dialog;
-            cx.emit(InteractiveDialogEvent::Submit(DialogSubmit {
-                number: shown.number,
-                url: shown.request.url.clone(),
-                callback_id: dialog.callback_id.clone(),
-                state: dialog.state.clone(),
-                submission,
-                cancelled: false,
-                refresh: false,
-            }));
+            let mut submission = shown.carried.clone();
+            submission.extend(shown.sent.clone());
+            cx.emit(InteractiveDialogEvent::Submit(shown.message(submission)));
         }
         cx.notify();
     }
@@ -801,16 +836,10 @@ impl InteractiveDialogView {
         let Some(shown) = self.shown.take() else {
             return;
         };
-        let dialog = &shown.request.dialog;
-        if dialog.notify_on_cancel {
+        if shown.request.dialog.notify_on_cancel {
             cx.emit(InteractiveDialogEvent::Submit(DialogSubmit {
-                number: shown.number,
-                url: shown.request.url.clone(),
-                callback_id: dialog.callback_id.clone(),
-                state: dialog.state.clone(),
-                submission: HashMap::new(),
                 cancelled: true,
-                refresh: false,
+                ..shown.message(HashMap::new())
             }));
         }
         cx.notify();
@@ -1035,40 +1064,15 @@ impl InteractiveDialogView {
     /// as `selected_field`, at the dialog's `source_url`, and may answer
     /// with a new form.
     fn field_changed(&mut self, name: &str, cx: &mut Context<Self>) {
-        let Some(shown) = self.shown.as_ref() else {
+        let Some(shown) = self.shown.as_mut() else {
             return;
         };
-        let dialog = &shown.request.dialog;
-        let refresh = shown
-            .fields
-            .iter()
-            .any(|field| field.element.name == name && field.element.refresh);
-        if !refresh || dialog.source_url.is_empty() || shown.waits.is_some() {
-            return;
-        }
-        let mut submission = shown.carried.clone();
-        submission.extend(
-            shown
-                .fields
-                .iter()
-                .map(|field| (field.element.name.clone(), field.submitted(cx))),
-        );
-        submission.insert("selected_field".to_owned(), Value::String(name.to_owned()));
-        let submit = DialogSubmit {
-            number: shown.number,
-            url: dialog.source_url.clone(),
-            callback_id: dialog.callback_id.clone(),
-            state: dialog.state.clone(),
-            submission,
-            cancelled: false,
-            refresh: true,
-        };
-        if let Some(shown) = self.shown.as_mut() {
-            shown.waits = Some(Waits::Changed);
+        let refresh =
+            (shown.fields.iter()).any(|field| field.element.name == name && field.element.refresh);
+        if refresh && shown.ask_again(Waits::Changed, Some(name), cx) {
             shown.error = None;
+            cx.notify();
         }
-        cx.emit(InteractiveDialogEvent::Submit(submit));
-        cx.notify();
     }
 
     fn field_named(&mut self, name: &str) -> Option<&mut DialogField> {

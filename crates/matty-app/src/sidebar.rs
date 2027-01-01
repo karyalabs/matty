@@ -20,7 +20,8 @@ use matty_sync::Command;
 
 use crate::menu_commands;
 use crate::style::{
-    self, Palette, TypeStyleExt as _, glyph, id, metrics, outline_sm, primary_sm, scaled,
+    self, MiddleClick as _, Palette, TypeStyleExt as _, glyph, id, metrics, outline_sm, primary_sm,
+    scaled,
 };
 use crate::t;
 use crate::ui::theme::locale::DirectionalStyled as _;
@@ -2541,15 +2542,8 @@ impl SidebarView {
         // No card pops up over the rows while a sidebar menu is open or a
         // row is being dragged (spec §2.5).
         let busy = {
-            let menus = [self.menu.clone(), self.row_menu.clone()];
-            let switcher = self.switcher.clone();
-            move |_: &Window, cx: &App| {
-                cx.has_active_drag()
-                    || menus.iter().any(|menu| menu.read(cx).is_open())
-                    || switcher
-                        .as_ref()
-                        .is_some_and(|switcher| switcher.read(cx).menu_open(cx))
-            }
+            let view = cx.entity().downgrade();
+            move |_: &Window, cx: &App| view.upgrade().is_some_and(|view| view.read(cx).busy(cx))
         };
         crate::ui::popover::hover_popover(element_id("sidebar.peek", &id), row.name.clone())
             .passive()
@@ -3061,7 +3055,6 @@ impl SidebarView {
         }
         let menu_id = row.id.clone();
         let context_id = row.id.clone();
-        let pop_out_id = row.id.clone();
         // The Menu key or Shift+F10 on the focused row opens its menu.
         let place = std::rc::Rc::new(std::cell::Cell::new(gpui_kit::Bounds::default()));
         let (painted_at, key_id) = (place.clone(), row.id.clone());
@@ -3106,23 +3099,12 @@ impl SidebarView {
                 }),
             )
             // A middle click opens the channel in its own window, as it
-            // opens a link in a new tab in a browser. Stopping it here keeps
-            // Linux from also pasting the primary selection.
-            .on_mouse_down(gpui_kit::MouseButton::Middle, {
-                let id = row.id.clone();
-                cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.middle_down = Some(id.clone());
-                })
-            })
-            .on_mouse_up(
-                gpui_kit::MouseButton::Middle,
-                cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    if this.middle_down.take().as_ref() == Some(&pop_out_id) {
-                        cx.emit(SidebarEvent::PopOut(pop_out_id.clone()));
-                    }
-                }),
+            // opens a link in a new tab in a browser.
+            .on_middle_click(
+                row.id.clone(),
+                |this| &mut this.middle_down,
+                SidebarEvent::PopOut(row.id.clone()),
+                cx,
             )
             .child(item)
             .child(

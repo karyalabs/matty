@@ -2514,6 +2514,7 @@ pub fn profiles() -> Vec<UserProfile> {
         time_zone: time_zone.map(Into::into),
         email: Some(format!("{username}@example.com").into()),
         full_name: Some(display_name.into()),
+        own: username == "arya",
         ..Default::default()
     };
     vec![
@@ -2656,6 +2657,7 @@ pub fn threads() -> ThreadsModel {
     };
     ThreadsModel {
         threads,
+        unlisted: (0, 0),
         loading: false,
         more: preview_is("loading"),
         failed: false,

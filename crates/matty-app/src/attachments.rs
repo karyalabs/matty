@@ -497,33 +497,14 @@ pub(crate) fn pick_files<V: crate::surface::PostHost>(
     cx: &mut gpui_kit::Context<V>,
     then: fn(&mut V, Vec<UploadSource>, &mut gpui_kit::Context<V>),
 ) {
-    #[cfg(any(target_family = "wasm", target_os = "ios"))]
-    {
-        let picked = pick_sources(true);
-        cx.spawn_in(window, async move |this, cx| {
-            if let Ok(files) = picked.recv().await {
-                this.update(cx, |this, cx| then(this, files, cx)).ok();
-            }
-        })
-        .detach();
-    }
-    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
-    {
-        let receiver = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: true,
-            prompt: None,
-        });
-        let picked = dialog_answer(receiver, crate::main_window::say_error, cx);
-        cx.spawn_in(window, async move |this, cx| {
-            if let Some(paths) = picked.await {
-                let files = paths.into_iter().map(UploadSource::Path).collect();
-                this.update(cx, |this, cx| then(this, files, cx)).ok();
-            }
-        })
-        .detach();
-    }
+    let picked = choose_files(true, None, cx);
+    cx.spawn_in(window, async move |this, cx| {
+        let files = picked.await;
+        if !files.is_empty() {
+            this.update(cx, |this, cx| then(this, files, cx)).ok();
+        }
+    })
+    .detach();
 }
 
 /// What pressing Send does with the tray as it is.

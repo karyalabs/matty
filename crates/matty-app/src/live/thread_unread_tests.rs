@@ -53,6 +53,7 @@ fn list(threads: &[(&str, i64, i64, i64)]) -> ChangeSet {
             .map(|(id, ..)| post(id, "ada", 1, ""))
             .collect(),
         newest: Arc::from(vec![]),
+        unlisted: Arc::from(vec![]),
         more: false,
         failed: false,
         answered: true,
@@ -231,4 +232,21 @@ fn a_footer_counts_its_threads_new_replies() {
     // Marked unread again.
     let marked = live.apply(&list(&[("root", 80, 1, 0)]));
     assert_eq!(footers(marked.channel), [count("root", 1, 0)]);
+}
+
+/// An unread thread beyond the list, opened from its channel, is read once
+/// and stops counting (#2794).
+#[test]
+fn opening_an_unlisted_thread_reads_it() {
+    let mut live = on_team();
+    let mut change = list(&[("root", 25, 0, 0)]);
+    let ChangeSet::ThreadList { unlisted, .. } = &mut change else {
+        unreachable!()
+    };
+    *unlisted = Arc::from(vec![("old".to_owned(), 2), ("older".to_owned(), 3)]);
+    assert_eq!(live.apply(&change).threads.unwrap().mentions(), 5);
+    let threads = live.see_thread("old").threads.unwrap();
+    assert_eq!((threads.unread(), threads.mentions()), (1, 3));
+    assert!(live.see_thread("old").threads.is_none());
+    assert_eq!(reads(&live), 1);
 }

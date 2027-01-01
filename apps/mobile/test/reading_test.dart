@@ -235,6 +235,9 @@ void main() {
 
   testWidgets('a thread says that it could not be loaded', (tester) async {
     await begin(tester);
+    // An unread channel's messages come before it opens, and a thread whose
+    // first message is here shows that one.
+    server.broken = 'design';
     await enter(tester);
     final design = core.sections
         .expand((section) => section.channels)
