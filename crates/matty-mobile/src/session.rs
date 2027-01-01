@@ -43,6 +43,7 @@ use matty_model::file_kinds;
 use matty_model::invites;
 use matty_model::links::{self, LinkTarget, Opening};
 use matty_model::meetings;
+use matty_model::mentions::{note_wide_off, wide_off};
 use matty_model::messages::{self, channel_path, patched, permalink, within_group};
 use matty_model::presence::{self, OFFLINE_AFTER, TYPING_FOR};
 use matty_model::previews::{
@@ -1214,6 +1215,14 @@ impl Session {
             kind: String::new(),
         });
         true
+    }
+
+    /// The properties of a new message with `text`.
+    pub fn new_props(&self, channel_id: &str, text: &str) -> HashMap<String, serde_json::Value> {
+        let mut props = HashMap::new();
+        let may = lock(&self.state).may(channel_id, "use_channel_mentions");
+        note_wide_off(&mut props, text, may);
+        props
     }
 
     /// Deletes a message and its replies, or drops one that was not sent.
@@ -4703,10 +4712,13 @@ impl State {
         }
         drop(drawn);
         let is_custom = |name: &str| self.is_custom_emoji(name);
-        let keys = match post {
+        let mut keys = match post {
             Some(post) => self.keys_in(&post.channel_id),
             None => Cow::Borrowed(&self.keys),
         };
+        if post.is_some_and(wide_off) {
+            keys.to_mut().channel_wide = false;
+        }
         let known = text::Known {
             keys: &keys,
             is_custom: &is_custom,

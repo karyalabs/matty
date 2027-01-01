@@ -1,8 +1,6 @@
 //! What the app can ask for. None of these wait for the server: each one
 //! returns at once, and what changed arrives as a [`CoreEvent`].
 
-use std::collections::HashMap;
-
 use flutter_rust_bridge::frb;
 use matty_api::models::{ScheduledMetadata, ScheduledPost};
 use matty_model::bookmarks::MAX_BOOKMARK_NAME;
@@ -537,6 +535,7 @@ pub fn send_message(
 ) -> bool {
     let priority = session::priority(priority, &root_id).map(Box::new);
     session::act_on(&account, |session| {
+        let props = session.new_props(&channel_id, &message);
         session.send(Command::SendPost {
             pending_post_id: String::new(),
             channel_id,
@@ -544,7 +543,7 @@ pub fn send_message(
             message,
             file_ids,
             local_files: Vec::new(),
-            props: HashMap::new(),
+            props,
             priority,
             kind: if burn {
                 BURN_ON_READ.to_owned()
