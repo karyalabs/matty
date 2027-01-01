@@ -340,7 +340,13 @@ async fn a_real_server_takes_a_message() {
     let sent = post(&events, |post| post.source == text && !post.sending);
     assert!(sent.mine && sent.can_edit);
     let edited = format!("{text}, edited");
-    actions::edit_message(key.clone(), sent.id.clone(), edited.clone(), Vec::new());
+    actions::edit_message(
+        key.clone(),
+        sent.id.clone(),
+        edited.clone(),
+        Vec::new(),
+        Vec::new(),
+    );
     post(&events, |post| post.id == sent.id && post.source == edited);
     actions::delete_message(sent.id.clone());
     // Longer than Mattermost takes, which is 262,144 characters since 12.0.

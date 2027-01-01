@@ -60,6 +60,7 @@ writing-add-to-message | Add to message | demo | tap:Engineering; tap:~Add to me
 writing-saved-replies-empty | Saved replies, empty | demo | tap:Engineering; tap:~Add to message; tap:Saved replies
 writing-new-saved-reply | New saved reply | demo | tap:Engineering; tap:~Add to message; tap:Saved replies; tap:New | keyboard
 writing-message-written | Message written | demo | tap:Engineering; type:I can take that one. | typing
+writing-send-a-reply | Send a reply, other ways | demo | tap:Formatting Tour; tap:3 replies; type:Booked the room for Friday; hold:~Send
 writing-suggesting-people | Suggesting people | demo | tap:Engineering; type:@ | typing
 writing-suggesting-channels | Suggesting channels | demo | tap:Engineering; type:~ | typing
 writing-suggesting-emoji | Suggesting emoji | demo | tap:Engineering; type::ta | typing
@@ -128,6 +129,7 @@ you-storage | Storage | server | tap:You; tap:Storage
 notifications-and-display-notifications | Notifications | server | tap:You; tap:Notifications | keyboard
 notifications-and-display-notifications-scrolled | Notifications, scrolled | server | tap:You; tap:Notifications; scroll:900
 notifications-and-display-when-to-notify-me | When to notify me | server | tap:You; tap:Notifications; tap:When to notify me
+notifications-and-display-words-to-highlight | Words to highlight | server | tap:You; tap:Notifications; tap:Words to highlight
 notifications-and-display-muted-words | Muted words | server | tap:You; tap:Notifications; tap:Muted words | keyboard
 notifications-and-display-hidden-people-empty | Hidden people, empty | server | tap:You; tap:Notifications; tap:Hidden people
 notifications-and-display-display | Display | server | tap:You; tap:Display
@@ -218,6 +220,7 @@ lists-edit-a-scheduled-message | Edit a scheduled message | server | tap:Drafts;
 conversations-audio-file | Audio in a message | server | tap:Town Square; scroll:-420
 conversations-burn-on-read-message | Burn-on-read message | server | tap:Hiring
 writing-burn-on-read-chosen | Burn-on-read chosen | server | tap:Design; tap:~Add to message; tap:Burn-on-read
+one-message-tick-tasks | Tick tasks | server | tap:Design; type:- [ ] Tag the release; tap:~Send; wait:1; hold:Tag the release; tap:Tick tasks; tap:Tag the release@-1
 one-message-edit-history | Edit history | server | tap:Town Square; type:Lunch at noon, not at one.; tap:~Send; wait:1; hold:Lunch at noon, not at one.; tap:Edit message; type:Lunch at noon. Not at one.; tap:~Save; wait:1; tap:Edited; wait:1
 
 start-terms-of-service | Terms of service | strict | wait:0

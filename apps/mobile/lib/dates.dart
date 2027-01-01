@@ -14,6 +14,13 @@ String dayName(BuildContext context, String day) {
   };
 }
 
+/// The time it is now where the clock is [ahead] of UTC by so many seconds.
+String clockOf(BuildContext context, int ahead) =>
+    MaterialLocalizations.of(context).formatTimeOfDay(
+      .fromDateTime(DateTime.timestamp().add(Duration(seconds: ahead))),
+      alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+    );
+
 /// Words for a moment given in milliseconds since 1970, in the phone's own
 /// time zone and clock format.
 extension type const Moment(int ms) {

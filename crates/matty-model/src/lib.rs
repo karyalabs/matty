@@ -44,6 +44,7 @@ pub mod sections;
 pub mod sidebar;
 pub mod slash;
 pub mod system;
+pub mod tasks;
 pub mod teams;
 pub mod threads;
 pub mod tokens;

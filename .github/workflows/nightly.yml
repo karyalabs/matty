@@ -328,22 +328,16 @@ jobs:
 
   report:
     needs: [fork-check, linux, macos, macos-universal, linux-package, windows, windows-package, windows-install, integration, deny]
-    if: failure()
+    if: ${{ !cancelled() && github.ref == 'refs/heads/master' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      actions: read
+      checks: read
       issues: write
     steps:
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          title="Nightly is failing"
-          body="Nightly failed on ${GITHUB_SHA::7}: $RUN_URL"
-          open=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number')
-          if [ -n "$open" ]; then
-            gh issue comment "$open" --body "$body"
-          else
-            gh issue create --title "$title" --body "$body"
-          fi
+      - uses: karyalabs/.github/actions/report-failure@main
+        with:
+          title: Nightly is failing
+          needs: ${{ toJSON(needs) }}
+          may-be-cancelled: '^fork check / macos'

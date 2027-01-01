@@ -267,8 +267,7 @@ fn a_reply_takes_text_where_it_is_dropped(cx: &mut TestAppContext) {
     cx.click_starting("Open thread, 2 replies");
     cx.settle();
     let reply = |cx: &mut VisualTestContext| {
-        let mut boxes = cx.all("Message");
-        boxes.retain(|one| one.value() != Some("for the channel"));
+        let mut boxes = cx.all("Reply to thread");
         assert_eq!(boxes.len(), 1, "one box to reply in");
         boxes.remove(0)
     };
