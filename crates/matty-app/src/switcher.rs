@@ -39,6 +39,8 @@ pub use places::{Elsewhere, RecentThread, ServerChannels, TeamChannels};
 /// What the switcher asks the window to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SwitcherEvent {
+    /// The reader rests on a channel they will likely open, by id.
+    Prepare(SharedString),
     /// The user picked a channel by id, of any of their teams on the shown
     /// server.
     Open(SharedString),
@@ -324,9 +326,11 @@ pub struct Switcher {
     /// The rows that can be picked, in order.
     enabled: Vec<SharedString>,
     _pause: Option<gpui_kit::Task<()>>,
+    /// The highlighted channel, fetched once the highlight has rested on it.
+    preparing: Option<(SharedString, gpui_kit::Task<()>)>,
     /// The window the switcher is in, to put the highlight back.
     window: gpui_kit::AnyWindowHandle,
-    _subscription: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 impl EventEmitter<SwitcherEvent> for Switcher {}
@@ -354,6 +358,7 @@ impl Switcher {
                 }
             },
         );
+        let moved = cx.observe(&list.command, |this, _, cx| this.prepare(cx));
         let mut switcher = Self {
             list,
             model: model.clone(),
@@ -372,8 +377,9 @@ impl Switcher {
             waited: false,
             enabled: Vec::new(),
             _pause: None,
+            preparing: None,
             window: window.window_handle(),
-            _subscription: subscription,
+            _subscriptions: [subscription, moved],
         };
         switcher.refresh(cx);
         switcher
@@ -564,6 +570,30 @@ impl Switcher {
         let (index, channel) = value.split_once(':')?;
         let server = self.elsewhere.servers.get(index.parse::<usize>().ok()?)?;
         Some((server.key.clone(), channel.to_string().into()))
+    }
+
+    /// Has the highlighted channel fetched before it opens, once the
+    /// highlight rests on it.
+    fn prepare(&mut self, cx: &mut Context<Self>) {
+        let channel = (self.list.handle.is_open() && self.forwarding.is_none())
+            .then(|| self.list.command.read(cx).highlighted())
+            .flatten()
+            .and_then(|item| match self.event_for(&item.value) {
+                Some(SwitcherEvent::Open(id)) if self.model.row(&id).is_some() => Some(id),
+                _ => None,
+            });
+        if self.preparing.as_ref().map(|(id, _)| id) == channel.as_ref() {
+            return;
+        }
+        self.preparing = channel.map(|id| {
+            let prepared = SwitcherEvent::Prepare(id.clone());
+            let task = cx.spawn(async move |this, cx| {
+                let rest = crate::sidebar::PREPARE_REST;
+                cx.background_executor().timer(rest).await;
+                this.update(cx, |_, cx| cx.emit(prepared)).ok();
+            });
+            (id, task)
+        });
     }
 
     /// Ctrl/Cmd+Enter (#1559) and Alt+Enter (#1561): the highlighted

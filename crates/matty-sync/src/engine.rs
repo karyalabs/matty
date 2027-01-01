@@ -862,6 +862,13 @@ enum WaitingImage {
     },
 }
 
+/// When a channel's first page was asked for before the channel opened.
+struct Prefetched {
+    at: Instant,
+    /// The [`CatchUps`]' gap then.
+    gap: u64,
+}
+
 /// The signed-in session the engine loads with.
 struct Session {
     client: Client,
@@ -872,10 +879,17 @@ struct Session {
     fetched: BTreeSet<String>,
     /// Those of them fetched before they opened, whose bookmarks are still
     /// to be asked for.
-    prefetched: BTreeSet<String>,
-    /// The channel to fetch once the account has loaded
+    prefetched: HashMap<String, Prefetched>,
+    /// The channels to fetch once the account has loaded
     /// ([`Command::Prefetch`]).
-    prefetch: Option<String>,
+    prefetch: Vec<String>,
+    /// Unread channels the cache has no posts of, still to be fetched before
+    /// the user opens one, the likeliest last.
+    unread_ahead: Vec<String>,
+    /// The one of them on its way.
+    fetching_ahead: Option<String>,
+    /// Those that came, or that the server refused.
+    tried_ahead: BTreeSet<String>,
     /// Images asked for before the account loaded; they are fetched once
     /// it has. Dropping them left those tiles blank for the whole run (#881).
     waiting_images: Vec<WaitingImage>,
@@ -912,6 +926,20 @@ struct Session {
     /// changed in them while Matty was closed (a delete leaves no trace in
     /// the latest page), so the first load ends with a catch-up.
     catch_up_cache: bool,
+}
+
+impl Session {
+    /// A channel opens. Returns whether its page came, or was asked for,
+    /// before that, and has one that no longer holds asked for again.
+    fn opens_prefetched(&mut self, channel_id: &str) -> bool {
+        let Some(asked) = self.prefetched.remove(channel_id) else {
+            return false;
+        };
+        if asked.at.elapsed() >= PREFETCH_FRESH || asked.gap != self.catch_ups.gap {
+            self.fetched.remove(channel_id);
+        }
+        true
+    }
 }
 
 impl Session {
@@ -1378,7 +1406,7 @@ impl Engine {
         dirty: &mut Dirty,
     ) -> Result<(), StoreError> {
         let mut to_fetch = Vec::new();
-        let mut to_prefetch = None;
+        let mut to_prefetch = Vec::new();
         let mut to_preview = Vec::new();
         let mut to_watch = BTreeSet::new();
         let mut uploads = Vec::new();
@@ -1459,8 +1487,11 @@ impl Engine {
                         user_id: String::new(),
                         collapsed_threads: cached_crt(&tx)?,
                         fetched: BTreeSet::new(),
-                        prefetched: BTreeSet::new(),
-                        prefetch: None,
+                        prefetched: HashMap::new(),
+                        prefetch: Vec::new(),
+                        unread_ahead: Vec::new(),
+                        fetching_ahead: None,
+                        tried_ahead: BTreeSet::new(),
                         waiting_images: Vec::new(),
                         load,
                         load_failures: 0,
@@ -1490,7 +1521,7 @@ impl Engine {
                 }
                 Command::Prefetch { channel_id } => {
                     dirty.catch_up.insert(channel_id.clone());
-                    to_prefetch = Some(channel_id);
+                    to_prefetch.push(channel_id);
                 }
                 Command::LoadPreview { channel_id } => to_preview.push(channel_id),
                 Command::WatchUsers { ids } => to_watch.extend(ids),
@@ -1507,7 +1538,7 @@ impl Engine {
                     let posts = peek_posts(&tx, &channel_id)?;
                     if posts.is_empty() {
                         self.peeking = Some(channel_id.clone());
-                        to_prefetch = Some(channel_id);
+                        to_prefetch.push(channel_id);
                     } else {
                         self.peeking = None;
                         self.peeked = Some(channel_id.clone());
@@ -2767,7 +2798,7 @@ impl Engine {
         for channel_id in to_fetch {
             self.fetch_channel(&channel_id, true);
         }
-        if let Some(channel_id) = to_prefetch {
+        for channel_id in to_prefetch {
             self.fetch_channel(&channel_id, false);
         }
         for channel_id in to_preview {
@@ -3898,10 +3929,11 @@ impl Engine {
         };
         if session.user_id.is_empty() {
             if !open {
-                session.prefetch = Some(channel_id.to_owned());
+                session.prefetch.push(channel_id.to_owned());
             }
             return;
         }
+        let ahead = open && session.opens_prefetched(channel_id);
         if open || !session.fetched.contains(channel_id) {
             matty_api::rt::spawn(load::fetch(
                 session.client.clone(),
@@ -3917,7 +3949,7 @@ impl Engine {
         let Some(session) = &mut self.session else {
             return;
         };
-        if session.prefetched.remove(channel_id)
+        if (session.prefetched.remove(channel_id).is_some() || ahead)
             && self
                 .capabilities
                 .as_ref()
@@ -3939,7 +3971,11 @@ impl Engine {
         if session.user_id.is_empty() || !session.fetched.insert(channel_id.to_owned()) {
             return;
         }
-        session.prefetched.insert(channel_id.to_owned());
+        let asked = Prefetched {
+            at: Instant::now(),
+            gap: session.catch_ups.gap,
+        };
+        session.prefetched.insert(channel_id.to_owned(), asked);
         first_page(self.store.conn(), &mut session.catch_ups, channel_id);
         matty_api::rt::spawn(load::open_channel(
             session.client.clone(),
@@ -3949,6 +3985,54 @@ impl Engine {
             session.catch_ups.gap,
             self.loaded.clone(),
         ));
+    }
+
+    /// Lines up the unread channels the cache holds nothing of, so that the
+    /// user who goes through them waits for none. A catch-up brings the news
+    /// of those it has.
+    fn fetch_unread_ahead(&mut self) -> Result<(), StoreError> {
+        let (Some(me), Some(session)) = (&self.me, &mut self.session) else {
+            return Ok(());
+        };
+        let conn = self.store.conn();
+        let mut unread = sidebar::unread_without_posts(conn, me, unread_mode(conn))?;
+        unread.retain(|id| !session.fetched.contains(id) && !session.tried_ahead.contains(id));
+        unread.truncate(UNREAD_AHEAD);
+        unread.reverse();
+        session.unread_ahead = unread;
+        self.fetch_next_ahead();
+        Ok(())
+    }
+
+    /// Fetches the next of them, one at a time: what the user asks for
+    /// meanwhile shares the line with no more than one.
+    fn fetch_next_ahead(&mut self) {
+        while let Some(session) = &mut self.session
+            && session.fetching_ahead.is_none()
+            && let Some(channel_id) = session.unread_ahead.pop()
+        {
+            if !session.fetched.contains(&channel_id) {
+                session.fetching_ahead = Some(channel_id.clone());
+                self.fetch_first_page(&channel_id);
+            }
+        }
+    }
+
+    /// A channel's first page is here, or the server refused it: if it was
+    /// fetched ahead, the next goes.
+    fn ahead_answered(&mut self, channel_id: &str) {
+        if let Some(session) = &mut self.session
+            && session.fetching_ahead.as_deref() == Some(channel_id)
+        {
+            session.fetching_ahead = None;
+            if session.online {
+                session.tried_ahead.insert(channel_id.to_owned());
+                self.fetch_next_ahead();
+            } else {
+                // The catch-up that follows lines them up again.
+                session.unread_ahead.clear();
+            }
+        }
     }
 
     /// Writes loaded results in order. Runs of WebSocket events share one
@@ -4425,7 +4509,8 @@ impl Engine {
                 for channel_id in open {
                     self.fetch_channel(&channel_id, true);
                 }
-                if let Some(channel_id) = self.session.as_mut().and_then(|s| s.prefetch.take()) {
+                let ahead = self.session.as_mut();
+                for channel_id in ahead.map_or_else(Vec::new, |s| std::mem::take(&mut s.prefetch)) {
                     self.fetch_channel(&channel_id, false);
                 }
                 let waiting = self
@@ -4659,6 +4744,7 @@ impl Engine {
                 } else {
                     self.fetch_open_thread_lists()?;
                     self.count_unread_threads()?;
+                    self.fetch_unread_ahead()?;
                 }
             }
             Loaded::Older { channel_id, posts } => {
@@ -4802,6 +4888,7 @@ impl Engine {
                 posts: list,
                 gap,
             } => {
+                self.ahead_answered(&channel_id);
                 self.channel_loaded(&channel_id, dirty);
                 // Posts stored before this page that do not reach it, such
                 // as a thread's root fetched from Threads, would show right
@@ -5790,6 +5877,7 @@ impl Engine {
                 }
                 self.fetch_open_thread_lists()?;
                 self.settle_drafts()?;
+                self.fetch_unread_ahead()?;
             }
             Loaded::Stats(stats) => {
                 self.member_counts
@@ -5808,6 +5896,7 @@ impl Engine {
                     session.fetched.remove(&channel_id);
                     session.catch_ups.failed(&channel_id);
                 }
+                self.ahead_answered(&channel_id);
                 self.failed_channels.insert(channel_id.clone());
                 dirty.connection(Connection::ChannelFailed { channel_id, error });
             }
@@ -7389,6 +7478,15 @@ const THREAD_PAGE: u32 = 50;
 /// Followed threads per page of the Threads list (#122).
 const THREADS_PAGE: u32 = 25;
 
+/// How long a page fetched before its channel opened is all the channel
+/// needs. Past that it still shows at once, and the page is asked for again:
+/// the unread posts may be more than it reaches by then, read elsewhere, or
+/// gone from a full cache.
+const PREFETCH_FRESH: Duration = Duration::from_secs(60);
+
+/// How many unread channels are fetched before they open, after a load.
+const UNREAD_AHEAD: usize = 20;
+
 /// How many threads [`Command::PrepareThread`] keeps before it forgets them
 /// all: a thread that then opens asks for its page again.
 const PREPARED_THREADS: usize = 64;
@@ -8774,6 +8872,38 @@ mod tests {
         };
         engine.write_loaded(thread, &mut dirty).unwrap();
         assert_eq!(guests(&dirty), Some(2));
+    }
+
+    /// A channel fetched before it opens is not asked for again when it does,
+    /// unless that is long ago or events were missed in between.
+    #[tokio::test]
+    async fn a_prefetched_channel_opens_on_its_page_while_that_is_fresh() {
+        for (late, missed) in [(false, false), (true, false), (false, true)] {
+            let mut engine = connecting();
+            let session = engine.session.as_mut().unwrap();
+            session.user_id = "me".into();
+            session.online = true;
+            let channel_id = || "c1".to_owned();
+            send(
+                &mut engine,
+                [Command::Prefetch {
+                    channel_id: channel_id(),
+                }],
+            );
+            let session = engine.session.as_mut().unwrap();
+            assert!(session.fetched.contains("c1"));
+            if missed {
+                session.catch_ups.missed();
+            }
+            if late {
+                let asked = session.prefetched.get_mut("c1").unwrap();
+                asked.at = asked.at.checked_sub(PREFETCH_FRESH).unwrap();
+            }
+            assert!(session.opens_prefetched("c1"), "it was fetched before");
+            let stands = session.fetched.contains("c1");
+            assert_eq!(stands, !late && !missed);
+            assert!(!session.opens_prefetched("c1"), "only the first time");
+        }
     }
 
     /// A thread fetched before it opens is not asked for again when it
