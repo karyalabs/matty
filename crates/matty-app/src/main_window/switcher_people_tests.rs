@@ -606,3 +606,30 @@ fn the_highlighted_channel_is_asked_for_ahead(cx: &mut TestAppContext) {
         "nothing opens by itself"
     );
 }
+
+/// Ctrl+K, or Cmd+K, over selected text in the message box links it, as in
+/// Mattermost. Nothing selected, it is the switcher's.
+#[gpui_kit::test]
+fn selected_text_is_linked_instead(cx: &mut TestAppContext) {
+    let (view, cx) = launch(&[], cx);
+    let draft = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let channel = view.read(cx).channel.read(cx);
+            channel.composer.read(cx).value(cx)
+        })
+    };
+    view.update_in(cx, |this, window, cx| {
+        this.channel
+            .update(cx, |channel, cx| channel.focus_composer(window, cx))
+    });
+    cx.run_until_parked();
+    cx.simulate_input("the plan");
+    cx.simulate_keystrokes("secondary-a secondary-k");
+    assert_eq!(draft(cx), "[the plan](url)");
+    assert!(in_composer(cx), "the switcher stays closed");
+
+    cx.simulate_keystrokes("end secondary-k");
+    assert_eq!(draft(cx), "[the plan](url)");
+    assert!(!in_composer(cx), "the switcher opens");
+}
