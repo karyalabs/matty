@@ -51,6 +51,8 @@ profile-picture-type = Choose a JPEG, PNG, GIF or BMP image.
 profile-picture-unreadable = Couldn't read that file.
 # Under a profile field an AD/LDAP, SAML or OAuth sign-in keeps in sync.
 profile-handled-externally = Your sign-in service manages this. Change it there.
+# The same, where the server's admin keeps the field.
+profile-managed-by-admin = Your server's administrator manages this. Ask them to change it.
 # A custom profile attribute's select with nothing chosen.
 profile-attribute-none = None
 profile-attribute-managed = Your admin manages this.

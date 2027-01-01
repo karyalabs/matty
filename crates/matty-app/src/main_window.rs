@@ -4216,6 +4216,12 @@ impl MainWindow {
             cx.set_global(about);
             self.account.update(cx, |view, cx| view.refresh_items(cx));
         }
+        if let Some(rules) = update.text_rules.take()
+            && *matty_markdown::text_rules() != rules
+        {
+            matty_markdown::set_text_rules(rules);
+            cx.refresh_windows();
+        }
         if let Some(links) = update.help_links.take() {
             cx.set_global(crate::account::ServerHelp(links));
             self.account.update(cx, |view, cx| view.refresh_items(cx));

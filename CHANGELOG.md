@@ -28,6 +28,11 @@ Fixed, Removed.
 - A message, reply or edit that was sent at the moment the connection dropped could stay missing. It now comes when the connection is back.
 - After signing in, the badges on Threads and on your teams count the mentions in all your unread threads. Those in threads further down the list, and in teams you had not opened yet, were left out.
 - A channel's banner changes at once when someone else edits it. Before, you saw the new one after opening another channel and coming back.
+- Phone numbers written as `tel:+1555…`, `ftp://` and `mattermost://` addresses, and the link types your admin added, such as `zoommtg://`, are links.
+- Hashtags can be as short as your admin allows. Matty always asked for three letters.
+- **Edit profile** shows your name and username as fixed when your admin locks them. Matty let you type, and the server said no.
+- **Report a problem** writes an email when your admin takes reports by email, and is gone when they turned it off.
+- The AD/LDAP field on the sign-in page has the name your admin gave it, such as "Employee number".
 
 ## [1.8.0] - 2027-01-01
 

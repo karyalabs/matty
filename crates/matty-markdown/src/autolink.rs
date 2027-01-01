@@ -1,12 +1,13 @@
 //! Bare URLs and email addresses as links, after GitHub's extended autolink
 //! rules, which Mattermost follows.
 
-use crate::Inline;
+use crate::{Inline, TextRules, text_rules};
 
 /// Splits `text` into text and links for the URLs and emails in it.
 pub(crate) fn autolink(text: &str, out: &mut Vec<Inline>) {
+    let rules = text_rules();
     let mut plain_start = 0;
-    while let Some(found) = next_link(&text[plain_start..]) {
+    while let Some(found) = next_link(&text[plain_start..], &rules) {
         let start = plain_start + found.start;
         let end = plain_start + found.end;
         if start > plain_start {
@@ -16,7 +17,7 @@ pub(crate) fn autolink(text: &str, out: &mut Vec<Inline>) {
         out.push(Inline::Link {
             url: found.url,
             title: String::new(),
-            children: vec![Inline::Text(label.to_owned())],
+            children: vec![Inline::Text(shown(label).to_owned())],
         });
         plain_start = end;
     }
@@ -25,11 +26,32 @@ pub(crate) fn autolink(text: &str, out: &mut Vec<Inline>) {
     }
 }
 
+/// What a bare address shows: a phone number without its `tel:`, as in
+/// Mattermost.
+pub(crate) fn shown(address: &str) -> &str {
+    address.strip_prefix(TEL).unwrap_or(address)
+}
+
+/// Whether the view links `address` without help: GFM's own autolinks. Any
+/// other has to be written as a Markdown link for it.
+pub(crate) fn is_gfm(address: &str) -> bool {
+    let starts = |prefix: &str| {
+        address
+            .get(..prefix.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+    };
+    let has_scheme = address.contains(":/") || address.starts_with(TEL);
+    !has_scheme || ["http://", "https://", "www"].into_iter().any(starts)
+}
+
+const TEL: &str = "tel:";
+
 /// The byte ranges of the URLs and emails in `text`.
 pub(crate) fn link_spans(text: &str) -> Vec<std::ops::Range<usize>> {
     let mut spans = Vec::new();
+    let rules = text_rules();
     let mut offset = 0;
-    while let Some(found) = next_link(&text[offset..]) {
+    while let Some(found) = next_link(&text[offset..], &rules) {
         spans.push(offset + found.start..offset + found.end);
         offset += found.end;
     }
@@ -51,12 +73,12 @@ struct Found {
 }
 
 /// The first link in `text`: its byte range and target.
-fn next_link(text: &str) -> Option<Found> {
+fn next_link(text: &str, rules: &TextRules) -> Option<Found> {
     let bytes = text.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
         let boundary = i == 0 || is_boundary(text[..i].chars().next_back()?);
-        if boundary && let Some(found) = url_at(text, i) {
+        if boundary && let Some(found) = url_at(text, i, rules) {
             return Some(found);
         }
         if bytes[i] == b'@'
@@ -74,7 +96,7 @@ fn is_boundary(c: char) -> bool {
     c.is_whitespace() || matches!(c, '*' | '_' | '~' | '(' | '"' | '\'')
 }
 
-fn url_at(text: &str, start: usize) -> Option<Found> {
+fn url_at(text: &str, start: usize, rules: &TextRules) -> Option<Found> {
     let rest = &text[start..];
     let lower = |prefix: &str| {
         rest.get(..prefix.len())
@@ -116,6 +138,14 @@ fn url_at(text: &str, start: usize) -> Option<Found> {
     } else if lower("mattermost://") {
         // A page of a server, as the web app links it too (#2446).
         (13, false)
+    } else if let Some(number) = rest.strip_prefix(TEL) {
+        // `tel:+1-555-0100`, and not `tel: 5` or `tel:me`.
+        let digits = number.strip_prefix('+').unwrap_or(number);
+        digits
+            .starts_with(|c: char| c.is_ascii_digit())
+            .then_some((TEL.len(), false))?
+    } else if let Some(scheme) = custom_scheme(rest, &rules.schemes) {
+        (scheme, false)
     } else {
         (www_len?, true)
     };
@@ -158,6 +188,16 @@ fn url_at(text: &str, start: usize) -> Option<Found> {
         start,
         end: start + len,
         url,
+    })
+}
+
+/// How long one of the admin's schemes at the start of `rest` is with its
+/// `:/`. Their case counts, as in Mattermost.
+fn custom_scheme(rest: &str, schemes: &[String]) -> Option<usize> {
+    schemes.iter().find_map(|scheme| {
+        rest.strip_prefix(scheme.as_str())?
+            .strip_prefix(":/")
+            .map(|_| scheme.len() + 2)
     })
 }
 
@@ -299,6 +339,19 @@ mod tests {
             links(&format!("See {app}.")),
             [(app.to_owned(), app.to_owned())]
         );
+        assert_eq!(
+            links("(tel:+1-555-0100)."),
+            one("tel:+1-555-0100", "+1-555-0100")
+        );
+        assert!(links("tel: 5, tel:me, hotel:5").is_empty());
+        assert!(links("zoommtg://zoom.us/j/1").is_empty());
+        let rules = TextRules {
+            schemes: vec!["zoommtg".into()],
+            ..TextRules::default()
+        };
+        let found = next_link("Join zoommtg://zoom.us/j/1, now", &rules).unwrap();
+        assert_eq!(found.url, "zoommtg://zoom.us/j/1");
+        assert!(next_link("zoommtg:x ZOOMMTG://x", &rules).is_none());
         assert!(links("nothttps://example.com").is_empty());
         assert!(links("http:// nothing").is_empty());
         assert!(links("www.nodot").is_empty());

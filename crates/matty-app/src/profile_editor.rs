@@ -471,7 +471,7 @@ impl ProfileEditor {
         if self.before.locks.picture {
             return row(&theme, 3.)
                 .child(avatar)
-                .child(div().muted(&theme).child(t!("profile-handled-externally")));
+                .child(div().muted(&theme).child(self.managed_by()));
         }
         row(&theme, 3.).child(avatar).child(
             col(&theme, 1.)
@@ -584,9 +584,24 @@ impl ProfileEditor {
         }
     }
 
+    /// Who keeps a field that can't be edited, and so where to ask.
+    fn managed_by(&self) -> SharedString {
+        if self.before.sign_in.is_empty() {
+            t!("profile-managed-by-admin")
+        } else {
+            t!("profile-handled-externally")
+        }
+    }
+
     /// A field the sign-in service owns: its value, and why it can't be
     /// changed here when `note`.
-    fn locked(label: SharedString, value: String, note: bool, theme: &UiTheme) -> gpui_kit::Div {
+    fn locked(
+        &self,
+        label: SharedString,
+        value: String,
+        note: bool,
+        theme: &UiTheme,
+    ) -> gpui_kit::Div {
         col(theme, 1.)
             .child(
                 div()
@@ -599,24 +614,24 @@ impl ProfileEditor {
                     .child(value),
             )
             .when(note, |locked| {
-                locked.child(div().muted(theme).child(t!("profile-handled-externally")))
+                locked.child(div().muted(theme).child(self.managed_by()))
             })
     }
 
-    /// [`Self::field`], or [`Self::locked`] with `saved` when `locked`.
+    /// `field`, or [`Self::locked`] with `saved` when `locked`.
     fn unless_locked(
+        &self,
         locked: bool,
-        id: &'static str,
-        input: &Entity<InputState>,
         label: SharedString,
         saved: &str,
-        description: Option<SharedString>,
+        field: Field,
         theme: &UiTheme,
     ) -> gpui_kit::AnyElement {
         if locked {
-            Self::locked(label, saved.to_owned(), true, theme).into_any_element()
+            self.locked(label, saved.to_owned(), true, theme)
+                .into_any_element()
         } else {
-            Self::field(id, input, label, description).into_any_element()
+            field.into_any_element()
         }
     }
 
@@ -669,20 +684,20 @@ impl Render for ProfileEditor {
                                 div()
                                     .flex()
                                     .gap(theme.space(3.))
-                                    .child(div().flex_1().child(Self::locked(
+                                    .child(div().flex_1().child(self.locked(
                                         t!("profile-first-name"),
                                         self.before.first_name.clone(),
                                         false,
                                         &theme,
                                     )))
-                                    .child(div().flex_1().child(Self::locked(
+                                    .child(div().flex_1().child(self.locked(
                                         t!("profile-last-name"),
                                         self.before.last_name.clone(),
                                         false,
                                         &theme,
                                     ))),
                             )
-                            .child(div().muted(&theme).child(t!("profile-handled-externally")))
+                            .child(div().muted(&theme).child(self.managed_by()))
                     } else {
                         div()
                             .flex()
@@ -700,31 +715,40 @@ impl Render for ProfileEditor {
                                 None,
                             )))
                     })
-                    .child(Self::unless_locked(
+                    .child(self.unless_locked(
                         locks.nickname,
-                        "profile.edit.nickname",
-                        &self.inputs.nickname,
                         t!("profile-nickname"),
                         &self.before.nickname,
-                        None,
+                        Self::field(
+                            "profile.edit.nickname",
+                            &self.inputs.nickname,
+                            t!("profile-nickname"),
+                            None,
+                        ),
                         &theme,
                     ))
-                    .child(Self::unless_locked(
+                    .child(self.unless_locked(
                         locks.position,
-                        "profile.edit.position",
-                        &self.inputs.position,
                         t!("profile-position"),
                         &self.before.position,
-                        Some(t!("profile-position-hint")),
+                        Self::field(
+                            "profile.edit.position",
+                            &self.inputs.position,
+                            t!("profile-position"),
+                            Some(t!("profile-position-hint")),
+                        ),
                         &theme,
                     ))
-                    .child(Self::unless_locked(
+                    .child(self.unless_locked(
                         locks.username,
-                        "profile.edit.username",
-                        &self.inputs.username,
                         t!("profile-username"),
                         &self.before.username,
-                        Some(username_hint),
+                        Self::field(
+                            "profile.edit.username",
+                            &self.inputs.username,
+                            t!("profile-username"),
+                            Some(username_hint),
+                        ),
                         &theme,
                     ))
                     .when(self.before.email_editable, |fields| {
@@ -739,7 +763,7 @@ impl Render for ProfileEditor {
                     // sign-in service, and notifications still go there.
                     .when(!self.before.email_editable, |fields| {
                         fields.child(
-                            Self::locked(
+                            self.locked(
                                 t!("profile-email"),
                                 self.before.email.clone(),
                                 false,
@@ -780,18 +804,14 @@ impl Render for ProfileEditor {
                             )
                             .label(attribute.label.clone())
                             .into_any_element(),
-                            AttributeControl::Shown { value, synced } => Self::locked(
-                                attribute.label.clone(),
-                                value.clone(),
-                                *synced,
-                                &theme,
-                            )
-                            .when(!synced, |shown| {
-                                shown.child(
-                                    div().muted(&theme).child(t!("profile-attribute-managed")),
-                                )
-                            })
-                            .into_any_element(),
+                            AttributeControl::Shown { value, synced } => self
+                                .locked(attribute.label.clone(), value.clone(), *synced, &theme)
+                                .when(!synced, |shown| {
+                                    shown.child(
+                                        div().muted(&theme).child(t!("profile-attribute-managed")),
+                                    )
+                                })
+                                .into_any_element(),
                         }
                     })),
             )
@@ -949,13 +969,26 @@ mod tests {
     #[test]
     fn fields_the_sign_in_service_owns_are_never_sent() {
         let synced = matty_api::capabilities::SyncedProfile::default();
-        let gitlab = synced.locks("gitlab");
+        let by = |service: &str| matty_api::models::User {
+            auth_service: service.into(),
+            first_name: "Ada".into(),
+            ..Default::default()
+        };
+        let gitlab = synced.locks(&by("gitlab"));
         assert!(gitlab.name && gitlab.username);
         assert!(!gitlab.nickname && !gitlab.position);
         assert_eq!(
-            synced.locks(""),
+            synced.locks(&by("")),
             matty_api::capabilities::ProfileLocks::default()
         );
+        // An admin may keep them for an email sign-in, but a last name that
+        // is missing can be filled in.
+        let kept = matty_api::capabilities::SyncedProfile {
+            email: matty_api::capabilities::EmailLocks::All,
+            ..synced
+        };
+        let locks = kept.locks(&by(""));
+        assert!(locks.username && locks.nickname && locks.picture && !locks.name);
         let before = ProfileFields {
             first_name: "Ada".into(),
             username: "ada".into(),
