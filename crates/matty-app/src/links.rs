@@ -296,6 +296,8 @@ struct SourceCache {
     formatting: bool,
     /// Whether the sources were made with emoticons as emoji.
     emoticons: bool,
+    /// The server's rules the sources were made with.
+    text_rules: Arc<matty_markdown::TextRules>,
     /// The issue-key rules the sources were made with (#1507).
     rules: Vec<crate::settings::LinkRule>,
     // The source and whether to lay it out at the large emoji size, by
@@ -495,12 +497,14 @@ fn cached_source(
     let settings = crate::settings::get(cx);
     let (formatting, emoticons) = (settings.formatting, settings.emoticons);
     let rules = settings.link_rules.as_slice();
+    let text_rules = matty_markdown::text_rules();
     SOURCES.with_borrow_mut(|cache| {
         if cache.emoji != emoji
             || cache.channels != channels
             || cache.formatting != formatting
             || cache.emoticons != emoticons
             || cache.rules != rules
+            || cache.text_rules != text_rules
             || cache.sources.len() >= SOURCE_CACHE_LIMIT
         {
             cache.emoji = emoji;
@@ -508,6 +512,7 @@ fn cached_source(
             cache.formatting = formatting;
             cache.emoticons = emoticons;
             cache.rules = rules.to_vec();
+            cache.text_rules = text_rules;
             cache.sources.clear();
         }
         let key = (body.clone(), mentioned.clone());

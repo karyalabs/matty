@@ -4,13 +4,13 @@ Three workflows, one required check, no merge queue and no CI labels.
 
 | Workflow | When | What | Blocks |
 | --- | --- | --- | --- |
-| `check.yml` | every pull request | Linux fmt, clippy and the plain-Rust checks; macOS clippy, the app icon and the workspace tests when the change can reach them; cargo-deny; no Rust file that nothing compiles; the phone app's checks and tests when the change can reach it; a release-train PR's plan | yes: `check` is the required check |
+| `check.yml` | every pull request | Linux fmt, clippy and the plain-Rust checks; macOS clippy, the app icon and the workspace tests when the change can reach them; cargo-deny; no Rust file that nothing compiles; the browser app's type-check; the phone app's checks and tests when the change can reach it; a release-train PR's plan | yes: `check` is the required check |
 | `after-merge.yml` | every push to master that touches more than `site/`, `docs/` and Markdown | `check` again on the merged commit, now with the Linux workspace tests; the web build; the live tests against Mattermost 12.0 | no: a failure opens or comments on "Master is failing" |
 | `nightly.yml` | 02:23 UTC and by hand | Linux and macOS workspace tests, the macOS release build and dev bundle, the universal bundle, the Linux packages, Windows (clippy, tests, installer and its smoke test), live tests on every supported Mattermost, cargo-deny, and `check` as a fork's pull request runs it | no: a failure opens or comments on "Nightly is failing" |
 | `security.yml` | 04:41 UTC and by hand | known security flaws in everything Matty, gpuicn and gpui-icons depend on, also Go, Dart and npm packages, the Android app's libraries and GitHub actions ([below](#known-security-flaws)) | no: it keeps the issue "Known security flaws in dependencies" and comments there when a flaw is new or its fix came out |
 
 The phone app's checks (`phone-check.yml`, on GitHub's machines) are part of
-`check`, so they block a merge. They take about 5 minutes and are left out only
+`check`, so they block a merge. They take about 3 minutes and are left out only
 when a pull request changes nothing the app is built from
 ([mobile.md](mobile.md)). `scripts/ci/touches-phone.py` decides that from the
 crates' own manifests. They used to run for `apps/mobile` and `matty-mobile`
@@ -27,6 +27,26 @@ simulator on one of GitHub's Macs. Those are often short: when none is free in
 about 15 minutes, GitHub cancels `build (iphone)`. That says nothing about the
 change; run the job again. It does not move to our own Mac, which the required
 check needs.
+
+## When master is red
+
+After merge, Nightly, Mobile, Server plugin and Site each keep one issue
+("Master is failing", "Nightly is failing" and so on) through
+the shared action
+[`report-failure`](https://github.com/karyalabs/.github/tree/main/actions/report-failure). A failure opens it or comments on it, with the errors of
+each job. A job that no machine took or that ran out of time is a failure too.
+The next run that is all green closes it, so an open one means red now. Two
+jobs may go without a machine, because GitHub's Macs often are short: `build
+(iphone)` and the Mac of Nightly's `fork check`. Their run says so in a
+warning, and does not close an issue.
+
+## When a pull request is red
+
+The red `check` explains the failed jobs in a few lines each: the compiler's
+error with its file and line, the failed test with its panic, the advisory and its
+fix. They are annotations of `check` and the run's summary, written by
+[`explain-failure`](https://github.com/karyalabs/.github/tree/main/actions/explain-failure).
+It reads the logs after the fact and decides nothing.
 
 ## From pull request to master
 
@@ -55,7 +75,8 @@ while the site deploy waited behind them. The two docs
 that tests read (`docs/accessibility/contrast.md`,
 `docs/markdown-deviations.md`) still start it. `site.yml` builds and deploys
 the website on GitHub's machines, so a site change is live about a minute
-after merge.
+after merge. `macos` does not run for such a change before the merge either, so
+nightly is its first run of the desktop tests.
 
 Release checks `after-merge.yml` for the exact commit it releases
 ([releasing.md](releasing.md)), and the release train verifies its own PRs
@@ -70,10 +91,11 @@ and Linux on the OVH box (`KARYA_LINUX_RUNNER`), except for a pull request's
 `linux` job. That one runs on GitHub's machines: on ours it took 50 seconds, but
 waited up to half an hour behind the web build and the Linux tests of other
 merges. A pull request's
-`macos` job goes to one of GitHub's Macs when three other checks already wait for a
-machine: it takes 10 minutes there and 3 on ours, but ours does one or two at a
-time. If GitHub has no Mac free, run the job again: a second attempt always waits
-for ours. Our machines keep `target/` warm
+`macos` job goes to one of GitHub's Macs when three jobs already wait for ours, or
+one has waited for five minutes (`scripts/ci/pick-mac.py`): it takes 10 minutes
+there and 3 on ours, but ours does two at a time and can be away. If GitHub has no
+Mac free, run the failed job again and it goes to ours. If ours does not come,
+cancel the run and run all its jobs again, which chooses anew. Our machines keep `target/` warm
 between jobs, and `check.yml` and the nightly tests build incrementally
 there (`CARGO_INCREMENTAL`). Pull requests from forks run every job on GitHub's machines,
 so outside code never runs on ours; GitHub still asks a maintainer to
@@ -83,7 +105,7 @@ request read only caches saved on master, and master runs on our machines, so
 the nightly `fork-check` job runs `check.yml` on GitHub's machines to save it.
 
 `check.yml` runs the workspace tests with `scripts/ci/test-programs`: the programs
-`cargo test` would run, built with the same arguments, but all at the same time.
+`cargo test` would run, built with the same arguments, but at the same time.
 Most of them wait on timers and small servers with the processor idle. Each
 program's output is a folded group in the log, and what failed is printed again
 at the end. It never tries anything again. Nightly still uses plain `cargo test`.

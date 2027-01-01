@@ -36,7 +36,7 @@ login-session-hidden = { $server } accepted the sign-in but sent no session. Try
 # In a browser: "Token" and "CORS exposed headers" are the setting's names in Mattermost's System Console.
 login-session-hidden-web = { $server } accepted the sign-in, but this page isn't allowed to read the session. The server's admin has to add Token to the CORS exposed headers (System Console › Integrations › CORS) and restart the server.
 login-address-empty = Enter your server's address, like chat.example.com.
-login-address-invalid = That does not look like a server address.
+login-address-invalid = That does not look like a server address. Enter it like chat.example.com.
 # One word, { $name }, was typed as the address.
 login-address-one-word = Enter the whole address, like { $name }.example.com. For a server on your own network, enter http://{ $name }.
 login-address-scheme = The address has to start with https://.

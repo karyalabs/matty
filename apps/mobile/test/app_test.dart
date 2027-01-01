@@ -251,6 +251,33 @@ void main() {
     expect(find.widgetWithText(TextField, 'Half a thou'), findsOneWidget);
   });
 
+  testWidgets('a draft is sent from the list of them', (tester) async {
+    await open(tester);
+    await openChannel(tester, 'Launch v2');
+    await tester.enterText(find.byType(TextField), 'All set for noon');
+    await home(tester);
+    await waitFor(tester, () => core.drafts.isNotEmpty);
+    final channel = core.drafts.single.channel.id;
+    await tester.tap(find.text('Drafts'));
+    await tester.pumpAndSettle();
+    await tester.longPress(find.text('All set for noon'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Send now'));
+    await tester.pumpAndSettle();
+    expect(shows('It goes to Launch v2.'), isTrue);
+    await tester.tap(find.text('Send'));
+    await waitFor(tester, () => core.drafts.isEmpty);
+    await tester.pumpAndSettle();
+    expect(shows('No drafts.'), isTrue);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Launch v2'));
+    await waitFor(
+      tester,
+      () => core.channels[channel]?.any((post) => post.source == 'All set for noon') ?? false,
+    );
+  });
+
   testWidgets('a message found opens where it is', (tester) async {
     await open(tester);
     await openSearch(tester);

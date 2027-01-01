@@ -44,7 +44,7 @@ and `http://localhost:8080`, which `scripts/web serve` uses.
 
 ```sh
 scripts/web setup        # once: nightly toolchain, wasm-bindgen CLI, and on macOS Homebrew llvm + binaryen
-scripts/web check        # type-check only; pull request CI does not do this
+scripts/web check        # type-check only, as pull request CI does
 scripts/web serve        # release build, then http://127.0.0.1:8080/matty/app/
 scripts/web serve --dev  # faster build, ~200 MB of WebAssembly
 ```
@@ -252,11 +252,14 @@ Launch, with nothing cached in the browser:
   fetches the channel last shown on the server with the account
   (`Command::Prefetch`, `Settings::opens_on`), so the first channel doesn't
   wait for the sidebar (#816).
-- `index.html` asks the server for the account and the channel last shown
-  while the app still downloads and compiles (`askEarly`), with the saved
-  session. The app's own requests get those answers, each once and for 15
-  seconds, so a launch normally sends no more requests. A request the app adds to or
-  drops from the start of `load::run` belongs in that list too.
+- `index.html` asks the server for the account and the channel last shown,
+  with its messages and its team's sidebar categories, while the app still
+  downloads and compiles (`askEarly`), with the saved session. The app's own
+  requests get those answers until its WebSocket opens, and for 15 seconds at
+  most, so a launch normally sends no more requests. A request the app adds to
+  or drops from the start of `load::run` belongs in that list too. The unread
+  counts don't: nothing would tell of a message between an answer that early
+  and the WebSocket.
 
 To measure, `node scripts/web-bench.mjs <label> <dist dir or URL> --headed`
 drives Chrome (through Playwright) over a build or the live site: startup,

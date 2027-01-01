@@ -12,20 +12,31 @@ Fixed, Removed.
 ### Added
 
 - Personal access tokens show when they expire, and you choose that when you create one. On a server that limits how long a token may last, creating one failed before. "Regenerate" gives a token a new secret without making a new one (needs Mattermost 11.10).
+- In Channel info and the command palette, people who may edit a channel can hide its join and leave messages for everyone (needs Mattermost 12), and choose a default category: the place in the sidebar where people who join find the channel. "Create channel" asks for a default category too.
 
 ### Changed
 
 - Screen readers call the reply box in a thread "Reply to thread", so it no longer sounds the same as the channel's message box.
 - Signing in to a server without https, such as `192.168.1.20:8065`, no longer needs `http://` in front. Matty says that the connection isn't secure and asks before it connects. On your own computer, `localhost:8065` just works.
+- Unread channels you never opened on this device open with their messages in them: Matty fetches them in the background after it starts, and the channel your pointer rests on, or that is picked in the quick switcher, too.
+- Web: the channel you were in shows its messages sooner when you open Matty. For people in more than one team, the sidebar is complete sooner too, in every app.
 - Screenshots, WebP pictures and GIFs in messages are ready sooner, and the desktop app does less work for each message that arrives.
 
 ### Fixed
 
 - On Linux, when Matty can't open its window, which usually means that the graphics driver is missing, it now says so and names the package to install. It ended without a word. Started without a desktop, as over `ssh`, it says that too and ends.
-- Enter closes the welcome that shows after the first sign-in.
+- Enter closes the welcome that shows after the first sign-in, and Ctrl+K or Cmd+K, which it tells you about, goes on from it. Before, the welcome stayed over the channel you picked.
 - A page copied from the browser works as the server address, such as the `/login` page you get when you are signed out. Matty said that it was not a Mattermost server.
 - A message, reply or edit that was sent at the moment the connection dropped could stay missing. It now comes when the connection is back.
 - After signing in, the badges on Threads and on your teams count the mentions in all your unread threads. Those in threads further down the list, and in teams you had not opened yet, were left out.
+- A channel's banner changes at once when someone else edits it. Before, you saw the new one after opening another channel and coming back.
+- Phone numbers written as `tel:+1555…`, `ftp://` and `mattermost://` addresses, and the link types your admin added, such as `zoommtg://`, are links.
+- Hashtags can be as short as your admin allows. Matty always asked for three letters.
+- **Edit profile** shows your name and username as fixed when your admin locks them. Matty let you type, and the server said no.
+- **Report a problem** writes an email when your admin takes reports by email, and is gone when they turned it off.
+- The AD/LDAP field on the sign-in page has the name your admin gave it, such as "Employee number".
+- When an admin changes what you may do, such as making you a team admin or a channel read-only, Matty follows at once. Before, it took a restart.
+- A message that deletes itself opens and goes on all your devices together.
 - Damage in the middle of the cache file, as after a power cut or on a failing disk, no longer keeps some channels from loading at every start. Matty notices it, and at the next start begins a new cache with your unsent messages and drafts.
 
 ## [1.8.0] - 2027-01-01

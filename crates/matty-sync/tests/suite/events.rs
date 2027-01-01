@@ -210,6 +210,64 @@ async fn posted_stores_counts_and_publishes() {
     );
 }
 
+/// What the user may do is asked for once, so a change made while the app
+/// runs has to come from the events.
+#[tokio::test]
+async fn new_roles_reach_the_app() {
+    let (seen, store, _dir) = run(vec![
+        event(WsEvent::UserRoleUpdated {
+            user_id: "u2".into(),
+            roles: "system_user system_admin".into(),
+        }),
+        event(WsEvent::RoleUpdated(Box::new(matty_api::models::Role {
+            name: "channel_user".into(),
+            permissions: vec!["create_post".into()],
+        }))),
+    ])
+    .await;
+    let users = all!(seen, ChangeSet::Users(users) => users);
+    assert_eq!(users[0][0].roles, "system_user system_admin");
+    let stored = sidebar::users(store.conn(), &["u2".into()]).unwrap();
+    assert_eq!(stored[0].roles, "system_user system_admin");
+    let roles = all!(seen, ChangeSet::Roles(roles) => roles);
+    assert_eq!(roles[0][0].permissions, ["create_post"]);
+}
+
+/// Opened or burned on another device, a burn-on-read message is so here.
+#[tokio::test]
+async fn a_burn_on_read_message_follows_the_users_other_devices() {
+    let burn = |message: &str, expire_at| Post {
+        kind: "burn_on_read".into(),
+        message: message.into(),
+        metadata: matty_api::models::PostMetadata {
+            expire_at,
+            ..Default::default()
+        },
+        ..post("b1", "c1", "", "u2", 20)
+    };
+    let (_, store, _dir) = run(vec![
+        posted(burn("", 0), &[]),
+        event(WsEvent::PostRevealed(Box::new(burn("The door code", 90)))),
+        // One this device never had is nothing to show.
+        event(WsEvent::PostBurned {
+            post_id: "unknown".into(),
+        }),
+    ])
+    .await;
+    let shown = posts::post(store.conn(), "b1").unwrap().unwrap();
+    assert_eq!(shown.message, "The door code");
+    assert_eq!(shown.metadata.expire_at, 90);
+
+    let (_, store, _dir) = run(vec![
+        posted(burn("The door code", 90), &[]),
+        event(WsEvent::PostBurned {
+            post_id: "b1".into(),
+        }),
+    ])
+    .await;
+    assert!(posts::post(store.conn(), "b1").unwrap().unwrap().delete_at > 0);
+}
+
 /// The server leaves "joined the channel" and its like out of a channel's
 /// message counts, so the channel is not unread because of one. The mention
 /// of someone who was added still counts.
