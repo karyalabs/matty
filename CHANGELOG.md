@@ -11,6 +11,9 @@ Fixed, Removed.
 
 ### Fixed
 
+- Lists look as they were meant: text right below a list is no longer part of its last item, and an item indented by one or two spaces under `1.` is nested.
+- Bold works right next to a word, as in `**Note:**read`, and one `~` on each side no longer strikes text through.
+- Nothing you type goes missing: a message of only `-` or `#`, `[todo]: call`, the `#1` of a heading and the first line of a code block that opens beside its text all show.
 - On a connection that drops often, unread numbers stay right. A message you had read could hide the next one's unread mark, and a mention that came while Matty reconnected could go uncounted.
 - A thread is no longer unread for a reply that was deleted. After a lost connection, Matty counted deleted replies too, and the last one's mark stayed until you opened the thread.
 - When two Mattys start with the same damaged cache on a slow disk, the second waits until the first has repaired it. It used to give up after 5 seconds and run without a cache.
