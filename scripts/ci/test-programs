@@ -98,6 +98,7 @@ def count(output):
 
 def main():
     arguments = sys.argv[1:]
+    print("started with", sorted(os.environ), sys.executable, flush=True)
     started_with = without_apples(os.environ)
     for name in set(os.environ) - set(started_with):
         print(f"without Apple's {name}={os.environ.pop(name)}", flush=True)

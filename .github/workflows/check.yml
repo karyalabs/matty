@@ -130,10 +130,12 @@ jobs:
         run: scripts/macos-icon "$RUNNER_TEMP/icon"
       - run: cargo clippy --workspace --all-targets --locked --features matty/runtime_shaders -- -D warnings
         env:
+          CARGO_LOG: cargo::core::compiler::fingerprint=info
           CARGO_INCREMENTAL: ${{ runner.environment == 'self-hosted' && '1' || '0' }}
       # cargo test, with its test programs running at the same time.
       - run: scripts/ci/test-programs --workspace --locked --features matty/runtime_shaders
         env:
+          CARGO_LOG: cargo::core::compiler::fingerprint=info
           CARGO_INCREMENTAL: ${{ runner.environment == 'self-hosted' && '1' || '0' }}
 
   deny:
