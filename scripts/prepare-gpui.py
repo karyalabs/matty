@@ -120,6 +120,24 @@ def prepare():
     print("GPUI", tree)
 
 
+def download(url, sha256, name):
+    """The file at `url`, checked against `sha256`. A copy stays in
+    target/downloads: CI clears vendor/ before each job but keeps target/."""
+    kept = ROOT / "target/downloads" / url.rsplit("/", 1)[1]
+    if kept.exists():
+        data = kept.read_bytes()
+        if hashlib.sha256(data).hexdigest() == sha256:
+            return data
+    # Without a timeout, one dead address of the server costs 75 seconds
+    # before the next is tried.
+    data = urllib.request.urlopen(url, timeout=15).read()
+    if hashlib.sha256(data).hexdigest() != sha256:
+        raise SystemExit(f"{name} does not match its pinned checksum")
+    kept.parent.mkdir(parents=True, exist_ok=True)
+    kept.write_bytes(data)
+    return data
+
+
 def extract(data, folder):
     with tarfile.open(fileobj=io.BytesIO(data)) as archive:
         try:
@@ -134,9 +152,7 @@ def prepare_karya_pdf():
     stamp_file = target / ".matty-stamp"
     version, stamp = KARYA_PDF["version"], KARYA_PDF["sha256"]
     if not (stamp_file.exists() and stamp_file.read_text() == stamp):
-        data = urllib.request.urlopen(KARYA_PDF["url"]).read()
-        if hashlib.sha256(data).hexdigest() != stamp:
-            raise SystemExit(f"Karya PDF {version} does not match its pinned checksum")
+        data = download(KARYA_PDF["url"], stamp, f"Karya PDF {version}")
         with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
             extract(data, tmp)
             source = Path(tmp) / f"karya-pdf-{version}"
@@ -169,9 +185,7 @@ def prepare_crate(name, checksums):
         print(name, version, "patched")
         return
     url = f"https://static.crates.io/crates/{name}/{name}-{version}.crate"
-    data = urllib.request.urlopen(url).read()
-    if hashlib.sha256(data).hexdigest() != checksums.get(version):
-        raise SystemExit(f"{name} {version} does not match its pinned checksum")
+    data = download(url, checksums.get(version), f"{name} {version}")
     target.parent.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
         extract(data, tmp)
