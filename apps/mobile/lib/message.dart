@@ -1128,7 +1128,13 @@ Future<void> _tickTasks(BuildContext context, PostRow post) async {
   final account = core.account;
   final text = await openSheet<String>(context, (_) => _TasksSheet(post.source));
   if (text == null || !core.goesTo(account, 'Tick it again.')) return;
-  rust.editMessage(account: account, postId: post.id, message: text, removed: const []);
+  rust.editMessage(
+    account: account,
+    postId: post.id,
+    message: text,
+    removed: const [],
+    added: const [],
+  );
 }
 
 /// The tasks in [source]. It closes with the text they make.

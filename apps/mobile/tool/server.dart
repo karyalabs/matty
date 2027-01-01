@@ -2191,6 +2191,13 @@ class FakeServer._(final HttpServer _http, final bool _log) {
           _change(id, 'post_edited', {
             for (final MapEntry(:key, :value) in (body! as Map<String, Object?>).entries)
               if (const {'message', 'props'}.contains(key)) key: value,
+            if (body case {'file_ids': final List<Object?> files}) ...{
+              'file_ids': files,
+              'metadata': {
+                ...?(now['metadata'] as Map<String, Object?>?),
+                'files': [for (final file in files) _info(file! as String, id)],
+              },
+            },
             // Only its text makes it an edited one.
             if ((body as Map).containsKey('message'))
               'edit_at': DateTime.now().millisecondsSinceEpoch,

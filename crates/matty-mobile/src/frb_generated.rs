@@ -2876,6 +2876,7 @@ fn wire__crate__api__actions__edit_message_impl(
             let api_post_id = <String>::sse_decode(&mut deserializer);
             let api_message = <String>::sse_decode(&mut deserializer);
             let api_removed = <Vec<String>>::sse_decode(&mut deserializer);
+            let api_added = <Vec<String>>::sse_decode(&mut deserializer);
             deserializer.end();
             transform_result_sse::<_, ()>((move || {
                 let output_ok = Ok::<_, ()>(crate::api::actions::edit_message(
@@ -2883,6 +2884,7 @@ fn wire__crate__api__actions__edit_message_impl(
                     api_post_id,
                     api_message,
                     api_removed,
+                    api_added,
                 ))?;
                 std::result::Result::Ok(output_ok)
             })())

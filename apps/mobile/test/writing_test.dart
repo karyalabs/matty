@@ -9,11 +9,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:matty/commands.dart';
 import 'package:matty/conversation.dart';
+import 'package:matty/core.dart';
 import 'package:matty/files.dart';
 import 'package:matty/integrations.dart';
 import 'package:matty/message.dart';
 import 'package:matty/sign_in.dart';
 import 'package:matty/src/rust/api/actions.dart' as rust;
+import 'package:matty/src/rust/api/rows.dart';
 
 import 'support.dart';
 
@@ -422,6 +424,79 @@ void main() {
     }
     await waitFor(tester, () => paths.length == 2);
     expect(File(paths.nonNulls.single).readAsStringSync(), 'Bring the plans.');
+    await stop(tester);
+  });
+
+  testWidgets('files are added to a message while it is changed', (tester) async {
+    await begin(tester);
+    await enter(tester, 'Town Square');
+    await tester.tap(find.text('Town Square'));
+    await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
+    await tester.enterText(find.byType(TextField), 'The plans');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'));
+    await waitFor(
+      tester,
+      () => core.channels['town']!.any((row) => row.source == 'The plans' && row.canEdit),
+    );
+    final id = core.channels['town']!.last.id;
+
+    Future<void> edit() async {
+      await tester.longPress(find.byType(Message).first);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Edit message'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Edit message'));
+      await tester.pumpAndSettle();
+    }
+
+    await edit();
+    await tester.tap(find.byTooltip('Add to message'));
+    await tester.pumpAndSettle();
+    expect(shows('Files'), isTrue);
+    expect(shows('Saved replies'), isFalse);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+
+    final edited = MattyCore.edited(id);
+    bool up(int count) {
+      final files = core.attached('town', edited);
+      return files.length == count && files.every((file) => file.state is Transfer_Done);
+    }
+
+    for (final name in ['notes.txt', 'plan.txt']) {
+      final file = File('${folder.path}/$name');
+      await tester.runAsync(() => file.writeAsString('Bring $name.'));
+      core.attach('town', edited, path: file.path, name: name);
+    }
+    await waitFor(tester, () => up(2));
+    // A draft that changes meanwhile takes nothing from it, or to it.
+    core.saveDraft('design', '', 'Later');
+    await waitFor(tester, () => core.draft('design', '') != null);
+    expect(up(2), isTrue);
+    await tester.tap(find.byTooltip('Save'));
+    await waitFor(tester, () => find.byType(AttachedFile).evaluate().length == 2);
+    await tester.pumpAndSettle();
+    expect(core.attached('town', ''), isEmpty);
+    expect(core.attached('town', edited), isEmpty);
+
+    // One goes as another comes, and giving up leaves the message as it was.
+    await edit();
+    core
+      ..detach('town', edited, core.attached('town', edited).first)
+      ..attach('town', edited, path: '${folder.path}/notes.txt', name: 'again.txt');
+    await waitFor(tester, () => up(2));
+    await tester.tap(find.byTooltip('Save'));
+    await waitFor(tester, () => shows('again.txt') && find.byTooltip('Save').evaluate().isEmpty);
+    expect(shows('notes.txt'), isFalse);
+    expect(shows('plan.txt'), isTrue);
+    await edit();
+    core.attach('town', edited, path: '${folder.path}/notes.txt', name: 'never.txt');
+    await waitFor(tester, () => up(3));
+    await tester.tap(find.byTooltip('Cancel'));
+    await tester.pumpAndSettle();
+    expect(shows('never.txt'), isFalse);
+    expect(core.attached('town', edited), isEmpty);
     await stop(tester);
   });
 

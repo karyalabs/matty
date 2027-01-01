@@ -33,7 +33,13 @@ class _VersionsScreenState extends State<VersionsScreen> with Waits, ForAccount 
     final id = widget.post.id;
     final core = Core.read(context);
     if (!mayGo('Restore it again.')) return;
-    rust.editMessage(account: account, postId: id, message: earlier.source, removed: const []);
+    rust.editMessage(
+      account: account,
+      postId: id,
+      message: earlier.source,
+      removed: const [],
+      added: const [],
+    );
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
@@ -51,6 +57,7 @@ class _VersionsScreenState extends State<VersionsScreen> with Waits, ForAccount 
                 postId: id,
                 message: current.source,
                 removed: const [],
+                added: const [],
               );
             },
           ),

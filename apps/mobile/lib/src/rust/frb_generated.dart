@@ -413,6 +413,7 @@ abstract class RustLibApi extends BaseApi {
     required String postId,
     required String message,
     required List<String> removed,
+    required List<String> added,
   });
 
   List<EmojiChoice> crateApiActionsEmojiChoices();
@@ -3684,6 +3685,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required String postId,
     required String message,
     required List<String> removed,
+    required List<String> added,
   }) {
     return handler.executeSync(
       SyncTask(
@@ -3693,6 +3695,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(postId, serializer);
           sse_encode_String(message, serializer);
           sse_encode_list_String(removed, serializer);
+          sse_encode_list_String(added, serializer);
           return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 82)!;
         },
         codec: SseCodec(
@@ -3700,7 +3703,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: null,
         ),
         constMeta: kCrateApiActionsEditMessageConstMeta,
-        argValues: [account, postId, message, removed],
+        argValues: [account, postId, message, removed, added],
         apiImpl: this,
       ),
     );
@@ -3708,7 +3711,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiActionsEditMessageConstMeta => const TaskConstMeta(
     debugName: "edit_message",
-    argNames: ["account", "postId", "message", "removed"],
+    argNames: ["account", "postId", "message", "removed", "added"],
   );
 
   @override

@@ -346,9 +346,6 @@ class _ConversationState extends State<Conversation> with ForAccount {
   /// The message whose text is being changed, as it was before.
   PostRow? _editing;
 
-  /// What goes with it, less what the user has taken off.
-  List<Attachment> _keeps = const [];
-
   /// The new text is on its way to the server.
   bool _saving = false;
 
@@ -583,13 +580,13 @@ class _ConversationState extends State<Conversation> with ForAccount {
   void _edit(PostRow post) => setState(() {
     _stopEditing();
     _editing = post;
-    _keeps = [
+    _core.startEdit(widget.channel.id, post.id, [
       for (final image in post.images)
         Attachment(id: image.fileId, path: '', name: image.name, image: image)
           ..state = .done(result: image.fileId),
       for (final file in post.files)
         Attachment(id: file.id, path: '', name: file.name)..state = .done(result: file.id),
-    ];
+    ]);
   });
 
   /// Whether the user may write here.
@@ -606,6 +603,7 @@ class _ConversationState extends State<Conversation> with ForAccount {
   /// Another box takes the place of the one there is.
   void _stopEditing() {
     _suggestions.close();
+    if (_editing case final post?) _core.endEdit(widget.channel.id, post.id);
     _editing = null;
     _saving = false;
   }
@@ -614,9 +612,14 @@ class _ConversationState extends State<Conversation> with ForAccount {
   bool _saveEdit(String text) {
     if (!mayGo('Edit it again.')) return false;
     final post = _editing!;
-    final kept = {for (final file in _keeps) file.id};
-    final removed = [..._files(post).where((id) => !kept.contains(id))];
-    if (text.trim() == post.source.trim() && removed.isEmpty) {
+    final before = _files(post);
+    final files = [
+      for (final file in _core.attached(widget.channel.id, MattyCore.edited(post.id)))
+        if (file.state case Transfer_Done(:final result)) result,
+    ];
+    final removed = [...before.where((id) => !files.contains(id))];
+    final added = [...files.where((id) => !before.contains(id))];
+    if (text.trim() == post.source.trim() && removed.isEmpty && added.isEmpty) {
       setState(_stopEditing);
       return false;
     }
@@ -625,6 +628,7 @@ class _ConversationState extends State<Conversation> with ForAccount {
       postId: post.id,
       message: text,
       removed: removed,
+      added: added,
     );
     if (sent) setState(() => _saving = true);
     return false;
@@ -805,6 +809,7 @@ class _ConversationState extends State<Conversation> with ForAccount {
     _saying?.cancel();
     _commands.dispose();
     _suggestions.dispose();
+    if (_editing case final post?) _core.endEdit(widget.channel.id, post.id);
     _core.places.value = [..._core.places.value]..remove(_place);
     _close(_core, widget.channel, widget.rootId);
     super.dispose();
@@ -1250,9 +1255,17 @@ class _ConversationState extends State<Conversation> with ForAccount {
                   onChanged: _suggestions.typed,
                   onSend: _saveEdit,
                   onCancelEdit: () => setState(_stopEditing),
-                  files: _keeps,
-                  onDetach: (file) =>
-                      setState(() => _keeps = [..._keeps.where((kept) => kept != file)]),
+                  files: core.attached(channel.id, MattyCore.edited(editing.id)),
+                  onAttach: !_saving && (core.me?.takesFiles ?? true)
+                      ? (extra) => _attach(MattyCore.edited(editing.id), extra)
+                      : null,
+                  onPicture: !_saving && (core.me?.takesFiles ?? true)
+                      ? (path) => addPasted(core, channel.id, MattyCore.edited(editing.id), path)
+                      : null,
+                  onRetry: (file) => core.upload(channel.id, file),
+                  onDetach: (file) => core.detach(channel.id, MattyCore.edited(editing.id), file),
+                  onRename: (file, name) =>
+                      core.rename(channel.id, MattyCore.edited(editing.id), file, name),
                   busy: _saving,
                 ),
               )
@@ -1275,20 +1288,7 @@ class _ConversationState extends State<Conversation> with ForAccount {
                         ],
                       ),
                 files: core.attached(channel.id, widget.rootId),
-                onAttach: (extra) {
-                  if (mayGo('Attach it again.')) {
-                    unawaited(
-                      attachFiles(
-                        context,
-                        channel.id,
-                        widget.rootId,
-                        extra: extra,
-                        onWords: _addWords,
-                        replies: _pickReply,
-                      ),
-                    );
-                  }
-                },
+                onAttach: (extra) => _attach(widget.rootId, extra),
                 onPicture: (core.me?.takesFiles ?? true)
                     ? (path) => addPasted(core, channel.id, widget.rootId, path)
                     : null,
@@ -1311,6 +1311,20 @@ class _ConversationState extends State<Conversation> with ForAccount {
                 onSend: (text) => mayGo('Send it again.') && _commands.send(context, text, _post),
               ),
         ],
+      ),
+    );
+  }
+
+  void _attach(String rootId, Extra? extra) {
+    if (!mayGo('Attach it again.')) return;
+    unawaited(
+      attachFiles(
+        context,
+        widget.channel.id,
+        rootId,
+        extra: extra,
+        onWords: _addWords,
+        replies: _pickReply,
       ),
     );
   }
@@ -2093,14 +2107,15 @@ class _ComposerState extends State<Composer> {
                   tool('Emoji', LucideIcons.smile, _addEmoji),
                   tool('Mention someone', LucideIcons.atSign, () => addWord('@')),
                   if (attach != null) ...[
-                    ValueListenableBuilder(
-                      valueListenable: _text,
-                      builder: (context, value, _) => tool(
-                        'Commands',
-                        LucideIcons.squareSlash,
-                        value.text.isEmpty ? () => addWord('/') : null,
+                    if (widget.onCancelEdit == null)
+                      ValueListenableBuilder(
+                        valueListenable: _text,
+                        builder: (context, value, _) => tool(
+                          'Commands',
+                          LucideIcons.squareSlash,
+                          value.text.isEmpty ? () => addWord('/') : null,
+                        ),
                       ),
-                    ),
                     if (files) ...[
                       tool('Photos and videos', LucideIcons.image, () => attach(.photos)),
                       tool('Take a photo', LucideIcons.camera, () => attach(.camera)),

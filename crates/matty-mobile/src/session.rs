@@ -806,18 +806,28 @@ impl Session {
     }
 
     /// Changes a message's text and takes the files `removed` off it.
-    pub fn edit_message(&self, post_id: String, message: String, removed: &[String]) {
-        // The server wants those that stay. Without the message at hand it
-        // keeps them all.
+    pub fn edit_message(
+        &self,
+        post_id: String,
+        message: String,
+        removed: &[String],
+        added: Vec<String>,
+    ) {
+        // The server wants all it is to have. Without the message at hand it
+        // keeps what there is.
+        let changed = !removed.is_empty() || !added.is_empty();
         let file_ids = {
             let state = lock(&self.state);
             let shown = state.posts.values().chain(state.threads.values());
             shown
                 .flat_map(|posts| posts.iter())
-                .find(|post| !removed.is_empty() && post.id == post_id)
+                .find(|post| changed && post.id == post_id)
                 .map(|post| {
                     let files = state.files(post).into_iter().map(|file| file.id);
-                    files.filter(|id| !removed.contains(id)).collect()
+                    files
+                        .filter(|id| !removed.contains(id))
+                        .chain(added)
+                        .collect()
                 })
         };
         self.send(Command::EditPost {

@@ -865,6 +865,7 @@ class MattyCore extends ChangeNotifier {
   void _keepFiles() {
     if (accounts.all.every((account) => account.key != _attachedOn)) return;
     for (final MapEntry(key: place, value: files) in _attached.entries) {
+      if (isEdit(place.$2)) continue;
       final left = files.where((file) => file.path.isNotEmpty && file.state is! Transfer_Done);
       if (left.isEmpty) continue;
       ((_notUp[_attachedOn] ??= {})[place] ??= []).addAll(left);
@@ -1529,6 +1530,25 @@ class MattyCore extends ChangeNotifier {
     ];
   }
 
+  /// Where [attached] and the rest keep the files of a sent message while it
+  /// is changed, in place of a thread. They belong to no draft.
+  static String edited(String postId) => '$_edit$postId';
+
+  static const _edit = 'edit:';
+
+  static bool isEdit(String rootId) => rootId.startsWith(_edit);
+
+  /// Starts changing a message that has [files].
+  void startEdit(String channelId, String postId, List<Attachment> files) =>
+      _attached[(channelId, edited(postId))] = files;
+
+  /// Drops what was attached to it and not saved.
+  void endEdit(String channelId, String postId) {
+    for (final file in _attached.remove((channelId, edited(postId))) ?? const <Attachment>[]) {
+      if (file.state is Transfer_Moving) rust.cancelUpload(id: file.id);
+    }
+  }
+
   /// What was written in a channel or a thread and not sent.
   DraftRow? draft(String channelId, String rootId) =>
       drafts.where((row) => row.channel.id == channelId && row.rootId == rootId).firstOrNull;
@@ -1563,6 +1583,7 @@ class MattyCore extends ChangeNotifier {
     };
     drafts = rows;
     _attached.removeWhere((place, files) {
+      if (isEdit(place.$2)) return false;
       if (!files.every((file) => file.state is Transfer_Done)) return false;
       if (!places.value.contains((channel: place.$1, root: place.$2))) return true;
       final ids = [
@@ -1588,7 +1609,7 @@ class MattyCore extends ChangeNotifier {
   /// Keeps a file that got to the server after its conversation was left.
   void _keepUploaded(String id) {
     for (final MapEntry(key: (channelId, rootId), value: files) in [..._attached.entries]) {
-      if (!files.any((file) => file.id == id)) continue;
+      if (isEdit(rootId) || !files.any((file) => file.id == id)) continue;
       if (places.value.contains((channel: channelId, root: rootId))) continue;
       saveDraft(channelId, rootId, null);
     }
