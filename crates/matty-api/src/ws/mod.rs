@@ -34,7 +34,7 @@ mod dial;
 mod events;
 mod reconnect;
 mod seq;
-pub use events::{Posted, ThreadReadChanged, WsEvent};
+pub use events::{PluginNotice, Posted, ThreadReadChanged, WsEvent};
 pub use reconnect::{
     Backoff, ClientDialer, ConnectionState, Dialed, Dialer, Jitter, WsClient, WsSignal,
 };

@@ -3547,6 +3547,18 @@ impl MainWindow {
         self.slash_change(change, window, cx);
     }
 
+    /// Shows what a plugin has to say, which the web app calls a toast.
+    fn plugin_notice(&mut self, notice: &matty_api::ws::PluginNotice, cx: &mut Context<Self>) {
+        use matty_api::ws::PluginNotice;
+        let words = notice.words().to_owned();
+        let text = match notice {
+            PluginNotice::Said(_) => words.into(),
+            PluginNotice::UploadBlocked(_) => t!("notice-upload-blocked", reason = words),
+            PluginNotice::FileBlocked(_) => t!("notice-file-blocked", reason = words),
+        };
+        self.toast(format!("plugin.{text}"), text, 8, cx);
+    }
+
     /// Hands a dialog the answer it asked for: what [`Live`] has no use for.
     fn answered(&mut self, change: &ChangeSet, window: &mut Window, cx: &mut Context<Self>) {
         // Refused, whether offline or by the server: it can be asked again.
@@ -3568,6 +3580,7 @@ impl MainWindow {
                 offset,
                 page,
             } => crate::gifs::answered(query, *offset, page.as_deref(), cx),
+            ChangeSet::PluginNotice(notice) => self.plugin_notice(notice, cx),
             ChangeSet::Sessions(sessions) => self
                 .security
                 .update(cx, |view, cx| view.set_sessions(sessions.clone(), cx)),

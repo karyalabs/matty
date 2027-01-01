@@ -338,6 +338,11 @@ pub(crate) fn apply(
                 dirty.direct.push(ChangeSet::OpenDialog(Arc::from(request)));
             }
         }
+        WsEvent::PluginNotice(notice) => {
+            if !notice.words().trim().is_empty() {
+                dirty.direct.push(ChangeSet::PluginNotice(notice));
+            }
+        }
         WsEvent::ReactionAdded(reaction) => {
             dirty.direct.push(ChangeSet::ReactionChanged {
                 reaction: Arc::new(reaction.clone()),

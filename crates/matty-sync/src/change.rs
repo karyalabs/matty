@@ -221,6 +221,8 @@ pub enum ChangeSet {
     /// An integration opened an interactive dialog (#211), in answer to a
     /// button press or slash command of this user's.
     OpenDialog(Arc<matty_api::models::OpenDialogRequest>),
+    /// A plugin has something to say to this user.
+    PluginNotice(matty_api::ws::PluginNotice),
     /// The server passed on a dialog's submission or cancellation: the
     /// answer to [`Request::SubmitDialog`](crate::Request::SubmitDialog).
     /// The integration's complaints are in `answer`; empty, it took it. A
