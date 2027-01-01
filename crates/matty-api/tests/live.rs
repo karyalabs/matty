@@ -1157,6 +1157,7 @@ async fn channel_members_admins_and_files_round_trip() {
             display_name: name.clone(),
             purpose: String::new(),
             kind: "P".into(),
+            default_category_name: String::new(),
         })
         .await
         .unwrap();

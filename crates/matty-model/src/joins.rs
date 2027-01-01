@@ -50,6 +50,12 @@ pub fn is_others(post: &Post, me: &str) -> bool {
             .any(names)
 }
 
+/// Whether a channel that leaves out joins and leaves for everyone leaves
+/// out `post` (the server's `MembershipSystemPostTypes`), the user's own too.
+pub fn is_membership(post: &Post) -> bool {
+    KINDS.contains(&post.kind.as_str()) || UNCOUNTED.contains(&post.kind.as_str())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

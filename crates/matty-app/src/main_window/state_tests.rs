@@ -166,14 +166,16 @@ fn a_channel_like_another_never_changes_one_that_was_there(cx: &mut TestAppConte
                 purpose: None,
                 private: false,
                 category: Some("c1".into()),
+                default_category: None,
             };
-            let event = DirectoryEvent::Create {
+            let event = DirectoryEvent::Create(Box::new(crate::directory::ChannelDraft {
                 url: url.into(),
                 name: url.into(),
                 purpose: None,
+                category: "".into(),
                 private: false,
                 like: Some(like),
-            };
+            }));
             this.on_directory_event(&browse, &event, window, cx);
         });
     };
