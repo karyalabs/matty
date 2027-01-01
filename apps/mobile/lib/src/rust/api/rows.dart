@@ -20,7 +20,7 @@ import 'teams.dart';
 part 'rows.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `again`, `server_name`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
 
 /// Lets a script act as the user.
 class AccessToken {
@@ -1912,6 +1912,10 @@ class Display {
   /// The user decides that, not the server.
   final bool mayChooseThreads;
 
+  /// A channel with unread messages opens at the newest one, and not where
+  /// the user left off.
+  final bool openAtNewest;
+
   /// Unread channels have a section of their own.
   final bool groupUnreads;
 
@@ -1924,6 +1928,7 @@ class Display {
     required this.joins,
     required this.threads,
     required this.mayChooseThreads,
+    required this.openAtNewest,
     required this.groupUnreads,
   });
 
@@ -1941,6 +1946,7 @@ class Display {
       joins.hashCode ^
       threads.hashCode ^
       mayChooseThreads.hashCode ^
+      openAtNewest.hashCode ^
       groupUnreads.hashCode;
 
   @override
@@ -1956,6 +1962,7 @@ class Display {
           joins == other.joins &&
           threads == other.threads &&
           mayChooseThreads == other.mayChooseThreads &&
+          openAtNewest == other.openAtNewest &&
           groupUnreads == other.groupUnreads;
 }
 
@@ -1985,6 +1992,10 @@ sealed class DisplayChange with _$DisplayChange {
 
   /// Its `threads`.
   const factory DisplayChange.threads(bool field0) = DisplayChange_Threads;
+
+  /// Its `open_at_newest`.
+  const factory DisplayChange.openAtNewest(bool field0) =
+      DisplayChange_OpenAtNewest;
 
   /// Its `group_unreads`.
   const factory DisplayChange.groupUnreads(bool field0) =
@@ -2060,6 +2071,18 @@ class DraftRow {
           text == other.text &&
           files == other.files &&
           at == other.at;
+}
+
+/// How often the server sends emails about what the user missed.
+enum EmailEvery {
+  /// Right away.
+  once,
+
+  /// Together, every 15 minutes.
+  quarter,
+
+  /// Together, every hour.
+  hour,
 }
 
 /// An emoji to pick.
@@ -2470,6 +2493,21 @@ sealed class LinkStep with _$LinkStep {
   const factory LinkStep.nothing() = LinkStep_Nothing;
 }
 
+/// Which replies notify without a mention while threads are not collapsed.
+enum LooseReplies {
+  /// Those in threads the user started or replied to.
+  any,
+
+  /// Those in threads the user started.
+  started,
+
+  /// None of them.
+  never;
+
+  static Future<LooseReplies> default_() =>
+      RustLib.instance.api.crateApiRowsLooseRepliesDefault();
+}
+
 /// The signed-in user.
 class Me {
   /// User id, which `CoreEvent::Avatar` uses.
@@ -2511,6 +2549,9 @@ class Me {
 
   /// What notifies them.
   final MyNotify notify;
+
+  /// Others see when they were last online.
+  final bool sharesLastOnline;
 
   /// Their time zone.
   final ZoneChoice zone;
@@ -2591,6 +2632,7 @@ class Me {
     required this.hasDetails,
     required this.hasApps,
     required this.notify,
+    required this.sharesLastOnline,
     required this.zone,
     required this.display,
     required this.serverVersion,
@@ -2631,6 +2673,7 @@ class Me {
       hasDetails.hashCode ^
       hasApps.hashCode ^
       notify.hashCode ^
+      sharesLastOnline.hashCode ^
       zone.hashCode ^
       display.hashCode ^
       serverVersion.hashCode ^
@@ -2671,6 +2714,7 @@ class Me {
           hasDetails == other.hasDetails &&
           hasApps == other.hasApps &&
           notify == other.notify &&
+          sharesLastOnline == other.sharesLastOnline &&
           zone == other.zone &&
           display == other.display &&
           serverVersion == other.serverVersion &&
@@ -2757,14 +2801,24 @@ class MyNotify {
   /// Every reply in threads the user follows, not only mentions.
   final bool replies;
 
+  /// Which replies do without a mention, where they show in the channel.
+  final LooseReplies looseReplies;
+
   /// The user's first name counts as a mention.
   final bool firstName;
 
   /// So do @channel, @here and @all.
   final bool everyone;
 
+  /// Someone who writes one of those in a thread has the user follow it.
+  final bool followEveryone;
+
   /// So do these words.
   final List<String> keywords;
+
+  /// These words stand out in messages without notifying. `None` when the
+  /// server has no such list.
+  final List<String>? highlights;
 
   /// The server emails about mentions and direct messages while they are
   /// away. `None` when it sends no such emails.
@@ -2772,6 +2826,9 @@ class MyNotify {
 
   /// It also does about every reply in threads they follow.
   final bool emailReplies;
+
+  /// How often it does. `None` when it sends each on its own.
+  final EmailEvery? emailEvery;
 
   /// What answers direct messages for them. `None` when the server has no
   /// automatic replies.
@@ -2782,11 +2839,15 @@ class MyNotify {
     required this.level,
     required this.when,
     required this.replies,
+    required this.looseReplies,
     required this.firstName,
     required this.everyone,
+    required this.followEveryone,
     required this.keywords,
+    this.highlights,
     this.email,
     required this.emailReplies,
+    this.emailEvery,
     this.autoReply,
   });
 
@@ -2799,11 +2860,15 @@ class MyNotify {
       level.hashCode ^
       when.hashCode ^
       replies.hashCode ^
+      looseReplies.hashCode ^
       firstName.hashCode ^
       everyone.hashCode ^
+      followEveryone.hashCode ^
       keywords.hashCode ^
+      highlights.hashCode ^
       email.hashCode ^
       emailReplies.hashCode ^
+      emailEvery.hashCode ^
       autoReply.hashCode;
 
   @override
@@ -2815,11 +2880,15 @@ class MyNotify {
           level == other.level &&
           when == other.when &&
           replies == other.replies &&
+          looseReplies == other.looseReplies &&
           firstName == other.firstName &&
           everyone == other.everyone &&
+          followEveryone == other.followEveryone &&
           keywords == other.keywords &&
+          highlights == other.highlights &&
           email == other.email &&
           emailReplies == other.emailReplies &&
+          emailEvery == other.emailEvery &&
           autoReply == other.autoReply;
 }
 
@@ -2836,12 +2905,20 @@ sealed class MyNotifyChange with _$MyNotifyChange {
   /// Its `replies`.
   const factory MyNotifyChange.replies(bool field0) = MyNotifyChange_Replies;
 
+  /// Its `loose_replies`.
+  const factory MyNotifyChange.looseReplies(LooseReplies field0) =
+      MyNotifyChange_LooseReplies;
+
   /// Its `first_name`.
   const factory MyNotifyChange.firstName(bool field0) =
       MyNotifyChange_FirstName;
 
   /// Its `everyone`.
   const factory MyNotifyChange.everyone(bool field0) = MyNotifyChange_Everyone;
+
+  /// Its `follow_everyone`.
+  const factory MyNotifyChange.followEveryone(bool field0) =
+      MyNotifyChange_FollowEveryone;
 
   /// Adds `keywords`, as typed: commas separate several.
   const factory MyNotifyChange.addKeywords(String field0) =
@@ -2851,12 +2928,24 @@ sealed class MyNotifyChange with _$MyNotifyChange {
   const factory MyNotifyChange.removeKeyword(String field0) =
       MyNotifyChange_RemoveKeyword;
 
+  /// Adds `highlights`, the same way.
+  const factory MyNotifyChange.addHighlights(String field0) =
+      MyNotifyChange_AddHighlights;
+
+  /// Takes one of `highlights` out.
+  const factory MyNotifyChange.removeHighlight(String field0) =
+      MyNotifyChange_RemoveHighlight;
+
   /// Its `email`.
   const factory MyNotifyChange.email(bool field0) = MyNotifyChange_Email;
 
   /// Its `email_replies`.
   const factory MyNotifyChange.emailReplies(bool field0) =
       MyNotifyChange_EmailReplies;
+
+  /// Its `email_every`.
+  const factory MyNotifyChange.emailEvery(EmailEvery field0) =
+      MyNotifyChange_EmailEvery;
 
   /// Its `auto_reply`.
   const factory MyNotifyChange.autoReply(AutoReply field0) =
@@ -3130,6 +3219,11 @@ class PersonRow {
   /// How far their clock is ahead of UTC, in seconds, when known.
   final int? clock;
 
+  /// When they were last online, in milliseconds since 1970, or 0: they are
+  /// now, they keep it to themselves, or nobody knows. Only set where one
+  /// person is shown.
+  final PlatformInt64 lastOnline;
+
   /// A program and not a person.
   final bool bot;
 
@@ -3149,6 +3243,7 @@ class PersonRow {
     required this.position,
     this.status,
     this.clock,
+    required this.lastOnline,
     required this.bot,
     required this.guest,
     required this.serverAdmin,
@@ -3165,6 +3260,7 @@ class PersonRow {
       position.hashCode ^
       status.hashCode ^
       clock.hashCode ^
+      lastOnline.hashCode ^
       bot.hashCode ^
       guest.hashCode ^
       serverAdmin.hashCode;
@@ -3183,6 +3279,7 @@ class PersonRow {
           position == other.position &&
           status == other.status &&
           clock == other.clock &&
+          lastOnline == other.lastOnline &&
           bot == other.bot &&
           guest == other.guest &&
           serverAdmin == other.serverAdmin;

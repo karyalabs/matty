@@ -101,6 +101,27 @@ class _ReachState extends State<_Reach> {
   }
 }
 
+/// Has the server add what was typed in [box] to the list [words] gives.
+Future<void> _addWords(
+  BuildContext context,
+  TextEditingController box, {
+  required List<String>? Function() words,
+  required MyNotifyChange Function(String) change,
+}) async {
+  final typed = box.text;
+  if (typed.trim().isEmpty) return;
+  final core = Core.read(context);
+  final before = words();
+  unawaited(rust.changeMyNotify(change: change(typed)));
+  box.clear();
+  final refused = await core.refused(
+    () => !context.mounted || !listEquals(words(), before),
+    const Duration(seconds: 30),
+  );
+  // What the server did not take is there to try again.
+  if (refused && context.mounted && box.text.isEmpty) box.text = typed;
+}
+
 /// What notifies the user, everywhere but where a channel says otherwise.
 class const MyNotifyScreen({super.key}) extends StatefulWidget {
   @override
@@ -119,20 +140,12 @@ class _MyNotifyScreenState extends State<MyNotifyScreen> {
     super.dispose();
   }
 
-  Future<void> _add() async {
-    final typed = _word.text;
-    if (typed.trim().isEmpty) return;
-    final core = Core.read(context);
-    final before = core.me?.notify.keywords;
-    unawaited(rust.changeMyNotify(change: .addKeywords(typed)));
-    _word.clear();
-    final refused = await core.refused(
-      () => !mounted || !listEquals(core.me?.notify.keywords, before),
-      const Duration(seconds: 30),
-    );
-    // What the server did not take is there to try again.
-    if (refused && mounted && _word.text.isEmpty) _word.text = typed;
-  }
+  Future<void> _add() => _addWords(
+    context,
+    _word,
+    words: () => Core.read(context).me?.notify.keywords,
+    change: MyNotifyChange.addKeywords,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -191,6 +204,27 @@ class _MyNotifyScreenState extends State<MyNotifyScreen> {
                 about: 'Every reply, not only mentions.',
                 value: notify.replies,
                 onChanged: (on) => rust.changeMyNotify(change: .replies(on)),
+              )
+            else
+              Kept(
+                value: notify.looseReplies,
+                onChanged: (which) => rust.changeMyNotify(change: .looseReplies(which)),
+                builder: (which, change) => SettingRow(
+                  LucideIcons.messagesSquare,
+                  'Replies',
+                  value: _repliesName(which),
+                  onTap: () async {
+                    final picked = await pickOne(
+                      context,
+                      title: 'Replies that notify me without a mention',
+                      choices: [
+                        for (final which in LooseReplies.values) (which, _repliesName(which)),
+                      ],
+                      chosen: which,
+                    );
+                    if (picked != null) change(picked);
+                  },
+                ),
               ),
           ] else
             const Padding(
@@ -214,6 +248,25 @@ class _MyNotifyScreenState extends State<MyNotifyScreen> {
                 about: 'Every reply, not only mentions.',
                 value: notify.emailReplies,
                 onChanged: (on) => rust.changeMyNotify(change: .emailReplies(on)),
+              ),
+            if (notify.emailEvery case final every? when email)
+              Kept(
+                value: every,
+                onChanged: (every) => rust.changeMyNotify(change: .emailEvery(every)),
+                builder: (every, change) => SettingRow(
+                  LucideIcons.clock,
+                  'How often to email me',
+                  value: _everyName(every),
+                  onTap: () async {
+                    final picked = await pickOne(
+                      context,
+                      title: 'How often to email me',
+                      choices: [for (final every in EmailEvery.values) (every, _everyName(every))],
+                      chosen: every,
+                    );
+                    if (picked != null) change(picked);
+                  },
+                ),
               ),
           ],
           if (notify.autoReply case final reply?) ...[
@@ -246,6 +299,14 @@ class _MyNotifyScreenState extends State<MyNotifyScreen> {
             value: notify.everyone,
             onChanged: (on) => rust.changeMyNotify(change: .everyone(on)),
           ),
+          if (me.display.threads)
+            Setting(
+              icon: LucideIcons.bellPlus,
+              title: 'Follow @channel threads',
+              about: 'Threads with @channel, @here or @all show in Threads.',
+              value: notify.followEveryone,
+              onChanged: (on) => rust.changeMyNotify(change: .followEveryone(on)),
+            ),
           const Divider(),
           ListHeading(
             'Keywords',
@@ -260,6 +321,16 @@ class _MyNotifyScreenState extends State<MyNotifyScreen> {
             onRemove: (word) => rust.changeMyNotify(change: .removeKeyword(word)),
           ),
           const SizedBox(height: 16),
+          if (notify.highlights case final words?)
+            SettingRow(
+              LucideIcons.highlighter,
+              'Words to highlight',
+              value: _count(words.length),
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute<void>(builder: (_) => const MyHighlightsScreen()),
+              ),
+            ),
           const Divider(),
           const ListHeading('Hidden'),
           SettingRow(
@@ -386,6 +457,53 @@ class _AutoReplyScreenState extends State<AutoReplyScreen> with ForAccount {
 
 String _count(int count) => count == 0 ? 'None' : '$count';
 
+/// Words that stand out in messages without notifying.
+class const MyHighlightsScreen({super.key}) extends StatefulWidget {
+  @override
+  State<MyHighlightsScreen> createState() => _MyHighlightsScreenState();
+}
+
+class _MyHighlightsScreenState extends State<MyHighlightsScreen> {
+  final _word = TextEditingController();
+
+  @override
+  void dispose() {
+    _word.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    List<String>? words() => Core.read(context).me?.notify.highlights;
+    Core.of(context);
+    return Screen(
+      appBar: AppBar(
+        titleSpacing: 0,
+        title: const Text('Words to highlight'),
+        bottom: const BarLine(),
+      ),
+      body: ListView(
+        keyboardDismissBehavior: .onDrag,
+        padding: rowsPadding(context),
+        children: [
+          const RowsNote(
+            'They stand out in messages, on all your devices. They do not notify you.',
+          ),
+          WordRows(
+            words() ?? const [],
+            controller: _word,
+            label: 'Add a word or phrase',
+            add: 'Add word',
+            onAdd: () =>
+                _addWords(context, _word, words: words, change: MyNotifyChange.addHighlights),
+            onRemove: (word) => rust.changeMyNotify(change: .removeHighlight(word)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Words that fold the messages that hold them.
 class const MutedWordsScreen({super.key}) extends StatefulWidget {
   @override
@@ -462,4 +580,16 @@ String _whenName(NotifyWhen when) => switch (when) {
   .always => 'Always',
   .away => 'When away or offline',
   .offline => 'Only when offline',
+};
+
+String _repliesName(LooseReplies which) => switch (which) {
+  .any => 'Threads I start or reply to',
+  .started => 'Threads I start',
+  .never => 'Only mentions',
+};
+
+String _everyName(EmailEvery every) => switch (every) {
+  .once => 'Right away',
+  .quarter => 'Every 15 minutes',
+  .hour => 'Once an hour',
 };

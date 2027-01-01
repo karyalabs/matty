@@ -5921,7 +5921,7 @@ extension DisplayChangePatterns on DisplayChange {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( DisplayChange_Names value)?  names,TResult Function( DisplayChange_Clock value)?  clock,TResult Function( DisplayChange_Emoticons value)?  emoticons,TResult Function( DisplayChange_LinkPreviews value)?  linkPreviews,TResult Function( DisplayChange_CollapsePreviews value)?  collapsePreviews,TResult Function( DisplayChange_Joins value)?  joins,TResult Function( DisplayChange_Threads value)?  threads,TResult Function( DisplayChange_GroupUnreads value)?  groupUnreads,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( DisplayChange_Names value)?  names,TResult Function( DisplayChange_Clock value)?  clock,TResult Function( DisplayChange_Emoticons value)?  emoticons,TResult Function( DisplayChange_LinkPreviews value)?  linkPreviews,TResult Function( DisplayChange_CollapsePreviews value)?  collapsePreviews,TResult Function( DisplayChange_Joins value)?  joins,TResult Function( DisplayChange_Threads value)?  threads,TResult Function( DisplayChange_OpenAtNewest value)?  openAtNewest,TResult Function( DisplayChange_GroupUnreads value)?  groupUnreads,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case DisplayChange_Names() when names != null:
@@ -5931,7 +5931,8 @@ return emoticons(_that);case DisplayChange_LinkPreviews() when linkPreviews != n
 return linkPreviews(_that);case DisplayChange_CollapsePreviews() when collapsePreviews != null:
 return collapsePreviews(_that);case DisplayChange_Joins() when joins != null:
 return joins(_that);case DisplayChange_Threads() when threads != null:
-return threads(_that);case DisplayChange_GroupUnreads() when groupUnreads != null:
+return threads(_that);case DisplayChange_OpenAtNewest() when openAtNewest != null:
+return openAtNewest(_that);case DisplayChange_GroupUnreads() when groupUnreads != null:
 return groupUnreads(_that);case _:
   return orElse();
 
@@ -5950,7 +5951,7 @@ return groupUnreads(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( DisplayChange_Names value)  names,required TResult Function( DisplayChange_Clock value)  clock,required TResult Function( DisplayChange_Emoticons value)  emoticons,required TResult Function( DisplayChange_LinkPreviews value)  linkPreviews,required TResult Function( DisplayChange_CollapsePreviews value)  collapsePreviews,required TResult Function( DisplayChange_Joins value)  joins,required TResult Function( DisplayChange_Threads value)  threads,required TResult Function( DisplayChange_GroupUnreads value)  groupUnreads,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( DisplayChange_Names value)  names,required TResult Function( DisplayChange_Clock value)  clock,required TResult Function( DisplayChange_Emoticons value)  emoticons,required TResult Function( DisplayChange_LinkPreviews value)  linkPreviews,required TResult Function( DisplayChange_CollapsePreviews value)  collapsePreviews,required TResult Function( DisplayChange_Joins value)  joins,required TResult Function( DisplayChange_Threads value)  threads,required TResult Function( DisplayChange_OpenAtNewest value)  openAtNewest,required TResult Function( DisplayChange_GroupUnreads value)  groupUnreads,}){
 final _that = this;
 switch (_that) {
 case DisplayChange_Names():
@@ -5960,7 +5961,8 @@ return emoticons(_that);case DisplayChange_LinkPreviews():
 return linkPreviews(_that);case DisplayChange_CollapsePreviews():
 return collapsePreviews(_that);case DisplayChange_Joins():
 return joins(_that);case DisplayChange_Threads():
-return threads(_that);case DisplayChange_GroupUnreads():
+return threads(_that);case DisplayChange_OpenAtNewest():
+return openAtNewest(_that);case DisplayChange_GroupUnreads():
 return groupUnreads(_that);}
 }
 /// A variant of `map` that fallback to returning `null`.
@@ -5975,7 +5977,7 @@ return groupUnreads(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( DisplayChange_Names value)?  names,TResult? Function( DisplayChange_Clock value)?  clock,TResult? Function( DisplayChange_Emoticons value)?  emoticons,TResult? Function( DisplayChange_LinkPreviews value)?  linkPreviews,TResult? Function( DisplayChange_CollapsePreviews value)?  collapsePreviews,TResult? Function( DisplayChange_Joins value)?  joins,TResult? Function( DisplayChange_Threads value)?  threads,TResult? Function( DisplayChange_GroupUnreads value)?  groupUnreads,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( DisplayChange_Names value)?  names,TResult? Function( DisplayChange_Clock value)?  clock,TResult? Function( DisplayChange_Emoticons value)?  emoticons,TResult? Function( DisplayChange_LinkPreviews value)?  linkPreviews,TResult? Function( DisplayChange_CollapsePreviews value)?  collapsePreviews,TResult? Function( DisplayChange_Joins value)?  joins,TResult? Function( DisplayChange_Threads value)?  threads,TResult? Function( DisplayChange_OpenAtNewest value)?  openAtNewest,TResult? Function( DisplayChange_GroupUnreads value)?  groupUnreads,}){
 final _that = this;
 switch (_that) {
 case DisplayChange_Names() when names != null:
@@ -5985,7 +5987,8 @@ return emoticons(_that);case DisplayChange_LinkPreviews() when linkPreviews != n
 return linkPreviews(_that);case DisplayChange_CollapsePreviews() when collapsePreviews != null:
 return collapsePreviews(_that);case DisplayChange_Joins() when joins != null:
 return joins(_that);case DisplayChange_Threads() when threads != null:
-return threads(_that);case DisplayChange_GroupUnreads() when groupUnreads != null:
+return threads(_that);case DisplayChange_OpenAtNewest() when openAtNewest != null:
+return openAtNewest(_that);case DisplayChange_GroupUnreads() when groupUnreads != null:
 return groupUnreads(_that);case _:
   return null;
 
@@ -6003,7 +6006,7 @@ return groupUnreads(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( NameStyle field0)?  names,TResult Function( Clock field0)?  clock,TResult Function( bool field0)?  emoticons,TResult Function( bool field0)?  linkPreviews,TResult Function( bool field0)?  collapsePreviews,TResult Function( bool field0)?  joins,TResult Function( bool field0)?  threads,TResult Function( bool field0)?  groupUnreads,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( NameStyle field0)?  names,TResult Function( Clock field0)?  clock,TResult Function( bool field0)?  emoticons,TResult Function( bool field0)?  linkPreviews,TResult Function( bool field0)?  collapsePreviews,TResult Function( bool field0)?  joins,TResult Function( bool field0)?  threads,TResult Function( bool field0)?  openAtNewest,TResult Function( bool field0)?  groupUnreads,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case DisplayChange_Names() when names != null:
 return names(_that.field0);case DisplayChange_Clock() when clock != null:
@@ -6012,7 +6015,8 @@ return emoticons(_that.field0);case DisplayChange_LinkPreviews() when linkPrevie
 return linkPreviews(_that.field0);case DisplayChange_CollapsePreviews() when collapsePreviews != null:
 return collapsePreviews(_that.field0);case DisplayChange_Joins() when joins != null:
 return joins(_that.field0);case DisplayChange_Threads() when threads != null:
-return threads(_that.field0);case DisplayChange_GroupUnreads() when groupUnreads != null:
+return threads(_that.field0);case DisplayChange_OpenAtNewest() when openAtNewest != null:
+return openAtNewest(_that.field0);case DisplayChange_GroupUnreads() when groupUnreads != null:
 return groupUnreads(_that.field0);case _:
   return orElse();
 
@@ -6031,7 +6035,7 @@ return groupUnreads(_that.field0);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( NameStyle field0)  names,required TResult Function( Clock field0)  clock,required TResult Function( bool field0)  emoticons,required TResult Function( bool field0)  linkPreviews,required TResult Function( bool field0)  collapsePreviews,required TResult Function( bool field0)  joins,required TResult Function( bool field0)  threads,required TResult Function( bool field0)  groupUnreads,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( NameStyle field0)  names,required TResult Function( Clock field0)  clock,required TResult Function( bool field0)  emoticons,required TResult Function( bool field0)  linkPreviews,required TResult Function( bool field0)  collapsePreviews,required TResult Function( bool field0)  joins,required TResult Function( bool field0)  threads,required TResult Function( bool field0)  openAtNewest,required TResult Function( bool field0)  groupUnreads,}) {final _that = this;
 switch (_that) {
 case DisplayChange_Names():
 return names(_that.field0);case DisplayChange_Clock():
@@ -6040,7 +6044,8 @@ return emoticons(_that.field0);case DisplayChange_LinkPreviews():
 return linkPreviews(_that.field0);case DisplayChange_CollapsePreviews():
 return collapsePreviews(_that.field0);case DisplayChange_Joins():
 return joins(_that.field0);case DisplayChange_Threads():
-return threads(_that.field0);case DisplayChange_GroupUnreads():
+return threads(_that.field0);case DisplayChange_OpenAtNewest():
+return openAtNewest(_that.field0);case DisplayChange_GroupUnreads():
 return groupUnreads(_that.field0);}
 }
 /// A variant of `when` that fallback to returning `null`
@@ -6055,7 +6060,7 @@ return groupUnreads(_that.field0);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( NameStyle field0)?  names,TResult? Function( Clock field0)?  clock,TResult? Function( bool field0)?  emoticons,TResult? Function( bool field0)?  linkPreviews,TResult? Function( bool field0)?  collapsePreviews,TResult? Function( bool field0)?  joins,TResult? Function( bool field0)?  threads,TResult? Function( bool field0)?  groupUnreads,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( NameStyle field0)?  names,TResult? Function( Clock field0)?  clock,TResult? Function( bool field0)?  emoticons,TResult? Function( bool field0)?  linkPreviews,TResult? Function( bool field0)?  collapsePreviews,TResult? Function( bool field0)?  joins,TResult? Function( bool field0)?  threads,TResult? Function( bool field0)?  openAtNewest,TResult? Function( bool field0)?  groupUnreads,}) {final _that = this;
 switch (_that) {
 case DisplayChange_Names() when names != null:
 return names(_that.field0);case DisplayChange_Clock() when clock != null:
@@ -6064,7 +6069,8 @@ return emoticons(_that.field0);case DisplayChange_LinkPreviews() when linkPrevie
 return linkPreviews(_that.field0);case DisplayChange_CollapsePreviews() when collapsePreviews != null:
 return collapsePreviews(_that.field0);case DisplayChange_Joins() when joins != null:
 return joins(_that.field0);case DisplayChange_Threads() when threads != null:
-return threads(_that.field0);case DisplayChange_GroupUnreads() when groupUnreads != null:
+return threads(_that.field0);case DisplayChange_OpenAtNewest() when openAtNewest != null:
+return openAtNewest(_that.field0);case DisplayChange_GroupUnreads() when groupUnreads != null:
 return groupUnreads(_that.field0);case _:
   return null;
 
@@ -6541,6 +6547,74 @@ class _$DisplayChange_ThreadsCopyWithImpl<$Res>
 /// with the given fields replaced by the non-null parameter values.
 @pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
   return _then(DisplayChange_Threads(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class DisplayChange_OpenAtNewest extends DisplayChange {
+  const DisplayChange_OpenAtNewest(this.field0): super._();
+  
+
+@override final  bool field0;
+
+/// Create a copy of DisplayChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$DisplayChange_OpenAtNewestCopyWith<DisplayChange_OpenAtNewest> get copyWith => _$DisplayChange_OpenAtNewestCopyWithImpl<DisplayChange_OpenAtNewest>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is DisplayChange_OpenAtNewest&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'DisplayChange.openAtNewest(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $DisplayChange_OpenAtNewestCopyWith<$Res> implements $DisplayChangeCopyWith<$Res> {
+  factory $DisplayChange_OpenAtNewestCopyWith(DisplayChange_OpenAtNewest value, $Res Function(DisplayChange_OpenAtNewest) _then) = _$DisplayChange_OpenAtNewestCopyWithImpl;
+@useResult
+$Res call({
+ bool field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$DisplayChange_OpenAtNewestCopyWithImpl<$Res>
+    implements $DisplayChange_OpenAtNewestCopyWith<$Res> {
+  _$DisplayChange_OpenAtNewestCopyWithImpl(this._self, this._then);
+
+  final DisplayChange_OpenAtNewest _self;
+  final $Res Function(DisplayChange_OpenAtNewest) _then;
+
+/// Create a copy of DisplayChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(DisplayChange_OpenAtNewest(
 null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
 as bool,
   ));
@@ -7983,19 +8057,24 @@ extension MyNotifyChangePatterns on MyNotifyChange {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( MyNotifyChange_Level value)?  level,TResult Function( MyNotifyChange_When value)?  when,TResult Function( MyNotifyChange_Replies value)?  replies,TResult Function( MyNotifyChange_FirstName value)?  firstName,TResult Function( MyNotifyChange_Everyone value)?  everyone,TResult Function( MyNotifyChange_AddKeywords value)?  addKeywords,TResult Function( MyNotifyChange_RemoveKeyword value)?  removeKeyword,TResult Function( MyNotifyChange_Email value)?  email,TResult Function( MyNotifyChange_EmailReplies value)?  emailReplies,TResult Function( MyNotifyChange_AutoReply value)?  autoReply,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( MyNotifyChange_Level value)?  level,TResult Function( MyNotifyChange_When value)?  when,TResult Function( MyNotifyChange_Replies value)?  replies,TResult Function( MyNotifyChange_LooseReplies value)?  looseReplies,TResult Function( MyNotifyChange_FirstName value)?  firstName,TResult Function( MyNotifyChange_Everyone value)?  everyone,TResult Function( MyNotifyChange_FollowEveryone value)?  followEveryone,TResult Function( MyNotifyChange_AddKeywords value)?  addKeywords,TResult Function( MyNotifyChange_RemoveKeyword value)?  removeKeyword,TResult Function( MyNotifyChange_AddHighlights value)?  addHighlights,TResult Function( MyNotifyChange_RemoveHighlight value)?  removeHighlight,TResult Function( MyNotifyChange_Email value)?  email,TResult Function( MyNotifyChange_EmailReplies value)?  emailReplies,TResult Function( MyNotifyChange_EmailEvery value)?  emailEvery,TResult Function( MyNotifyChange_AutoReply value)?  autoReply,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case MyNotifyChange_Level() when level != null:
 return level(_that);case MyNotifyChange_When() when when != null:
 return when(_that);case MyNotifyChange_Replies() when replies != null:
-return replies(_that);case MyNotifyChange_FirstName() when firstName != null:
+return replies(_that);case MyNotifyChange_LooseReplies() when looseReplies != null:
+return looseReplies(_that);case MyNotifyChange_FirstName() when firstName != null:
 return firstName(_that);case MyNotifyChange_Everyone() when everyone != null:
-return everyone(_that);case MyNotifyChange_AddKeywords() when addKeywords != null:
+return everyone(_that);case MyNotifyChange_FollowEveryone() when followEveryone != null:
+return followEveryone(_that);case MyNotifyChange_AddKeywords() when addKeywords != null:
 return addKeywords(_that);case MyNotifyChange_RemoveKeyword() when removeKeyword != null:
-return removeKeyword(_that);case MyNotifyChange_Email() when email != null:
+return removeKeyword(_that);case MyNotifyChange_AddHighlights() when addHighlights != null:
+return addHighlights(_that);case MyNotifyChange_RemoveHighlight() when removeHighlight != null:
+return removeHighlight(_that);case MyNotifyChange_Email() when email != null:
 return email(_that);case MyNotifyChange_EmailReplies() when emailReplies != null:
-return emailReplies(_that);case MyNotifyChange_AutoReply() when autoReply != null:
+return emailReplies(_that);case MyNotifyChange_EmailEvery() when emailEvery != null:
+return emailEvery(_that);case MyNotifyChange_AutoReply() when autoReply != null:
 return autoReply(_that);case _:
   return orElse();
 
@@ -8014,19 +8093,24 @@ return autoReply(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( MyNotifyChange_Level value)  level,required TResult Function( MyNotifyChange_When value)  when,required TResult Function( MyNotifyChange_Replies value)  replies,required TResult Function( MyNotifyChange_FirstName value)  firstName,required TResult Function( MyNotifyChange_Everyone value)  everyone,required TResult Function( MyNotifyChange_AddKeywords value)  addKeywords,required TResult Function( MyNotifyChange_RemoveKeyword value)  removeKeyword,required TResult Function( MyNotifyChange_Email value)  email,required TResult Function( MyNotifyChange_EmailReplies value)  emailReplies,required TResult Function( MyNotifyChange_AutoReply value)  autoReply,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( MyNotifyChange_Level value)  level,required TResult Function( MyNotifyChange_When value)  when,required TResult Function( MyNotifyChange_Replies value)  replies,required TResult Function( MyNotifyChange_LooseReplies value)  looseReplies,required TResult Function( MyNotifyChange_FirstName value)  firstName,required TResult Function( MyNotifyChange_Everyone value)  everyone,required TResult Function( MyNotifyChange_FollowEveryone value)  followEveryone,required TResult Function( MyNotifyChange_AddKeywords value)  addKeywords,required TResult Function( MyNotifyChange_RemoveKeyword value)  removeKeyword,required TResult Function( MyNotifyChange_AddHighlights value)  addHighlights,required TResult Function( MyNotifyChange_RemoveHighlight value)  removeHighlight,required TResult Function( MyNotifyChange_Email value)  email,required TResult Function( MyNotifyChange_EmailReplies value)  emailReplies,required TResult Function( MyNotifyChange_EmailEvery value)  emailEvery,required TResult Function( MyNotifyChange_AutoReply value)  autoReply,}){
 final _that = this;
 switch (_that) {
 case MyNotifyChange_Level():
 return level(_that);case MyNotifyChange_When():
 return when(_that);case MyNotifyChange_Replies():
-return replies(_that);case MyNotifyChange_FirstName():
+return replies(_that);case MyNotifyChange_LooseReplies():
+return looseReplies(_that);case MyNotifyChange_FirstName():
 return firstName(_that);case MyNotifyChange_Everyone():
-return everyone(_that);case MyNotifyChange_AddKeywords():
+return everyone(_that);case MyNotifyChange_FollowEveryone():
+return followEveryone(_that);case MyNotifyChange_AddKeywords():
 return addKeywords(_that);case MyNotifyChange_RemoveKeyword():
-return removeKeyword(_that);case MyNotifyChange_Email():
+return removeKeyword(_that);case MyNotifyChange_AddHighlights():
+return addHighlights(_that);case MyNotifyChange_RemoveHighlight():
+return removeHighlight(_that);case MyNotifyChange_Email():
 return email(_that);case MyNotifyChange_EmailReplies():
-return emailReplies(_that);case MyNotifyChange_AutoReply():
+return emailReplies(_that);case MyNotifyChange_EmailEvery():
+return emailEvery(_that);case MyNotifyChange_AutoReply():
 return autoReply(_that);}
 }
 /// A variant of `map` that fallback to returning `null`.
@@ -8041,19 +8125,24 @@ return autoReply(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( MyNotifyChange_Level value)?  level,TResult? Function( MyNotifyChange_When value)?  when,TResult? Function( MyNotifyChange_Replies value)?  replies,TResult? Function( MyNotifyChange_FirstName value)?  firstName,TResult? Function( MyNotifyChange_Everyone value)?  everyone,TResult? Function( MyNotifyChange_AddKeywords value)?  addKeywords,TResult? Function( MyNotifyChange_RemoveKeyword value)?  removeKeyword,TResult? Function( MyNotifyChange_Email value)?  email,TResult? Function( MyNotifyChange_EmailReplies value)?  emailReplies,TResult? Function( MyNotifyChange_AutoReply value)?  autoReply,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( MyNotifyChange_Level value)?  level,TResult? Function( MyNotifyChange_When value)?  when,TResult? Function( MyNotifyChange_Replies value)?  replies,TResult? Function( MyNotifyChange_LooseReplies value)?  looseReplies,TResult? Function( MyNotifyChange_FirstName value)?  firstName,TResult? Function( MyNotifyChange_Everyone value)?  everyone,TResult? Function( MyNotifyChange_FollowEveryone value)?  followEveryone,TResult? Function( MyNotifyChange_AddKeywords value)?  addKeywords,TResult? Function( MyNotifyChange_RemoveKeyword value)?  removeKeyword,TResult? Function( MyNotifyChange_AddHighlights value)?  addHighlights,TResult? Function( MyNotifyChange_RemoveHighlight value)?  removeHighlight,TResult? Function( MyNotifyChange_Email value)?  email,TResult? Function( MyNotifyChange_EmailReplies value)?  emailReplies,TResult? Function( MyNotifyChange_EmailEvery value)?  emailEvery,TResult? Function( MyNotifyChange_AutoReply value)?  autoReply,}){
 final _that = this;
 switch (_that) {
 case MyNotifyChange_Level() when level != null:
 return level(_that);case MyNotifyChange_When() when when != null:
 return when(_that);case MyNotifyChange_Replies() when replies != null:
-return replies(_that);case MyNotifyChange_FirstName() when firstName != null:
+return replies(_that);case MyNotifyChange_LooseReplies() when looseReplies != null:
+return looseReplies(_that);case MyNotifyChange_FirstName() when firstName != null:
 return firstName(_that);case MyNotifyChange_Everyone() when everyone != null:
-return everyone(_that);case MyNotifyChange_AddKeywords() when addKeywords != null:
+return everyone(_that);case MyNotifyChange_FollowEveryone() when followEveryone != null:
+return followEveryone(_that);case MyNotifyChange_AddKeywords() when addKeywords != null:
 return addKeywords(_that);case MyNotifyChange_RemoveKeyword() when removeKeyword != null:
-return removeKeyword(_that);case MyNotifyChange_Email() when email != null:
+return removeKeyword(_that);case MyNotifyChange_AddHighlights() when addHighlights != null:
+return addHighlights(_that);case MyNotifyChange_RemoveHighlight() when removeHighlight != null:
+return removeHighlight(_that);case MyNotifyChange_Email() when email != null:
 return email(_that);case MyNotifyChange_EmailReplies() when emailReplies != null:
-return emailReplies(_that);case MyNotifyChange_AutoReply() when autoReply != null:
+return emailReplies(_that);case MyNotifyChange_EmailEvery() when emailEvery != null:
+return emailEvery(_that);case MyNotifyChange_AutoReply() when autoReply != null:
 return autoReply(_that);case _:
   return null;
 
@@ -8071,18 +8160,23 @@ return autoReply(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( NotifyLevel field0)?  level,TResult Function( NotifyWhen field0)?  when,TResult Function( bool field0)?  replies,TResult Function( bool field0)?  firstName,TResult Function( bool field0)?  everyone,TResult Function( String field0)?  addKeywords,TResult Function( String field0)?  removeKeyword,TResult Function( bool field0)?  email,TResult Function( bool field0)?  emailReplies,TResult Function( AutoReply field0)?  autoReply,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( NotifyLevel field0)?  level,TResult Function( NotifyWhen field0)?  when,TResult Function( bool field0)?  replies,TResult Function( LooseReplies field0)?  looseReplies,TResult Function( bool field0)?  firstName,TResult Function( bool field0)?  everyone,TResult Function( bool field0)?  followEveryone,TResult Function( String field0)?  addKeywords,TResult Function( String field0)?  removeKeyword,TResult Function( String field0)?  addHighlights,TResult Function( String field0)?  removeHighlight,TResult Function( bool field0)?  email,TResult Function( bool field0)?  emailReplies,TResult Function( EmailEvery field0)?  emailEvery,TResult Function( AutoReply field0)?  autoReply,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case MyNotifyChange_Level() when level != null:
 return level(_that.field0);case MyNotifyChange_When() when when != null:
 return when(_that.field0);case MyNotifyChange_Replies() when replies != null:
-return replies(_that.field0);case MyNotifyChange_FirstName() when firstName != null:
+return replies(_that.field0);case MyNotifyChange_LooseReplies() when looseReplies != null:
+return looseReplies(_that.field0);case MyNotifyChange_FirstName() when firstName != null:
 return firstName(_that.field0);case MyNotifyChange_Everyone() when everyone != null:
-return everyone(_that.field0);case MyNotifyChange_AddKeywords() when addKeywords != null:
+return everyone(_that.field0);case MyNotifyChange_FollowEveryone() when followEveryone != null:
+return followEveryone(_that.field0);case MyNotifyChange_AddKeywords() when addKeywords != null:
 return addKeywords(_that.field0);case MyNotifyChange_RemoveKeyword() when removeKeyword != null:
-return removeKeyword(_that.field0);case MyNotifyChange_Email() when email != null:
+return removeKeyword(_that.field0);case MyNotifyChange_AddHighlights() when addHighlights != null:
+return addHighlights(_that.field0);case MyNotifyChange_RemoveHighlight() when removeHighlight != null:
+return removeHighlight(_that.field0);case MyNotifyChange_Email() when email != null:
 return email(_that.field0);case MyNotifyChange_EmailReplies() when emailReplies != null:
-return emailReplies(_that.field0);case MyNotifyChange_AutoReply() when autoReply != null:
+return emailReplies(_that.field0);case MyNotifyChange_EmailEvery() when emailEvery != null:
+return emailEvery(_that.field0);case MyNotifyChange_AutoReply() when autoReply != null:
 return autoReply(_that.field0);case _:
   return orElse();
 
@@ -8101,18 +8195,23 @@ return autoReply(_that.field0);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( NotifyLevel field0)  level,required TResult Function( NotifyWhen field0)  when,required TResult Function( bool field0)  replies,required TResult Function( bool field0)  firstName,required TResult Function( bool field0)  everyone,required TResult Function( String field0)  addKeywords,required TResult Function( String field0)  removeKeyword,required TResult Function( bool field0)  email,required TResult Function( bool field0)  emailReplies,required TResult Function( AutoReply field0)  autoReply,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( NotifyLevel field0)  level,required TResult Function( NotifyWhen field0)  when,required TResult Function( bool field0)  replies,required TResult Function( LooseReplies field0)  looseReplies,required TResult Function( bool field0)  firstName,required TResult Function( bool field0)  everyone,required TResult Function( bool field0)  followEveryone,required TResult Function( String field0)  addKeywords,required TResult Function( String field0)  removeKeyword,required TResult Function( String field0)  addHighlights,required TResult Function( String field0)  removeHighlight,required TResult Function( bool field0)  email,required TResult Function( bool field0)  emailReplies,required TResult Function( EmailEvery field0)  emailEvery,required TResult Function( AutoReply field0)  autoReply,}) {final _that = this;
 switch (_that) {
 case MyNotifyChange_Level():
 return level(_that.field0);case MyNotifyChange_When():
 return when(_that.field0);case MyNotifyChange_Replies():
-return replies(_that.field0);case MyNotifyChange_FirstName():
+return replies(_that.field0);case MyNotifyChange_LooseReplies():
+return looseReplies(_that.field0);case MyNotifyChange_FirstName():
 return firstName(_that.field0);case MyNotifyChange_Everyone():
-return everyone(_that.field0);case MyNotifyChange_AddKeywords():
+return everyone(_that.field0);case MyNotifyChange_FollowEveryone():
+return followEveryone(_that.field0);case MyNotifyChange_AddKeywords():
 return addKeywords(_that.field0);case MyNotifyChange_RemoveKeyword():
-return removeKeyword(_that.field0);case MyNotifyChange_Email():
+return removeKeyword(_that.field0);case MyNotifyChange_AddHighlights():
+return addHighlights(_that.field0);case MyNotifyChange_RemoveHighlight():
+return removeHighlight(_that.field0);case MyNotifyChange_Email():
 return email(_that.field0);case MyNotifyChange_EmailReplies():
-return emailReplies(_that.field0);case MyNotifyChange_AutoReply():
+return emailReplies(_that.field0);case MyNotifyChange_EmailEvery():
+return emailEvery(_that.field0);case MyNotifyChange_AutoReply():
 return autoReply(_that.field0);}
 }
 /// A variant of `when` that fallback to returning `null`
@@ -8127,18 +8226,23 @@ return autoReply(_that.field0);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( NotifyLevel field0)?  level,TResult? Function( NotifyWhen field0)?  when,TResult? Function( bool field0)?  replies,TResult? Function( bool field0)?  firstName,TResult? Function( bool field0)?  everyone,TResult? Function( String field0)?  addKeywords,TResult? Function( String field0)?  removeKeyword,TResult? Function( bool field0)?  email,TResult? Function( bool field0)?  emailReplies,TResult? Function( AutoReply field0)?  autoReply,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( NotifyLevel field0)?  level,TResult? Function( NotifyWhen field0)?  when,TResult? Function( bool field0)?  replies,TResult? Function( LooseReplies field0)?  looseReplies,TResult? Function( bool field0)?  firstName,TResult? Function( bool field0)?  everyone,TResult? Function( bool field0)?  followEveryone,TResult? Function( String field0)?  addKeywords,TResult? Function( String field0)?  removeKeyword,TResult? Function( String field0)?  addHighlights,TResult? Function( String field0)?  removeHighlight,TResult? Function( bool field0)?  email,TResult? Function( bool field0)?  emailReplies,TResult? Function( EmailEvery field0)?  emailEvery,TResult? Function( AutoReply field0)?  autoReply,}) {final _that = this;
 switch (_that) {
 case MyNotifyChange_Level() when level != null:
 return level(_that.field0);case MyNotifyChange_When() when when != null:
 return when(_that.field0);case MyNotifyChange_Replies() when replies != null:
-return replies(_that.field0);case MyNotifyChange_FirstName() when firstName != null:
+return replies(_that.field0);case MyNotifyChange_LooseReplies() when looseReplies != null:
+return looseReplies(_that.field0);case MyNotifyChange_FirstName() when firstName != null:
 return firstName(_that.field0);case MyNotifyChange_Everyone() when everyone != null:
-return everyone(_that.field0);case MyNotifyChange_AddKeywords() when addKeywords != null:
+return everyone(_that.field0);case MyNotifyChange_FollowEveryone() when followEveryone != null:
+return followEveryone(_that.field0);case MyNotifyChange_AddKeywords() when addKeywords != null:
 return addKeywords(_that.field0);case MyNotifyChange_RemoveKeyword() when removeKeyword != null:
-return removeKeyword(_that.field0);case MyNotifyChange_Email() when email != null:
+return removeKeyword(_that.field0);case MyNotifyChange_AddHighlights() when addHighlights != null:
+return addHighlights(_that.field0);case MyNotifyChange_RemoveHighlight() when removeHighlight != null:
+return removeHighlight(_that.field0);case MyNotifyChange_Email() when email != null:
 return email(_that.field0);case MyNotifyChange_EmailReplies() when emailReplies != null:
-return emailReplies(_that.field0);case MyNotifyChange_AutoReply() when autoReply != null:
+return emailReplies(_that.field0);case MyNotifyChange_EmailEvery() when emailEvery != null:
+return emailEvery(_that.field0);case MyNotifyChange_AutoReply() when autoReply != null:
 return autoReply(_that.field0);case _:
   return null;
 
@@ -8354,6 +8458,74 @@ as bool,
 /// @nodoc
 
 
+class MyNotifyChange_LooseReplies extends MyNotifyChange {
+  const MyNotifyChange_LooseReplies(this.field0): super._();
+  
+
+@override final  LooseReplies field0;
+
+/// Create a copy of MyNotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$MyNotifyChange_LooseRepliesCopyWith<MyNotifyChange_LooseReplies> get copyWith => _$MyNotifyChange_LooseRepliesCopyWithImpl<MyNotifyChange_LooseReplies>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is MyNotifyChange_LooseReplies&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'MyNotifyChange.looseReplies(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $MyNotifyChange_LooseRepliesCopyWith<$Res> implements $MyNotifyChangeCopyWith<$Res> {
+  factory $MyNotifyChange_LooseRepliesCopyWith(MyNotifyChange_LooseReplies value, $Res Function(MyNotifyChange_LooseReplies) _then) = _$MyNotifyChange_LooseRepliesCopyWithImpl;
+@useResult
+$Res call({
+ LooseReplies field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$MyNotifyChange_LooseRepliesCopyWithImpl<$Res>
+    implements $MyNotifyChange_LooseRepliesCopyWith<$Res> {
+  _$MyNotifyChange_LooseRepliesCopyWithImpl(this._self, this._then);
+
+  final MyNotifyChange_LooseReplies _self;
+  final $Res Function(MyNotifyChange_LooseReplies) _then;
+
+/// Create a copy of MyNotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(MyNotifyChange_LooseReplies(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as LooseReplies,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
 class MyNotifyChange_FirstName extends MyNotifyChange {
   const MyNotifyChange_FirstName(this.field0): super._();
   
@@ -8479,6 +8651,74 @@ class _$MyNotifyChange_EveryoneCopyWithImpl<$Res>
 /// with the given fields replaced by the non-null parameter values.
 @pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
   return _then(MyNotifyChange_Everyone(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class MyNotifyChange_FollowEveryone extends MyNotifyChange {
+  const MyNotifyChange_FollowEveryone(this.field0): super._();
+  
+
+@override final  bool field0;
+
+/// Create a copy of MyNotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$MyNotifyChange_FollowEveryoneCopyWith<MyNotifyChange_FollowEveryone> get copyWith => _$MyNotifyChange_FollowEveryoneCopyWithImpl<MyNotifyChange_FollowEveryone>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is MyNotifyChange_FollowEveryone&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'MyNotifyChange.followEveryone(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $MyNotifyChange_FollowEveryoneCopyWith<$Res> implements $MyNotifyChangeCopyWith<$Res> {
+  factory $MyNotifyChange_FollowEveryoneCopyWith(MyNotifyChange_FollowEveryone value, $Res Function(MyNotifyChange_FollowEveryone) _then) = _$MyNotifyChange_FollowEveryoneCopyWithImpl;
+@useResult
+$Res call({
+ bool field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$MyNotifyChange_FollowEveryoneCopyWithImpl<$Res>
+    implements $MyNotifyChange_FollowEveryoneCopyWith<$Res> {
+  _$MyNotifyChange_FollowEveryoneCopyWithImpl(this._self, this._then);
+
+  final MyNotifyChange_FollowEveryone _self;
+  final $Res Function(MyNotifyChange_FollowEveryone) _then;
+
+/// Create a copy of MyNotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(MyNotifyChange_FollowEveryone(
 null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
 as bool,
   ));
@@ -8626,6 +8866,142 @@ as String,
 /// @nodoc
 
 
+class MyNotifyChange_AddHighlights extends MyNotifyChange {
+  const MyNotifyChange_AddHighlights(this.field0): super._();
+  
+
+@override final  String field0;
+
+/// Create a copy of MyNotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$MyNotifyChange_AddHighlightsCopyWith<MyNotifyChange_AddHighlights> get copyWith => _$MyNotifyChange_AddHighlightsCopyWithImpl<MyNotifyChange_AddHighlights>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is MyNotifyChange_AddHighlights&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'MyNotifyChange.addHighlights(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $MyNotifyChange_AddHighlightsCopyWith<$Res> implements $MyNotifyChangeCopyWith<$Res> {
+  factory $MyNotifyChange_AddHighlightsCopyWith(MyNotifyChange_AddHighlights value, $Res Function(MyNotifyChange_AddHighlights) _then) = _$MyNotifyChange_AddHighlightsCopyWithImpl;
+@useResult
+$Res call({
+ String field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$MyNotifyChange_AddHighlightsCopyWithImpl<$Res>
+    implements $MyNotifyChange_AddHighlightsCopyWith<$Res> {
+  _$MyNotifyChange_AddHighlightsCopyWithImpl(this._self, this._then);
+
+  final MyNotifyChange_AddHighlights _self;
+  final $Res Function(MyNotifyChange_AddHighlights) _then;
+
+/// Create a copy of MyNotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(MyNotifyChange_AddHighlights(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class MyNotifyChange_RemoveHighlight extends MyNotifyChange {
+  const MyNotifyChange_RemoveHighlight(this.field0): super._();
+  
+
+@override final  String field0;
+
+/// Create a copy of MyNotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$MyNotifyChange_RemoveHighlightCopyWith<MyNotifyChange_RemoveHighlight> get copyWith => _$MyNotifyChange_RemoveHighlightCopyWithImpl<MyNotifyChange_RemoveHighlight>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is MyNotifyChange_RemoveHighlight&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'MyNotifyChange.removeHighlight(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $MyNotifyChange_RemoveHighlightCopyWith<$Res> implements $MyNotifyChangeCopyWith<$Res> {
+  factory $MyNotifyChange_RemoveHighlightCopyWith(MyNotifyChange_RemoveHighlight value, $Res Function(MyNotifyChange_RemoveHighlight) _then) = _$MyNotifyChange_RemoveHighlightCopyWithImpl;
+@useResult
+$Res call({
+ String field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$MyNotifyChange_RemoveHighlightCopyWithImpl<$Res>
+    implements $MyNotifyChange_RemoveHighlightCopyWith<$Res> {
+  _$MyNotifyChange_RemoveHighlightCopyWithImpl(this._self, this._then);
+
+  final MyNotifyChange_RemoveHighlight _self;
+  final $Res Function(MyNotifyChange_RemoveHighlight) _then;
+
+/// Create a copy of MyNotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(MyNotifyChange_RemoveHighlight(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
 class MyNotifyChange_Email extends MyNotifyChange {
   const MyNotifyChange_Email(this.field0): super._();
   
@@ -8753,6 +9129,74 @@ class _$MyNotifyChange_EmailRepliesCopyWithImpl<$Res>
   return _then(MyNotifyChange_EmailReplies(
 null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
 as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class MyNotifyChange_EmailEvery extends MyNotifyChange {
+  const MyNotifyChange_EmailEvery(this.field0): super._();
+  
+
+@override final  EmailEvery field0;
+
+/// Create a copy of MyNotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$MyNotifyChange_EmailEveryCopyWith<MyNotifyChange_EmailEvery> get copyWith => _$MyNotifyChange_EmailEveryCopyWithImpl<MyNotifyChange_EmailEvery>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is MyNotifyChange_EmailEvery&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'MyNotifyChange.emailEvery(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $MyNotifyChange_EmailEveryCopyWith<$Res> implements $MyNotifyChangeCopyWith<$Res> {
+  factory $MyNotifyChange_EmailEveryCopyWith(MyNotifyChange_EmailEvery value, $Res Function(MyNotifyChange_EmailEvery) _then) = _$MyNotifyChange_EmailEveryCopyWithImpl;
+@useResult
+$Res call({
+ EmailEvery field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$MyNotifyChange_EmailEveryCopyWithImpl<$Res>
+    implements $MyNotifyChange_EmailEveryCopyWith<$Res> {
+  _$MyNotifyChange_EmailEveryCopyWithImpl(this._self, this._then);
+
+  final MyNotifyChange_EmailEvery _self;
+  final $Res Function(MyNotifyChange_EmailEvery) _then;
+
+/// Create a copy of MyNotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(MyNotifyChange_EmailEvery(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as EmailEvery,
   ));
 }
 
