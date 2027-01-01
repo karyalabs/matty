@@ -28,6 +28,7 @@ fn threads(unread: i64) -> ChangeSet {
         threads: Arc::from(vec![summary("root", unread), summary("other", 0)]),
         roots: Arc::from(vec![root("root"), root("other")]),
         newest: Arc::from(vec![]),
+        unlisted: Arc::from(vec![]),
         more: false,
         failed: false,
         answered: true,

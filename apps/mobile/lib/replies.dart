@@ -107,17 +107,10 @@ class const ReplyScreen(final Reply? reply, {super.key, required final String wr
   State<ReplyScreen> createState() => _ReplyScreenState();
 }
 
-class _ReplyScreenState extends State<ReplyScreen> with ForAccount {
-  late final _name = TextEditingController(text: widget.reply?.name);
-  late final _text = TextEditingController(text: widget.reply?.text ?? widget.written);
+class _ReplyScreenState extends State<ReplyScreen> with Owns, ForAccount {
+  late final _name = field(widget.reply?.name);
+  late final _text = field(widget.reply?.text ?? widget.written);
   String? _problem;
-
-  @override
-  void dispose() {
-    _name.dispose();
-    _text.dispose();
-    super.dispose();
-  }
 
   void _save() {
     if (!mayGo('Save it again.')) return;

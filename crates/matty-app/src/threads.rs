@@ -17,8 +17,8 @@ use crate::later::Later as _;
 use crate::right_pane::{RightPaneContent, RightPaneEvent, RightPaneView, ThreadModel};
 use crate::settings::{ClockFormat, SettingsChanged, SettingsStore};
 use crate::style::{
-    self, TypeStyleExt as _, col, ghost_sm, glyph, id, link_sm, link_xs, metrics, muted_icon,
-    one_line, outline_sm, primary_sm, scaled,
+    self, MiddleClick as _, TypeStyleExt as _, col, ghost_sm, glyph, id, link_sm, link_xs, metrics,
+    muted_icon, one_line, outline_sm, primary_sm, scaled,
 };
 use crate::surface::{PostEvent, PostHost as _};
 use crate::t;
@@ -63,6 +63,8 @@ pub fn is_quiet(last_at: i64, now: i64) -> bool {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ThreadsModel {
     pub threads: Vec<ThreadRow>,
+    /// Unread threads that `threads` leaves out, and the mentions in them.
+    pub unlisted: (usize, usize),
     /// The server has not answered yet: `threads` is what was cached.
     pub loading: bool,
     /// The server follows more threads than `threads` lists; reaching the
@@ -75,18 +77,14 @@ pub struct ThreadsModel {
 impl ThreadsModel {
     /// Threads with replies the user has not read.
     pub fn unread(&self) -> usize {
-        self.threads
-            .iter()
-            .filter(|row| row.summary.unread())
-            .count()
+        let listed = self.threads.iter().filter(|row| row.summary.unread());
+        self.unlisted.0 + listed.count()
     }
 
     /// Mentions of the user in unread replies, across the threads (#124).
     pub fn mentions(&self) -> usize {
-        self.threads
-            .iter()
-            .map(|row| row.summary.unread_mentions)
-            .sum()
+        let listed = self.threads.iter().map(|row| row.summary.unread_mentions);
+        self.unlisted.1 + listed.sum::<usize>()
     }
 }
 
@@ -1065,6 +1063,7 @@ impl ThreadsView {
         for row in &mut self.model.threads {
             row.summary.mark_read();
         }
+        self.model.unlisted = (0, 0);
         cx.emit(ThreadsEvent::MarkAllRead);
         cx.notify();
     }
@@ -1072,6 +1071,9 @@ impl ThreadsView {
     /// Unread threads the header's button would mark: all of them, or
     /// with "Threads here" on, that channel's.
     fn markable(&self) -> usize {
+        if self.channel.is_none() {
+            return self.model.unread();
+        }
         let threads = self.model.threads.iter();
         threads
             .filter(|row| row.summary.unread() && self.is_here(row))
@@ -1415,7 +1417,6 @@ impl ThreadsView {
         let id = row.id().clone();
         let id_for_badge = id.clone();
         let (menu_id, context_id) = (id.clone(), id.clone());
-        let (press_id, release_id) = (id.clone(), id.clone());
         let thread_channel = row.thread.channel_id.clone();
         let initial = root.author.to_string();
         // The row's own name and color tag, as the sidebar shows them
@@ -1486,24 +1487,14 @@ impl ThreadsView {
             // A middle click opens the thread in a window of its own
             // (#1565), as one on a sidebar row or a thread footer does;
             // the list stays as it was and nothing is read.
-            .on_mouse_down(
-                gpui_kit::MouseButton::Middle,
-                cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.middle_down = Some(press_id.clone());
-                }),
-            )
-            .on_mouse_up(
-                gpui_kit::MouseButton::Middle,
-                cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    if this.middle_down.take().as_ref() == Some(&release_id) {
-                        cx.emit(ThreadsEvent::OpenInWindow {
-                            channel: thread_channel.clone(),
-                            root: release_id.clone(),
-                        });
-                    }
-                }),
+            .on_middle_click(
+                id.clone(),
+                |this| &mut this.middle_down,
+                ThreadsEvent::OpenInWindow {
+                    channel: thread_channel,
+                    root: id.clone(),
+                },
+                cx,
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.left_unread = false;
@@ -2439,6 +2430,7 @@ mod tests {
         cx.update(crate::init_for_tests);
         let model = ThreadsModel {
             threads: Vec::new(),
+            unlisted: (0, 0),
             loading: false,
             more: true,
             failed: true,
@@ -2562,6 +2554,25 @@ mod tests {
                 assert_eq!(focused(cx).as_ref(), Some(row), "Shift+Tab at {height}");
             }
         }
+    }
+
+    /// Unread threads beyond the list count, and "Mark all as read" reads
+    /// them too, also when every listed one is read (#2794).
+    #[gpui_kit::test]
+    fn unread_threads_beyond_the_list_count(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(crate::init_for_tests);
+        let mut model = crate::preview::threads();
+        for row in &mut model.threads {
+            row.summary.mark_read();
+        }
+        model.unlisted = (4, 7);
+        assert_eq!((model.unread(), model.mentions()), (4, 7));
+        let (view, cx) = cx.add_window_view(|window, cx| ThreadsView::new(model, "me", window, cx));
+        draw(cx);
+        assert_eq!(view.read_with(cx, |view, _| view.markable()), 4);
+        view.update(cx, |view, cx| view.mark_all_read(cx));
+        let model = view.read_with(cx, |view, _| view.model().clone());
+        assert_eq!((model.unread(), model.mentions()), (0, 0));
     }
 
     /// #124: a row counts its unread replies, not all of them, and shows

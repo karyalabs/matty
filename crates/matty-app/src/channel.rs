@@ -52,8 +52,8 @@ use crate::settings::{
 use crate::sidebar::{ChannelKind, ChannelRow, TagLook as _};
 use crate::slash::Local;
 use crate::style::{
-    self, Palette, TypeStyleExt as _, col, ghost_icon, ghost_sm, glyph, id, link_sm, link_xs,
-    metrics, muted_icon, one_line, outline, outline_sm, primary_sm, row, scaled,
+    self, MiddleClick as _, Palette, TypeStyleExt as _, col, ghost_icon, ghost_sm, glyph, id,
+    link_sm, link_xs, metrics, muted_icon, one_line, outline, outline_sm, primary_sm, row, scaled,
 };
 use crate::surface::{PostEvent, PostHost, Surface, choices, sends};
 use crate::system_lines::{Happened, Said};
@@ -3352,7 +3352,7 @@ pub struct ChannelView {
     /// The messages, drawn as a view of their own so that typing, which
     /// redraws the composer and this view, does not lay them out again.
     /// Made at the first render, when this view's entity exists.
-    transcript: Option<Entity<Transcript>>,
+    transcript: Option<Entity<Transcript<Self>>>,
     /// What is over and under the messages, kept while they scroll.
     above: Option<Entity<PanePart<Self>>>,
     below: Option<Entity<PanePart<Self>>>,
@@ -8554,28 +8554,16 @@ impl ChannelView {
         let quiet = theme.colors.muted_foreground;
         let following = summary.following;
         let follow_theme = theme.clone();
-        let (press_id, window_id) = (id.clone(), id.clone());
         let near_id = id.clone();
         row(&theme, 2.)
             .id(id!("post.{id}.thread"))
             // A middle click opens the thread in its own window (#1551),
-            // as one on a sidebar row does for a channel: only a press and
-            // release on the same footer counts.
-            .on_mouse_down(
-                gpui_kit::MouseButton::Middle,
-                cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.middle_down = Some(press_id.clone());
-                }),
-            )
-            .on_mouse_up(
-                gpui_kit::MouseButton::Middle,
-                cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    if this.middle_down.take().as_ref() == Some(&window_id) {
-                        cx.emit(ChannelEvent::OpenThreadWindow(window_id.clone()));
-                    }
-                }),
+            // as one on a sidebar row does for a channel.
+            .on_middle_click(
+                id.clone(),
+                |this| &mut this.middle_down,
+                ChannelEvent::OpenThreadWindow(id.clone()),
+                cx,
             )
             .role(gpui_kit::Role::Button)
             .test_support()
@@ -9399,7 +9387,16 @@ impl Render for ChannelView {
             .transcript
             .get_or_insert_with(|| {
                 let channel = cx.entity();
-                cx.new(|cx| Transcript::new(channel, transcript_gen, cx))
+                let generation = |view: &Self| view.transcript_gen;
+                cx.new(|cx| {
+                    Transcript::new(
+                        channel,
+                        transcript_gen,
+                        generation,
+                        Self::transcript_body,
+                        cx,
+                    )
+                })
             })
             .clone();
         let body = transcript.cached(gpui_kit::StyleRefinement::default().size_full());
@@ -9536,39 +9533,47 @@ pub(crate) fn length_count(len: usize, max: usize, cx: &App) -> Option<gpui_kit:
     })
 }
 
-/// A [`ChannelView`]'s messages as a view of their own, drawn from the
-/// channel view's state. GPUI reuses a cached view's last frame until that
+/// The messages of a channel or a thread as a view of their own, drawn from
+/// the state of the view they are in. GPUI reuses a cached view's last frame until that
 /// view is notified, so this one follows transcript-affecting notifies of
-/// the channel view, skipping composer-only and dialog-only redraws (#818).
-pub struct Transcript {
-    channel: gpui_kit::WeakEntity<ChannelView>,
+/// that view, skipping composer-only and dialog-only redraws (#818).
+pub(crate) struct Transcript<V> {
+    view: gpui_kit::WeakEntity<V>,
     last_gen: u64,
+    body: fn(&mut V, &mut Window, &mut Context<V>) -> gpui_kit::AnyElement,
     _follow: gpui_kit::Subscription,
 }
 
-impl Transcript {
-    fn new(channel: Entity<ChannelView>, last_gen: u64, cx: &mut Context<Self>) -> Self {
+impl<V: 'static> Transcript<V> {
+    /// `generation` counts what `body`, which draws it, depends on in `view`.
+    pub(crate) fn new(
+        view: Entity<V>,
+        last_gen: u64,
+        generation: fn(&V) -> u64,
+        body: fn(&mut V, &mut Window, &mut Context<V>) -> gpui_kit::AnyElement,
+        cx: &mut Context<Self>,
+    ) -> Self {
         Self {
             last_gen,
-            _follow: cx.observe(&channel, |this, channel, cx| {
-                let current = channel.read(cx).transcript_gen;
+            body,
+            _follow: cx.observe(&view, move |this, view, cx| {
+                let current = generation(view.read(cx));
                 if current != this.last_gen {
                     this.last_gen = current;
                     cx.notify();
                 }
             }),
-            channel: channel.downgrade(),
+            view: view.downgrade(),
         }
     }
 }
 
-impl Render for Transcript {
+impl<V: 'static> Render for Transcript<V> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(channel) = self.channel.upgrade() else {
+        let Some(view) = self.view.upgrade() else {
             return div().into_any_element();
         };
-        crate::perf::drew(crate::perf::Drawn::Transcript);
-        channel.update(cx, |this, cx| this.transcript_body(window, cx))
+        view.update(cx, |view, cx| (self.body)(view, window, cx))
     }
 }
 
@@ -9802,6 +9807,7 @@ impl ChannelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
+        crate::perf::drew(crate::perf::Drawn::Transcript);
         let Some(channel) = self.model.clone() else {
             return div().into_any_element();
         };

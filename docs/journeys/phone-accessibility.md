@@ -6,7 +6,7 @@ minutes a phone.
 
 ## What is checked without a person
 
-`apps/mobile/test` runs in the `Mobile` workflow:
+`apps/mobile/test` runs in CI's `phone` job:
 
 | Test | Covers |
 | --- | --- |

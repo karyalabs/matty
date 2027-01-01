@@ -110,6 +110,25 @@ pub enum ChannelEditEvent {
     },
 }
 
+/// The box for a channel's address, after the `prefix` it starts with.
+pub(crate) fn url_group(
+    id: &str,
+    url: &Entity<InputState>,
+    prefix: SharedString,
+    theme: &UiTheme,
+) -> InputGroup {
+    InputGroup::new(id!("{id}.group"), Input::new(url)).addon(
+        InputGroupAddon::new(id!("{id}.prefix")).child(
+            InputGroupText::new()
+                .min_w_0()
+                .max_w(theme.space(64.))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .child(div().truncate().child(prefix)),
+        ),
+    )
+}
+
 /// What is wrong with `handle` as the end of a channel's address, as
 /// Mattermost's Rename channel checks it; `None` when it will do.
 pub fn url_problem(handle: &str) -> Option<SharedString> {
@@ -260,18 +279,8 @@ impl ChannelEditView {
     fn url_field(&self, theme: &UiTheme, cx: &App) -> Option<gpui_kit::AnyElement> {
         let prefix = self.url_prefix.clone()?;
         let problem = self.changed_url(cx).and_then(|url| url_problem(&url));
-        let group = InputGroup::new("channel.edit.url.group", Input::new(&self.url))
-            .addon(
-                InputGroupAddon::new("channel.edit.url.prefix").child(
-                    InputGroupText::new()
-                        .min_w_0()
-                        .max_w(theme.space(64.))
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .child(div().truncate().child(prefix)),
-                ),
-            )
-            .read_only(self.url_locked);
+        let group =
+            url_group("channel.edit.url", &self.url, prefix, theme).read_only(self.url_locked);
         let field =
             Field::from_control("channel.edit.url", group).label(t!("channel-edit-url-label"));
         Some(

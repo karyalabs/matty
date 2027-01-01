@@ -1529,22 +1529,38 @@ Future<void> openList(
 /// How [openList] opened a screen.
 class const _Opened(final bool failed);
 
+/// What a screen or a part of one makes for itself. It goes away with it.
+mixin Owns<T extends StatefulWidget> on State<T> {
+  final _ends = <VoidCallback>[];
+
+  /// The text of a field.
+  TextEditingController field([String? text]) => owned(TextEditingController(text: text));
+
+  N owned<N extends ChangeNotifier>(N made) {
+    _ends.add(made.dispose);
+    return made;
+  }
+
+  void hear<E>(Stream<E> stream, void Function(E) heard) => _ends.add(stream.listen(heard).cancel);
+
+  @override
+  void dispose() {
+    for (final end in _ends) {
+      end();
+    }
+    super.dispose();
+  }
+}
+
 /// What the server could not do shows at the bottom. A screen that waits for
 /// it stops waiting.
-mixin Waits<T extends StatefulWidget> on State<T> {
-  late final StreamSubscription<String> _failures;
+mixin Waits<T extends StatefulWidget> on Owns<T> {
   bool failed = false;
 
   @override
   void initState() {
     super.initState();
-    _failures = Core.read(context).failures.stream.listen((_) => setState(() => failed = true));
-  }
-
-  @override
-  void dispose() {
-    _failures.cancel();
-    super.dispose();
+    hear(Core.read(context).failures.stream, (_) => setState(() => failed = true));
   }
 
   /// Failed, or did before this screen was there.

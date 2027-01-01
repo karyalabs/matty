@@ -250,9 +250,9 @@ class const BookmarkScreen(
   State<BookmarkScreen> createState() => _BookmarkScreenState();
 }
 
-class _BookmarkScreenState extends State<BookmarkScreen> with ForAccount, Saves {
-  late final _link = TextEditingController(text: widget.bookmark?.link);
-  late final _name = TextEditingController(text: widget.bookmark?.name ?? widget.file?.name);
+class _BookmarkScreenState extends State<BookmarkScreen> with Owns, ForAccount, Saves {
+  late final _link = field(widget.bookmark?.link);
+  late final _name = field(widget.bookmark?.name ?? widget.file?.name);
 
   /// The emoji's name, and what shows it.
   late (String, String) _emoji = switch (widget.bookmark) {
@@ -265,13 +265,6 @@ class _BookmarkScreenState extends State<BookmarkScreen> with ForAccount, Saves 
   Set<String>? _known;
 
   bool get _isFile => widget.file != null || widget.bookmark?.file != null;
-
-  @override
-  void dispose() {
-    _link.dispose();
-    _name.dispose();
-    super.dispose();
-  }
 
   Future<void> _save() async {
     if (!mayGo('Add it again.')) return;

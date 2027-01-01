@@ -268,6 +268,13 @@ pub fn run_demo(snapshot: &'static [u8]) {
 /// [`instance`] (#84).
 #[cfg(not(target_family = "wasm"))]
 pub fn run_with_links(links: Vec<String>) {
+    #[cfg(target_os = "linux")]
+    if !on_a_desktop() {
+        // No language is set up yet, and only a terminal shows this.
+        eprintln!("matty: no window can open: neither WAYLAND_DISPLAY nor DISPLAY is set."); // i18n-ignore
+        eprintln!("Start Matty on the desktop itself, not over ssh or in a container."); // i18n-ignore
+        std::process::exit(1);
+    }
     let (links_tx, links_rx) = async_channel::unbounded::<String>();
     for link in links {
         let _ = links_tx.try_send(link);
@@ -732,13 +739,7 @@ pub mod test_support {
     /// to the tray.
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     pub fn tray_up(cx: &mut App) -> std::rc::Rc<std::cell::Cell<usize>> {
-        cx.set_global(crate::Shown {
-            up: true,
-            tray: None,
-            _follow: None,
-            badge: matty_notify::Badge::Clear,
-            detail: String::new(),
-        });
+        cx.default_global::<crate::Shown>().up = true;
         let sent_to_tray = std::rc::Rc::new(std::cell::Cell::new(0));
         let count = sent_to_tray.clone();
         cx.set_global(crate::TrayClose(std::rc::Rc::new(move || {
@@ -902,6 +903,7 @@ fn follow_launch_at_login(settings: &Entity<SettingsStore>, cx: &mut App) {
 
 /// The tray icon while "close to tray" has one up.
 #[cfg(any(target_os = "linux", target_os = "windows"))]
+#[derive(Default)]
 struct Shown {
     /// Whether an icon is up: the tray's, or a test's stand-in.
     up: bool,
@@ -927,17 +929,7 @@ pub(crate) fn badge_tray(badge: matty_notify::Badge, detail: String, cx: &mut Ap
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     {
         // The icon may come up after the first badge.
-        if !cx.has_global::<Shown>() {
-            cx.set_global(Shown {
-                up: false,
-                tray: None,
-                _follow: None,
-                badge,
-                detail,
-            });
-            return;
-        }
-        let shown = cx.global_mut::<Shown>();
+        let shown = cx.default_global::<Shown>();
         shown.badge = badge;
         shown.detail.clone_from(&detail);
         let Some(tray) = shown.tray.clone() else {
@@ -1097,10 +1089,6 @@ fn follow_close_to_tray(settings: &Entity<SettingsStore>, cx: &mut App) {
 
     let apply = move |wanted: bool, cx: &mut App| {
         if !wanted {
-            let (badge, detail) = cx
-                .try_global::<Shown>()
-                .map(|shown| (shown.badge, shown.detail.clone()))
-                .unwrap_or_default();
             // Don't leave the main window hidden when its tray icon goes:
             // nothing would bring it back.
             #[cfg(target_os = "linux")]
@@ -1109,13 +1097,10 @@ fn follow_close_to_tray(settings: &Entity<SettingsStore>, cx: &mut App) {
             if let Some(handle) = cx.try_global::<MainHandle>().map(|main| main.window) {
                 let _ = handle.update(cx, |_, window, _| tray_window::show_if_hidden(window));
             }
-            cx.set_global(Shown {
-                up: false,
-                tray: None,
-                _follow: None,
-                badge,
-                detail,
-            });
+            let shown = cx.default_global::<Shown>();
+            shown.up = false;
+            shown.tray = None;
+            shown._follow = None;
             cx.set_quit_mode(gpui_kit::QuitMode::Default);
             return;
         }
@@ -1140,18 +1125,11 @@ fn follow_close_to_tray(settings: &Entity<SettingsStore>, cx: &mut App) {
                 if !settings.read(cx).get().close_to_tray {
                     return;
                 }
-                let (badge, detail) = cx
-                    .try_global::<Shown>()
-                    .map(|shown| (shown.badge, shown.detail.clone()))
-                    .unwrap_or_default();
-                cx.set_global(Shown {
-                    up: false,
-                    tray: Some(tray),
-                    _follow: Some(follow),
-                    badge,
-                    detail: detail.clone(),
-                });
-                let tray = this.clone();
+                let shown = cx.default_global::<Shown>();
+                shown.up = false;
+                shown.tray = Some(tray.clone());
+                shown._follow = Some(follow);
+                let (badge, detail) = (shown.badge, shown.detail.clone());
                 cx.spawn(async move |_| tray.set_badge(badge, detail).await)
                     .detach();
             });
@@ -1278,9 +1256,45 @@ fn open_main_window(cx: &mut App) {
 fn expect_opened<V: 'static>(opened: Task<gpui_kit::Result<WindowHandle<V>>>, cx: &App) {
     cx.foreground_executor()
         .spawn(async move {
+            #[cfg(target_os = "linux")]
+            if let Err(error) = opened.await {
+                no_window(&format!("{error:#}")).await;
+            }
+            #[cfg(not(target_os = "linux"))]
             opened.await.expect("open the main window");
         })
         .detach();
+}
+
+/// Says that no window opens, and ends the app. On Linux that is nearly
+/// always a computer without a working Vulkan driver. Someone who started
+/// Matty from a menu sees no terminal, so the desktop says it too.
+#[cfg(target_os = "linux")]
+async fn no_window(error: &dyn std::fmt::Display) -> ! {
+    tracing::error!(%error, "the main window did not open");
+    eprintln!(
+        "matty: {}\n\n{}\n\n{error}",
+        t!("window-not-opened"),
+        t!("window-not-opened-detail")
+    );
+    let (clicked, _) = async_channel::unbounded();
+    let desktop = matty_notify::backend::platform(clicked);
+    desktop.show(&matty_notify::Notification {
+        title: t!("window-not-opened").to_string(),
+        body: t!("window-not-opened-detail").to_string(),
+        ..Default::default()
+    });
+    desktop.clear_on_quit().await;
+    std::process::exit(1);
+}
+
+/// Whether there is a desktop to open a window on. Without one, as over `ssh`
+/// or in a container, GPUI runs on without a window and without a word.
+#[cfg(target_os = "linux")]
+fn on_a_desktop() -> bool {
+    ["WAYLAND_DISPLAY", "DISPLAY"]
+        .into_iter()
+        .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
 }
 
 /// Minimizes the main window after its first frame when the system opened

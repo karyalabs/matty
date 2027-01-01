@@ -1,0 +1,14 @@
+name: Flutter
+description: >-
+  Flutter for the phone app, in $RUNNER_TEMP/flutter and on the PATH. The
+  version is here and nowhere else.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        VERSION: 3.50.4
+      run: |
+        git clone --quiet --depth 1 --branch "$VERSION" \
+          https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+        echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"

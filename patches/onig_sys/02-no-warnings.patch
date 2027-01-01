@@ -1,0 +1,11 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 77f3c4a..1e98f4f 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -60,3 +60,6 @@ version = "1.0"
+ 
+ [build-dependencies.pkg-config]
+ version = "^0.3.16"
++
++[lints.rust]
++warnings = "allow"
