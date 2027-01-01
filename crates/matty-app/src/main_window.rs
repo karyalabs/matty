@@ -1294,12 +1294,7 @@ impl MainWindow {
                     DraftsEvent::Delete(draft) => this.drop_draft(draft, window, cx),
                     DraftsEvent::Send(draft) => this.send_draft(draft, window, cx),
                     DraftsEvent::Move(draft) => {
-                        let (switcher, from) = (this.switcher.clone(), draft.channel_id.clone());
-                        window.on_next_frame(move |window, cx| {
-                            switcher.update(cx, |switcher, cx| {
-                                switcher.open_to(Pick::MoveDraft(from), window, cx)
-                            });
-                        });
+                        this.pick_in_switcher(Pick::MoveDraft(draft.channel_id.clone()), window)
                     }
                     DraftsEvent::Schedule { draft, at } => {
                         this.schedule_draft(draft, *at, window, cx)
@@ -2836,12 +2831,7 @@ impl MainWindow {
         let Some(from) = self.channel_of_post(&post) else {
             return;
         };
-        let switcher = self.switcher.clone();
-        window.on_next_frame(move |window, cx| {
-            switcher.update(cx, |switcher, cx| {
-                switcher.open_to(Pick::MoveMine { post, from }, window, cx)
-            });
-        });
+        self.pick_in_switcher(Pick::MoveMine { post, from }, window);
     }
 
     /// The channel `post` is in, if sync has it.
@@ -2945,14 +2935,7 @@ impl MainWindow {
         let Some(from) = self.channel_of_post(&post) else {
             return;
         };
-        // After the menu has closed and handed focus back, so the
-        // switcher's field keeps it.
-        let switcher = self.switcher.clone();
-        window.on_next_frame(move |window, cx| {
-            switcher.update(cx, |switcher, cx| {
-                switcher.open_to(Pick::MoveThread { post, from }, window, cx)
-            });
-        });
+        self.pick_in_switcher(Pick::MoveThread { post, from }, window);
     }
 
     /// Asks "Move thread to …?" once the switcher picked `to`.
@@ -4331,22 +4314,8 @@ impl MainWindow {
             self.live = None;
             self._live_task = None;
             self.pending_open = None;
-            cx.set_global(MuteExpiries::default());
-            cx.set_global(DndAllowed::default());
-            self.paused = Tally::default();
             self.away = Tally::default();
-            cx.set_global(Vips::default());
-            cx.set_global(SavedReplies::default());
-            cx.set_global(OnlineWatch::default());
-            cx.set_global(HiddenUsers::default());
-            cx.set_global(UserNotes::default());
-            cx.set_global(SavedDone::default());
-            thread_snooze::clear(cx);
-            cx.set_global(FindMessages::default());
-            cx.set_global(crate::profile::OpenLink::default());
-            self.mute_timer = None;
-            cx.set_global(Nudges::default());
-            self.nudge_timer = None;
+            self.forget_choices(cx);
             self.forget_signed_out(cx);
         }
         // The account's Mattermost theme, for the team on screen (#214).
@@ -6229,12 +6198,11 @@ impl MainWindow {
         self.ask_listing(|live| live.show_pinned(&channel.id), cx);
     }
 
-    /// Opens the switcher to pick a channel to add `profile` to (#212),
-    /// once the card that asked has closed and handed focus back.
-    fn pick_channel_for(&self, profile: &UserProfile, window: &mut Window) {
-        let (profile, switcher) = (profile.clone(), self.switcher.clone());
+    /// Opens the switcher for `pick`, once the menu or card that asked has
+    /// closed and handed focus back, so that the switcher's field keeps it.
+    fn pick_in_switcher(&self, pick: Pick, window: &mut Window) {
+        let switcher = self.switcher.clone();
         window.on_next_frame(move |window, cx| {
-            let pick = Pick::AddTo(Box::new(profile));
             switcher.update(cx, |switcher, cx| switcher.open_to(pick, window, cx));
         });
     }
@@ -7067,10 +7035,8 @@ impl MainWindow {
     }
 
     /// Asks to sign in to the shown server again, in the window's place.
-    fn sign_in_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let account = settings::get(cx).account.clone();
-        self.live = None;
-        self.forget_server_about(cx);
+    /// Forgets what the account that is gone chose and waited for.
+    fn forget_choices(&mut self, cx: &mut Context<Self>) {
         cx.set_global(MuteExpiries::default());
         cx.set_global(DndAllowed::default());
         self.paused = Tally::default();
@@ -7087,6 +7053,13 @@ impl MainWindow {
         // Another account's messages are not this one's to wait on.
         cx.set_global(Nudges::default());
         self.nudge_timer = None;
+    }
+
+    fn sign_in_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let account = settings::get(cx).account.clone();
+        self.live = None;
+        self.forget_server_about(cx);
+        self.forget_choices(cx);
         self.terms = None;
         self.mfa_setup = false;
         self._live_task = None;
@@ -9214,9 +9187,6 @@ impl MainWindow {
 
     /// The account menu and the saved account follow the user's name.
     fn renamed(&mut self, display_name: String, username: String, cx: &mut Context<Self>) {
-        self.right_pane.update(cx, |pane, cx| {
-            pane.set_me_username(username.clone().into(), cx)
-        });
         self.account.update(cx, |view, cx| {
             let mut account = view.account().clone();
             account.display_name = display_name.clone().into();

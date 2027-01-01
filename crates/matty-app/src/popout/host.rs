@@ -337,18 +337,7 @@ impl WindowHost for PopOutView {
             ChannelEvent::Post(PostEvent::OpenDirect { user_id, .. }) => {
                 self.ask(Ask::OpenDirect(user_id.clone()), cx)
             }
-            ChannelEvent::OpenPermalink { channel, post } => {
-                let live = self.live.as_ref();
-                let root = live.and_then(|live| live.collapsed_root(post));
-                self.ask(
-                    Ask::Show {
-                        channel: channel.clone(),
-                        post: post.clone(),
-                        root: root.map(Into::into),
-                    },
-                    cx,
-                )
-            }
+            ChannelEvent::OpenPermalink { channel, post } => self.ask_show(channel, post, cx),
             ChannelEvent::Post(PostEvent::Forward(post)) => self.ask(
                 Ask::Forward {
                     channel,
@@ -464,18 +453,7 @@ impl WindowHost for PopOutView {
                 let post = post.clone();
                 self.ask(Ask::Forward { channel, post }, cx)
             }
-            RightPaneEvent::Jump { channel, post } => {
-                let live = self.live.as_ref();
-                let root = live.and_then(|live| live.collapsed_root(post));
-                self.ask(
-                    Ask::Show {
-                        channel: channel.clone(),
-                        post: post.clone(),
-                        root: root.map(Into::into),
-                    },
-                    cx,
-                )
-            }
+            RightPaneEvent::Jump { channel, post } => self.ask_show(channel, post, cx),
             RightPaneEvent::Post(PostEvent::ReplyPrivately { .. })
             | RightPaneEvent::Post(PostEvent::ViewProfile(_))
             | RightPaneEvent::SearchDay { .. }

@@ -12,9 +12,9 @@ pub mod palette;
 pub mod share;
 
 use gpui_kit::{
-    App, ClickEvent, Div, ElementId, Entity, FontWeight, Global, Hsla, InteractiveElement,
-    IntoElement, ParentElement as _, Pixels, Rgba, SharedString, Styled, Svg, Window, div,
-    prelude::FluentBuilder as _, px,
+    App, ClickEvent, Context, Div, ElementId, Entity, EventEmitter, FontWeight, Global, Hsla,
+    InteractiveElement, IntoElement, MouseButton, ParentElement as _, Pixels, Rgba, SharedString,
+    Styled, Svg, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use gpui_icons::{LucideIcon, lucide};
@@ -583,6 +583,40 @@ pub(crate) fn closes(
 pub(crate) fn cancel(id: &'static str, dialog: &DialogHandle) -> Button {
     outline(id, crate::t!("word-cancel")).on_click(closes(dialog))
 }
+
+/// A middle click, as one that opens a link in a new tab in a browser.
+pub(crate) trait MiddleClick: InteractiveElement {
+    /// Emits `event` for a middle press and release on the same element, the
+    /// one with `id`; `down` is where the view keeps which was pressed.
+    fn on_middle_click<V: EventEmitter<E>, E: Clone + 'static>(
+        self,
+        id: SharedString,
+        down: fn(&mut V) -> &mut Option<SharedString>,
+        event: E,
+        cx: &mut Context<V>,
+    ) -> Self {
+        let pressed = id.clone();
+        // Stopping it keeps Linux from also pasting the primary selection.
+        self.on_mouse_down(
+            MouseButton::Middle,
+            cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                *down(this) = Some(pressed.clone());
+            }),
+        )
+        .on_mouse_up(
+            MouseButton::Middle,
+            cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                if down(this).take().as_ref() == Some(&id) {
+                    cx.emit(event.clone());
+                }
+            }),
+        )
+    }
+}
+
+impl<T: InteractiveElement> MiddleClick for T {}
 
 /// Text on one line that ends in an ellipsis where it doesn't fit.
 #[track_caller]

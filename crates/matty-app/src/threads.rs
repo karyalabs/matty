@@ -17,8 +17,8 @@ use crate::later::Later as _;
 use crate::right_pane::{RightPaneContent, RightPaneEvent, RightPaneView, ThreadModel};
 use crate::settings::{ClockFormat, SettingsChanged, SettingsStore};
 use crate::style::{
-    self, TypeStyleExt as _, col, ghost_sm, glyph, id, link_sm, link_xs, metrics, muted_icon,
-    one_line, outline_sm, primary_sm, scaled,
+    self, MiddleClick as _, TypeStyleExt as _, col, ghost_sm, glyph, id, link_sm, link_xs, metrics,
+    muted_icon, one_line, outline_sm, primary_sm, scaled,
 };
 use crate::surface::{PostEvent, PostHost as _};
 use crate::t;
@@ -1417,7 +1417,6 @@ impl ThreadsView {
         let id = row.id().clone();
         let id_for_badge = id.clone();
         let (menu_id, context_id) = (id.clone(), id.clone());
-        let (press_id, release_id) = (id.clone(), id.clone());
         let thread_channel = row.thread.channel_id.clone();
         let initial = root.author.to_string();
         // The row's own name and color tag, as the sidebar shows them
@@ -1488,24 +1487,14 @@ impl ThreadsView {
             // A middle click opens the thread in a window of its own
             // (#1565), as one on a sidebar row or a thread footer does;
             // the list stays as it was and nothing is read.
-            .on_mouse_down(
-                gpui_kit::MouseButton::Middle,
-                cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.middle_down = Some(press_id.clone());
-                }),
-            )
-            .on_mouse_up(
-                gpui_kit::MouseButton::Middle,
-                cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    if this.middle_down.take().as_ref() == Some(&release_id) {
-                        cx.emit(ThreadsEvent::OpenInWindow {
-                            channel: thread_channel.clone(),
-                            root: release_id.clone(),
-                        });
-                    }
-                }),
+            .on_middle_click(
+                id.clone(),
+                |this| &mut this.middle_down,
+                ThreadsEvent::OpenInWindow {
+                    channel: thread_channel,
+                    root: id.clone(),
+                },
+                cx,
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.left_unread = false;
