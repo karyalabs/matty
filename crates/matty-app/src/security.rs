@@ -23,6 +23,7 @@ use crate::style::{
     self, TypeStyleExt as _, closes, col, ghost, ghost_sm, id, outline, outline_sm, primary, row,
 };
 use crate::t;
+use crate::ui::theme::locale::DirectionalStyled as _;
 use crate::ui::{
     button::{Button, ButtonSize, ButtonVariant},
     dialog::{DialogHandle, dialog, dialog_description, dialog_popup, dialog_title},
@@ -634,6 +635,7 @@ impl SecurityView {
                 .child(
                     div()
                         .flex()
+                        .mirror_row(theme.direction)
                         .justify_end()
                         .gap(theme.space(2.))
                         .child(
@@ -811,7 +813,7 @@ impl SecurityView {
                                     }
                                 })),
                         )
-                        .child(div().flex().child(actions))
+                        .child(div().flex().mirror_row(theme.direction).child(actions))
                         .into_any_element()
                 })
                 .collect(),
@@ -887,6 +889,7 @@ impl SecurityView {
             .child(
                 div()
                     .flex()
+                    .mirror_row(theme.direction)
                     .justify_end()
                     .gap(theme.space(2.))
                     .child(
@@ -1001,6 +1004,7 @@ impl SecurityView {
                             .child(
                                 div()
                                     .flex()
+                                    .mirror_row(theme.direction)
                                     .justify_end()
                                     .gap(theme.space(2.))
                                     .child(

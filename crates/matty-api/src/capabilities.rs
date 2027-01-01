@@ -130,11 +130,20 @@ pub struct ServerCapabilities {
     pub enterprise_ready: bool,
     /// The site name the admin set.
     pub site_name: Option<String>,
+    /// The shortest hashtag, where the admin set one
+    /// (`MinimumHashtagLength`).
+    pub min_hashtag: Option<usize>,
+    /// Schemes whose addresses become links, besides the usual ones
+    /// (`CustomUrlSchemes`).
+    pub link_schemes: Vec<String>,
     /// The address the admin set (`SiteURL`), which the server's own links
     /// use. People may reach the server at another one too.
     pub site_url: Option<String>,
     /// AD/LDAP sign-in is on.
     pub ldap: bool,
+    /// What the admin calls the name people sign in to AD/LDAP with
+    /// (`LdapLoginFieldName`), such as "Employee number".
+    pub ldap_login_name: Option<String>,
     /// Sign-in with an email address is allowed.
     pub email_login: bool,
     /// Sign-in with a username is allowed.
@@ -305,6 +314,11 @@ pub struct Gates {
     /// (`MaximumPersonalAccessTokenLifetimeDays`), 0 for no limit. `None`
     /// on an older server.
     pub token_lifetime_days: Option<u32>,
+    /// A channel can leave out joins and leaves for everyone (12.0).
+    pub channel_join_leave: bool,
+    /// A channel can name the sidebar category people find it in
+    /// (`EnableChannelCategorySorting`).
+    pub default_categories: bool,
     /// A token can be given a new secret (11.10).
     pub token_rotation: bool,
     /// Profiles show when someone was last online, unless they turned
@@ -544,7 +558,12 @@ impl HelpLinks {
         };
         Self {
             help: custom("HelpLink"),
-            report_problem: custom("ReportAProblemLink"),
+            report_problem: match text(config, "ReportAProblemType") {
+                Some("email") => custom("ReportAProblemMail").map(|mail| format!("mailto:{mail}")),
+                // "default" is mattermost.com's.
+                Some("hidden" | "default") => None,
+                _ => custom("ReportAProblemLink"),
+            },
             terms: custom("TermsOfServiceLink"),
             privacy: custom("PrivacyPolicyLink"),
         }
@@ -567,6 +586,21 @@ pub struct SyncedProfile {
     pub ldap: SyncedFields,
     /// For people who sign in with SAML.
     pub saml: SyncedFields,
+    /// For people who sign in with email and a password: what the admin
+    /// keeps (`LockProfileFieldsForEmailUsers`, 11.10).
+    pub email: EmailLocks,
+}
+
+/// Which profile fields an admin keeps for people with an email sign-in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EmailLocks {
+    /// None.
+    #[default]
+    None,
+    /// Name and username.
+    Names,
+    /// These, and the nickname, the position and the picture.
+    All,
 }
 
 /// Which profile fields one sign-in service sets.
@@ -596,12 +630,31 @@ impl SyncedProfile {
         Self {
             ldap: fields("Ldap"),
             saml: fields("Saml"),
+            email: match text(config, "LockProfileFieldsForEmailUsers") {
+                Some("name_and_username") => EmailLocks::Names,
+                Some("all") => EmailLocks::All,
+                _ => EmailLocks::None,
+            },
         }
     }
 
-    /// What `auth_service` sets, as the web app's General settings read
-    /// it: a name from GitLab, Google, Entra ID or OpenID is always theirs.
-    pub fn locks(&self, auth_service: &str) -> ProfileLocks {
+    /// What `user`'s sign-in service sets, or the admin keeps, as the web
+    /// app's General settings read it: a name from GitLab, Google, Entra ID
+    /// or OpenID is always theirs.
+    pub fn locks(&self, user: &crate::models::User) -> ProfileLocks {
+        let auth_service = user.auth_service.as_str();
+        if auth_service.is_empty() {
+            let all = self.email == EmailLocks::All;
+            let names = all || self.email == EmailLocks::Names;
+            return ProfileLocks {
+                // A name that is missing can still be filled in.
+                name: names && !user.first_name.is_empty() && !user.last_name.is_empty(),
+                nickname: all,
+                position: all,
+                username: names,
+                picture: all,
+            };
+        }
         let synced = match auth_service {
             "ldap" => self.ldap,
             "saml" => self.saml,
@@ -612,7 +665,7 @@ impl SyncedProfile {
             name: oauth || synced.first_name || synced.last_name,
             nickname: synced.nickname,
             position: synced.position,
-            username: !auth_service.is_empty(),
+            username: true,
             picture: synced.picture,
         }
     }
@@ -746,6 +799,8 @@ impl ServerCapabilities {
             access_tokens: flag(config, "EnableUserAccessTokens"),
             token_lifetime_days: number(config, "MaximumPersonalAccessTokenLifetimeDays")
                 .and_then(|days| days.try_into().ok()),
+            channel_join_leave: version >= Version::new(12, 0, 0),
+            default_categories: flag(config, "EnableChannelCategorySorting"),
             token_rotation: version >= Version::new(11, 10, 0),
             last_active: flag(config, "EnableLastActiveTime"),
             incoming_webhooks: flag(config, "EnableIncomingWebhooks"),
@@ -794,8 +849,17 @@ impl ServerCapabilities {
             build_hash: text(config, "BuildHash").map(str::to_string),
             enterprise_ready: flag(config, "BuildEnterpriseReady"),
             site_name: text(config, "SiteName").map(str::to_string),
+            min_hashtag: number(config, "MinimumHashtagLength")
+                .and_then(|length| length.try_into().ok()),
+            link_schemes: text(config, "CustomUrlSchemes")
+                .unwrap_or_default()
+                .split(',')
+                .map(|scheme| scheme.trim().to_owned())
+                .filter(|scheme| !scheme.is_empty())
+                .collect(),
             site_url: named(config, "SiteURL"),
             ldap: flag(config, "EnableLdap"),
+            ldap_login_name: named(config, "LdapLoginFieldName"),
             email_login: flag(config, "EnableSignInWithEmail"),
             username_login: flag(config, "EnableSignInWithUsername"),
             // On unless the admin turned it off, as in the webapp.
@@ -1313,6 +1377,24 @@ mod tests {
         assert!(!gate("EnableEmojiPicker", "false").emoji_picker);
         assert!(!gate("ExperimentalViewArchivedChannels", "false").view_archived_channels);
         assert_eq!(
+            gate("LdapLoginFieldName", "Employee number")
+                .ldap_login_name
+                .as_deref(),
+            Some("Employee number")
+        );
+        assert_eq!(gate("MinimumHashtagLength", "2").min_hashtag, Some(2));
+        assert_eq!(
+            gate("CustomUrlSchemes", "zoommtg, vscode").link_schemes,
+            ["zoommtg", "vscode"]
+        );
+        assert!(gate("CustomUrlSchemes", "").link_schemes.is_empty());
+        assert_eq!(
+            gate("LockProfileFieldsForEmailUsers", "all")
+                .synced_profile
+                .email,
+            EmailLocks::All
+        );
+        assert_eq!(
             gate("UniqueEmojiReactionLimitPerPost", "3").reaction_limit,
             Some(3)
         );
@@ -1380,6 +1462,19 @@ mod tests {
         );
         assert_eq!(links.help, None);
         assert!(links.any());
+        // An admin may take reports by email, or not at all.
+        config.insert("ReportAProblemMail".into(), "it@example.com".into());
+        for (kind, goes_to) in [
+            ("link", Some("https://it.example.com/ticket")),
+            ("email", Some("mailto:it@example.com")),
+            ("hidden", None),
+        ] {
+            config.insert("ReportAProblemType".into(), kind.into());
+            let links = ServerCapabilities::from_old_format(&config, &license)
+                .unwrap()
+                .help_links;
+            assert_eq!(links.report_problem.as_deref(), goes_to, "{kind}");
+        }
     }
 
     #[test]

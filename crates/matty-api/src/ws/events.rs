@@ -13,8 +13,8 @@ use crate::{
     lenient::reason,
     models::{
         BookmarkUpdate, Channel, ChannelBookmark, ChannelMember, ChannelUnreadAt, Draft, Emoji,
-        Post, PostAcknowledgement, Preference, Reaction, ScheduledPost, SidebarCategory, Team,
-        User, UserThread,
+        Post, PostAcknowledgement, Preference, Reaction, Role, ScheduledPost, SidebarCategory,
+        Team, User, UserThread,
     },
 };
 
@@ -177,6 +177,19 @@ pub enum WsEvent {
     NewUser {
         /// The new user.
         user_id: String,
+    },
+    /// `role_updated`: what a role allows changed.
+    RoleUpdated(Box<Role>),
+    /// `memberrole_updated`: the user's own roles in a team changed. Sent
+    /// to that user alone.
+    TeamRolesUpdated,
+    /// `post_revealed`: the user opened a burn-on-read post on another
+    /// device; or, to its author, someone did.
+    PostRevealed(Box<Post>),
+    /// `post_burned`: a burn-on-read post is gone for the user.
+    PostBurned {
+        /// Post.
+        post_id: String,
     },
     /// `user_role_updated`.
     UserRoleUpdated {
@@ -461,6 +474,12 @@ fn decode_known(raw: &RawEvent) -> Result<Option<WsEvent>, String> {
         "user_updated" => WsEvent::UserUpdated(required(data, "user")?),
         "new_user" => WsEvent::NewUser {
             user_id: text(data, "user_id"),
+        },
+        "role_updated" => WsEvent::RoleUpdated(required(data, "role")?),
+        "memberrole_updated" => WsEvent::TeamRolesUpdated,
+        "post_revealed" => WsEvent::PostRevealed(required(data, "post")?),
+        "post_burned" => WsEvent::PostBurned {
+            post_id: text(data, "post_id"),
         },
         "user_role_updated" => WsEvent::UserRoleUpdated {
             user_id: or_broadcast(data, "user_id", &b.user_id),
