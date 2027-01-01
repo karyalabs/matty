@@ -16,6 +16,7 @@ Fixed, Removed.
 - The quick switcher no longer lists a channel you have just read as unread.
 - **Next unread** at the end of a channel stays inside a narrow pane when it names a group message with many people. Both of its ends were cut off before.
 - In a form from an integration, a button that opens another form looks like a button again, and shows when the keyboard is on it.
+- In a narrow window, **Settings** explains each choice in full. Longer explanations were cut off after two lines.
 
 ## [1.8.1] - 2027-01-01
 
