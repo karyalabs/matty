@@ -1285,12 +1285,18 @@ def walk_talkback():
         f"am force-stop {READER}\nsed -i 's#</map>#{more}</map>#' {file}\n"
     )
     adb("push", str(OUT / "prefs.sh"), "/data/local/tmp/prefs.sh")
-    sh("settings delete secure enabled_accessibility_services")
-    sh("su 0 sh /data/local/tmp/prefs.sh")
-    print("\n".join(l for l in sh(f"su 0 cat {file}").splitlines() if "keymap" in l or "model" in l))
-    sh(f"settings put secure enabled_accessibility_services {service}")
-    sh("settings put secure accessibility_enabled 1")
-    time.sleep(6)
+    for _ in range(4):
+        # It writes its settings once more as it goes, over these.
+        sh("settings delete secure enabled_accessibility_services")
+        time.sleep(4)
+        sh("su 0 sh /data/local/tmp/prefs.sh")
+        sh(f"settings put secure enabled_accessibility_services {service}")
+        sh("settings put secure accessibility_enabled 1")
+        time.sleep(6)
+        if "pref_log_level" in sh(f"su 0 cat {file}"):
+            break
+    else:
+        raise Missing("a log of what TalkBack says")
 
     def listen(name, *steps):
         """Keeps what was logged at each step, with a picture."""
@@ -1313,8 +1319,7 @@ def walk_talkback():
     try:
         home()
         time.sleep(4)
-        listen("reader-keys", on, lambda: keys(ALT, SHIFT, RIGHT), lambda: keys(META, RIGHT), lambda: keys(RIGHT), lambda: keys(TAB))
-        listen("reader-home", *[on] * 20)
+        listen("reader-home", *[on] * 14)
         tap(row("Town Square"))
         time.sleep(4)
         listen(
@@ -1324,7 +1329,7 @@ def walk_talkback():
             lambda: api.post(
                 "/posts", {"channel_id": place, "message": "The **build** is ready, see https://example.com"}
             ),
-            *[on] * 4,
+            *[on] * 6,
         )
     finally:
         sh("settings delete secure enabled_accessibility_services")
