@@ -1276,7 +1276,14 @@ pub(crate) async fn threads_since(
         .iter()
         .any(|thread| thread.unread_replies > 0)
     {
-        let counted = all_threads(client, user_id, team_id, query(false)).await?;
+        let counted = match all_threads(client, user_id, team_id, query(false)).await {
+            Ok(counted) => counted,
+            Err(error) => {
+                // Better a count too high than no thread at all.
+                tracing::warn!(%team_id, %error, "could not count the unread replies");
+                return Ok(changed);
+            }
+        };
         let mut counted: HashMap<_, _> = (counted.threads.into_iter())
             .map(|thread| (thread.id.clone(), thread))
             .collect();

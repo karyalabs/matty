@@ -1404,14 +1404,17 @@ pub fn last_reply_deleted(conn: &Connection, reply: &Post) -> Result<()> {
 
 /// The reply `reply` was deleted while nothing told of it, and its root has
 /// the server's count since. A followed thread loses it too, unless its own
-/// count is already without it.
+/// count is already without it, or is from after a reply that the root does not
+/// know of yet.
 pub fn missed_reply_deleted(conn: &Connection, reply: &Post) -> Result<()> {
     conn.prepare_cached(
         "UPDATE threads SET reply_count = reply_count - 1,
              unread_replies = MAX(unread_replies - (last_viewed_at < ?2), 0),
              unread_mentions = MIN(unread_mentions, MAX(unread_replies - (last_viewed_at < ?2), 0))
          WHERE id = ?1
-           AND reply_count > (SELECT reply_count FROM posts WHERE id = ?1)",
+           AND EXISTS (SELECT 1 FROM posts WHERE id = ?1
+                       AND reply_count < threads.reply_count
+                       AND update_at >= threads.last_reply_at)",
     )?
     .execute(params![reply.root_id, reply.create_at])?;
     Ok(())

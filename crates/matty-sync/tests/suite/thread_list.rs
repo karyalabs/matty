@@ -580,3 +580,40 @@ async fn an_unlisted_thread_is_read_and_unfollowed_without_being_listed() {
     sync.send(Command::Resync);
     unlisted(0).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_shows_when_the_second_question_fails() {
+    let server = server().await;
+    for since in ["1", "500"] {
+        on(&server, "GET", format!("users/{ME}/teams/t1/threads?since={since}&deleted=true"))
+            .answer(json!({"threads": [{"id": "root", "reply_count": 1, "last_reply_at": 900,
+                "last_viewed_at": 1, "participants": [], "unread_replies": 1,
+                "unread_mentions": 1, "post": {"id": "root", "channel_id": "c1", "user_id": "ada",
+                "root_id": "", "create_at": 100, "update_at": 100, "message": "root"}}], "total": 1})).await;
+    }
+    let store = Store::open_in_memory().unwrap();
+    posts::set_cursor(store.conn(), &posts::threads_since_key("t1"), "500").unwrap();
+    let (sync, changes) = common::opened_over(store, &server);
+    sync.send(Command::OpenThreadList {
+        team_id: "t1".into(),
+    });
+    let got = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            if let ChangeSet::ThreadList { threads, .. } = changes.recv().await.unwrap() {
+                if !threads.is_empty() {
+                    return threads.len();
+                }
+            }
+        }
+    })
+    .await;
+    let asked: Vec<String> = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| r.url.to_string())
+        .filter(|u| u.contains("/threads"))
+        .collect();
+    assert!(got.is_ok(), "the thread never showed; asked {asked:#?}");
+}

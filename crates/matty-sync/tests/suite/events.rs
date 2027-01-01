@@ -1877,3 +1877,24 @@ async fn an_event_from_before_the_start_counts_nothing() {
     let store = Store::open(&path).unwrap();
     assert_eq!(told(&seen, &store), ((2, 2), 2));
 }
+
+/// The membership has both read (from a load), my own post's event is first.
+#[tokio::test]
+async fn my_post_outruns_one_read_elsewhere() {
+    let member = event(WsEvent::ChannelMemberUpdated(Box::new(ChannelMember {
+        channel_id: "c1".into(),
+        user_id: ME.into(),
+        msg_count: 3,
+        msg_count_root: 3,
+        last_viewed_at: 20,
+        last_update_at: 20,
+        ..ChannelMember::default()
+    })));
+    let (_, store, _dir) = run(vec![
+        member,
+        posted(post("mine", "c1", "", ME, 21), &[]),
+        posted(post("p", "c1", "", "u2", 20), &[]),
+    ])
+    .await;
+    assert_eq!(unreads(&store, "c1", UnreadMode::AllPosts), (0, 0));
+}
