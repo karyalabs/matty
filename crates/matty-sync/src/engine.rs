@@ -4107,15 +4107,8 @@ impl Engine {
         // Nothing fails from here on, so what is marked as asked is asked.
         open.retain(|(channel_id, since)| {
             // An open channel whose first page never came gets one.
-            let first = since.is_none();
-            if first && !self.open_channels.contains(channel_id) {
-                return false;
-            }
-            let ask = session.catch_ups.ask(channel_id);
-            if ask && first {
-                session.catch_ups.ask_first(channel_id);
-            }
-            ask
+            (since.is_some() || self.open_channels.contains(channel_id))
+                && session.catch_ups.ask(channel_id)
         });
         let plan = load::ResyncPlan {
             user_id: session.user_id.clone(),
@@ -4658,16 +4651,27 @@ impl Engine {
                 // The first page of a channel the cache never held is where
                 // its catch-ups start.
                 let conn = self.store.conn();
-                let session = self.session.as_ref();
-                if since(conn, &posts::channel_since_key(&channel_id))?.is_none()
-                    || session
-                        .is_some_and(|s| s.catch_ups.gap == gap && s.catch_ups.first(&channel_id))
-                {
-                    for post in &fetched {
-                        posts::note_seen(conn, post)?;
-                    }
-                    if let Some(session) = &mut self.session {
-                        session.catch_ups.answered(&channel_id, gap);
+                let key = posts::channel_since_key(&channel_id);
+                if since(conn, &key)?.is_none() {
+                    // A message that came before an earlier page, which never
+                    // did, may be deleted since. This one doesn't say so.
+                    let known: Vec<_> = fetched.iter().map(|post| post.id.as_str()).collect();
+                    let from = fetched.iter().map(|post| post.create_at).min().unwrap_or(0);
+                    let left = posts::unfollowed_from(conn, &channel_id, from, &known)?
+                        .filter(|at| *at >= from);
+                    if let Some(at) = left {
+                        posts::advance_since(conn, &key, at)?;
+                        if let Some(session) = &mut self.session {
+                            session.catch_ups.failed(&channel_id);
+                        }
+                        dirty.catch_up.insert(channel_id.clone());
+                    } else {
+                        for post in &fetched {
+                            posts::note_seen(conn, post)?;
+                        }
+                        if let Some(session) = &mut self.session {
+                            session.catch_ups.answered(&channel_id, gap);
+                        }
                     }
                 }
                 // A prefetched channel (Command::Prefetch) is not open yet:
@@ -5584,10 +5588,6 @@ impl Engine {
                             .is_none_or(|history| history.anchor.is_none())
                         && window.iter().all(|post| post.id != post.pending_post_id)
                         && (window.is_empty()
-                            || self
-                                .session
-                                .as_ref()
-                                .is_some_and(|session| session.catch_ups.first(&channel_id))
                             || matches!(
                                 since(conn, &posts::channel_since_key(&channel_id)),
                                 Ok(None)
@@ -6618,7 +6618,7 @@ fn thread_lists(
 /// to be fetched: nothing older is missing.
 fn first_page(conn: &Db, catch_ups: &mut CatchUps, channel_id: &str) {
     if matches!(since(conn, &posts::channel_since_key(channel_id)), Ok(None)) {
-        catch_ups.ask_first(channel_id);
+        catch_ups.ask(channel_id);
     }
 }
 
@@ -6692,17 +6692,23 @@ fn note_event(
     if let Some(session) = session
         && !session.catch_ups.caught_up(&post.channel_id)
     {
-        let has_cursor = since(conn, &posts::channel_since_key(&post.channel_id))?.is_some();
-        if has_cursor || session.catch_ups.asked(&post.channel_id) {
-            if !has_cursor {
-                // The first page on its way may never come. The post is cached
-                // all the same, and a later catch-up has to learn of its delete.
-                posts::note_seen(conn, post)?;
-            }
+        // Without a cursor, a page on its way may not hold this event, and
+        // the cursor is that page's to set.
+        if session.catch_ups.asked(&post.channel_id)
+            || since(conn, &posts::channel_since_key(&post.channel_id))?.is_some()
+        {
             let spread = session.user_id.bytes().map(usize::from).sum();
             if session.catch_ups.event(&post.channel_id, spread) {
                 dirty.catch_up.insert(post.channel_id.clone());
             }
+            return Ok(());
+        }
+        // A message that came before a page that never did may be deleted
+        // since. The catch-up starts there, and not past the delete.
+        let from = post.create_at - load::MAX_GAP_MS;
+        let before = posts::unfollowed_from(conn, &post.channel_id, from, &[&post.id])?;
+        if let Some(at) = before.filter(|at| *at < post.create_at) {
+            posts::advance_since(conn, &posts::channel_since_key(&post.channel_id), at)?;
             return Ok(());
         }
         // The first the cache has of it.
