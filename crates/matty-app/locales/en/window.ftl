@@ -1,7 +1,6 @@
 ## The main window: the connection banner, notices, split view and logs.
 
 # Buttons of a notice in the corner.
-notice-retry = Retry
 notice-dismiss = Dismiss
 
 banner-reconnecting = Connection lost. Reconnecting…

@@ -130,11 +130,7 @@ impl Render for SearchBetween {
                             ),
                         )
                     })
-                    .child(cancel(
-                        "search-between.cancel",
-                        t!("search-between-cancel"),
-                        &self.handle,
-                    )),
+                    .child(cancel("search-between.cancel", &self.handle)),
             );
         dialog("search-between", &self.handle, popup, window, cx)
     }

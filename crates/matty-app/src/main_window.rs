@@ -227,7 +227,7 @@ pub(crate) fn offer_undo(
         toasts.push(
             id,
             Notice::new(text)
-                .action(t!("undo-delete"), move |_, cx| undo(cx))
+                .action(t!("word-undo"), move |_, cx| undo(cx))
                 .timeout(UNDO_DELETE),
             cx,
         );
@@ -3046,7 +3046,6 @@ impl MainWindow {
             } else {
                 t!("burn-confirm-receiver")
             },
-            cancel: t!("prefs-cancel"),
             action: t!("burn-confirm"),
             destructive: true,
             ..Default::default()
@@ -3078,7 +3077,6 @@ impl MainWindow {
             host: Some("move-thread.dialog".into()),
             title: t!("move-thread-title", name = name),
             detail: detail.into(),
-            cancel: t!("prefs-cancel"),
             action: t!("move-thread-confirm"),
             destructive: true,
             ..Default::default()
@@ -3505,7 +3503,7 @@ impl MainWindow {
         self.offer(
             "edit-history.restored",
             t!("notice-version-restored"),
-            t!("notice-undo"),
+            t!("word-undo"),
             6,
             cx,
             move |this, _, _| {
@@ -3531,7 +3529,7 @@ impl MainWindow {
         let text = text.into();
         let notice = Notice::new(text.clone()).timeout(Duration::from_secs(8));
         let notice = match retry {
-            Some(retry) => notice.action(t!("notice-retry"), retry),
+            Some(retry) => notice.action(t!("word-retry"), retry),
             None => notice.cancel(t!("notice-dismiss")),
         };
         self.show_notice(format!("error.{text}"), notice, cx);
@@ -5362,7 +5360,7 @@ impl MainWindow {
             self.offer(
                 "close-direct",
                 t!("notice-conversation-closed"),
-                t!("notice-undo"),
+                t!("word-undo"),
                 6,
                 cx,
                 move |this, window, cx| this.open_direct(user.clone(), window, cx),
@@ -5420,7 +5418,7 @@ impl MainWindow {
         self.offer(
             "left-channel",
             t!("notice-channel-left", name = name.to_string()),
-            t!("notice-undo"),
+            t!("word-undo"),
             8,
             cx,
             move |this, window, cx| {
@@ -7609,7 +7607,7 @@ impl MainWindow {
         self.offer(
             "undo-read",
             t!("undo-read-done", name = name.to_string()),
-            t!("undo-read-undo"),
+            t!("word-undo"),
             6,
             cx,
             move |this, _, cx| this.mark_channel_unread(id.clone(), since, cx),
@@ -7638,7 +7636,7 @@ impl MainWindow {
         self.offer(
             "undo-listing",
             removed,
-            t!("pane-undo"),
+            t!("word-undo"),
             6,
             cx,
             move |this, _, cx| {
@@ -7676,7 +7674,7 @@ impl MainWindow {
         self.offer(
             "undo-unfollow",
             t!("threads-unfollowed", count = count),
-            t!("threads-unfollowed-undo"),
+            t!("word-undo"),
             6,
             cx,
             move |this, _, cx| {
@@ -7730,7 +7728,7 @@ impl MainWindow {
         self.offer(
             "undo-read-except",
             t!("read-except-done", count = ids.len()),
-            t!("undo-read-undo"),
+            t!("word-undo"),
             10,
             cx,
             move |this, _, cx| {
@@ -7779,7 +7777,6 @@ impl MainWindow {
             host: Some("mark-all-read.dialog".into()),
             title: t!("mark-all-read-title"),
             detail: t!("mark-all-read-detail", shortcut = shortcut.to_string()),
-            cancel: t!("prefs-cancel"),
             action: t!("mark-all-read-confirm"),
             body: Some(
                 Field::from_control(
@@ -7810,8 +7807,7 @@ impl MainWindow {
             host: Some("close-read.dialog".into()),
             title: t!("close-read-title", count = self.closing_read.len()),
             detail: t!("close-read-detail"),
-            cancel: t!("prefs-cancel"),
-            action: t!("close-read-confirm"),
+            action: t!("word-close"),
             ..Default::default()
         }
         .ask(&self.close_read_dialog, window, cx, move |this, _, cx| {
@@ -7902,7 +7898,7 @@ impl MainWindow {
             host: Some("reset-status.dialog".into()),
             title: t!("reset-status-title", status = from.to_string()),
             detail: t!("reset-status-detail", status = online.to_string()),
-            cancel: t!("reset-status-keep", status = from.to_string()),
+            cancel: Some(t!("reset-status-keep", status = from.to_string())),
             action: t!("reset-status-confirm", status = online.to_string()),
             body: Some(
                 Field::from_control(
@@ -8888,7 +8884,7 @@ impl MainWindow {
         self.show_notice(
             format!("undo-send.{pending}"),
             Notice::new(t!("undo-send-sending"))
-                .action(t!("undo-send-undo"), undo)
+                .action(t!("word-undo"), undo)
                 .timeout(Duration::from_secs(u64::from(seconds))),
             cx,
         );
@@ -9544,7 +9540,7 @@ impl MainWindow {
             Notice::new(t!("link-app-title"))
                 .description(t!("link-app-detail", url = shown))
                 .action(t!("link-check-open"), open)
-                .cancel(t!("link-check-back"))
+                .cancel(t!("word-cancel"))
                 .timeout(Duration::from_secs(30)),
             cx,
         );
@@ -9958,7 +9954,6 @@ impl MainWindow {
             host: Some("leave-team.dialog".into()),
             title: t!("teams-leave-title", team = name),
             detail: t!("teams-leave-detail"),
-            cancel: t!("prefs-cancel"),
             action: t!("teams-leave-confirm"),
             destructive: true,
             ..Default::default()

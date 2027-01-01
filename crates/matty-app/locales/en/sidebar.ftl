@@ -109,7 +109,6 @@ close-read-title = Close { $count ->
    *[other] { $count } read conversations
 }?
 close-read-detail = They leave the sidebar. Each comes back when someone writes, or from New message.
-close-read-confirm = Close
 sidebar-tag = Color tag
 sidebar-tag-none = No color
 sidebar-hide-row = Hide until I'm mentioned

@@ -3369,7 +3369,7 @@ impl MainWindow {
             ),
             (
                 "preferences.hover-save",
-                t!("prefs-hover-save"),
+                t!("word-save"),
                 flag!(settings.hover_buttons.save),
             ),
             (
@@ -4454,7 +4454,6 @@ impl MainWindow {
             id: host.into(),
             title,
             detail,
-            cancel: t!("prefs-cancel"),
             action,
             destructive: true,
             ..Default::default()
@@ -4488,7 +4487,7 @@ impl MainWindow {
             "preferences.remove-server.dialog",
             t!("prefs-remove-title", server = server.clone()),
             t!("prefs-remove-detail"),
-            t!("prefs-remove"),
+            t!("word-remove"),
         )
         .ask(&selects.remove_server, window, cx, move |this, _, cx| {
             if let Some(index) = chosen.take() {
@@ -4532,7 +4531,7 @@ impl MainWindow {
             "preferences.delete-style.dialog",
             t!("prefs-style-delete-title", name = style_name.clone()),
             t!("prefs-style-delete-detail"),
-            t!("prefs-style-delete-confirm"),
+            t!("word-delete"),
         )
         .ask(&selects.delete_style, window, cx, move |_, _, cx| {
             if let Some(name) = target.borrow_mut().take() {
@@ -4548,7 +4547,6 @@ impl MainWindow {
                 id: "preferences.rename-style".into(),
                 host: Some("preferences.rename-style.dialog".into()),
                 title: t!("prefs-style-rename-title"),
-                cancel: t!("prefs-cancel"),
                 action: t!("prefs-style-rename-confirm"),
                 ..Default::default()
             },
@@ -4572,7 +4570,6 @@ impl MainWindow {
                 host: Some("preferences.rename-server.dialog".into()),
                 title: t!("prefs-server-rename-title", server = server.clone()),
                 detail: t!("prefs-server-rename-detail"),
-                cancel: t!("prefs-cancel"),
                 action: t!("prefs-server-rename-confirm"),
                 ..Default::default()
             },

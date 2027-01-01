@@ -24,8 +24,6 @@ channel-edit-count = { $len } / { $max }
 channel-edit-preview = Preview
 channel-edit-too-long = At most { $max } characters.
 channel-edit-enter-hint = Enter to save
-channel-settings-cancel = Cancel
-channel-settings-save = Save
 # Turning a group message into a private channel (Mattermost's "Convert to
 # Private Channel"); it cannot be undone.
 channel-convert-group-title = Convert to private channel

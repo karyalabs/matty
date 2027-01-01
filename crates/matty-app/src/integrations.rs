@@ -1147,7 +1147,7 @@ impl IntegrationsView {
                             (true, true) => t!("integrations-disable-confirm"),
                             (true, false) => t!("integrations-delete-confirm"),
                             (false, true) => t!("integrations-disable"),
-                            (false, false) => t!("integrations-delete"),
+                            (false, false) => t!("word-delete"),
                         })
                         .on_click(
                             cx.listener(move |this, _, _, cx| this.delete(deleted.clone(), cx)),
@@ -1730,29 +1730,28 @@ impl Render for IntegrationsView {
                 )
                 .child(div().flex_1())
                 .child(
-                    outline("integrations.close", t!("team-members-close"))
-                        .on_click(closes(&self.handle)),
+                    outline("integrations.close", t!("word-close")).on_click(closes(&self.handle)),
                 ),
             Mode::Form | Mode::Saving => footer
                 .child(div().flex_1())
                 .child(
-                    outline("integrations.cancel", t!("group-editor-cancel")).on_click(
-                        cx.listener(|this, _, _, cx| {
+                    outline("integrations.cancel", t!("word-cancel")).on_click(cx.listener(
+                        |this, _, _, cx| {
                             this.mode = Mode::List;
                             this.error = None;
                             this.refocus = true;
                             cx.notify();
-                        }),
-                    ),
+                        },
+                    )),
                 )
                 .child(
-                    primary("integrations.save", t!("integrations-save"))
+                    primary("integrations.save", t!("word-save"))
                         .disabled(self.mode == Mode::Saving || self.check == Check::Checking)
                         .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
                 ),
             Mode::Created(_) | Mode::Secret(_) | Mode::AppMade { .. } => {
                 footer.child(div().flex_1()).child(
-                    primary("integrations.done", t!("integrations-done")).on_click(cx.listener(
+                    primary("integrations.done", t!("word-done")).on_click(cx.listener(
                         |this, _, _, cx| {
                             this.mode = Mode::List;
                             this.refocus = true;

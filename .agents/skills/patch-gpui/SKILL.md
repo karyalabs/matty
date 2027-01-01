@@ -32,6 +32,9 @@ Then in the same commit:
    the number of patches in the table.
 3. `python3 scripts/prepare-gpui.py` prints the same tree and changes nothing.
 
+When a pull moves the pin or the patches, the script brings a `vendor/gpui`
+without edits along by itself and writes only the files that differ.
+
 If another pull request took your number, renumber yours and put it last in
 `series.json`. Move `vendor/gpui` aside and run the script: the tree it calls
 unexpected is the new `tree`. Run it again, and raise the number in `docs/PINS.md`.
@@ -72,8 +75,8 @@ made there are lost. Keep them as a patch before running the script.
 
 | It says | Do |
 | --- | --- |
-| `GPUI changed. Move … aside` | You have edits in `vendor/gpui`, or the series moved under it. Save edits as a patch, then move the folder away |
-| `GPUI's pinned commit changed` | Move the folder away |
+| `GPUI changed: … has edits in` | Save those edits as a patch, or undo them with the command it prints |
+| `GPUI changed: … holds patches that no commit here has` | You staged a patch and then left its branch, or a shallow clone lacks the commit it came from. Save what you need, then move the folder away |
 | `Unexpected patched GPUI tree` | `tree` in `series.json` doesn't fit the patches: a patch was changed without it |
 | `does not match its pinned checksum` | `Cargo.lock` moved that crate. Check the new version, add its checksum, rebase or drop its patches |
 

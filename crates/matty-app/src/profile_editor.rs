@@ -15,7 +15,7 @@ use serde_json::Value;
 
 use crate::fields::{FocusSoon as _, TextEntity as _, save_on_enter};
 use crate::style::{
-    self, TypeStyleExt as _, actions_row, closes, col, ghost_sm, outline, outline_sm, primary, row,
+    self, TypeStyleExt as _, actions_row, cancel, col, ghost_sm, outline_sm, primary, row,
 };
 use crate::t;
 use matty_sync::Request;
@@ -488,7 +488,7 @@ impl ProfileEditor {
                                 ),
                         )
                         .children(self.before.custom_picture.then(|| {
-                            ghost_sm("profile.edit.picture.remove", t!("profile-picture-remove"))
+                            ghost_sm("profile.edit.picture.remove", t!("word-remove"))
                                 .on_click(cx.listener(|this, _, _, cx| this.remove_picture(cx)))
                         })),
                 )
@@ -797,12 +797,9 @@ impl Render for ProfileEditor {
             )
             .child(
                 actions_row(&theme)
+                    .child(cancel("profile.edit.cancel", &self.dialog))
                     .child(
-                        outline("profile.edit.cancel", t!("profile-cancel"))
-                            .on_click(closes(&self.dialog)),
-                    )
-                    .child(
-                        primary("profile.edit.save", t!("profile-save"))
+                        primary("profile.edit.save", t!("word-save"))
                             .disabled(!usable)
                             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                     ),

@@ -614,6 +614,8 @@ pub struct Me {
     pub has_apps: bool,
     /// What notifies them.
     pub notify: MyNotify,
+    /// Others see when they were last online.
+    pub shares_last_online: bool,
     /// Their time zone.
     pub zone: ZoneChoice,
     /// How they want things shown.
@@ -942,6 +944,10 @@ pub struct PersonRow {
     pub status: Option<StatusLine>,
     /// How far their clock is ahead of UTC, in seconds, when known.
     pub clock: Option<i32>,
+    /// When they were last online, in milliseconds since 1970, or 0: they are
+    /// now, they keep it to themselves, or nobody knows. Only set where one
+    /// person is shown.
+    pub last_online: i64,
     /// A program and not a person.
     pub bot: bool,
     /// Someone from outside, who sees only a few channels.
@@ -1272,20 +1278,52 @@ pub struct MyNotify {
     pub when: NotifyWhen,
     /// Every reply in threads the user follows, not only mentions.
     pub replies: bool,
+    /// Which replies do without a mention, where they show in the channel.
+    pub loose_replies: LooseReplies,
     /// The user's first name counts as a mention.
     pub first_name: bool,
     /// So do @channel, @here and @all.
     pub everyone: bool,
+    /// Someone who writes one of those in a thread has the user follow it.
+    pub follow_everyone: bool,
     /// So do these words.
     pub keywords: Vec<String>,
+    /// These words stand out in messages without notifying. `None` when the
+    /// server has no such list.
+    pub highlights: Option<Vec<String>>,
     /// The server emails about mentions and direct messages while they are
     /// away. `None` when it sends no such emails.
     pub email: Option<bool>,
     /// It also does about every reply in threads they follow.
     pub email_replies: bool,
+    /// How often it does. `None` when it sends each on its own.
+    pub email_every: Option<EmailEvery>,
     /// What answers direct messages for them. `None` when the server has no
     /// automatic replies.
     pub auto_reply: Option<AutoReply>,
+}
+
+/// Which replies notify without a mention while threads are not collapsed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LooseReplies {
+    /// Those in threads the user started or replied to.
+    Any,
+    /// Those in threads the user started.
+    Started,
+    /// None of them.
+    #[default]
+    Never,
+}
+
+/// How often the server sends emails about what the user missed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EmailEvery {
+    /// Right away.
+    Once,
+    /// Together, every 15 minutes.
+    Quarter,
+    /// Together, every hour.
+    Hour,
 }
 
 /// What the server answers direct messages with while someone is out of office.
@@ -1328,24 +1366,35 @@ pub enum MyNotifyChange {
     When(NotifyWhen),
     /// Its `replies`.
     Replies(bool),
+    /// Its `loose_replies`.
+    LooseReplies(LooseReplies),
     /// Its `first_name`.
     FirstName(bool),
     /// Its `everyone`.
     Everyone(bool),
+    /// Its `follow_everyone`.
+    FollowEveryone(bool),
     /// Adds `keywords`, as typed: commas separate several.
     AddKeywords(String),
     /// Takes one of `keywords` out.
     RemoveKeyword(String),
+    /// Adds `highlights`, the same way.
+    AddHighlights(String),
+    /// Takes one of `highlights` out.
+    RemoveHighlight(String),
     /// Its `email`.
     Email(bool),
     /// Its `email_replies`.
     EmailReplies(bool),
+    /// Its `email_every`.
+    EmailEvery(EmailEvery),
     /// Its `auto_reply`.
     AutoReply(AutoReply),
 }
 
 /// How the user wants things shown, in all of Mattermost's apps.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Display {
     /// What people are called. `None` when the server decides.
     pub names: Option<NameStyle>,
@@ -1364,6 +1413,9 @@ pub struct Display {
     pub threads: bool,
     /// The user decides that, not the server.
     pub may_choose_threads: bool,
+    /// A channel with unread messages opens at the newest one, and not where
+    /// the user left off.
+    pub open_at_newest: bool,
     /// Unread channels have a section of their own.
     pub group_unreads: bool,
 }
@@ -1380,6 +1432,7 @@ impl Default for Display {
             joins: true,
             threads: true,
             may_choose_threads: false,
+            open_at_newest: false,
             group_unreads: false,
         }
     }
@@ -1425,6 +1478,8 @@ pub enum DisplayChange {
     Joins(bool),
     /// Its `threads`.
     Threads(bool),
+    /// Its `open_at_newest`.
+    OpenAtNewest(bool),
     /// Its `group_unreads`.
     GroupUnreads(bool),
 }

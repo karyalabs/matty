@@ -49,13 +49,16 @@ double _typingRoom(BuildContext context) {
   return line.ceilToDouble() + 4;
 }
 
+/// The user wants a channel to open at its newest message, read or not.
+bool _opensAtNewest(MattyCore core) => core.me?.display.openAtNewest ?? false;
+
 /// Opens a channel, or the thread [rootId] starts. Its messages come from the
 /// phone in a few milliseconds, so it waits for them: the screen slides in
 /// whole and nothing on it moves afterwards. What the phone does not have
 /// shows up when it arrives.
 ///
 /// A channel opens at its first unread message, unless all of those fit on the
-/// screen. With [showing] it opens at that message, which can take the server a
+/// screen or the user wants the newest. With [showing] it opens at that message, which can take the server a
 /// moment. [ready] runs right before it shows, and can still keep it closed.
 Future<void> openConversation(
   BuildContext context,
@@ -140,7 +143,9 @@ Future<void> openConversation(
     }
     // The pictures on its first screen, so none of them blinks.
     final all = posts() ?? const <PostRow>[];
-    final unread = isThread || showing.isNotEmpty ? -1 : all.indexWhere((post) => post.firstUnread);
+    final unread = isThread || showing.isNotEmpty || _opensAtNewest(core)
+        ? -1
+        : all.indexWhere((post) => post.firstUnread);
     final at = all.indexWhere((post) => post.id == showing);
     final first =
         (unread >= 0
@@ -285,7 +290,8 @@ class _ConversationState extends State<Conversation> with ForAccount {
   late String? _center = _isThread || widget.showing.isEmpty ? null : widget.showing;
 
   /// It has not yet gone to the first unread message.
-  late bool _seeksUnread = !_isThread && widget.showing.isEmpty && _level == 1;
+  late bool _seeksUnread =
+      !_isThread && widget.showing.isEmpty && _level == 1 && !_opensAtNewest(Core.read(context));
 
   /// Whether the newest messages are out of sight, and how many came meanwhile.
   late bool _up = _center != null;
