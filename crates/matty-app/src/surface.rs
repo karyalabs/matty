@@ -40,7 +40,7 @@ use crate::profile::{ProfileAction, ProfileActions, UserProfile, profile_card};
 use crate::saved_replies;
 use crate::scheduled::{ScheduleDialog, ScheduleDialogEvent};
 use crate::settings::{ClockFormat, SettingsChanged, SettingsStore};
-use crate::sidebar::ChannelRow;
+use crate::sidebar::{ChannelRow, Presence};
 use crate::slash::{Change, Line, Local, Place, Request};
 use crate::style::{self, TypeStyleExt as _, ghost_sm, glyph, id, metrics, outline, outline_sm};
 use crate::t;
@@ -53,11 +53,12 @@ use crate::ui::{
     emoji_picker::{EmojiPickerEvent, EmojiPickerState},
     lightbox::{LightboxImage, LightboxState, lightbox},
     menu::{MenuItem, MenuState},
-    message_list::{MessageList, MessageListState},
+    message_list::{MessageList, MessageListScrollbar, MessageListState},
     popover::hover_popover,
     spinner::Spinner,
     theme::UiTheme,
 };
+use gpui_kit::base::ScrollbarHandle as _;
 
 /// A fixed set of choices, each with the `id` a menu or setting keeps it
 /// by and the `label` people read: the enum, and `ALL` of it in order.
@@ -300,7 +301,8 @@ pub(crate) struct Editing {
     pub(crate) removed: Vec<SharedString>,
     /// Files added to the post, uploading until the edit is saved.
     pub(crate) added: UploadTray,
-    _subscription: Subscription,
+    names: crate::typed_names::TypedNames,
+    _subscriptions: [Subscription; 2],
 }
 
 /// Edits left for another message or place before they were saved, by post
@@ -336,6 +338,8 @@ pub struct Surface {
     /// are refused before anything changes here (#163).
     pub(crate) offline: bool,
     pub(crate) list: Entity<MessageListState>,
+    /// Where `list` is in the whole conversation, in pixels.
+    pub(crate) scrollbar: MessageListScrollbar,
     /// Focus of the posts while a row is keyboard-selected.
     pub(crate) list_focus: FocusHandle,
     /// The posts that just came in, for a screen reader.
@@ -397,6 +401,8 @@ pub struct Surface {
     pub(crate) file_rename: Entity<FileRename>,
     pub(crate) reply_editor: Entity<crate::saved_replies::ReplyEditor>,
     /// What the server said about typed `@` names.
+    /// Names the composer's own triggers don't see.
+    names: crate::typed_names::TypedNames,
     pub(crate) people: channel::PeopleAsk,
     /// The sidebar's channels, for `~` autocomplete.
     pub(crate) directory: Arc<[ChannelRow]>,
@@ -578,10 +584,22 @@ impl Surface {
             ),
             // Typed or set (a draft, a send, a cleared command): the slash
             // command line's suggestions follow the text.
-            cx.observe(&composer_input, |this: &mut H, input, cx| {
-                let text = input.read(cx).value().to_string();
-                this.slash_line(&text, cx);
-            }),
+            cx.observe_in(
+                &composer_input,
+                window,
+                |this: &mut H, input, window, cx| {
+                    let text = input.read(cx).value().to_string();
+                    this.slash_line(&text, cx);
+                    let composer = this.composer.clone();
+                    // Not for a draft that is put back while the user is elsewhere.
+                    if this.slash.line().is_none()
+                        && input.focus_handle(cx).is_focused(window)
+                        && let Some((trigger, query)) = this.names.typed(&composer, cx)
+                    {
+                        Self::complete_name(this, &composer, trigger, &query, cx);
+                    }
+                },
+            ),
             cx.subscribe_in(&composer, window, Self::composer_event::<H>),
             cx.subscribe_in(
                 &picker,
@@ -637,6 +655,7 @@ impl Surface {
             away: connection != crate::main_window::ConnectionState::Online,
             offline: connection == crate::main_window::ConnectionState::Offline,
             list,
+            scrollbar: MessageListScrollbar::new(),
             list_focus: cx.focus_handle(),
             news: Default::default(),
             selection: None,
@@ -666,6 +685,7 @@ impl Surface {
             file_rename,
             reply_editor: cx.new(|cx| crate::saved_replies::ReplyEditor::new(window, cx)),
             people: Default::default(),
+            names: Default::default(),
             directory: Arc::default(),
             slash: Default::default(),
             sent: Default::default(),
@@ -730,7 +750,7 @@ impl Surface {
                 if let Some(composer) = keys.upgrade().map(|view| view.read(cx).composer.clone())
                     && (format_bar::indent_key(&composer, &input, keystroke, window, cx)
                         || format_bar::wrap_typed_mark(&composer, &input, keystroke, window, cx)
-                        || channel::apply_format(&composer, keystroke, window, cx))
+                        || channel::apply_format(&composer, &input, keystroke, window, cx))
                 {
                     return true;
                 }
@@ -785,18 +805,32 @@ impl Surface {
                 trigger: '/',
                 query,
             } => this.slash_typing(query, cx),
-            ComposerEvent::AutocompleteClosed => this.slash.closed(),
+            ComposerEvent::AutocompleteClosed => {
+                this.slash.closed();
+                this.names.closed(composer, cx);
+            }
             ComposerEvent::Autocomplete { trigger, query } => {
                 this.slash.closed();
-                if let Some(term) = this.people.ask(*trigger, query) {
-                    cx.emit(PostEvent::SuggestPeople(term.into()).into());
-                }
-                this.completing(*trigger, cx);
-                let suggestions = this.suggestions(*trigger, query, cx);
-                composer.update(cx, |composer, cx| composer.set_suggestions(suggestions, cx));
+                Self::complete_name(this, composer, *trigger, query, cx);
             }
             _ => {}
         }
+    }
+
+    /// Suggests what goes on from `trigger` and `query` in the message box.
+    fn complete_name<H: PostHost>(
+        this: &mut H,
+        composer: &Entity<ComposerState>,
+        trigger: char,
+        query: &str,
+        cx: &mut Context<H>,
+    ) {
+        if let Some(term) = this.people.ask(trigger, query) {
+            cx.emit(PostEvent::SuggestPeople(term.into()).into());
+        }
+        this.completing(trigger, cx);
+        let suggestions = this.suggestions(trigger, query, cx);
+        composer.update(cx, |composer, cx| composer.set_suggestions(suggestions, cx));
     }
 
     pub fn set_my_name(&mut self, name: SharedString) {
@@ -1672,14 +1706,23 @@ pub(crate) trait PostHost:
 
     /// Quote: the post's Markdown, quoted, at the end of the composer.
     fn quote(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(body) = self.quote_of(id, window, cx) else {
-            return;
-        };
+        if let Some(body) = self.quote_of(id, window, cx) {
+            self.add_to_end(|draft| channel::quoted(draft, &body), window, cx);
+        }
+    }
+
+    /// Puts what `text` makes of the draft after it, and focuses the
+    /// composer.
+    fn add_to_end(
+        &mut self,
+        text: impl FnOnce(&str) -> String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.composer.update(cx, |composer, cx| {
-            let existing = composer.value(cx).to_string();
-            let end = existing.len();
-            composer.set_selection(end..end, cx);
-            composer.insert(channel::quoted(&existing, &body), window, cx);
+            let draft = composer.value(cx).to_string();
+            composer.set_selection(draft.len()..draft.len(), cx);
+            composer.insert(text(&draft), window, cx);
             composer.focus(window, cx);
         });
     }
@@ -1725,11 +1768,8 @@ pub(crate) trait PostHost:
     /// Asks for the rest of `profile` when its card opens without it.
     fn ask_profile(view: &WeakEntity<Self>, profile: &UserProfile, cx: &mut App) {
         if profile.attributes.is_none() {
-            let (view, user_id) = (view.clone(), profile.user_id.clone());
-            cx.defer(move |cx| {
-                view.update(cx, |_, cx| cx.emit(PostEvent::ProfileShown(user_id).into()))
-                    .ok();
-            });
+            let shown = PostEvent::ProfileShown(profile.user_id.clone());
+            crate::later::soon(view, cx, |_, cx| cx.emit(shown.into()));
         }
     }
 
@@ -1768,6 +1808,36 @@ pub(crate) trait PostHost:
             on_close: closing(Box::new(|_, _, _| {})),
             channel: Some(Box::new(move |cx| view.upgrade()?.read(cx).card_channel())),
         }
+    }
+
+    /// The picture of `post`'s author with their `presence` on it, and the
+    /// card of their `profile` on `slot` when that is known.
+    fn author_avatar(
+        view: &WeakEntity<Self>,
+        (id, slot): (&str, &str),
+        post: &Post,
+        presence: Option<Presence>,
+        profile: Option<(UserProfile, usize)>,
+        cx: &mut App,
+    ) -> AnyElement {
+        let avatar = crate::avatars::with_picture(
+            crate::ui::avatar::Avatar::new(id!("{}.{id}.avatar", Self::PREFIX))
+                .initials(post.author.to_string()),
+            &post.author_id,
+            cx,
+        );
+        let presence = style::transcript_presence(presence, cx);
+        let surface = UiTheme::read(cx).colors.background;
+        let avatar = avatar.aria_label(post.author.clone());
+        let avatar = style::with_presence(avatar, 32., presence, surface, cx);
+        let Some((profile, card)) = profile else {
+            return avatar.into_any_element();
+        };
+        let label = match presence {
+            Some(presence) => style::presence_name(&post.author, presence),
+            None => post.author.clone(),
+        };
+        Self::profile_popover(view, id, slot, card, label, avatar, profile)
     }
 
     /// `trigger` with the profile card of `profile`, on `slot` of post
@@ -2018,19 +2088,36 @@ pub(crate) trait PostHost:
                     let suggestions = this.suggestions(*trigger, query, cx);
                     composer.update(cx, |composer, cx| composer.set_suggestions(suggestions, cx));
                 }
+                ComposerEvent::AutocompleteClosed => {
+                    if let Some(editing) = &mut this.editing {
+                        editing.names.closed(composer, cx);
+                    }
+                }
                 _ => {}
             },
         );
+        let input = composer.read(cx).input().clone();
+        let typed = cx.observe(&input, |this, _, cx| {
+            let Some(editing) = &mut this.editing else {
+                return;
+            };
+            let composer = editing.composer.clone();
+            if let Some((trigger, query)) = editing.names.typed(&composer, cx) {
+                let suggestions = this.suggestions(trigger, &query, cx);
+                composer.update(cx, |composer, cx| composer.set_suggestions(suggestions, cx));
+            }
+        });
         let mut added = UploadTray::new(Self::EDIT_UPLOADS);
         added.set_max_file_size(self.tray.max_file_size());
         self.editing = Some(Editing {
             post: id.clone(),
             body,
             heading: format_bar::heading_menu(&composer, cx),
+            names: crate::typed_names::TypedNames::opened(&composer, cx),
             composer,
             removed: Vec::new(),
             added,
-            _subscription: subscription,
+            _subscriptions: [subscription, typed],
         });
         self.remeasure(cx);
         self.edit_opened(&id, cx);
@@ -2221,7 +2308,7 @@ pub(crate) trait PostHost:
             cx.emit(PostEvent::upload(upload).into());
         }
         // The box has no place for why a file was left out.
-        if let Some(notice) = editing.added.notice().cloned() {
+        if let Some(notice) = editing.added.notice() {
             cx.emit(PostEvent::Notice(notice).into());
         }
         self.remeasure(cx);
@@ -2321,6 +2408,19 @@ pub(crate) trait PostHost:
             self.schedule_draft_save(cx);
         }
         cx.notify();
+    }
+
+    /// Why the file `id` did not upload, where this view holds it.
+    fn say_upload_failed(&mut self, id: &str, why: &SharedString, cx: &mut Context<Self>) {
+        if let Some(editing) = self.editing.as_mut().filter(|edit| edit.added.has(id)) {
+            editing.added.set_failure(id, why.clone());
+            if let Some(notice) = editing.added.notice() {
+                cx.emit(PostEvent::Notice(notice).into());
+            }
+        } else if self.tray.has(id) {
+            self.tray.set_failure(id, why.clone());
+            cx.notify();
+        }
     }
 
     /// Sync could not reach the server for a file: it waits and uploads
@@ -2584,6 +2684,15 @@ pub(crate) trait PostHost:
         cx: &mut Context<Self>,
     ) -> bool {
         let mods = &keystroke.modifiers;
+        // Page Up and Page Down read on without leaving the text, as in
+        // Mattermost.
+        if !mods.modified() && matches!(keystroke.key.as_str(), "pageup" | "pagedown") {
+            let up = keystroke.key == "pageup";
+            // A little of the last page stays in sight.
+            let page = self.scrollbar.viewport_bounds().size.height * 0.875;
+            self.scroll_posts(up, page, window, cx);
+            return true;
+        }
         // Ctrl+Enter (Cmd+Enter on macOS) always sends, which is the only
         // way when the preference puts a newline on Enter.
         if keystroke.key == "enter" && (mods.control || mods.platform) {
@@ -2631,6 +2740,34 @@ pub(crate) trait PostHost:
         }
         self.edit_last(window, cx);
         true
+    }
+
+    /// Moves the posts by `distance`, in steps that stay within the rows the
+    /// list has measured around the ones it shows. Past those it only knows
+    /// an average height, and a tall message could be skipped.
+    fn scroll_posts(
+        &mut self,
+        up: bool,
+        distance: Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        const STEP: Pixels = px(360.);
+        let step = distance.min(STEP);
+        let by = if up { step } else { -step };
+        let at = self.scrollbar.offset();
+        self.scrollbar.set_offset(gpui_kit::point(at.x, at.y + by));
+        self.notify_posts(cx);
+        let rest = distance - step;
+        if rest > px(0.) {
+            // A frame's callbacks come before it is drawn: after the second
+            // one, this step is on screen and the rows past it measured.
+            cx.on_next_frame(window, move |_, window, cx| {
+                cx.on_next_frame(window, move |this, window, cx| {
+                    this.scroll_posts(up, rest, window, cx)
+                });
+            });
+        }
     }
 
     /// Ctrl+Up and Ctrl+Down from the keymap: the sent messages (#1023).
@@ -2947,7 +3084,8 @@ pub(crate) trait PostHost:
     /// `list` with the selected row, and what a click or a key does there.
     fn selecting(&self, list: MessageList, cx: &mut Context<Self>) -> MessageList {
         let view = cx.entity().downgrade();
-        list.track_focus(&self.list_focus)
+        list.scrollbar_handle(&self.scrollbar)
+            .track_focus(&self.list_focus)
             .selected(self.selection)
             .on_select(cx.listener(|this, &index, window, cx| this.select_row(index, window, cx)))
             .on_key(move |event, selected, window, cx| {

@@ -49,6 +49,10 @@ class const Message(
 
   /// Puts it in the box as a quote. Null where the user may not write.
   required final VoidCallback? onQuote,
+
+  /// Answers it in the direct message with who wrote it. Null where that is
+  /// this conversation, or nobody would read it.
+  required final VoidCallback? onReplyPrivately,
   required final VoidCallback onEdit,
   required final VoidCallback onDelete,
 }) extends StatelessWidget {
@@ -88,6 +92,7 @@ class const Message(
       post,
       onReply: onReply,
       onQuote: onQuote,
+      onReplyPrivately: onReplyPrivately,
       onEdit: onEdit,
       onDelete: onDelete,
     );
@@ -1181,6 +1186,7 @@ Future<void> showMessageMenu(
   PostRow post, {
   required VoidCallback? onReply,
   required VoidCallback? onQuote,
+  required VoidCallback? onReplyPrivately,
   required VoidCallback onEdit,
   required VoidCallback onDelete,
 }) {
@@ -1258,6 +1264,8 @@ Future<void> showMessageMenu(
           (LucideIcons.smile, 'See who reacted', () => showReactions(screen, post)),
         if (onQuote != null && sent && !post.system && post.source.isNotEmpty)
           (LucideIcons.textQuote, 'Quote', onQuote),
+        if (onReplyPrivately != null && sent && !post.system && post.source.isNotEmpty)
+          (LucideIcons.messageSquareLock, 'Reply privately', onReplyPrivately),
         if (sent) (LucideIcons.forwardDir, 'Forward', () => forwardMessage(screen, post.id)),
         if (post.canEdit) (LucideIcons.pencil, 'Edit message', onEdit),
         if (post.canEdit && post.mine && tasksIn(text: post.source).isNotEmpty)

@@ -8,7 +8,7 @@
 use std::pin::Pin;
 
 use futures_util::{Sink, SinkExt, StreamExt, future, stream};
-use gloo_net::websocket::{Message as BrowserMessage, WebSocketError, futures::WebSocket};
+use gloo_net::websocket::{Message as BrowserMessage, State, WebSocketError, futures::WebSocket};
 use tokio_tungstenite::tungstenite::{
     self, Message,
     protocol::{CloseFrame, frame::coding::CloseCode},
@@ -32,10 +32,15 @@ pub(super) async fn open(url: &url::Url, token: Option<&str>) -> Result<impl Soc
     let _cookie = token.and_then(|token| SessionCookie::set(url, token));
     let mut socket =
         WebSocket::open(url.as_str()).map_err(|error| ApiError::InvalidUrl(error.to_string()))?;
-    // `poll_ready` waits for the open event, or fails if it never comes.
+    // `poll_ready` waits until the browser is done opening, and says yes
+    // when it could not too. Taken for a connection, a server that is down
+    // would be dialed again at once, for ever, and never read as offline.
     future::poll_fn(|cx| Sink::<BrowserMessage>::poll_ready(Pin::new(&mut socket), cx))
         .await
         .map_err(|error| ApiError::Network(error.to_string()))?;
+    if !matches!(socket.state(), State::Open) {
+        return Err(ApiError::Network("the WebSocket did not open".into()));
+    }
     Ok(socket
         .sink_map_err(io_error)
         .with_flat_map(|frame: Message| stream::iter(outgoing(frame).map(Ok)))

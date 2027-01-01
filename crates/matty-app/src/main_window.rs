@@ -50,7 +50,7 @@ use crate::forward::ForwardView;
 use crate::hidden_users::HiddenUsers;
 use crate::integrations::IntegrationsView;
 use crate::interactive_dialog::InteractiveDialogView;
-use crate::later::Later as _;
+use crate::later::{Later as _, soon};
 use crate::links::{JoinOffer, LinkedPost};
 use crate::live::{
     AccessTokens, Arrival, ChannelUpdate, CheckFailure, CheckedServer, Live, RefusedIn,
@@ -482,6 +482,8 @@ pub struct MainWindow {
     /// The person picked in the switcher whose direct message the server is
     /// making.
     picked_person: Option<SharedString>,
+    /// The channel picked in the switcher that the user is joining.
+    picked_channel: Option<SharedString>,
     /// The command palette (Cmd/Ctrl+Shift+P).
     palette: Entity<Palette>,
     /// Unmutes the channel whose timed mute ends first, when it does.
@@ -521,7 +523,7 @@ pub struct MainWindow {
     /// This window, for what Settings' pages do in it.
     window_handle: gpui_kit::AnyWindowHandle,
     /// The cache limit last sent to sync.
-    cache_limit_sent: Option<u32>,
+    cache_limit_sent: u32,
     /// Preferences' field for a new mention keyword, added on Enter or
     /// when the field loses focus (#192).
     keywords: Entity<InputState>,
@@ -880,6 +882,13 @@ fn shows_text(cx: &App) -> bool {
 /// at least one, since something held back stays due.
 fn look_again(next: i64) -> Duration {
     Duration::from_millis((next - channel::now_ms()).clamp(1_000, 20_000) as u64)
+}
+
+/// The cache limit Settings holds, as an engine hears it.
+fn cache_limit(cx: &App) -> Command {
+    Command::SetCacheLimit {
+        bytes: i64::from(settings::get(cx).cache_size_mb) * 1024 * 1024,
+    }
 }
 
 impl MainWindow {
@@ -1550,6 +1559,7 @@ impl MainWindow {
             channel,
             switcher,
             picked_person: None,
+            picked_channel: None,
             palette,
             mute_timer: None,
             nudge_timer: None,
@@ -1571,7 +1581,7 @@ impl MainWindow {
             was_covered: false,
             dialog_shown: false,
             window_handle: window.window_handle(),
-            cache_limit_sent: None,
+            cache_limit_sent: settings::get(cx).cache_size_mb,
             keywords,
             highlight_keywords,
             muted_words,
@@ -1994,6 +2004,7 @@ impl MainWindow {
                 return;
             }
         };
+        sync.send(cache_limit(cx));
         crate::set_demo(true);
         let account = SavedAccount {
             server: demo.server,
@@ -2155,11 +2166,7 @@ impl MainWindow {
         }
         // Input can arrive while the window is being updated, as from a
         // keystroke it simulates; tell the servers once that is done.
-        let this = this.clone();
-        cx.defer(move |cx| {
-            this.update(cx, |this, cx| this.report_activity(true, cx))
-                .ok();
-        });
+        soon(this, cx, |this, cx| this.report_activity(true, cx));
     }
 
     /// Applies what `started` sync publishes, for `account`.
@@ -2182,10 +2189,7 @@ impl MainWindow {
         // Deferred: these change from inside this window's own update too.
         let window_view = cx.weak_entity();
         let send: crate::held_deletes::Send = Rc::new(move |command, cx| {
-            let window_view = window_view.clone();
-            cx.defer(move |cx| {
-                window_view.update(cx, |this, _| this.send(command)).ok();
-            });
+            soon(&window_view, cx, |this, _| this.send(command));
         });
         let save: crate::people_lists::Save = Rc::new({
             let send = send.clone();
@@ -2220,65 +2224,34 @@ impl MainWindow {
         held_deletes::install(send, cx);
         // A link in a profile field goes the way of a link in a message,
         // from a card in a pop-out too (#2458).
-        let link_view = cx.weak_entity();
-        let main_handle = window.window_handle();
-        cx.set_global(crate::profile::OpenLink(Some(Rc::new(
+        let front = Front(cx.weak_entity(), window.window_handle());
+        cx.set_global(crate::profile::OpenLink(Some(Rc::new({
+            let front = front.clone();
             move |link: SharedString, cx: &mut App| {
-                let link_view = link_view.clone();
-                cx.defer(move |cx| {
-                    main_handle
-                        .update(cx, |_, window, cx| {
-                            window.activate_window();
-                            link_view
-                                .update(cx, |this, cx| this.open_link(link, window, cx))
-                                .ok();
-                        })
-                        .ok();
-                });
-            },
-        ))));
-        let editor_view = cx.weak_entity();
-        let main_handle = window.window_handle();
+                front.run(cx, |this, window, cx| this.open_link(link, window, cx))
+            }
+        }))));
         cx.set_global(UserNotes::new(
             save,
             // The editor is this window's dialog, also for a card in a
             // pop-out, so it opens here and comes forward.
-            Rc::new(move |user_id, name, _, cx: &mut App| {
-                let editor_view = editor_view.clone();
-                cx.defer(move |cx| {
-                    main_handle
-                        .update(cx, |_, window, cx| {
-                            window.activate_window();
-                            editor_view
-                                .update(cx, |this, cx| {
-                                    this.note_editor.update(cx, |editor, cx| {
-                                        editor.open(user_id, name, window, cx)
-                                    })
-                                })
-                                .ok();
-                        })
-                        .ok();
-                });
+            Rc::new({
+                let front = front.clone();
+                move |user_id, name, _, cx: &mut App| {
+                    front.run(cx, |this, window, cx| {
+                        this.note_editor
+                            .update(cx, |editor, cx| editor.open(user_id, name, window, cx))
+                    })
+                }
             }),
         ));
         // "Find their messages" (#1528) searches here, also from a card in
         // a pop-out, and brings this window forward.
-        let find_view = cx.weak_entity();
         cx.set_global(FindMessages(Some(Rc::new(
             move |username, channel, cx: &mut App| {
-                let find_view = find_view.clone();
-                cx.defer(move |cx| {
-                    main_handle
-                        .update(cx, |_, window, cx| {
-                            window.activate_window();
-                            find_view
-                                .update(cx, |this, cx| {
-                                    this.find_messages_of(&username, channel, window, cx)
-                                })
-                                .ok();
-                        })
-                        .ok();
-                });
+                front.run(cx, move |this, window, cx| {
+                    this.find_messages_of(&username, channel, window, cx)
+                })
             },
         ))));
         self.live = Some(live);
@@ -2288,8 +2261,6 @@ impl MainWindow {
         gifs::reset(cx);
         self.zone_checked = false;
         self.account_loaded = false;
-        self.cache_limit_sent = None;
-        self.send_cache_limit(cx);
         self.account.update(cx, |view, cx| {
             // Sync says when it starts to load.
             view.set_loading(false, cx);
@@ -3585,6 +3556,18 @@ impl MainWindow {
         self.slash_change(change, window, cx);
     }
 
+    /// Shows what a plugin has to say, which the web app calls a toast.
+    fn plugin_notice(&mut self, notice: &matty_api::ws::PluginNotice, cx: &mut Context<Self>) {
+        use matty_api::ws::PluginNotice;
+        let words = notice.words().to_owned();
+        let text = match notice {
+            PluginNotice::Said(_) => words.into(),
+            PluginNotice::UploadBlocked(_) => t!("notice-upload-blocked", reason = words),
+            PluginNotice::FileBlocked(_) => t!("notice-file-blocked", reason = words),
+        };
+        self.toast(format!("plugin.{text}"), text, 8, cx);
+    }
+
     /// Hands a dialog the answer it asked for: what [`Live`] has no use for.
     fn answered(&mut self, change: &ChangeSet, window: &mut Window, cx: &mut Context<Self>) {
         // Refused, whether offline or by the server: it can be asked again.
@@ -3606,6 +3589,7 @@ impl MainWindow {
                 offset,
                 page,
             } => crate::gifs::answered(query, *offset, page.as_deref(), cx),
+            ChangeSet::PluginNotice(notice) => self.plugin_notice(notice, cx),
             ChangeSet::Sessions(sessions) => self
                 .security
                 .update(cx, |view, cx| view.set_sessions(sessions.clone(), cx)),
@@ -3831,6 +3815,8 @@ impl MainWindow {
                 })
                 .collect();
             cx.set_global(crate::channel::OtherChannels(others));
+            self.switcher
+                .update(cx, |switcher, cx| switcher.joinable_came(cx));
             self.browse
                 .update(cx, |browse, cx| browse.set_channels(channels, cx));
         }
@@ -3916,6 +3902,10 @@ impl MainWindow {
         {
             self.right_pane
                 .update(cx, |pane, cx| pane.set_content(Some(listing), cx));
+        }
+        if let Some((what, why)) = update.pane_failed.take() {
+            self.right_pane
+                .update(cx, |pane, cx| pane.load_failed(what, why, cx));
         }
         if let Some(model) = update.search.take() {
             show_search(&self.right_pane, model, window, cx);
@@ -4293,7 +4283,7 @@ impl MainWindow {
         }
         if let Some(id) = update.ready {
             self.finish_like(&id);
-            if !self.open_picked_person(&id, window, cx) {
+            if !self.open_picked(&id, window, cx) {
                 self.open_channel(id, window, cx);
             }
             self.finish_link_jump(window, cx);
@@ -5491,9 +5481,8 @@ impl MainWindow {
             .update(cx, |sidebar, cx| sidebar.set_model(model, cx));
     }
 
-    /// Opens the New message people picker, asking sync for the team's
-    /// people first when connected.
-    fn new_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Asks sync for the team's people.
+    fn find_team_people(&self) {
         if let Some(live) = &self.live
             && let Some(team_id) = live.team()
         {
@@ -5501,6 +5490,12 @@ impl MainWindow {
                 team_id: team_id.to_string(),
             });
         }
+    }
+
+    /// Opens the New message people picker, asking sync for the team's
+    /// people first when connected.
+    fn new_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.find_team_people();
         self.new_message
             .update(cx, |view, cx| view.open(window, cx));
     }
@@ -6006,9 +6001,7 @@ impl MainWindow {
         cx.notify();
     }
 
-    /// Searches for what `username` wrote (#1528), in `channel` when it is
-    /// a channel with a name to search in; a direct or group message has
-    /// none, so that searches everywhere.
+    /// Searches for what `username` wrote (#1528), in `channel` when given.
     fn find_messages_of(
         &mut self,
         username: &str,
@@ -6016,10 +6009,7 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let handle = channel.and_then(|channel| {
-            let row = self.live.as_ref()?.row(&channel)?;
-            (!row.kind.is_direct()).then_some(row.handle?)
-        });
+        let handle = channel.and_then(|channel| self.live.as_ref()?.row(&channel)?.in_search);
         let query = profile::find_query(username, handle.as_deref());
         self.search(query.into(), window, cx);
     }
@@ -6032,7 +6022,7 @@ impl MainWindow {
             .live
             .as_ref()
             .and_then(|live| live.row(channel))
-            .and_then(|row| search_scope(row.kind, row.handle?))
+            .and_then(|row| search_scope(&row))
         else {
             return;
         };
@@ -6042,10 +6032,9 @@ impl MainWindow {
     }
 
     /// "Search in this category" (#1759): the search field with an `in:`
-    /// for each of the category's channels, waiting for the words. Group
-    /// messages have no name for `in:` and stay out; past
-    /// [`CATEGORY_SEARCH_MAX`] channels the rest stay out too, and a notice
-    /// says so.
+    /// for each of the category's channels, waiting for the words. Past
+    /// [`CATEGORY_SEARCH_MAX`] channels the rest stay out, and a notice says
+    /// so.
     fn search_category(
         &mut self,
         ids: &[SharedString],
@@ -6058,7 +6047,7 @@ impl MainWindow {
         let scopes: Vec<String> = ids
             .iter()
             .filter_map(|id| live.row(id))
-            .filter_map(|row| search_scope(row.kind, row.handle?))
+            .filter_map(|row| search_scope(&row))
             .collect();
         if scopes.is_empty() {
             return;
@@ -6094,7 +6083,7 @@ impl MainWindow {
         let scope = live
             .row_on_any_team(channel)
             .0
-            .and_then(|row| search_scope(row.kind, row.handle?))
+            .and_then(|row| search_scope(&row))
             .unwrap_or_default();
         self.search(format!("{scope}on:{day}").into(), window, cx); // i18n-ignore
     }
@@ -6186,7 +6175,12 @@ impl MainWindow {
     }
 
     fn show_pinned(&mut self, cx: &mut Context<Self>) {
-        let Some(channel) = self.channel.read(cx).model().cloned() else {
+        self.show_pinned_of(&self.channel.clone(), cx);
+    }
+
+    /// Lists the pinned messages of the channel `view` shows.
+    fn show_pinned_of(&mut self, view: &Entity<ChannelView>, cx: &mut Context<Self>) {
+        let Some(channel) = view.read(cx).model().cloned() else {
             return;
         };
         let posts = in_preview(|| preview::pinned(&channel));
@@ -6500,7 +6494,7 @@ impl MainWindow {
                 return false;
             }
             self.right_pane
-                .update(cx, |pane, cx| pane.type_reply(text, window, cx));
+                .update(cx, |pane, cx| pane.insert_text(text, window, cx));
             return true;
         }
         // With split view's second pane focused, its own composer (#906).
@@ -6905,18 +6899,15 @@ impl MainWindow {
         }
     }
 
-    /// Tells sync the cache limit Settings holds, when it changed.
+    /// Tells every server's sync the cache limit Settings holds, when it
+    /// changed. Each has the whole of it.
     fn send_cache_limit(&mut self, cx: &mut Context<Self>) {
         let mb = settings::get(cx).cache_size_mb;
-        if self.cache_limit_sent == Some(mb) {
+        if self.cache_limit_sent == mb {
             return;
         }
-        if let Some(live) = &self.live {
-            live.send(Command::SetCacheLimit {
-                bytes: i64::from(mb) * 1024 * 1024,
-            });
-            self.cache_limit_sent = Some(mb);
-        }
+        self.watches.send_all(&cache_limit(cx));
+        self.cache_limit_sent = mb;
     }
 
     /// Runs `f` with this window, for what Settings' pages do from their
@@ -7764,19 +7755,13 @@ impl MainWindow {
             title: t!("mark-all-read-title"),
             detail: t!("mark-all-read-detail", shortcut = shortcut.to_string()),
             action: t!("mark-all-read-confirm"),
-            body: Some(
-                Field::from_control(
-                    "mark-all-read.quiet",
-                    Checkbox::new("mark-all-read.quiet.box")
-                        .checked(self.mark_all_quiet)
-                        .on_change(cx.listener(|this, &next, _, cx| {
-                            this.mark_all_quiet = next;
-                            cx.notify();
-                        })),
-                )
-                .label(t!("mark-all-read-quiet"))
-                .into_any_element(),
-            ),
+            body: Some(tick(
+                "mark-all-read.quiet",
+                t!("mark-all-read-quiet"),
+                self.mark_all_quiet,
+                |this| &mut this.mark_all_quiet,
+                cx,
+            )),
             ..Default::default()
         }
         .ask(&self.mark_all_dialog, window, cx, move |this, _, cx| {
@@ -7886,19 +7871,13 @@ impl MainWindow {
             detail: t!("reset-status-detail", status = online.to_string()),
             cancel: Some(t!("reset-status-keep", status = from.to_string())),
             action: t!("reset-status-confirm", status = online.to_string()),
-            body: Some(
-                Field::from_control(
-                    "reset-status.quiet",
-                    Checkbox::new("reset-status.quiet.box")
-                        .checked(self.reset_quiet)
-                        .on_change(cx.listener(|this, &next, _, cx| {
-                            this.reset_quiet = next;
-                            cx.notify();
-                        })),
-                )
-                .label(t!("reset-status-quiet"))
-                .into_any_element(),
-            ),
+            body: Some(tick(
+                "reset-status.quiet",
+                t!("reset-status-quiet"),
+                self.reset_quiet,
+                |this| &mut this.reset_quiet,
+                cx,
+            )),
             ..Default::default()
         }
         .ask(&self.reset_dialog, window, cx, move |this, _, cx| {
@@ -8257,12 +8236,7 @@ impl MainWindow {
         let window_view = cx.weak_entity();
         cx.set_global(Nudges::new(Rc::new(move |request, cx: &mut App| {
             // A menu's click can come from inside this window's update.
-            let window_view = window_view.clone();
-            cx.defer(move |cx| {
-                window_view
-                    .update(cx, |this, cx| this.arm_nudge(request, cx))
-                    .ok();
-            });
+            soon(&window_view, cx, |this, cx| this.arm_nudge(request, cx));
         })));
         self.time_nudges(cx);
         self.time_memos(cx);
@@ -9543,12 +9517,7 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> LinkOutcome {
-        let team_id = teams
-            .iter()
-            .find(|(_, name)| name.eq_ignore_ascii_case(named))
-            .map(|(id, _)| id.clone())
-            .or_else(|| current.map(str::to_owned));
-        let Some(team_id) = team_id else {
+        let Some(team_id) = team_named(named, teams, current) else {
             self.push_error(t!("link-group-team"), cx);
             return LinkOutcome::Dropped("a team you are not on");
         };
@@ -9632,12 +9601,7 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> LinkOutcome {
-        let team_id = teams
-            .iter()
-            .find(|(_, name)| name.eq_ignore_ascii_case(named))
-            .map(|(id, _)| id.clone())
-            .or_else(|| current.map(str::to_owned));
-        let Some(team_id) = team_id else {
+        let Some(team_id) = team_named(named, teams, current) else {
             return LinkOutcome::Dropped("a team you are not on");
         };
         // As choosing the team in its rail: where the user last was in
@@ -9665,13 +9629,7 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(live) = &self.live
-            && let Some(team_id) = live.team()
-        {
-            live.send(Command::FindPeople {
-                team_id: team_id.to_string(),
-            });
-        }
+        self.find_team_people();
         self.group_editor
             .update(cx, |view, cx| view.open(group, people, window, cx));
     }
@@ -9992,6 +9950,36 @@ impl MainWindow {
     }
 }
 
+/// A dialog's checkbox for the choice `field` finds.
+fn tick(
+    id: &'static str,
+    label: SharedString,
+    checked: bool,
+    field: fn(&mut MainWindow) -> &mut bool,
+    cx: &mut Context<MainWindow>,
+) -> AnyElement {
+    let change = cx.listener(move |this, &next, _, cx| {
+        *field(this) = next;
+        cx.notify();
+    });
+    let check = Checkbox::new(style::id!("{id}.box"))
+        .checked(checked)
+        .on_change(change);
+    Field::from_control(id, check)
+        .label(label)
+        .into_any_element()
+}
+
+/// The id of the team a link calls `named`, or the one on screen.
+fn team_named(named: &str, teams: &[(String, String)], current: Option<&str>) -> Option<String> {
+    let team = teams
+        .iter()
+        .find(|(_, name)| name.eq_ignore_ascii_case(named));
+    team.map(|(id, _)| id.as_str())
+        .or(current)
+        .map(str::to_owned)
+}
+
 /// What the preview shows; nothing with a server.
 fn in_preview<T: Default>(fixture: impl FnOnce() -> T) -> T {
     if preview::enabled() {
@@ -10127,6 +10115,30 @@ impl MainWindow {
             .child(self.crash_prompt.clone())
             .child(self.move_thread_dialog(window, cx))
             .into_any_element()
+    }
+}
+
+/// The main window and its view, for what a pop-out asks of them.
+#[derive(Clone)]
+struct Front(WeakEntity<MainWindow>, gpui_kit::AnyWindowHandle);
+
+impl Front {
+    /// Brings the window forward and runs `act` on it, once whatever is
+    /// being updated now is done.
+    fn run(
+        &self,
+        cx: &mut App,
+        act: impl FnOnce(&mut MainWindow, &mut Window, &mut Context<MainWindow>) + 'static,
+    ) {
+        let Self(view, window) = self.clone();
+        cx.defer(move |cx| {
+            window
+                .update(cx, |_, window, cx| {
+                    window.activate_window();
+                    view.update(cx, |this, cx| act(this, window, cx)).ok();
+                })
+                .ok();
+        });
     }
 }
 
@@ -10775,7 +10787,7 @@ pub(crate) fn mine_query(live: &Live, channel: Option<&SharedString>) -> Option<
         Some(channel) => {
             // A pop-out's channel may be on another team.
             let row = live.row_on_any_team(channel).0?;
-            search_scope(row.kind, row.handle?)?
+            search_scope(&row)?
         }
         None => String::new(),
     };
@@ -10788,22 +10800,16 @@ pub(crate) fn mentions_query(live: &Live, channel: &SharedString) -> Option<Stri
     let me = live.me_user()?;
     // A pop-out's channel may be on another team.
     let row = live.row_on_any_team(channel).0?;
-    let scope = search_scope(row.kind, row.handle?)?;
+    let scope = search_scope(&row)?;
     Some(format!("\"@{}\" {scope}", me.username).trim().to_string()) // i18n-ignore
 }
 
 /// The most channels "Search in this category" names (#1759).
 const CATEGORY_SEARCH_MAX: usize = 20;
 
-/// What "Search in this channel" types for a channel of `kind` with the
-/// URL name (or, for a direct message, the username) `handle`.
-fn search_scope(kind: crate::sidebar::ChannelKind, handle: SharedString) -> Option<String> {
-    use crate::sidebar::ChannelKind;
-    match kind {
-        ChannelKind::Public | ChannelKind::Private => Some(format!("in:{handle} ")),
-        ChannelKind::Direct { .. } => Some(format!("in:@{handle} ")),
-        _ => None,
-    }
+/// What "Search in this channel" types for the channel or conversation `row`.
+fn search_scope(row: &ChannelRow) -> Option<String> {
+    Some(format!("in:{} ", row.in_search.as_ref()?)) // i18n-ignore: a search
 }
 
 /// Puts `thread` first in `recent`, once, keeping ten (#1632). A thread
@@ -11172,25 +11178,6 @@ mod tests {
         assert_eq!(recent[1].root, "11");
         assert_eq!(recent.iter().filter(|seen| seen.root == "5").count(), 1);
         assert_eq!(super::thread_excerpt("**Plant** sale\nmore"), "Plant sale");
-    }
-
-    #[test]
-    fn search_in_this_channel_types_its_scope() {
-        use crate::sidebar::{ChannelKind, Presence};
-        assert_eq!(
-            super::search_scope(ChannelKind::Public, "town-square".into()).as_deref(),
-            Some("in:town-square ")
-        );
-        assert_eq!(
-            super::search_scope(
-                ChannelKind::Direct {
-                    presence: Presence::Offline
-                },
-                "ada".into()
-            )
-            .as_deref(),
-            Some("in:@ada ")
-        );
     }
 
     #[test]

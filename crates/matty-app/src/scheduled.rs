@@ -280,24 +280,29 @@ pub fn composer_button(
     if !Features::read(cx).scheduled && !local {
         return None;
     }
-    let theme = UiTheme::read(cx);
-    Some(
-        style::tipped(
-            t!("schedule-message"),
-            ghost_icon(id, t!("schedule-message"))
-                .disabled(!enabled)
-                .child(muted_icon(
-                    LucideIcon::CalendarClock,
-                    metrics::ICON_SMALL,
-                    theme,
-                ))
-                .opens_menu()
-                .on_click(move |event: &ClickEvent, window, cx| {
-                    on_open(event.position(), window, cx)
-                }),
-        )
-        .into_any_element(),
-    )
+    let icon = muted_icon(
+        LucideIcon::CalendarClock,
+        metrics::ICON_SMALL,
+        UiTheme::read(cx),
+    );
+    let button = ghost_icon(id, t!("schedule-message")).disabled(!enabled);
+    Some(menu_button(
+        button.child(icon),
+        t!("schedule-message"),
+        on_open,
+    ))
+}
+
+/// A composer's `button` with `tip`, which opens a menu where it is pressed.
+pub(crate) fn menu_button(
+    button: crate::ui::button::Button,
+    tip: SharedString,
+    on_open: impl Fn(gpui_kit::Point<gpui_kit::Pixels>, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let button = button
+        .opens_menu()
+        .on_click(move |event: &ClickEvent, window, cx| on_open(event.position(), window, cx));
+    style::tipped(tip, button).into_any_element()
 }
 
 /// Above a composer while it has scheduled messages, as the web app's:

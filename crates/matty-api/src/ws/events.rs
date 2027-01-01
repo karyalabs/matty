@@ -18,6 +18,25 @@ use crate::{
     },
 };
 
+/// What a plugin tells this user, in its own words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PluginNotice {
+    /// `show_toast`: anything.
+    Said(String),
+    /// `file_upload_rejected`: why it refused a file of theirs.
+    UploadBlocked(String),
+    /// `file_download_rejected`: why it refused them a file.
+    FileBlocked(String),
+}
+
+impl PluginNotice {
+    /// The plugin's words.
+    pub fn words(&self) -> &str {
+        let (Self::Said(words) | Self::UploadBlocked(words) | Self::FileBlocked(words)) = self;
+        words
+    }
+}
+
 /// `posted`: a new post.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Posted {
@@ -73,6 +92,9 @@ pub enum WsEvent {
     /// `open_dialog`: an integration opens an interactive dialog, in
     /// answer to a button press or slash command of this user's.
     OpenDialog(Box<crate::models::OpenDialogRequest>),
+    /// `show_toast`, `file_upload_rejected` or `file_download_rejected`: a
+    /// plugin has something to say to this user.
+    PluginNotice(PluginNotice),
     /// `post_unread`.
     PostUnread {
         /// Channel.
@@ -409,6 +431,16 @@ fn decode_known(raw: &RawEvent) -> Result<Option<WsEvent>, String> {
         "post_deleted" => WsEvent::PostDeleted(required(data, "post")?),
         "ephemeral_message" => WsEvent::EphemeralMessage(required(data, "post")?),
         "open_dialog" => WsEvent::OpenDialog(required(data, "dialog")?),
+        "show_toast" => WsEvent::PluginNotice(PluginNotice::Said(text(data, "message"))),
+        "file_upload_rejected" => {
+            WsEvent::PluginNotice(PluginNotice::UploadBlocked(text(data, "rejection_reason")))
+        }
+        // Not for the previews, which load by themselves as messages show.
+        "file_download_rejected"
+            if matches!(text(data, "download_type").as_str(), "file" | "public") =>
+        {
+            WsEvent::PluginNotice(PluginNotice::FileBlocked(text(data, "rejection_reason")))
+        }
         "post_unread" => WsEvent::PostUnread {
             channel_id: or_broadcast(data, "channel_id", &b.channel_id),
             unread: whole(data)?,

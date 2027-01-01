@@ -132,6 +132,9 @@ class ActivityRow {
   /// Where it is.
   final ChannelRow channel;
 
+  /// The name of its team, when that is not the open one.
+  final String? team;
+
   /// Who wrote it, for their picture.
   final String userId;
 
@@ -202,6 +205,7 @@ class ActivityRow {
     required this.postId,
     required this.rootId,
     required this.channel,
+    this.team,
     required this.userId,
     this.webhook,
     required this.author,
@@ -231,6 +235,7 @@ class ActivityRow {
       postId.hashCode ^
       rootId.hashCode ^
       channel.hashCode ^
+      team.hashCode ^
       userId.hashCode ^
       webhook.hashCode ^
       author.hashCode ^
@@ -262,6 +267,7 @@ class ActivityRow {
           postId == other.postId &&
           rootId == other.rootId &&
           channel == other.channel &&
+          team == other.team &&
           userId == other.userId &&
           webhook == other.webhook &&
           author == other.author &&
@@ -1533,7 +1539,8 @@ sealed class CoreEvent with _$CoreEvent {
     required bool olderFailed,
   }) = CoreEvent_Thread;
 
-  /// The open team's Activity.
+  /// What mentions the user, in every team, and the threads they follow in the
+  /// open one.
   const factory CoreEvent.activity({
     /// Mentions of the user and threads they follow, newest first.
     required List<ActivityRow> rows,
@@ -1548,8 +1555,7 @@ sealed class CoreEvent with _$CoreEvent {
     /// They could not be loaded, or without `mentions_known` none could.
     required bool mentionsFailed,
 
-    /// The server has said which mentions there are in this team, even if
-    /// none.
+    /// The server has said which mentions there are, even if none.
     required bool mentionsKnown,
 
     /// Between mentions and threads together, nothing is missing until
@@ -4594,13 +4600,26 @@ class Webhook {
   /// The address of its picture, which `load_icon` takes, if it has one.
   final String? icon;
 
+  /// The name of the emoji it chose as its picture instead, or empty.
+  final String emojiName;
+
+  /// The character for that. Empty for a custom emoji, whose picture
+  /// `CoreEvent::CustomEmoji` has.
+  final String emoji;
+
   /// The username of the person who made it, or empty until known.
   final String madeBy;
 
-  const Webhook({this.icon, required this.madeBy});
+  const Webhook({
+    this.icon,
+    required this.emojiName,
+    required this.emoji,
+    required this.madeBy,
+  });
 
   @override
-  int get hashCode => icon.hashCode ^ madeBy.hashCode;
+  int get hashCode =>
+      icon.hashCode ^ emojiName.hashCode ^ emoji.hashCode ^ madeBy.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -4608,6 +4627,8 @@ class Webhook {
       other is Webhook &&
           runtimeType == other.runtimeType &&
           icon == other.icon &&
+          emojiName == other.emojiName &&
+          emoji == other.emoji &&
           madeBy == other.madeBy;
 }
 

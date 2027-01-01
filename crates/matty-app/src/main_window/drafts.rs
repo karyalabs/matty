@@ -118,6 +118,16 @@ impl MainWindow {
         self.refresh_drafts(cx);
     }
 
+    /// The main pane's channel, and the split pane's while it shows one.
+    fn channel_views(
+        &self,
+        cx: &App,
+    ) -> impl Iterator<Item = Entity<crate::channel::ChannelView>> + use<> {
+        let second = self.split.pane.as_ref();
+        let second = second.and_then(|pane| pane.read(cx).channel_view().cloned());
+        std::iter::once(self.channel.clone()).chain(second)
+    }
+
     /// The names, sizes or pictures of these files of stored drafts came:
     /// the book and every tray showing them take them.
     pub(super) fn fill_draft_files(&mut self, file_ids: &[String], cx: &mut Context<Self>) {
@@ -128,9 +138,7 @@ impl MainWindow {
             let file = live.draft_upload(file_id);
             DraftBook::fill(&file, cx);
             self.update_threads(cx, |pane, cx| pane.fill_draft_file(&file, cx));
-            let second = self.split.pane.as_ref();
-            let second = second.and_then(|pane| pane.read(cx).channel_view().cloned());
-            for view in std::iter::once(self.channel.clone()).chain(second) {
+            for view in self.channel_views(cx) {
                 view.update(cx, |view, cx| view.fill_draft_file(&file, cx));
             }
             popout::fill_draft_file(&file, cx);
@@ -147,9 +155,7 @@ impl MainWindow {
         if key.is_thread() {
             self.update_threads(cx, |pane, cx| pane.refresh_draft(window, cx));
         } else {
-            let second = self.split.pane.as_ref();
-            let second = second.and_then(|pane| pane.read(cx).channel_view().cloned());
-            for view in std::iter::once(self.channel.clone()).chain(second) {
+            for view in self.channel_views(cx) {
                 view.update(cx, |view, cx| view.refresh_draft(window, cx));
             }
         }

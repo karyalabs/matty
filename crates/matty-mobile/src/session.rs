@@ -33,7 +33,7 @@ use matty_api::{Client, ProfilePatch};
 use matty_markdown::{ImageDimensions, escape_inline};
 use matty_model::acknowledgements::{UNDO_WINDOW_MS, acknowledged, not_acknowledged};
 use matty_model::authors::{
-    AUTO_REPLY, AiGenerated, ai_generated, from_webhook, webhook_icon, webhook_name,
+    AUTO_REPLY, AiGenerated, ai_generated, from_webhook, webhook_emoji, webhook_icon, webhook_name,
 };
 use matty_model::blocks;
 use matty_model::colors;
@@ -1902,15 +1902,10 @@ struct Followed {
     failed: bool,
 }
 
-/// The messages kept of a team that is not the open one.
-fn kept_posts((mentions, followed): &(Mentioned, Followed)) -> impl Iterator<Item = &Post> {
-    [
-        &mentions.posts[..],
-        &followed.roots[..],
-        &followed.newest[..],
-    ]
-    .into_iter()
-    .flatten()
+impl Followed {
+    fn posts(&self) -> impl Iterator<Item = &Post> {
+        self.roots.iter().chain(&self.newest[..])
+    }
 }
 
 /// The link the user tapped last, until it is known where it goes.
@@ -2118,11 +2113,11 @@ struct State {
     read_to: HashMap<String, i64>,
     /// The channel on screen, or the thread that a message starts there.
     seen: Option<(String, String)>,
-    /// The open team's messages that mention the user, newest first.
+    /// The messages that mention the user in any team, newest first.
     mentions: Mentioned,
     followed: Followed,
-    /// Both for the teams shown before, by team id.
-    left: HashMap<String, (Mentioned, Followed)>,
+    /// The threads followed in the teams shown before, by team id.
+    left: HashMap<String, Followed>,
     /// Custom emoji names by id.
     custom_emoji: HashMap<String, String>,
     /// The same with who added each.
@@ -2217,6 +2212,21 @@ impl State {
         self.channels()
             .chain(closed)
             .find(|channel| channel.id == id)
+    }
+
+    /// The team of a channel that is not in the open one.
+    fn other_team(&self, channel_id: &str) -> Option<&TeamTab> {
+        let listed = |team_id: &str| {
+            let sections = self.sidebars.get(team_id).into_iter().flat_map(|s| &s[..]);
+            let closed = self.closed.get(team_id).into_iter().flat_map(|c| &c[..]);
+            (sections.flat_map(|section| &section.channels).chain(closed))
+                .any(|channel| channel.id == channel_id)
+        };
+        // Every team lists the direct messages.
+        if listed(&self.team) {
+            return None;
+        }
+        self.teams.iter().find(|team| listed(&team.id))
     }
 
     /// Reads what is new in the conversation on screen. Only when something came
@@ -2376,20 +2386,19 @@ impl State {
             });
         }
         // Shown again as they were until the server has answered.
-        let left = (
-            std::mem::take(&mut self.mentions),
-            std::mem::take(&mut self.followed),
-        );
+        let left = std::mem::take(&mut self.followed);
         self.left
             .insert(std::mem::replace(&mut self.team, team_id), left);
-        (self.mentions, self.followed) = self.left.remove(&self.team).unwrap_or_default();
-        self.mentions.asked = false;
+        self.followed = self.left.remove(&self.team).unwrap_or_default();
         // The names of its channels.
         self.drawn.take();
         self.sync.send(Command::OpenThreadList {
             team_id: self.team.clone(),
         });
-        self.ask_mentions();
+        // Otherwise they were asked for with the team before.
+        if !self.mentions.known {
+            self.ask_mentions();
+        }
         self.ask_roles();
         self.ask_flagging();
     }
@@ -2416,7 +2425,6 @@ impl State {
                 .posts
                 .truncate(matty_sync::LISTING_PAGE as usize);
             self.mentions.asked = false;
-            self.left.clear();
             self.ask_mentions();
         }
     }
@@ -2688,108 +2696,8 @@ impl State {
                     names |= self.names.settle();
                 }
                 ChangeSet::Config(server) => {
-                    let format = server.teammate_name_display.as_deref();
-                    self.names.server = format.and_then(NameFormat::from_server);
-                    self.names.locked = server.teammate_name_display_locked;
-                    self.names.told = true;
-                    names |= self.names.settle();
-                    self.display.server = Some(server.clone());
-                    display = true;
-                    let edition = if server.enterprise_ready {
-                        "Enterprise Edition"
-                    } else {
-                        "Team Edition"
-                    };
-                    self.me.server_version = format!("Mattermost {}, {edition}", server.version);
-                    // Only web pages: the phone would open any app's link.
-                    let page = |link: &Option<String>| {
-                        link.clone().filter(|link| {
-                            link.starts_with("https://") || link.starts_with("http://")
-                        })
-                    };
-                    self.me.server_pages = ServerPages {
-                        help: page(&server.help_links.help),
-                        terms: page(&server.help_links.terms),
-                        privacy: page(&server.help_links.privacy),
-                    };
-                    self.me.has_statuses = server.custom_statuses;
-                    self.me.has_apps = server.oauth_apps;
-                    self.me.has_public_links = server.public_links;
-                    self.me.has_details = server.profile_attributes;
-                    self.me.verifies_email = server.email_verification;
-                    self.me.can_deactivate = server.gates.deactivation;
-                    let limits = (server.gates.dms_within_team, server.shared_channel_dms);
-                    if limits != (self.dms_within_team, self.dms_across_servers) {
-                        (self.dms_within_team, self.dms_across_servers) = limits;
-                        for channel_id in self.opened.iter() {
-                            if self.asks_common_teams(channel_id) {
-                                let channel_id = channel_id.clone();
-                                self.sync.send(Request::CommonTeams { channel_id });
-                            }
-                        }
-                        about.extend(self.open.keys().cloned());
-                    }
-                    self.moves = server.move_threads.clone();
-                    self.site = server
-                        .site_name
-                        .clone()
-                        .unwrap_or_else(|| MATTERMOST.to_owned());
-                    // Every server has that name until an admin changes it.
-                    self.me.site = match self.site.trim() {
-                        "" | MATTERMOST => self.me.server.clone(),
-                        site => site.to_owned(),
-                    };
-                    // Asked on every start, as the terms can change.
-                    if let Some(re_acceptance_days) = server.custom_terms {
-                        self.sync.send(Request::CheckTerms { re_acceptance_days });
-                    }
-                    self.me.can_schedule = server.scheduled_posts;
-                    self.me.can_prioritize = server.gates.labels;
-                    self.me.can_ask_ack = server.gates.acks;
-                    self.gates = server.gates;
-                    self.me.longest_message =
-                        i32::try_from(server.max_post_size).unwrap_or(i32::MAX);
-                    self.me.takes_files = server.file_attachments && server.phone_rules.uploads;
-                    self.me.rules = Some(server.phone_rules.into());
-                    self.me.has_gifs = server.giphy_key.is_some();
-                    self.me.has_own_emoji = server.custom_emoji;
-                    self.told.know(server.announcement.clone());
-                    self.me.announcement = self.told.shown();
-                    if self.channel_banners != server.channel_banners {
-                        self.channel_banners = server.channel_banners;
-                        about.extend(self.open.keys().cloned());
-                    }
-                    self.max_file_size = server.max_file_size;
-                    self.synced_profile = server.synced_profile;
-                    matty_markdown::set_text_rules(matty_model::text_rules::of(&server));
-                    self.tags_guests = !server.hide_guest_tags;
-                    self.team_rules.know_server(&server);
-                    self.groups.can_create = server.custom_groups;
-                    self.hooks.know_server(&server);
-                    self.password_rules = server.password_rules;
-                    self.offers_mfa = (server.mfa, server.mfa_required);
-                    self.offers_tokens = server.access_tokens;
-                    self.token_days = server.token_lifetime_days.unwrap_or_default();
-                    self.notifies_phones = server.push_notifications;
-                    self.sends_email = server.email_notifications;
-                    self.batches_email = server.email_batching;
-                    self.highlights = server.licensed;
-                    self.replies_by_itself = server.automatic_replies;
-                    self.takes_flags = server.content_flagging;
-                    self.ask_flagging();
-                    let me = self.users.get(&self.me.id);
-                    self.me.locks = self.locks(me);
-                    (self.me.mfa, self.me.has_tokens) = self.sign_in_choices(me);
-                    self.me.notify = self.my_notify(&self.me.username);
-                    self.edit_limit = server
-                        .post_edit_time_limit
-                        .and_then(|seconds| i64::try_from(seconds.saturating_mul(1000)).ok());
-                    self.most_reactions = match server.emoji_picker {
-                        true => server.reaction_limit.unwrap_or(u64::MAX),
-                        false => 0,
-                    };
-                    home = true;
-                    rows = true;
+                    names |= self.know_server(&server, &mut about);
+                    (home, rows, display) = (true, true, true);
                 }
                 ChangeSet::Presence(statuses) => {
                     for status in statuses.iter() {
@@ -2821,7 +2729,7 @@ impl State {
                     // A team that has it is asked for anew, or what was
                     // changed or deleted would come back with it.
                     self.left
-                        .retain(|_, left| kept_posts(left).all(|kept| kept.id != post.id));
+                        .retain(|_, left| left.posts().all(|kept| kept.id != post.id));
                     if let Some(posts) = patched(&self.mentions.posts, &post) {
                         self.mentions.posts = posts;
                         activity = true;
@@ -3524,7 +3432,7 @@ impl State {
                             page,
                         },
                     posts,
-                } if team_id == self.team && terms == self.keys.search_terms() => {
+                } if team_id.is_empty() && terms == self.keys.search_terms() => {
                     if page == 0 {
                         self.mentions.refresh(&posts);
                     } else {
@@ -4110,7 +4018,7 @@ impl State {
             .chain(found)
             .chain(followed)
             .flatten()
-            .chain(self.left.values().flat_map(kept_posts))
+            .chain(self.left.values().flat_map(Followed::posts))
             .chain(self.previews.values())
     }
 
@@ -4261,7 +4169,12 @@ impl State {
                 continue;
             };
             let read_until = thread.map_or(channel.last_viewed_at, |t| t.last_viewed_at);
-            let unread = post.create_at > read_until;
+            let in_thread = threads && thread.is_none() && !post.root_id.is_empty();
+            // The threads of other teams are not listed here. Once nothing in
+            // such a team mentions the user, its replies were read too.
+            let read_there =
+                in_thread && (self.other_team(&channel.id)).is_some_and(|team| team.mentions == 0);
+            let unread = post.create_at > read_until && !read_there;
             let done = self.choices.mention_done(&post.id);
             let away = self.choices.away_until(Aside::Mention, &post.id);
             let away = away.filter(|_| !done);
@@ -4591,6 +4504,113 @@ impl State {
         }
     }
 
+    /// Takes what the server has on and allows. Says whether people are named
+    /// another way now, and adds the channels to draw again to `about`.
+    fn know_server(
+        &mut self,
+        server: &Arc<matty_api::ServerCapabilities>,
+        about: &mut HashSet<String>,
+    ) -> bool {
+        let format = server.teammate_name_display.as_deref();
+        self.names.server = format.and_then(NameFormat::from_server);
+        self.names.locked = server.teammate_name_display_locked;
+        self.names.told = true;
+        let names = self.names.settle();
+        self.display.server = Some(server.clone());
+        let edition = if server.enterprise_ready {
+            "Enterprise Edition"
+        } else {
+            "Team Edition"
+        };
+        self.me.server_version = format!("Mattermost {}, {edition}", server.version);
+        // Only web pages: the phone would open any app's link.
+        let page = |link: &Option<String>| {
+            link.clone()
+                .filter(|link| link.starts_with("https://") || link.starts_with("http://"))
+        };
+        self.me.server_pages = ServerPages {
+            help: page(&server.help_links.help),
+            terms: page(&server.help_links.terms),
+            privacy: page(&server.help_links.privacy),
+        };
+        self.me.has_statuses = server.custom_statuses;
+        self.me.has_apps = server.oauth_apps;
+        self.me.has_public_links = server.public_links;
+        self.me.has_details = server.profile_attributes;
+        self.me.verifies_email = server.email_verification;
+        self.me.can_deactivate = server.gates.deactivation;
+        let limits = (server.gates.dms_within_team, server.shared_channel_dms);
+        if limits != (self.dms_within_team, self.dms_across_servers) {
+            (self.dms_within_team, self.dms_across_servers) = limits;
+            for channel_id in self.opened.iter() {
+                if self.asks_common_teams(channel_id) {
+                    let channel_id = channel_id.clone();
+                    self.sync.send(Request::CommonTeams { channel_id });
+                }
+            }
+            about.extend(self.open.keys().cloned());
+        }
+        self.moves = server.move_threads.clone();
+        self.site = server
+            .site_name
+            .clone()
+            .unwrap_or_else(|| MATTERMOST.to_owned());
+        // Every server has that name until an admin changes it.
+        self.me.site = match self.site.trim() {
+            "" | MATTERMOST => self.me.server.clone(),
+            site => site.to_owned(),
+        };
+        // Asked on every start, as the terms can change.
+        if let Some(re_acceptance_days) = server.custom_terms {
+            self.sync.send(Request::CheckTerms { re_acceptance_days });
+        }
+        self.me.can_schedule = server.scheduled_posts;
+        self.me.can_prioritize = server.gates.labels;
+        self.me.can_ask_ack = server.gates.acks;
+        self.gates = server.gates;
+        self.me.longest_message = i32::try_from(server.max_post_size).unwrap_or(i32::MAX);
+        self.me.takes_files = server.file_attachments && server.phone_rules.uploads;
+        self.me.rules = Some(server.phone_rules.into());
+        self.me.has_gifs = server.giphy_key.is_some();
+        self.me.has_own_emoji = server.custom_emoji;
+        self.told.know(server.announcement.clone());
+        self.me.announcement = self.told.shown();
+        if self.channel_banners != server.channel_banners {
+            self.channel_banners = server.channel_banners;
+            about.extend(self.open.keys().cloned());
+        }
+        self.max_file_size = server.max_file_size;
+        self.synced_profile = server.synced_profile;
+        matty_markdown::set_text_rules(matty_model::text_rules::of(server));
+        self.tags_guests = !server.hide_guest_tags;
+        self.team_rules.know_server(server);
+        self.groups.can_create = server.custom_groups;
+        self.hooks.know_server(server);
+        self.password_rules = server.password_rules;
+        self.offers_mfa = (server.mfa, server.mfa_required);
+        self.offers_tokens = server.access_tokens;
+        self.token_days = server.token_lifetime_days.unwrap_or_default();
+        self.notifies_phones = server.push_notifications;
+        self.sends_email = server.email_notifications;
+        self.batches_email = server.email_batching;
+        self.highlights = server.licensed;
+        self.replies_by_itself = server.automatic_replies;
+        self.takes_flags = server.content_flagging;
+        self.ask_flagging();
+        let me = self.users.get(&self.me.id);
+        self.me.locks = self.locks(me);
+        (self.me.mfa, self.me.has_tokens) = self.sign_in_choices(me);
+        self.me.notify = self.my_notify(&self.me.username);
+        self.edit_limit = server
+            .post_edit_time_limit
+            .and_then(|seconds| i64::try_from(seconds.saturating_mul(1000)).ok());
+        self.most_reactions = match server.emoji_picker {
+            true => server.reaction_limit.unwrap_or(u64::MAX),
+            false => 0,
+        };
+        names
+    }
+
     /// Takes what the server says about the user.
     fn know_me(&mut self, user: &User) {
         self.email.clone_from(&user.email);
@@ -4725,6 +4745,15 @@ impl State {
         Some(called.unwrap_or(name).to_owned())
     }
 
+    /// A channel's name, or a conversation's people in the user's name format.
+    pub(crate) fn title(&self, channel: &SidebarChannel) -> String {
+        match &channel.dm_user {
+            Some(user) => self.names.of(user),
+            None if channel.kind == "G" => self.group_name(&channel.display_name),
+            None => channel.display_name.clone(),
+        }
+    }
+
     /// The first names of the others in a group message, which Mattermost
     /// names after everyone's username.
     fn group_name(&self, usernames: &str) -> String {
@@ -4796,8 +4825,11 @@ impl State {
     }
 
     fn webhook(&self, post: &Post) -> Option<Webhook> {
+        let emoji = webhook_emoji(post).unwrap_or_default();
         from_webhook(post).then(|| Webhook {
             icon: webhook_icon(post).map(str::to_owned),
+            emoji_name: emoji.to_owned(),
+            emoji: text::emoji(emoji).unwrap_or_default().to_owned(),
             made_by: (self.users.get(&post.user_id))
                 .map_or_else(String::new, |user| user.username.clone()),
         })
@@ -4998,6 +5030,7 @@ impl State {
             kind,
             post_id: post.id.clone(),
             root_id: post.root_id.clone(),
+            team: self.other_team(&channel.id).map(|team| team.name.clone()),
             channel,
             user_id: post.user_id.clone(),
             webhook: self.webhook(post),
@@ -5280,11 +5313,7 @@ impl State {
             self.know_names(user);
         }
         let (preview, preview_bot) = self.preview(channel);
-        let real_name = match &channel.dm_user {
-            Some(user) => self.names.of(user),
-            None if channel.kind == "G" => self.group_name(&channel.display_name),
-            None => channel.display_name.clone(),
-        };
+        let real_name = self.title(channel);
         let unread = channel.unreads.messages > 0 && !channel.muted;
         let mentions = channel.unreads.mentions as i32;
         ChannelRow {

@@ -441,6 +441,23 @@ struct Members {
     admins: HashSet<String>,
 }
 
+/// What the right pane waited for when it did not load.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PaneLoad {
+    /// A listing of messages or files.
+    List,
+    /// The open channel's members.
+    Members,
+}
+
+/// Why `failure` happened, in a sentence.
+fn why(failure: &CommandError) -> SharedString {
+    match failure {
+        CommandError::Server { error, .. } => crate::offline::reason(error),
+        _ => crate::t!("reason-connection"),
+    }
+}
+
 /// The channel header's text and counts.
 #[derive(Debug, Default, PartialEq)]
 pub struct Details {
@@ -702,6 +719,8 @@ pub struct Update {
     pub date_jump: Option<(String, Option<SharedString>)>,
     /// The files Channel files lists, when they came or changed (#208).
     pub channel_files: Option<Vec<FoundFile>>,
+    /// What the right pane waits for did not load, and why in a sentence.
+    pub pane_failed: Option<(PaneLoad, SharedString)>,
     /// The shown team's public channels, for Browse channels.
     pub directory: Option<Vec<DirectoryChannel>>,
     /// The shown team's people, for a new direct message.
@@ -746,6 +765,8 @@ pub struct Update {
     pub download: Option<(SharedString, matty_sync::DownloadState)>,
     /// A tray file's progress, by the tray's id.
     pub upload: Option<(SharedString, AttachmentStatus)>,
+    /// Why [`Self::upload`] failed, in a sentence.
+    pub upload_failed: Option<SharedString>,
     /// Tray files queued while offline, to upload now that the connection
     /// is back (#194).
     pub resume_uploads: Vec<SharedString>,
@@ -2255,7 +2276,8 @@ impl Live {
             members: match &self.view.stats {
                 Some(stats) => count(stats.member_count),
                 None if crate::offline() => self.profiles().len(),
-                None => 0,
+                // The count did not come; the whole list says it too.
+                None => self.view.members.as_ref().map_or(0, |m| m.user_ids.len()),
             },
             pinned: self
                 .view
@@ -2792,6 +2814,9 @@ impl Live {
     /// public and private channels, and the people Matty has seen.
     pub fn search_hints(&self) -> SearchHints {
         let team = self.team.as_deref().into_iter();
+        let team_conversations = (team.clone())
+            .flat_map(|team| self.channels_of(team))
+            .filter(|channel| matches!(channel.kind.as_str(), "D" | "G"));
         let channels = team
             .flat_map(|team| self.channels_of(team))
             .filter(|channel| matches!(channel.kind.as_str(), "O" | "P"))
@@ -2800,6 +2825,17 @@ impl Live {
                     channel.name.clone().into(),
                     channel.display_name.clone().into(),
                 )
+            })
+            .collect();
+        let conversations = team_conversations
+            .map(|channel| (channel, self.sidebar_name(channel)))
+            .filter_map(|(channel, name)| {
+                let handle = channel.in_search(&self.me.1)?.into();
+                Some((
+                    handle,
+                    name.into(),
+                    channel.dm_user_id.clone().map(Into::into),
+                ))
             })
             .collect();
         let mut people: Vec<_> = self
@@ -2817,6 +2853,7 @@ impl Live {
         people.sort();
         SearchHints {
             channels,
+            conversations,
             people,
             today: Some(Timestamp::now().to_zoned(self.zone.clone()).date()),
         }
@@ -2938,6 +2975,15 @@ impl Live {
         self.view.listing = Some((listing.clone(), None));
         self.view.listing_page = (0, false, false);
         self.send(Command::LoadListing(listing));
+    }
+
+    /// Asks again for the listing or the files that did not load.
+    pub fn ask_again(&mut self) {
+        if let Some((listing, None)) = &self.view.listing {
+            self.send(Command::LoadListing(listing.clone()));
+        } else if let Some((channel_id, None)) = &self.view.channel_files {
+            self.show_files_of(&channel_id.clone());
+        }
     }
 
     /// The right pane moved on from the listing.
@@ -4275,6 +4321,7 @@ impl Live {
             tag: AuthorTag::shown(user, self.guest_tags),
             email: (!user.email.is_empty()).then(|| user.email.clone().into()),
             last_active,
+            nickname: user.nickname.clone().into(),
             full_name: Some(
                 format!("{} {}", user.first_name, user.last_name)
                     .trim()
@@ -4927,6 +4974,7 @@ impl Live {
                         }
                         UploadState::Failed(error) => {
                             tracing::warn!(%error, "upload failed");
+                            update.upload_failed = Some(crate::offline::reason(error));
                             AttachmentStatus::Failed
                         }
                     };
@@ -5078,17 +5126,23 @@ impl Live {
                     )
                 ) =>
             {
-                // Shown as an empty listing rather than loading forever.
-                // An edit history already there stays.
-                let history = failure.action() == Some("load edit history");
+                // The pane says so, rather than load forever or look empty.
+                // What is already there stays.
                 if std::mem::take(&mut self.view.listing_page.2) {
                     // Older mentions did not come: those shown stay.
                     update.listing = self.listing_content();
-                } else if let Some((_, shown)) = self.view.listing.as_mut()
-                    && !(history && shown.is_some())
-                {
-                    *shown = Some(Arc::from(Vec::new()));
-                    update.listing = self.listing_content();
+                } else if let Some((_, None)) = &self.view.listing {
+                    update.pane_failed = Some((PaneLoad::List, why(failure)));
+                }
+            }
+            ChangeSet::Failed(failure) if failure.action() == Some("load channel files") => {
+                if let Some((_, None)) = &self.view.channel_files {
+                    update.pane_failed = Some((PaneLoad::List, why(failure)));
+                }
+            }
+            ChangeSet::Failed(failure) if failure.action() == Some("load channel members") => {
+                if self.view.members.is_none() {
+                    update.pane_failed = Some((PaneLoad::Members, why(failure)));
                 }
             }
             ChangeSet::SearchFailed { id, .. } => {
@@ -6212,6 +6266,7 @@ impl Live {
             // `~` mentions and links use the URL name.
             row = row.handle(channel.name.clone());
         }
+        row.in_search = channel.in_search(&self.me.1).map(Into::into);
         row.shared = channel.shared;
         row.active_at = channel.active_at;
         row.purpose = Some(channel.purpose.trim())
@@ -7789,6 +7844,8 @@ pub(crate) mod tests {
         let mut group = channel("gm", "G", 0, 0);
         group.display_name = "me, zed, ada".into();
         let update = live.apply(&change::sidebar("t1", [section("c", vec![group])]));
+        // The server finds a group by everyone in it.
+        assert_eq!(live.search_hints().conversations[0].0, "@zed,ada,me");
         // People Matty hasn't loaded keep their usernames.
         assert_eq!(
             update.categories.unwrap()[0].rows[0].name.as_ref(),
@@ -8479,10 +8536,37 @@ pub(crate) mod tests {
 
         live.show_mentions();
         let update = live.apply(&refused("load recent mentions"));
+        let why = "Check your connection and try again.".into();
+        assert_eq!(update.pane_failed, Some((PaneLoad::List, why)));
+        assert_eq!(update.listing, None, "not an empty list");
+    }
+
+    /// A list that is there stays when asking for it again fails.
+    #[test]
+    fn a_listing_that_failed_says_why_and_asks_again() {
+        let mut live = live();
+        let failed = || {
+            ChangeSet::Failed(matty_sync::CommandError::Server {
+                action: "load saved messages",
+                target: String::new(),
+                error: "The server had a problem. Try again in a minute.".into(),
+            })
+        };
+        live.show_saved();
+        let update = live.apply(&failed());
+        let why = "The server had a problem. Try again in a minute.".into();
+        assert_eq!(update.pane_failed, Some((PaneLoad::List, why)));
+        live.sent.borrow_mut().clear();
+        live.ask_again();
         assert!(matches!(
-            update.listing,
-            Some(crate::right_pane::RightPaneContent::Mentions { ref posts, .. }) if posts.is_empty()
+            live.sent.borrow().as_slice(),
+            [Command::LoadListing(Listing::Saved)]
         ));
+        live.apply(&ChangeSet::Listing {
+            listing: Listing::Saved,
+            posts: Arc::from(Vec::new()),
+        });
+        assert_eq!(live.apply(&failed()).pane_failed, None);
     }
 
     #[test]
@@ -10873,7 +10957,7 @@ pub(crate) mod tests {
         assert_eq!(live.role_names(), ["team_guest"]);
     }
 
-    /// An edit history that can't load is empty, not loading for ever.
+    /// An edit history that can't load says so, and is not loading for ever.
     #[test]
     fn an_edit_history_that_fails_stops_loading() {
         let mut live = live();
@@ -10881,10 +10965,8 @@ pub(crate) mod tests {
         let update = live.apply(&ChangeSet::Failed(CommandError::Offline {
             action: "load edit history",
         }));
-        assert_eq!(
-            update.listing,
-            Some(crate::right_pane::RightPaneContent::EditHistory(Vec::new()))
-        );
+        let why = "Check your connection and try again.".into();
+        assert_eq!(update.pane_failed, Some((PaneLoad::List, why)));
     }
 
     /// A failed invite names people as everything else does.

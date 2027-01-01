@@ -26,6 +26,7 @@ import 'files.dart';
 import 'form.dart';
 import 'later.dart';
 import 'links.dart';
+import 'lists.dart' show directWith;
 import 'message.dart';
 import 'parts.dart';
 import 'pasting.dart';
@@ -616,6 +617,25 @@ class _ConversationState extends State<Conversation> with ForAccount {
       ..ensureVisualUpdate();
   }
 
+  /// Opens the direct message with who wrote [post], with what they wrote
+  /// quoted in its box, below what the user had written there.
+  Future<void> _replyPrivately(PostRow post) async {
+    final link = '[Original message](${rust.linkTo(postId: post.id)})';
+    final channel = await directWith(context, post.userId);
+    if (channel == null || !mounted || !_isOpen) return;
+    final written = _core.draft(channel.id, '')?.text ?? '';
+    // It can have been chosen before, and not sent.
+    final text = written.contains(link)
+        ? written
+        : withQuote(written: written, text: '${post.source}\n$link');
+    // Files of a draft stay with it only once they were asked for.
+    _core
+      ..attached(channel.id, '')
+      ..saveDraft(channel.id, '', text);
+    await _core.until(() => _core.draft(channel.id, '')?.text == text, const Duration(seconds: 1));
+    if (mounted && _isOpen) await openConversation(context, channel);
+  }
+
   /// Another box takes the place of the one there is.
   void _stopEditing() {
     _suggestions.close();
@@ -988,6 +1008,14 @@ class _ConversationState extends State<Conversation> with ForAccount {
     }
   }
 
+  void _loadAgain() {
+    final id = _isThread ? widget.rootId : widget.channel.id;
+    _core.notLoaded.remove(id);
+    _core.look();
+    // Not opened once more, which would take the line over the first new message away.
+    unawaited(_isThread ? rust.openThread(rootId: id) : rust.watchChannel(channelId: id));
+  }
+
   void _openDetails() =>
       openScreen(context, ChannelDetails(Core.read(context).latest(widget.channel)));
 
@@ -1108,12 +1136,12 @@ class _ConversationState extends State<Conversation> with ForAccount {
                               ? const EmptyNote('This thread was deleted.')
                               : _posts == null || _awaitsReplies && _lacksReplies(posts)
                               ? core.notLoaded.contains(_isThread ? widget.rootId : channel.id)
-                                    ? EmptyNote(
-                                        // It asks again by itself then.
-                                        core.online
-                                            ? 'This could not be loaded. Go back and try again.'
-                                            : 'Messages show here once you reconnect.',
-                                      )
+                                    ? core.online
+                                          ? LoadAgain(_loadAgain)
+                                          // It asks again by itself then.
+                                          : const EmptyNote(
+                                              'Messages show here once you reconnect.',
+                                            )
                                     : const Waiting()
                               : posts.isEmpty
                               ? _nothingYet(channel)
@@ -1441,6 +1469,13 @@ class _ConversationState extends State<Conversation> with ForAccount {
       onOpenThread: _isThread ? null : open,
       onReply: _isThread ? null : () => open(replying: true),
       onQuote: _writes ? () => _quote(post) : null,
+      onReplyPrivately:
+          switch (widget.channel.kind) {
+            .direct || .group => false,
+            _ => !post.mine && !post.bot && post.webhook == null,
+          }
+          ? () => _replyPrivately(post)
+          : null,
       onEdit: () => _edit(post),
       onDelete: () => _delete(post),
     );

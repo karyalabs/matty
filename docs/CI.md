@@ -92,7 +92,7 @@ and Linux on the OVH box (`KARYA_LINUX_RUNNER`), except for a pull request's
 waited up to half an hour behind the web build and the Linux tests of other
 merges. A pull request's
 `macos` job goes to one of GitHub's Macs when it should be done there sooner
-(`scripts/ci/pick-mac.py`): it takes 12 minutes there and 4 on ours, but ours does
+(`scripts/ci/pick-mac.py`): it takes 9 minutes there and 2 or 3 on ours, but ours does
 two at a time and can be away. If GitHub has no
 Mac free, run the failed job again and it goes to ours. If ours does not come,
 cancel the run and run all its jobs again, which chooses anew. Our machines keep `target/` warm
@@ -103,6 +103,8 @@ approve their runs ([review-events.md](review-events.md)). Those runs start
 from a build cache (`.github/actions/build-cache`). GitHub lets a pull
 request read only caches saved on master, and master runs on our machines, so
 the nightly `fork-check` job runs `check.yml` on GitHub's machines to save it.
+`fill-cache.yml` does the same after a merge that changes the patches, or every pull
+request would build GPUI again until then.
 
 `check.yml` runs the workspace tests with `scripts/ci/test-programs`: the programs
 `cargo test` would run, built with the same arguments, but at the same time.

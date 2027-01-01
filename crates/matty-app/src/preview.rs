@@ -1882,6 +1882,7 @@ pub fn search_hints() -> crate::right_pane::SearchHints {
             .filter(|row| !row.kind.is_direct())
             .map(|row| (row.name.clone(), row.name))
             .collect(),
+        conversations: Vec::new(),
         // Fixture posts have no timestamps.
         today: None,
     }

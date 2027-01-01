@@ -131,7 +131,7 @@ impl Session {
         let Some(typed) = typed(terms) else {
             return Vec::new();
         };
-        let before = &terms[..terms.len() - last_word(terms).len()];
+        let before = &terms[..typed.start];
         let whole = |name: &str| format!("{before}{}{name} ", typed.term);
         let mut state = lock(&self.state);
         match typed.naming {
@@ -140,7 +140,11 @@ impl Session {
                 state.ask_pictures(&rows);
                 rows
             }
-            Naming::Channel => state.channels_called(&typed, whole),
+            Naming::Channel => {
+                let rows = state.channels_called(&typed, whole);
+                state.ask_pictures(&rows);
+                rows
+            }
             Naming::Day => today.map_or_else(Vec::new, |today| days_called(&typed, today, whole)),
         }
     }
@@ -150,14 +154,9 @@ impl Session {
         if let Some(archived) = state.archived.get(channel_id) {
             return format!("in:{} ", archived.name);
         }
-        match state.channel(channel_id) {
-            Some(channel) if matches!(channel.kind.as_str(), "O" | "P") => {
-                format!("in:{} ", channel.name)
-            }
-            Some(channel) => (channel.dm_user.as_ref())
-                .map_or_else(String::new, |user| format!("in:@{} ", user.username)),
-            None => String::new(),
-        }
+        (state.channel(channel_id))
+            .and_then(|channel| channel.in_search(&state.me.username))
+            .map_or_else(String::new, |name| format!("in:{name} "))
     }
 }
 
@@ -184,22 +183,38 @@ impl State {
         typed: &Typed<'_>,
         whole: impl Fn(&str) -> String,
     ) -> Vec<Suggestion> {
-        (self.sidebars.get(&self.team).into_iter())
+        let mut channels: Vec<_> = (self.sidebars.get(&self.team).into_iter())
             .flat_map(|sections| sections.iter())
             .flat_map(|section| &section.channels)
-            .filter(|channel| matches!(channel.kind.as_str(), "O" | "P"))
-            .filter(|channel| {
-                typed
-                    .suggests(&channel.name, &channel.display_name)
-                    .is_some()
+            .filter_map(|channel| {
+                let name = self.title(channel);
+                let handle = channel.in_search(&self.me.username)?;
+                Some((typed.suggests(&handle, &name)?, handle, name, channel))
             })
+            .collect();
+        // The sidebar's order, channels before conversations.
+        channels.sort_by_key(|(fits, ..)| *fits);
+        channels
+            .into_iter()
             .take(SUGGESTIONS)
-            .map(|channel| Suggestion {
-                value: whole(&channel.name),
-                label: channel.display_name.clone(),
-                detail: format!("~{}", channel.name),
-                mark: SuggestionMark::Channel {
-                    private: channel.kind == "P",
+            .map(|(_, handle, label, channel)| Suggestion {
+                value: whole(&handle),
+                label,
+                detail: match channel.kind.as_str() {
+                    // A group's name already lists its people.
+                    "G" => String::new(),
+                    "D" => handle,
+                    _ => format!("~{handle}"),
+                },
+                mark: match &channel.dm_user_id {
+                    Some(user_id) => SuggestionMark::Person {
+                        user_id: user_id.clone(),
+                        presence: self.presence(user_id),
+                    },
+                    None if channel.kind == "G" => SuggestionMark::Group,
+                    None => SuggestionMark::Channel {
+                        private: channel.kind == "P",
+                    },
                 },
             })
             .collect()
@@ -229,8 +244,4 @@ fn days_called(typed: &Typed<'_>, today: Date, whole: impl Fn(&str) -> String) -
         })
         .take(SUGGESTIONS)
         .collect()
-}
-
-fn last_word(terms: &str) -> &str {
-    terms.rsplit(char::is_whitespace).next().unwrap_or(terms)
 }

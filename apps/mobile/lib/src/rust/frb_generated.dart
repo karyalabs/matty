@@ -10793,34 +10793,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ActivityRow dco_decode_activity_row(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 25)
-      throw Exception('unexpected arr length: expect 25 but see ${arr.length}');
+    if (arr.length != 26)
+      throw Exception('unexpected arr length: expect 26 but see ${arr.length}');
     return ActivityRow(
       kind: dco_decode_activity_kind(arr[0]),
       postId: dco_decode_String(arr[1]),
       rootId: dco_decode_String(arr[2]),
       channel: dco_decode_channel_row(arr[3]),
-      userId: dco_decode_String(arr[4]),
-      webhook: dco_decode_opt_box_autoadd_webhook(arr[5]),
-      author: dco_decode_String(arr[6]),
-      firstName: dco_decode_String(arr[7]),
-      bot: dco_decode_bool(arr[8]),
-      autoReply: dco_decode_bool(arr[9]),
-      mine: dco_decode_bool(arr[10]),
-      at: dco_decode_i_64(arr[11]),
-      unread: dco_decode_bool(arr[12]),
-      inThread: dco_decode_bool(arr[13]),
-      replies: dco_decode_i_32(arr[14]),
-      newReplies: dco_decode_i_32(arr[15]),
-      snoozedUntil: dco_decode_opt_box_autoadd_i_64(arr[16]),
-      pinnedAt: dco_decode_opt_box_autoadd_i_64(arr[17]),
-      done: dco_decode_bool(arr[18]),
-      note: dco_decode_String(arr[19]),
-      due: dco_decode_opt_String(arr[20]),
-      hasFiles: dco_decode_bool(arr[21]),
-      hasLinks: dco_decode_bool(arr[22]),
-      priority: dco_decode_opt_box_autoadd_send_priority(arr[23]),
-      spans: dco_decode_list_span(arr[24]),
+      team: dco_decode_opt_String(arr[4]),
+      userId: dco_decode_String(arr[5]),
+      webhook: dco_decode_opt_box_autoadd_webhook(arr[6]),
+      author: dco_decode_String(arr[7]),
+      firstName: dco_decode_String(arr[8]),
+      bot: dco_decode_bool(arr[9]),
+      autoReply: dco_decode_bool(arr[10]),
+      mine: dco_decode_bool(arr[11]),
+      at: dco_decode_i_64(arr[12]),
+      unread: dco_decode_bool(arr[13]),
+      inThread: dco_decode_bool(arr[14]),
+      replies: dco_decode_i_32(arr[15]),
+      newReplies: dco_decode_i_32(arr[16]),
+      snoozedUntil: dco_decode_opt_box_autoadd_i_64(arr[17]),
+      pinnedAt: dco_decode_opt_box_autoadd_i_64(arr[18]),
+      done: dco_decode_bool(arr[19]),
+      note: dco_decode_String(arr[20]),
+      due: dco_decode_opt_String(arr[21]),
+      hasFiles: dco_decode_bool(arr[22]),
+      hasLinks: dco_decode_bool(arr[23]),
+      priority: dco_decode_opt_box_autoadd_send_priority(arr[24]),
+      spans: dco_decode_list_span(arr[25]),
     );
   }
 
@@ -14558,11 +14559,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Webhook dco_decode_webhook(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 2)
-      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
     return Webhook(
       icon: dco_decode_opt_String(arr[0]),
-      madeBy: dco_decode_String(arr[1]),
+      emojiName: dco_decode_String(arr[1]),
+      emoji: dco_decode_String(arr[2]),
+      madeBy: dco_decode_String(arr[3]),
     );
   }
 
@@ -14736,6 +14739,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_postId = sse_decode_String(deserializer);
     var var_rootId = sse_decode_String(deserializer);
     var var_channel = sse_decode_channel_row(deserializer);
+    var var_team = sse_decode_opt_String(deserializer);
     var var_userId = sse_decode_String(deserializer);
     var var_webhook = sse_decode_opt_box_autoadd_webhook(deserializer);
     var var_author = sse_decode_String(deserializer);
@@ -14762,6 +14766,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       postId: var_postId,
       rootId: var_rootId,
       channel: var_channel,
+      team: var_team,
       userId: var_userId,
       webhook: var_webhook,
       author: var_author,
@@ -19618,8 +19623,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Webhook sse_decode_webhook(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_icon = sse_decode_opt_String(deserializer);
+    var var_emojiName = sse_decode_String(deserializer);
+    var var_emoji = sse_decode_String(deserializer);
     var var_madeBy = sse_decode_String(deserializer);
-    return Webhook(icon: var_icon, madeBy: var_madeBy);
+    return Webhook(
+      icon: var_icon,
+      emojiName: var_emojiName,
+      emoji: var_emoji,
+      madeBy: var_madeBy,
+    );
   }
 
   @protected
@@ -19788,6 +19800,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.postId, serializer);
     sse_encode_String(self.rootId, serializer);
     sse_encode_channel_row(self.channel, serializer);
+    sse_encode_opt_String(self.team, serializer);
     sse_encode_String(self.userId, serializer);
     sse_encode_opt_box_autoadd_webhook(self.webhook, serializer);
     sse_encode_String(self.author, serializer);
@@ -24035,6 +24048,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_webhook(Webhook self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_opt_String(self.icon, serializer);
+    sse_encode_String(self.emojiName, serializer);
+    sse_encode_String(self.emoji, serializer);
     sse_encode_String(self.madeBy, serializer);
   }
 

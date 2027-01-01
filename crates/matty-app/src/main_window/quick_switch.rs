@@ -130,6 +130,19 @@ impl MainWindow {
         }
     }
 
+    /// Asks for the team's public channels the user is not in, once a team.
+    pub(super) fn want_channels(&mut self) {
+        if let Some(live) = &self.live
+            && let Some(team) = live.team()
+            && self.others_asked.as_deref() != Some(team)
+        {
+            self.others_asked = Some(team.into());
+            live.send(matty_sync::Command::Browse {
+                team_id: team.to_string(),
+            });
+        }
+    }
+
     /// The server's answer for the switcher, without the people the user
     /// hid.
     pub(super) fn people_found(
@@ -179,22 +192,26 @@ impl MainWindow {
         }
     }
 
-    /// Opens `channel`, just made, when it is the direct message with the
-    /// person last picked in the switcher.
-    pub(super) fn open_picked_person(
+    /// Opens `channel`, just made or joined, when it is the one last picked in
+    /// the switcher, or the direct message with the person last picked there.
+    pub(super) fn open_picked(
         &mut self,
         channel: &SharedString,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let person = self
-            .live
-            .as_ref()
-            .and_then(|live| live.row_on_any_team(channel).0?.person);
-        if person.is_none() || self.picked_person != person {
-            return false;
+        if self.picked_channel.as_ref() == Some(channel) {
+            self.picked_channel = None;
+        } else {
+            let person = self
+                .live
+                .as_ref()
+                .and_then(|live| live.row_on_any_team(channel).0?.person);
+            if person.is_none() || self.picked_person != person {
+                return false;
+            }
+            self.picked_person = None;
         }
-        self.picked_person = None;
         self.open_in_focused_pane(channel.clone(), window, cx);
         self.focus_composer_in_pane(window, cx);
         true
@@ -310,6 +327,11 @@ impl MainWindow {
             SwitcherEvent::OpenInSplit(id) => self.open_in_split(id.clone(), window, cx),
             SwitcherEvent::Message(user) => self.message_picked(user.clone(), window, cx),
             SwitcherEvent::FindPeople(name) => self.find_people(name, cx),
+            SwitcherEvent::WantChannels => self.want_channels(),
+            SwitcherEvent::Join(id) => {
+                self.picked_channel = Some(id.clone());
+                self.join_channel(id.clone(), window, cx);
+            }
             SwitcherEvent::OpenThread { channel, root } => {
                 self.open_recent_thread(channel.clone(), root.clone(), window, cx)
             }

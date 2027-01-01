@@ -30,7 +30,6 @@ use crate::style::{
 };
 use crate::t;
 use crate::ui::{
-    button::{Button, ButtonSize, ButtonVariant},
     checkbox::Checkbox,
     dialog::DialogHandle,
     field::{Field, FieldControl},
@@ -1095,13 +1094,7 @@ impl IntegrationsView {
             })
             .when(app && !confirming, |row| {
                 row.child(
-                    Button::new(id!("integrations.secret.{id}"))
-                        .variant(if renewing {
-                            ButtonVariant::Destructive
-                        } else {
-                            ButtonVariant::Ghost
-                        })
-                        .size(ButtonSize::Sm)
+                    style::ask_twice(id!("integrations.secret.{id}"), renewing)
                         .label(if renewing {
                             t!("integrations-new-secret-confirm")
                         } else {
@@ -1133,13 +1126,7 @@ impl IntegrationsView {
             })
             .when(!disabled && !renewing, |row| {
                 row.child(
-                    Button::new(id!("integrations.delete.{id}"))
-                        .variant(if confirming {
-                            ButtonVariant::Destructive
-                        } else {
-                            ButtonVariant::Ghost
-                        })
-                        .size(ButtonSize::Sm)
+                    style::ask_twice(id!("integrations.delete.{id}"), confirming)
                         .label(match (confirming, bot) {
                             (true, true) => t!("integrations-disable-confirm"),
                             (true, false) => t!("integrations-delete-confirm"),

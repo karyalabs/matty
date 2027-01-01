@@ -989,23 +989,13 @@ fn gif_frames(
     max_side: u32,
 ) -> Result<impl Iterator<Item = Result<Frame, String>>, String> {
     let mut decoder = image::codecs::gif::GifDecoder::new(Cursor::new(bytes)).map_err(err)?;
-    let (width, height) = decoder.dimensions();
-    if u64::from(width) * u64::from(height) > MAX_PIXELS {
-        return Err(TOO_LARGE.into());
-    }
+    let frames = gif_shape(bytes).map_or(usize::MAX, |shape| shape.frames);
+    let plan = plan(decoder.dimensions(), frames, max_side)?;
     // The canvas, a frame and the two drawn together. Without this a frame
     // may be larger than the canvas, up to 16 GB.
     let mut limits = image::Limits::default();
     limits.max_alloc = Some(3 * 4 * MAX_PIXELS);
     decoder.set_limits(limits).map_err(err)?;
-    let frames = gif_shape(bytes).map_or(usize::MAX, |shape| shape.frames);
-    let shape = Shape {
-        width,
-        height,
-        frames,
-        within: true,
-    };
-    let plan = shape.plan(max_side);
     let mut failed = 0;
     let whole = decoder
         .into_frames()
@@ -1014,11 +1004,29 @@ fn gif_frames(
             failed = if frame.is_ok() { 0 } else { failed + 1 };
             (failed < MAX_FAILED_FRAMES).then_some(frame.ok())
         });
-    Ok(thinned(whole.flatten(), plan.every).map(move |frame| {
-        let delay = frame.delay();
-        let buffer = bgra(shrunk(frame.into_buffer().into(), plan.side)?);
-        Ok(Frame::from_parts(buffer, 0, 0, delay))
-    }))
+    Ok(thinned(whole.flatten(), plan.every).map(move |frame| drawn(frame, plan.side)))
+}
+
+/// What to read of an animation of `frames` frames this large, unless it is
+/// too large.
+fn plan((width, height): (u32, u32), frames: usize, max_side: u32) -> Result<Plan, String> {
+    if u64::from(width) * u64::from(height) > MAX_PIXELS {
+        return Err(TOO_LARGE.into());
+    }
+    let shape = Shape {
+        width,
+        height,
+        frames,
+        within: true,
+    };
+    Ok(shape.plan(max_side))
+}
+
+/// `frame` as GPUI draws it, at most `side` long.
+fn drawn(frame: Frame, side: u32) -> Result<Frame, String> {
+    let delay = frame.delay();
+    let buffer = bgra(shrunk(frame.into_buffer().into(), side)?);
+    Ok(Frame::from_parts(buffer, 0, 0, delay))
 }
 
 /// Every `every`th of `frames`, each shown for as long as those after it that
@@ -1204,27 +1212,15 @@ fn plays(image: &Image) -> bool {
 /// GIF's may take.
 fn decode_playing_webp(bytes: &[u8], max_side: u32) -> Result<RenderImage, String> {
     let mut decoder = image::codecs::webp::WebPDecoder::new(Cursor::new(bytes)).map_err(err)?;
-    let (width, height) = decoder.dimensions();
-    if u64::from(width) * u64::from(height) > MAX_PIXELS {
-        return Err(TOO_LARGE.into());
-    }
     let frames = webp_shape(bytes).map_or(1, |shape| shape.frames);
-    let shape = Shape {
-        width,
-        height,
-        frames,
-        within: true,
-    };
-    let plan = shape.plan(max_side);
+    let plan = plan(decoder.dimensions(), frames, max_side)?;
     // Clear behind the first frame, as it is drawn over the message.
     let _ = decoder.set_background_color(image::Rgba([0, 0, 0, 0]));
     let mut frames = Vec::new();
     // A damaged frame ends it: the ones before it play.
     let whole = decoder.into_frames().take(plan.read).map_while(Result::ok);
     for frame in thinned(whole, plan.every) {
-        let delay = frame.delay();
-        let buffer = bgra(shrunk(frame.into_buffer().into(), plan.side)?);
-        frames.push(Frame::from_parts(buffer, 0, 0, delay));
+        frames.push(drawn(frame, plan.side)?);
     }
     if frames.is_empty() {
         return Err("the WebP has no frames".into()); // i18n-ignore: a log message

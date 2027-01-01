@@ -267,6 +267,14 @@ impl WindowHost for MainWindow {
         }
     }
 
+    fn say_upload_failed(&mut self, id: &str, why: SharedString, cx: &mut Context<Self>) {
+        for pane in self.thread_panes(cx).map(Entity::clone) {
+            pane.update(cx, |pane, cx| pane.say_upload_failed(id, &why, cx));
+        }
+        self.channel
+            .update(cx, |view, cx| view.say_upload_failed(id, &why, cx));
+    }
+
     fn set_upload_queued(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if id.starts_with(crate::right_pane::UPLOAD_PREFIX) {
             self.in_replies_with(id, window, cx, |view, window, cx| {
@@ -460,17 +468,7 @@ impl WindowHost for MainWindow {
                     );
                 }
             }
-            ChannelEvent::WantChannels => {
-                if let Some(live) = &self.live
-                    && let Some(team) = live.team()
-                    && self.others_asked.as_deref() != Some(team)
-                {
-                    self.others_asked = Some(team.into());
-                    live.send(matty_sync::Command::Browse {
-                        team_id: team.to_string(),
-                    });
-                }
-            }
+            ChannelEvent::WantChannels => self.want_channels(),
             ChannelEvent::ToggleFavorite(favorite) => {
                 self.set_favorite(here, *favorite, cx);
                 self.refresh_channel_info(cx);

@@ -22,10 +22,11 @@ class _DetailsScreenState extends State<DetailsScreen> with Owns, Waits {
   @override
   void initState() {
     super.initState();
-    _load();
+    ask();
   }
 
-  Future<void> _load() async {
+  @override
+  Future<void> ask() async {
     final core = Core.read(context);
     final id = widget.person.id;
     final found = await core.answer(

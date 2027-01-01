@@ -315,7 +315,8 @@ pub enum CoreEvent {
         /// They could not be loaded.
         older_failed: bool,
     },
-    /// The open team's Activity.
+    /// What mentions the user, in every team, and the threads they follow in the
+    /// open one.
     Activity {
         /// Mentions of the user and threads they follow, newest first.
         rows: Vec<ActivityRow>,
@@ -326,8 +327,7 @@ pub enum CoreEvent {
         mentions_from: Option<i64>,
         /// They could not be loaded, or without `mentions_known` none could.
         mentions_failed: bool,
-        /// The server has said which mentions there are in this team, even if
-        /// none.
+        /// The server has said which mentions there are, even if none.
         mentions_known: bool,
         /// Between mentions and threads together, nothing is missing until
         /// this moment.
@@ -1541,6 +1541,8 @@ pub struct ActivityRow {
     pub root_id: String,
     /// Where it is.
     pub channel: ChannelRow,
+    /// The name of its team, when that is not the open one.
+    pub team: Option<String>,
     /// Who wrote it, for their picture.
     pub user_id: String,
     /// The integration that posted it for them, which `author` then names.
@@ -1592,6 +1594,11 @@ pub struct ActivityRow {
 pub struct Webhook {
     /// The address of its picture, which `load_icon` takes, if it has one.
     pub icon: Option<String>,
+    /// The name of the emoji it chose as its picture instead, or empty.
+    pub emoji_name: String,
+    /// The character for that. Empty for a custom emoji, whose picture
+    /// `CoreEvent::CustomEmoji` has.
+    pub emoji: String,
     /// The username of the person who made it, or empty until known.
     pub made_by: String,
 }

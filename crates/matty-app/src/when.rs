@@ -2,13 +2,15 @@
 //! custom end of Do not disturb (#190) and the custom time of a scheduled
 //! message (#220). Times are the user's local clock.
 
-use gpui_kit::{App, Entity};
+use gpui_kit::{App, Context, Div, Entity, ParentElement as _, Styled as _, Window, div};
 use jiff::{Zoned, civil::Date};
 
 use crate::settings::{ClockFormat, WeekStart};
 use crate::ui::{
-    calendar::CalendarDate,
+    calendar::{Calendar, CalendarDate, CalendarState},
     date_time_picker::{CalendarTime, DateTimeState, HourCycle},
+    dialog::DialogHandle,
+    theme::UiTheme,
 };
 
 /// Readies `state` as the dialog opens: today as the calendar's today,
@@ -66,6 +68,55 @@ fn next_half_hour(now: &Zoned) -> (Date, u16) {
     } else {
         (now.date().tomorrow().unwrap_or(now.date()), 0)
     }
+}
+
+/// Readies a dialog's calendar as it opens: `selected`, if any, is the first
+/// day that can be picked and `latest` the last.
+pub(crate) fn reset_calendar(
+    calendar: &Entity<CalendarState>,
+    selected: Option<CalendarDate>,
+    latest: Option<CalendarDate>,
+    cx: &mut App,
+) {
+    let today = today();
+    calendar.update(cx, |calendar, cx| {
+        calendar.set_today(today, cx);
+        calendar.set_first_weekday(WeekStart::current(cx).calendar_weekday(), cx);
+        calendar.set_selected(selected, cx);
+        calendar.set_cursor(selected.unwrap_or(today), cx);
+        calendar.set_limits(selected, latest, cx);
+    });
+}
+
+/// Gives the keyboard to the calendar of a dialog that opens now: once the
+/// dialog has been drawn, which takes the focus as it opens. The next frame
+/// is the one that draws it.
+pub(crate) fn focus_calendar(calendar: &Entity<CalendarState>, window: &mut Window) {
+    let calendar = calendar.clone();
+    window.on_next_frame(move |window, _| {
+        window.on_next_frame(move |window, cx| calendar.read(cx).focus.clone().focus(window, cx))
+    });
+}
+
+/// A dialog's calendar in its middle, which hands each picked day to `pick`.
+pub(crate) fn day_picker<V: 'static>(
+    calendar: &Entity<CalendarState>,
+    dialog: &DialogHandle,
+    pick: fn(&mut V, CalendarDate, &mut Window, &mut Context<V>),
+    cx: &Context<V>,
+) -> Div {
+    let (view, dialog) = (cx.weak_entity(), dialog.clone());
+    let picker = Calendar::new(calendar)
+        .on_select(move |&day, window, cx| {
+            view.update(cx, |view, cx| pick(view, day, window, cx)).ok();
+        })
+        // The calendar keeps Escape to itself.
+        .on_cancel(move |window, cx| dialog.close(window, cx));
+    div()
+        .pt(UiTheme::read(cx).space(2.))
+        .flex()
+        .justify_center()
+        .child(picker)
 }
 
 /// Today where the user is.

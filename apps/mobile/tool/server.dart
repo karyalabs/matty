@@ -372,6 +372,18 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     return message.contains(words.join(' '));
   }
 
+  /// A page of the messages that [asked] finds, newest first.
+  (int, Object?) _search(Object asked) {
+    final search = asked as Map<String, Object?>;
+    final page = search['page'] as int? ?? 0;
+    if (page > 0 && refusesOlder) {
+      return (503, {'id': 'none', 'message': 'Busy.', 'status_code': 503});
+    }
+    final size = search['per_page'] as int? ?? 60;
+    final found = _byTime(_posts.where((post) => _matches(post, search))).toList().reversed;
+    return (200, _list(found.skip(page * size).take(size)));
+  }
+
   /// How many searches were for every team.
   int everywhere = 0;
 
@@ -1880,17 +1892,11 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         200,
         _posts.firstWhere((post) => post['id'] == id),
       ),
-      ('POST', ['teams', 'team' || 'lab', 'posts', 'search']) => () {
-        final search = body! as Map<String, Object?>;
-        final page = search['page'] as int? ?? 0;
-        if (page > 0 && refusesOlder) return refused(503, 'none', 'Busy.');
-        final size = search['per_page'] as int? ?? 60;
-        final found = _byTime(_posts.where((post) => _matches(post, search))).toList().reversed;
-        return (200, _list(found.skip(page * size).take(size)));
-      }(),
+      ('POST', ['teams', 'team' || 'lab', 'posts', 'search']) => _search(body!),
       ('POST', ['posts', 'search']) => () {
-        everywhere++;
-        return (200, _list(_posts.where((post) => _matches(post, body! as Map<String, Object?>))));
+        // The app looks for mentions of Ada there, too.
+        if ((body! as Map<String, Object?>)['is_or_search'] != true) everywhere++;
+        return _search(body);
       }(),
       ('POST', ['files', 'search']) => (
         200,
@@ -2410,6 +2416,16 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     _posts.add(post);
     _tell('posted', {'post': jsonEncode(post)}, post['channel_id']! as String);
     return post;
+  }
+
+  /// Goes away while someone is connected.
+  Future<void> vanish() async {
+    for (final socket in _sockets) {
+      // Its other end may not answer any more.
+      unawaited(socket.close());
+    }
+    _sockets.clear();
+    await stop();
   }
 
   Future<void> stop() => _http.close(force: true);

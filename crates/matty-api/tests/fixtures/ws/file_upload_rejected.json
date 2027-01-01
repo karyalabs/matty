@@ -1,0 +1,18 @@
+{
+  "_source": "Hand-written: the dev server has no plugin to send one. Shape from the web app's websocket_messages.ts.",
+  "broadcast": {
+    "channel_id": "",
+    "connection_id": "",
+    "omit_connection_id": "",
+    "omit_users": null,
+    "team_id": "",
+    "user_id": "rm9qb436airnmmjzxy7soiff9c"
+  },
+  "data": {
+    "channel_id": "f3k9d7m1pibd8y5t6w4qx2zrhe",
+    "file_name": "cards.csv",
+    "rejection_reason": "It holds a card number."
+  },
+  "event": "file_upload_rejected",
+  "seq": 12
+}

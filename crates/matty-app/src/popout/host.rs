@@ -153,6 +153,17 @@ impl WindowHost for PopOutView {
         }
     }
 
+    fn say_upload_failed(&mut self, id: &str, why: SharedString, cx: &mut Context<Self>) {
+        match &self.content {
+            Content::Channel(view) => {
+                view.update(cx, |view, cx| view.say_upload_failed(id, &why, cx))
+            }
+            Content::Thread(pane) => {
+                pane.update(cx, |pane, cx| pane.say_upload_failed(id, &why, cx))
+            }
+        }
+    }
+
     fn set_upload_queued(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         match &self.content {
             Content::Channel(view) => {

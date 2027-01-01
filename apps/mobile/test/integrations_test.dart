@@ -451,6 +451,37 @@ void main() {
     expect(shows('Message Hiring'), isFalse);
   });
 
+  testWidgets('short facts of an integration go below each other in large text', (tester) async {
+    await begin(tester);
+    server.say(
+      'bea',
+      'design',
+      'Checkout is slow.',
+      props: {
+        'mm_blocks': [
+          {
+            'type': 'fields',
+            'fields': [
+              {'label': 'Status', 'value': 'Degraded', 'short': true},
+              {'label': 'On call', 'value': 'Eve', 'short': true},
+            ],
+          },
+        ],
+      },
+    );
+    await enter(tester);
+    await tester.tap(find.text('Design'));
+    await waitFor(tester, () => shows('Degraded'));
+    await tester.pumpAndSettle();
+    double top(String words) => tester.getRect(find.text(words)).top;
+    expect(top('On call'), top('Status'));
+
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    expect(top('On call'), greaterThan(top('Degraded')));
+  });
+
   testWidgets('a message laid out in blocks works like one with cards', (tester) async {
     Map<String, Object?> says(String text) => {'type': 'text', 'text': text};
     await begin(tester);

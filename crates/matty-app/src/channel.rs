@@ -40,7 +40,7 @@ use crate::channel_settings::{
 use crate::confirm::Confirm;
 use crate::directory::{AddMembersEvent, AddMembersView};
 use crate::dnd::{DndDuration, end_time};
-use crate::later::Later as _;
+use crate::later::{Later as _, soon};
 use crate::menu_commands;
 use crate::pane_part::PanePart;
 use crate::pointer_menu::popup_menu;
@@ -899,6 +899,15 @@ pub(crate) fn shown_time(
     }
 }
 
+/// "12 members", or "Members" while the count has not come: a channel the
+/// user sees has someone in it.
+fn members_label(members: usize) -> SharedString {
+    match members {
+        0 => t!("chan-members"),
+        members => t!("chan-members-count", count = members),
+    }
+}
+
 /// The time a row shows for `post`, drawn as `status` (see
 /// [`crate::post_row::SendGrace`]).
 pub(crate) fn post_time(post: &Post, status: PostStatus, away: bool, cx: &App) -> SharedString {
@@ -968,7 +977,7 @@ pub(crate) fn edit_composer(
             }
             this.upgrade().is_some_and(|editor| {
                 format_bar::indent_key(&editor, &input, keystroke, window, cx)
-                    || apply_format(&editor, keystroke, window, cx)
+                    || apply_format(&editor, &input, keystroke, window, cx)
             })
         });
         let pasted = cx.weak_entity();
@@ -1996,13 +2005,18 @@ enum FirstLoad {
 /// (PLAN §4.3): Cmd/Ctrl+B bold, +I italic, +Alt+K link (Mattermost's
 /// bindings), +Shift+X strikethrough and +Shift+C inline code (Slack's),
 /// +Alt+Shift+C a code block (Mattermost's).
-/// Cmd/Ctrl+K alone stays the quick switcher.
+/// Cmd/Ctrl+K alone is the quick switcher, but for selected text
+/// ([`apply_format`]). Shift+Alt+X is Mattermost's strikethrough.
 pub(crate) fn format_shortcut(
     keystroke: &gpui_kit::Keystroke,
 ) -> Option<(&'static str, &'static str)> {
     let mods = &keystroke.modifiers;
-    if !(mods.control || mods.platform) || mods.function {
+    if mods.function {
         return None;
+    }
+    if !(mods.control || mods.platform) {
+        let strike = mods.shift && mods.alt && keystroke.key.eq_ignore_ascii_case("x");
+        return strike.then_some(("~~", "~~"));
     }
     match (keystroke.key.as_str(), mods.shift, mods.alt) {
         ("b", false, false) => Some(("**", "**")),
@@ -2038,6 +2052,7 @@ pub(crate) fn line_shortcut(keystroke: &gpui_kit::Keystroke) -> Option<format_ba
 /// already in that format loses it.
 pub(crate) fn apply_format(
     composer: &Entity<ComposerState>,
+    input: &Entity<crate::ui::input::TextareaState>,
     keystroke: &gpui_kit::Keystroke,
     window: &mut Window,
     cx: &mut App,
@@ -2066,7 +2081,17 @@ pub(crate) fn apply_format(
         });
         return false;
     }
-    let Some((before, after)) = format_shortcut(keystroke) else {
+    // As in Mattermost, Cmd/Ctrl+K links selected text. With none it stays
+    // the quick switcher.
+    let links = keystroke.key == "k"
+        && *mods == gpui_kit::Modifiers::secondary_key(cx)
+        && !input.read(cx).selected_range().is_empty();
+    let format = if links {
+        Some(("[", "](url)"))
+    } else {
+        format_shortcut(keystroke)
+    };
+    let Some((before, after)) = format else {
         return false;
     };
     // The key arrives from inside the composer's own update, so the edit
@@ -5279,13 +5304,9 @@ impl ChannelView {
         }
         self.history.loading_newer = true;
         cx.emit(ChannelEvent::NearBottom);
-        let view = cx.entity().downgrade();
-        cx.defer(move |cx| {
-            view.update(cx, |this, cx| {
-                this.remeasure_last(cx);
-                this.notify_posts(cx);
-            })
-            .ok();
+        soon(&cx.weak_entity(), cx, |this, cx| {
+            this.remeasure_last(cx);
+            this.notify_posts(cx);
         });
     }
 
@@ -5402,14 +5423,10 @@ impl ChannelView {
         cx.emit(ChannelEvent::NearTop);
         // This can run while the list lays out its top row, so remeasurement
         // waits until the list has let go of its state.
-        let view = cx.entity().downgrade();
-        cx.defer(move |cx| {
-            view.update(cx, |this, cx| {
-                this.list
-                    .update(cx, |list, cx| list.remeasure_items(0..1, cx));
-                this.notify_posts(cx);
-            })
-            .ok();
+        soon(&cx.weak_entity(), cx, |this, cx| {
+            this.list
+                .update(cx, |list, cx| list.remeasure_items(0..1, cx));
+            this.notify_posts(cx);
         });
     }
 
@@ -5957,21 +5974,10 @@ impl ChannelView {
                 .take_if(|(user_id, _)| *user_id == person.user_id);
         }
         if let Some((_, quote)) = quote {
-            self.add_quote(&quote, window, cx);
+            // After anything drafted, apart by a blank line.
+            let apart = |draft: &str| format!("{}{quote}", blank_line_after(draft));
+            self.add_to_end(apart, window, cx);
         }
-    }
-
-    /// Puts `quote` after anything drafted, apart by a blank line, and
-    /// focuses the composer.
-    fn add_quote(&mut self, quote: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.composer.update(cx, |composer, cx| {
-            let existing = composer.value(cx).to_string();
-            let end = existing.len();
-            composer.set_selection(end..end, cx);
-            let lead = blank_line_after(&existing);
-            composer.insert(format!("{lead}{quote}"), window, cx);
-            composer.focus(window, cx);
-        });
     }
 
     fn sync_draft_counter(&self, cx: &mut Context<Self>) {
@@ -6870,8 +6876,7 @@ impl ChannelView {
         if model.is_some_and(|model| model.first_unread.is_some()) {
             find.push(run("copy-new", t!("chan-copy-new"), Self::copy_new));
         }
-        // A group message has no name for `in:` to take.
-        if model.is_some() && !group {
+        if model.is_some() {
             let search = if is_channel {
                 t!("chan-search-here-channel")
             } else {
@@ -7595,7 +7600,7 @@ impl ChannelView {
         let mut items = vec![
             emit(
                 "channel.members",
-                t!("chan-members-count", count = model.members),
+                members_label(model.members),
                 LucideIcon::Users,
                 ChannelEvent::OpenInfo,
             ),
@@ -7784,13 +7789,13 @@ impl ChannelView {
         };
         let counts = self.header_counts_shown(&theme).then(|| {
             let members = (!direct).then(|| {
-                let label = t!("chan-members-count", count = channel.members);
+                let label = members_label(channel.members);
                 let tip = actions::tooltip_text(&label, "Channel info"); // i18n-ignore: a keymap row label
                 count(
                     "channel.header.members",
                     (label, tip),
                     LucideIcon::Users,
-                    Some(channel.members),
+                    (channel.members > 0).then_some(channel.members),
                     crate::chrome::Panel::Info,
                     ChannelEvent::OpenInfo,
                 )
@@ -8065,41 +8070,12 @@ impl ChannelView {
                 None => avatar,
             };
         }
-        let initial = post.author.to_string();
-        let avatar = crate::avatars::with_picture(
-            Avatar::new(id!("post.{id}.avatar"))
-                .size(AvatarSize::Default)
-                .initials(initial),
-            &post.author_id,
-            cx,
-        );
-        let Some(profile) = profile.cloned() else {
-            return avatar.aria_label(post.author.clone()).into_any_element();
-        };
         // The author's presence on the avatar (#135).
-        let theme = UiTheme::read(cx);
         let presence =
-            style::transcript_presence(style::shown_presence(profile.presence, profile.tag), cx);
-        let avatar = style::with_presence(
-            avatar.aria_label(post.author.clone()),
-            32.,
-            presence,
-            theme.colors.background,
-            cx,
-        );
-        let label = match presence {
-            Some(presence) => style::presence_name(&post.author, presence),
-            None => post.author.clone(),
-        };
-        Self::profile_popover(
-            &cx.entity().downgrade(),
-            &id,
-            "profile",
-            card,
-            label,
-            avatar,
-            profile,
-        )
+            profile.and_then(|profile| style::shown_presence(profile.presence, profile.tag));
+        let profile = profile.map(|profile| (profile.clone(), card));
+        let slot = (id.as_ref(), "profile");
+        Self::author_avatar(&cx.weak_entity(), slot, post, presence, profile, cx)
     }
 
     /// The author's name as a trigger for the same profile card as the
@@ -9418,24 +9394,13 @@ impl Render for ChannelView {
         let Some(channel) = self.model.clone() else {
             return root.child(Self::empty(self.connected, cx));
         };
-        let transcript_gen = self.transcript_gen;
-        let transcript = self
-            .transcript
-            .get_or_insert_with(|| {
-                let channel = cx.entity();
-                let generation = |view: &Self| view.transcript_gen;
-                cx.new(|cx| {
-                    Transcript::new(
-                        channel,
-                        transcript_gen,
-                        generation,
-                        Self::transcript_body,
-                        cx,
-                    )
-                })
-            })
-            .clone();
-        let body = transcript.cached(gpui_kit::StyleRefinement::default().size_full());
+        let body = Transcript::draw(
+            &mut self.transcript,
+            |view| view.transcript_gen,
+            self.transcript_gen,
+            Self::transcript_body,
+            cx,
+        );
         let overlay = crate::attachments::drop_overlay(
             "channel.drop",
             crate::attachments::drop_title(&channel.name, channel.kind.is_direct()),
@@ -9581,26 +9546,36 @@ pub(crate) struct Transcript<V> {
 }
 
 impl<V: 'static> Transcript<V> {
-    /// `generation` counts what `body`, which draws it, depends on in `view`.
-    pub(crate) fn new(
-        view: Entity<V>,
-        last_gen: u64,
+    /// The view in `slot`, made the first time, with its last frame kept.
+    /// `generation` counts what `body`, which draws it, depends on in the
+    /// view it is in, and is now at `current`.
+    pub(crate) fn draw(
+        slot: &mut Option<Entity<Self>>,
         generation: fn(&V) -> u64,
+        current: u64,
         body: fn(&mut V, &mut Window, &mut Context<V>) -> gpui_kit::AnyElement,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        Self {
-            last_gen,
-            body,
-            _follow: cx.observe(&view, move |this, view, cx| {
-                let current = generation(view.read(cx));
-                if current != this.last_gen {
-                    this.last_gen = current;
-                    cx.notify();
-                }
-            }),
-            view: view.downgrade(),
-        }
+        cx: &mut Context<V>,
+    ) -> impl IntoElement + use<V> {
+        let transcript = slot.get_or_insert_with(|| {
+            let view = cx.entity();
+            cx.new(|cx| Self {
+                last_gen: current,
+                body,
+                _follow: cx.observe(&view, move |this: &mut Self, view, cx| {
+                    let current = generation(view.read(cx));
+                    if current != this.last_gen {
+                        this.last_gen = current;
+                        cx.notify();
+                    }
+                }),
+                view: view.downgrade(),
+            })
+        });
+        // A hot reload leaves the address of the first one behind.
+        transcript.update(cx, |this, _| this.body = body);
+        transcript
+            .clone()
+            .cached(gpui_kit::StyleRefinement::default().size_full())
     }
 }
 
@@ -10487,7 +10462,9 @@ fn people_suggestions<'a>(
         person_match(
             query,
             &profile.username,
-            [profile.display_name.as_ref()].into_iter().chain(full_name),
+            [profile.display_name.as_ref(), profile.nickname.as_ref()]
+                .into_iter()
+                .chain(full_name),
             profile.position.as_deref().unwrap_or_default(),
         )
     };
@@ -11228,6 +11205,38 @@ mod tests {
             assert!(view.rows.contains(&Row::NewMessages));
             assert!(view.at_newest(cx), "it opens at the end");
         });
+    }
+
+    /// Page Up and Page Down in the message box move the messages by a page,
+    /// whose last lines stay in sight, and leave the draft alone.
+    #[gpui_kit::test]
+    fn page_keys_in_the_message_box_move_the_messages(cx: &mut TestAppContext) {
+        use gpui_kit::base::ScrollbarHandle as _;
+        let (view, cx) = open(long_channel("general", 0), cx);
+        cx.simulate_resize(gpui_kit::size(px(800.), px(700.)));
+        draw(cx);
+        focus_composer(&view, cx);
+        cx.simulate_input("half a thought");
+        draw(cx);
+        let mut press = |key: &str| {
+            cx.simulate_keystrokes(key);
+            for _ in 0..4 {
+                cx.update(|window, cx| window.simulate_next_frame(cx));
+                draw(cx);
+            }
+            cx.update(|_, cx| {
+                let view = view.read(cx);
+                assert_eq!(view.composer.read(cx).value(cx), "half a thought");
+                let left = view.scrollbar.content_height() - view.scrollbar.scrolled();
+                let height = view.scrollbar.viewport_bounds().size.height;
+                // Pages up from the newest message.
+                (left - height) / height
+            })
+        };
+        let pages = ["pageup", "pageup", "pagedown", "pagedown"].map(&mut press);
+        for (at, pages) in [0.875, 1.75, 0.875, 0.].into_iter().zip(pages) {
+            assert!((at - pages).abs() < 0.02, "{pages} pages up, not {at}");
+        }
     }
 
     /// Deleting a message leaves the reader where they were, and the
@@ -12440,6 +12449,112 @@ mod tests {
         assert_eq!(*asked.borrow(), ["gr"]);
     }
 
+    /// Names after a mark, over several words or without their accents are
+    /// completed in the message box, which Escape stops for that name.
+    #[gpui_kit::test]
+    fn names_complete_after_a_mark_and_over_a_space(cx: &mut TestAppContext) {
+        let model = ChannelModel {
+            profiles: vec![UserProfile {
+                display_name: "Zoë Hopper".into(),
+                nickname: "Ducky".into(),
+                ..person("zhopper")
+            }],
+            ..small(vec![post("p1", "Today")])
+        };
+        let (view, cx) = open(model, cx);
+        focus_composer(&view, cx);
+        draw(cx);
+        let text = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|_, cx| view.read(cx).composer.read(cx).value(cx))
+        };
+        let shows = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|_, cx| view.read(cx).composer.read(cx).is_autocomplete_open())
+        };
+        for (typed, done) in [
+            ("thanks (@zho", "thanks (@zhopper "),
+            ("hi @zoe ho", "hi @zhopper "),
+            ("hi @zoe", "hi @zhopper "),
+            ("hi @duck", "hi @zhopper "),
+        ] {
+            cx.simulate_input(typed);
+            assert!(shows(cx), "{typed}");
+            cx.simulate_keystrokes("enter");
+            assert_eq!(text(cx), done);
+            assert!(!shows(cx));
+            cx.simulate_keystrokes("secondary-a backspace");
+        }
+
+        // The sentence goes on: nothing is in the way of Enter.
+        cx.simulate_input("hi @zoe ho");
+        assert!(shows(cx));
+        cx.simulate_input("w are you");
+        assert!(!shows(cx));
+        cx.simulate_keystrokes("secondary-a backspace");
+
+        // Closed with Escape it stays closed, until another name.
+        cx.simulate_input("(@zh");
+        cx.simulate_keystrokes("escape");
+        cx.simulate_input("o");
+        assert!(!shows(cx));
+        cx.simulate_input(" (@zh");
+        assert!(shows(cx));
+        // The caret leaves the name.
+        cx.simulate_keystrokes("home");
+        assert!(!shows(cx));
+
+        // A draft put back while the user is elsewhere opens nothing.
+        cx.update(|window, cx| {
+            window.blur(cx);
+            let composer = view.read(cx).composer.clone();
+            composer.update(cx, |composer, cx| {
+                composer.set_value("hi (@zho", window, cx)
+            });
+        });
+        assert!(!shows(cx));
+    }
+
+    /// Enter saves an edit whose message ends with a name, until it is typed on.
+    #[gpui_kit::test]
+    fn an_opened_edit_suggests_nothing_until_typed(cx: &mut TestAppContext) {
+        let mut mine = post("p1", "Today");
+        mine.body = "ask (@zho".into();
+        mine.mine = true;
+        let model = ChannelModel {
+            profiles: vec![person("zhopper")],
+            ..small(vec![mine])
+        };
+        let (view, cx) = open(model, cx);
+        view.update_in(cx, |view, window, cx| {
+            view.start_edit("p1".into(), window, cx)
+        });
+        for _ in 0..3 {
+            draw(cx);
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+        }
+        let shows = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            let editing = |view: &ChannelView| view.editing.as_ref().unwrap().composer.clone();
+            cx.update(|_, cx| editing(view.read(cx)).read(cx).is_autocomplete_open())
+        };
+        view.update(cx, |view, cx| {
+            let input = view
+                .editing
+                .as_ref()
+                .unwrap()
+                .composer
+                .read(cx)
+                .input()
+                .clone();
+            input.update(cx, |_, cx| cx.notify());
+        });
+        assert!(!shows(cx));
+        cx.simulate_input("p");
+        assert!(shows(cx));
+    }
+
     /// An older page going in above a bottom-aligned transcript keeps the
     /// reader's place: the same message at the top, as far into it.
     #[gpui_kit::test]
@@ -13200,6 +13315,8 @@ mod tests {
         assert_eq!(wrap("ctrl-alt-k"), Some(("[", "](url)")));
         assert_eq!(wrap("cmd-shift-x"), Some(("~~", "~~")));
         assert_eq!(wrap("ctrl-shift-c"), Some(("`", "`")));
+        assert_eq!(wrap("shift-alt-x"), Some(("~~", "~~")));
+        assert_eq!(wrap("alt-x"), None);
         assert_eq!(wrap("cmd-alt-c"), Some(("`", "`")));
         assert_eq!(wrap("ctrl-alt-shift-c"), Some(("```\n", "\n```")));
         // Cmd+K is the quick switcher, Shift+B is just a capital letter.

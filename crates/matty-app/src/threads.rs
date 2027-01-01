@@ -12,6 +12,7 @@ use gpui_kit::{
 };
 
 use crate::channel::ReplySummary;
+use crate::clock::Ago;
 use crate::fields::{TextEntity as _, field_hinting};
 use crate::later::Later as _;
 use crate::pointer_menu::popup_menu;
@@ -243,7 +244,7 @@ pub struct ThreadsView {
     /// (#1640).
     show_snoozed: bool,
     /// Redraws the list when the next snoozed thread comes back.
-    snooze_wake: Option<(i64, gpui_kit::Task<()>)>,
+    snooze_wake: crate::later::Redraw,
     /// "Threads here" (#1696): only this channel's threads, by id, with
     /// its name for the line that says so.
     channel: Option<(SharedString, SharedString)>,
@@ -980,22 +981,8 @@ impl ThreadsView {
 
     /// Redraws the list when the next snoozed thread comes back.
     fn wake_for_snoozes(&mut self, now_ms: i64, cx: &mut Context<Self>) {
-        let Some(next) = crate::thread_snooze::next_wake(now_ms, cx) else {
-            self.snooze_wake = None;
-            return;
-        };
-        if self.snooze_wake.as_ref().is_some_and(|(at, _)| *at == next) {
-            return;
-        }
-        // At most a minute at a time: the timer stops while the computer
-        // sleeps, and drawing the list waits again if it isn't time yet.
-        let wait = (next - now_ms + 500).clamp(0, 60_000) as u64;
-        let wait = std::time::Duration::from_millis(wait);
-        let task = cx.after(wait, |this, cx| {
-            this.snooze_wake = None;
-            cx.notify();
-        });
-        self.snooze_wake = Some((next, task));
+        let next = crate::thread_snooze::next_wake(now_ms, cx);
+        crate::later::redraw_at(self, |this| &mut this.snooze_wake, next, now_ms, cx);
     }
 
     /// The loaded threads with no reply in [`QUIET_DAYS`]: read, and
@@ -1748,35 +1735,14 @@ fn last_reply_ago(summary: &ReplySummary, now: &jiff::Zoned, clock: ClockFormat)
 /// Mattermost's lists say it: "now", "5 minutes ago", "yesterday", "last
 /// week". `None` when the moment is unknown.
 pub(crate) fn ago(millis: i64, now: &jiff::Zoned) -> Option<SharedString> {
-    if millis <= 0 {
-        return None;
-    }
-    let at = jiff::Timestamp::from_millisecond(millis).ok()?;
-    let seconds = now.timestamp().as_second() - at.as_second();
-    if seconds < 60 {
-        return Some(t!("threads-ago-now"));
-    }
-    if seconds < 60 * 60 {
-        return Some(t!("threads-ago-minutes", count = seconds / 60));
-    }
-    if seconds < 24 * 60 * 60 {
-        return Some(t!("threads-ago-hours", count = seconds / (60 * 60)));
-    }
-    let then = at.to_zoned(now.time_zone().clone()).date();
-    let days = i64::from(
-        now.date()
-            .since(then)
-            .map(|span| span.get_days())
-            .unwrap_or_default(),
-    );
-    Some(if days < 7 {
-        t!("threads-ago-days", count = days.max(1))
-    } else if days < 30 {
-        t!("threads-ago-weeks", count = days / 7)
-    } else if days < 365 {
-        t!("threads-ago-months", count = (days / 30).max(1))
-    } else {
-        t!("threads-ago-years", count = days / 365)
+    Some(match crate::clock::ago(millis, now)? {
+        Ago::Now => t!("threads-ago-now"),
+        Ago::Minutes(count) => t!("threads-ago-minutes", count = count),
+        Ago::Hours(count) => t!("threads-ago-hours", count = count),
+        Ago::Days(days @ ..7, _) => t!("threads-ago-days", count = days.max(1)),
+        Ago::Days(days @ ..30, _) => t!("threads-ago-weeks", count = days / 7),
+        Ago::Days(days @ ..365, _) => t!("threads-ago-months", count = days / 30),
+        Ago::Days(days, _) => t!("threads-ago-years", count = days / 365),
     })
 }
 

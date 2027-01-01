@@ -244,14 +244,11 @@ void main() {
         .expand((section) => section.channels)
         .firstWhere((channel) => channel.id == 'design');
     server.refusesReplies = true;
-    Future<void> open() =>
-        openConversation(tester.element(find.byType(Shell)), design, rootId: 'post3');
-    unawaited(open());
-    await waitFor(tester, () => shows('This could not be loaded. Go back and try again.'));
-    await tester.pageBack();
-    await tester.pumpAndSettle();
+    unawaited(openConversation(tester.element(find.byType(Shell)), design, rootId: 'post3'));
+    const again = 'This could not be loaded. Try again';
+    await waitFor(tester, () => shows(again));
     server.refusesReplies = false;
-    unawaited(open());
+    await tester.tap(find.text(again));
     await waitFor(tester, () => find.byType(Message).evaluate().isNotEmpty);
     await stop(tester);
   });
@@ -628,8 +625,8 @@ void main() {
     await browse(tester);
     await waitFor(tester, () => shows('Lunch'));
     await tester.tap(find.text('Lunch'));
-    const notLoaded = 'This could not be loaded. Go back and try again.';
-    await waitFor(tester, () => shows(notLoaded));
+    const again = 'This could not be loaded. Try again';
+    await waitFor(tester, () => shows(again));
     expect(find.byType(ConversationStart), findsNothing);
 
     // Neither do its other lists wait for ever, whether that is known before
@@ -637,7 +634,7 @@ void main() {
     await tester.tap(find.byTooltip('Channel details'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Files'));
-    await waitFor(tester, () => find.byType(FilesScreen).evaluate().isNotEmpty && shows(notLoaded));
+    await waitFor(tester, () => find.byType(FilesScreen).evaluate().isNotEmpty && shows(again));
     await tester.pageBack();
     // What went wrong stays at the bottom for a while.
     await tester.pump(const Duration(seconds: 5));
@@ -652,15 +649,20 @@ void main() {
     expect(find.byType(PinnedScreen), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
     late.complete();
-    await waitFor(tester, () => shows(notLoaded));
+    await waitFor(tester, () => shows(again));
     for (var back = 0; back < 2; back++) {
       await tester.pageBack();
       await tester.pumpAndSettle();
     }
+    // It fails again, then not.
+    await tester.tap(find.text(again));
+    await tester.pump();
+    expect(find.text(again), findsNothing);
+    await waitFor(tester, () => shows(again));
     server.broken = '';
-    await tester.pageBack();
+    await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Lunch'));
+    await tester.tap(find.text(again));
     await waitFor(tester, () => find.byType(ConversationStart).evaluate().isNotEmpty);
     await stop(tester);
   });
@@ -668,17 +670,13 @@ void main() {
   testWidgets('nobody mentioned the user only once the server says so', (tester) async {
     await begin(tester);
     server.hasLab = true;
-    const search = 'POST teams/lab/posts/search';
+    const search = 'POST posts/search';
     server.breaks.add(search);
     await enter(tester);
     const none = 'Nobody has mentioned you yet.';
     await tester.tap(find.text('Activity'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Mentions'));
-    await waitFor(tester, () => shows(none));
-
-    // Nothing is known of another team yet.
-    core.showTeam('lab');
     await waitFor(tester, () => shows('Your mentions could not be loaded.'));
     server.breaks.clear();
     final held = server.holds[search] = Completer();
@@ -695,6 +693,13 @@ void main() {
     }
     held.complete();
     await waitFor(tester, () => shows(none));
+
+    // They are those of every team, so another one on screen changes nothing.
+    core.showTeam('lab');
+    await waitFor(tester, () => core.teamId == 'lab');
+    expect(shows(none), isTrue);
+    server.say('bea', 'town', 'Have a look, @ada.', mentions: const ['ada']);
+    await waitFor(tester, () => shows('Bea mentioned you in Town Square (Example)'));
     await stop(tester);
   });
 
@@ -728,19 +733,19 @@ void main() {
     await tester.tap(find.byType(TeamTitle));
     await tester.pumpAndSettle();
     await press(tester, find.text('Team settings'));
-    const failed = 'This could not be loaded. Go back and try again.';
+    const failed = 'This could not be loaded. Try again';
     await waitFor(tester, () => shows(failed));
+    await tester.pumpAndSettle();
+    await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
     server.breaks.clear();
-    await tester.pageBack();
-    await tester.pumpAndSettle();
-    await tester.tap(find.byType(TeamTitle));
-    await tester.pumpAndSettle();
-    await press(tester, find.text('Team settings'));
+    await tester.tap(find.text(failed));
     await waitFor(
       tester,
       () => shows('Example team') || find.byType(TextField).evaluate().isNotEmpty,
     );
     expect(shows(failed), isFalse);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
 
     // The app starts where there is no network.
     await stop(tester);
@@ -749,6 +754,21 @@ void main() {
     await waitFor(tester, () => shows('Design') && !core.online);
     await tester.tap(find.text('Messages'));
     await waitFor(tester, () => shows('No messages yet.'));
+    await stop(tester);
+  });
+
+  testWidgets('a list that waits for the network comes by itself', (tester) async {
+    await begin(tester);
+    await enter(tester);
+    final port = Uri.parse(server.address).port;
+    await tester.runAsync(server.vanish);
+    await waitFor(tester, () => !core.online);
+    await tester.tap(find.byType(TeamTitle));
+    await tester.pumpAndSettle();
+    await press(tester, find.text('Join another team'));
+    await waitFor(tester, () => shows('This shows here once you reconnect.'));
+    server = (await tester.runAsync(() => FakeServer.start(port: port)))!;
+    await waitFor(tester, () => shows('Experiments, and what came of them'));
     await stop(tester);
   });
 
