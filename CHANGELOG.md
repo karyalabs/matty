@@ -9,6 +9,10 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+### Fixed
+
+- In a form from an integration, a button that opens another form looks like a button again, and shows when the keyboard is on it.
+
 ## [1.8.1] - 2027-01-01
 
 Fixes a message that could stop the web app. If you host Matty's web app yourself, please update soon. It also brings more suggestions while you type, quoting from selected words, and many small fixes.
