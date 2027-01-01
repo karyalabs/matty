@@ -470,6 +470,51 @@ impl Row {
         self
     }
 
+    /// The row's setting as a switch, which `set` takes the turns of.
+    fn switch(
+        self,
+        on: bool,
+        set: impl Fn(&mut MainWindow, bool, &mut Context<MainWindow>) + 'static,
+        cx: &Context<MainWindow>,
+    ) -> Self {
+        let switch = Switch::new(id!("{}.switch", self.id))
+            .checked(on)
+            .aria_label(self.title.clone())
+            .on_change(cx.listener(move |this, &on, _, cx| set(this, on, cx)));
+        self.control(switch)
+    }
+
+    /// The row's setting as the notify prop `key`, which is `values.0` when
+    /// `on`.
+    fn notify_switch(
+        self,
+        on: bool,
+        key: &'static str,
+        values: (&'static str, &'static str),
+        cx: &Context<MainWindow>,
+    ) -> Self {
+        let value = move |on| if on { values.0 } else { values.1 };
+        self.switch(
+            on,
+            move |this, on, cx| this.set_notify_prop(key, value(on), cx),
+            cx,
+        )
+    }
+
+    /// The row's setting as a list of words, which `remove` takes one out
+    /// of and `input` adds to.
+    fn words(
+        self,
+        input: &Entity<InputState>,
+        words: Vec<String>,
+        remove: impl Fn(&str, &mut App) + 'static,
+        cx: &App,
+    ) -> Self {
+        let theme = UiTheme::read(cx);
+        let editor = keyword_editor(&self.id, self.title.clone(), input, words, remove, theme);
+        self.stacked().control(editor)
+    }
+
     /// The row's setting as a select of `choices`, showing `current`.
     fn select<T: Clone + PartialEq + 'static>(
         self,
@@ -1075,14 +1120,13 @@ fn switched(row: Row, flag: Flag) -> Row {
 /// A row with a switch for a setting the account keeps.
 fn synced_row(name: &str, switch: &'static Synced, cx: &Context<MainWindow>) -> Row {
     let on = (switch.is)(settings::get(cx));
-    let row = Row::named(name);
-    let control = Switch::new(id!("{}.switch", row.id))
-        .checked(on)
-        .aria_label(row.title.clone())
-        .on_change(cx.listener(move |this, &on, _, cx| this.set_switch(switch, on, cx)));
     Row {
         changed: on != (switch.is)(&USUAL),
-        ..row.account().control(control)
+        ..Row::named(name).account().switch(
+            on,
+            move |this, on, cx| this.set_switch(switch, on, cx),
+            cx,
+        )
     }
 }
 
@@ -1626,34 +1670,25 @@ impl MainWindow {
 
     /// Muted words (#1493): posts that hold one fold and don't notify.
     fn muted_words_rows(&self, cx: &mut Context<Self>) -> [Row; 2] {
-        let theme = UiTheme::read(cx).clone();
-        let label = t!("prefs-muted-words");
         let view = cx.entity().downgrade();
         let settings = settings::get(cx);
         let hours = settings.muted_word_hours;
         let ends = muted_word_ends_label(&settings.muted_word_ends, cx);
         let kept = hidden_users::words(cx);
         [
-            Row::new("preferences.muted-words", label.clone())
-                .description(t!("prefs-muted-words-detail"))
-                .stacked()
-                .control(keyword_editor(
-                    "preferences.muted-words",
-                    label,
-                    &self.muted_words,
-                    kept,
-                    move |word, cx| {
-                        let word = word.to_lowercase();
-                        let mut words = hidden_users::words(cx);
-                        words.retain(|kept| *kept != word);
-                        hidden_users::set_words(words, cx);
-                        settings::change(cx, |s| {
-                            s.muted_word_ends.retain(|(kept, _)| *kept != word)
-                        });
-                        view.update(cx, |_, cx| cx.notify()).ok();
-                    },
-                    &theme,
-                )),
+            Row::named("muted-words").words(
+                &self.muted_words,
+                kept,
+                move |word, cx| {
+                    let word = word.to_lowercase();
+                    let mut words = hidden_users::words(cx);
+                    words.retain(|kept| *kept != word);
+                    hidden_users::set_words(words, cx);
+                    settings::change(cx, |s| s.muted_word_ends.retain(|(kept, _)| *kept != word));
+                    view.update(cx, |_, cx| cx.notify()).ok();
+                },
+                cx,
+            ),
             Row::new("preferences.muted-words.for", t!("prefs-muted-words-for"))
                 .description(ends.unwrap_or_else(|| t!("prefs-muted-words-for-detail")))
                 .select(
@@ -2085,25 +2120,19 @@ impl MainWindow {
     /// Urgent words (#2047): direct messages and mentions with one get
     /// through Do not disturb and quiet hours.
     fn urgent_words_row(&self, cx: &mut Context<Self>) -> Row {
-        let theme = UiTheme::read(cx).clone();
-        let label = t!("prefs-urgent-words");
         let view = cx.entity().downgrade();
         let words = settings::get(cx).urgent_words.clone();
         let changed = !words.is_empty();
-        Row::new("preferences.urgent-words", label.clone())
-            .description(t!("prefs-urgent-words-detail"))
-            .stacked()
-            .control(keyword_editor(
-                "preferences.urgent-words",
-                label,
+        Row::named("urgent-words")
+            .words(
                 &self.urgent_words,
                 words,
                 move |word, cx| {
                     settings::change(cx, |s| s.urgent_words.retain(|kept| kept != word));
                     view.update(cx, |_, cx| cx.notify()).ok();
                 },
-                &theme,
-            ))
+                cx,
+            )
             .also(t!("prefs-dnd-reply-group"))
             .local()
             .rare(changed)
@@ -2692,16 +2721,11 @@ impl MainWindow {
         let mut threads_on = false;
         if let Some((true, on)) = self.collapsed_threads {
             threads_on = on;
-            unread = unread.row(
-                Row::named("collapsed-threads").control(
-                    Switch::new("preferences.collapsed-threads.switch")
-                        .checked(on)
-                        .aria_label(t!("prefs-collapsed-threads"))
-                        .on_change(cx.listener(move |this, &next, _, cx| {
-                            this.set_collapsed_threads(next, cx)
-                        })),
-                ),
-            );
+            unread = unread.row(Row::named("collapsed-threads").switch(
+                on,
+                Self::set_collapsed_threads,
+                cx,
+            ));
         }
         unread = unread
             .row(synced_row("click-to-reply", &CLICK_TO_REPLY, cx))
@@ -2887,19 +2911,15 @@ impl MainWindow {
             .as_ref()
             .is_none_or(|live| live.shares_last_active());
         Row::named("last-active")
-            .control(
-                Switch::new("preferences.last-active.switch")
-                    .checked(on)
-                    .aria_label(t!("prefs-last-active"))
-                    .on_change(cx.listener(move |this, &next, _, cx| {
-                        if let Some(live) = this.live.as_mut() {
-                            live.set_my_prop(
-                                "show_last_active",
-                                if next { "true" } else { "false" },
-                            );
-                        }
-                        cx.notify();
-                    })),
+            .switch(
+                on,
+                |this, on, cx| {
+                    if let Some(live) = this.live.as_mut() {
+                        live.set_my_prop("show_last_active", if on { "true" } else { "false" });
+                    }
+                    cx.notify();
+                },
+                cx,
             )
             .account()
     }
@@ -3089,27 +3109,20 @@ impl MainWindow {
     /// The user's own mention lists (#1693), one per line, each with a
     /// way to remove it.
     fn mention_list_rows(&self, cx: &mut Context<Self>) -> Vec<Row> {
-        let theme = UiTheme::read(cx).clone();
-        let label = t!("prefs-mention-lists");
         let lists = settings::get(cx).mention_lists.clone();
         let labels: Vec<String> = lists.iter().map(MentionList::label).collect();
         let labels_text = labels.join("\n");
         vec![
-            Row::new("preferences.mention-lists", label.clone())
-                .description(t!("prefs-mention-lists-detail"))
-                .stacked()
-                .control(keyword_editor(
-                    "preferences.mention-lists",
-                    label,
-                    &self.mention_lists,
-                    labels,
-                    move |removed, cx| {
-                        settings::change(cx, |s| {
-                            s.mention_lists.retain(|list| list.label() != removed)
-                        });
-                    },
-                    &theme,
-                )),
+            Row::named("mention-lists").words(
+                &self.mention_lists,
+                labels,
+                move |removed, cx| {
+                    settings::change(cx, |s| {
+                        s.mention_lists.retain(|list| list.label() != removed)
+                    });
+                },
+                cx,
+            ),
             Row::new(
                 "preferences.mention-lists.share",
                 t!("prefs-mention-lists-share"),
@@ -3221,23 +3234,16 @@ impl MainWindow {
     /// Issue keys as links (#1507): the rules, each a tag, and a field to
     /// add one.
     fn link_rule_rows(&self, cx: &mut Context<Self>) -> Vec<Row> {
-        let theme = UiTheme::read(cx).clone();
-        let label = t!("prefs-link-rules");
         let rules = settings::get(cx).link_rules.clone();
         let labels: Vec<String> = rules.iter().map(LinkRule::label).collect();
-        let kept = Row::new("preferences.link-rules", label.clone())
-            .description(t!("prefs-link-rules-detail"))
-            .stacked()
-            .control(keyword_editor(
-                "preferences.link-rules",
-                label,
-                &self.link_rules,
-                labels,
-                move |removed, cx| {
-                    settings::change(cx, |s| s.link_rules.retain(|rule| rule.label() != removed));
-                },
-                &theme,
-            ));
+        let kept = Row::named("link-rules").words(
+            &self.link_rules,
+            labels,
+            move |removed, cx| {
+                settings::change(cx, |s| s.link_rules.retain(|rule| rule.label() != removed));
+            },
+            cx,
+        );
         let text = rules
             .iter()
             .map(LinkRule::text)
@@ -3260,25 +3266,18 @@ impl MainWindow {
 
     /// Category rules (#1682): each a tag, and a field to add one.
     fn category_rules_row(&self, cx: &mut Context<Self>) -> Row {
-        let theme = UiTheme::read(cx).clone();
-        let label = t!("prefs-category-rules");
         let rules = settings::get(cx).category_rules.clone();
         let labels: Vec<String> = rules.iter().map(CategoryRule::label).collect();
-        Row::new("preferences.category-rules", label.clone())
-            .description(t!("prefs-category-rules-detail"))
-            .stacked()
-            .control(keyword_editor(
-                "preferences.category-rules",
-                label,
-                &self.category_rules,
-                labels,
-                move |removed, cx| {
-                    settings::change(cx, |s| {
-                        s.category_rules.retain(|rule| rule.label() != removed)
-                    });
-                },
-                &theme,
-            ))
+        Row::named("category-rules").words(
+            &self.category_rules,
+            labels,
+            move |removed, cx| {
+                settings::change(cx, |s| {
+                    s.category_rules.retain(|rule| rule.label() != removed)
+                });
+            },
+            cx,
+        )
     }
 
     /// Adds the category rule the field holds (#1682), or says what is
@@ -3541,39 +3540,12 @@ impl MainWindow {
         // threads on; with them off, Mattermost's `comments` decides which
         // replies notify, on every device.
         let threads_on = self.collapsed_threads.is_none_or(|(_, on)| on);
-        let view = cx.entity().downgrade();
         let on = |key: &str, default: bool| props.get(key).map_or(default, |v| v == "true");
-        // The switch of the row `id`, for the notify prop `key`, which is
-        // `values.0` when on.
-        let switch = |id: &'static str,
-                      label: SharedString,
-                      checked: bool,
-                      key: &'static str,
-                      values: (&'static str, &'static str)| {
-            let view = view.clone();
-            Switch::new(id!("{id}.switch"))
-                .checked(checked)
-                .aria_label(label)
-                .on_change(move |&next, _, cx| {
-                    let value = if next { values.0 } else { values.1 };
-                    view.update(cx, |this, cx| this.set_notify_prop(key, value, cx))
-                        .ok();
-                })
-        };
         const ON: (&str, &str) = ("true", "false");
         const THREADS: (&str, &str) = ("all", "mention");
-        let switch_row = |id, title: SharedString, checked, key, values| {
-            Row::new(id, title.clone()).control(switch(id, title, checked, key, values))
-        };
         let replies_row = if threads_on {
-            switch_row(
-                "preferences.desktop-threads",
-                t!("prefs-desktop-threads"),
-                user.desktop_threads == Level::All,
-                "desktop_threads",
-                THREADS,
-            )
-            .description(t!("prefs-desktop-threads-detail"))
+            let all = user.desktop_threads == Level::All;
+            Row::named("desktop-threads").notify_switch(all, "desktop_threads", THREADS, cx)
         } else {
             Row::named("replies").select_named(
                 &[
@@ -3624,26 +3596,26 @@ impl MainWindow {
                 local_row("quiet-bots", flag!(local.quiet_bots)).also(t!("prefs-quiet-bots-group")),
             )
             .row(self.test_notification_row(cx));
-        let sound_row = Row::new("preferences.desktop-sound", t!("prefs-sound"))
-            .description(t!("prefs-sound-detail"))
-            .control(
-                style::row(&theme, 3.)
-                    .child(
-                        div().w(scaled(&theme, metrics::FIELD_NARROW_WIDTH)).child(
-                            Select::new(&sound)
-                                .aria_label(t!("prefs-notification-sound"))
-                                .disabled(!user.desktop_sound),
-                        ),
-                    )
-                    .child(switch(
-                        "preferences.desktop-sound",
-                        t!("prefs-sound"),
-                        user.desktop_sound,
-                        "desktop_sound",
-                        ON,
-                    )),
+        let sound_select = |state: &Entity<SelectState>, label: SharedString| {
+            div().w(scaled(&theme, metrics::FIELD_NARROW_WIDTH)).child(
+                Select::new(state)
+                    .aria_label(label)
+                    .disabled(!user.desktop_sound),
             )
-            .account();
+        };
+        let sound_switch = Row::new("preferences.desktop-sound", t!("prefs-sound"))
+            .description(t!("prefs-sound-detail"))
+            .account()
+            .notify_switch(user.desktop_sound, "desktop_sound", ON, cx);
+        let sound_row = Row {
+            control: Some(
+                style::row(&theme, 3.)
+                    .child(sound_select(&sound, t!("prefs-notification-sound")))
+                    .children(sound_switch.control)
+                    .into_any_element(),
+            ),
+            ..sound_switch
+        };
         // Only where the system's notification rules still decide
         // (matty_notify::MATTERMOST_SOUNDS): not in the browser, which plays
         // its own chimes, nor on Windows.
@@ -3673,39 +3645,21 @@ impl MainWindow {
         } else {
             t!("prefs-first-name-named", name = first_name)
         };
+        const FOLLOW: &str = "channel_mention_auto_follow_threads";
+        let follow = on(FOLLOW, true);
         let mut mentions = Group::new("preferences.mentions", t!("prefs-words-people"))
             .synced()
             .row(self.keyword_row(KeywordList::Mention, &props, cx))
             .row(
-                switch_row(
-                    "preferences.first-name",
-                    first_name_title,
-                    on("first_name", false),
-                    "first_name",
-                    ON,
-                )
-                .description(t!("prefs-first-name-detail")),
+                Row::new("preferences.first-name", first_name_title)
+                    .description(t!("prefs-first-name-detail"))
+                    .notify_switch(on("first_name", false), "first_name", ON, cx),
             )
+            .row(Row::named("channel-wide").notify_switch(on("channel", true), "channel", ON, cx))
             .row(
-                switch_row(
-                    "preferences.channel-wide",
-                    t!("prefs-channel-wide"),
-                    on("channel", true),
-                    "channel",
-                    ON,
-                )
-                .description(t!("prefs-channel-wide-detail")),
-            )
-            .row(
-                switch_row(
-                    "preferences.channel-wide-follow",
-                    t!("prefs-channel-wide-follow"),
-                    on("channel_mention_auto_follow_threads", true),
-                    "channel_mention_auto_follow_threads",
-                    ON,
-                )
-                .description(t!("prefs-channel-wide-follow-detail"))
-                .rare(!on("channel_mention_auto_follow_threads", true)),
+                Row::named("channel-wide-follow")
+                    .notify_switch(follow, FOLLOW, ON, cx)
+                    .rare(!follow),
             );
         if self.highlight_keys {
             let list = KeywordList::Highlight;
@@ -3738,13 +3692,6 @@ impl MainWindow {
             window,
             cx,
         );
-        let sound_select = |state: &Entity<SelectState>, label: SharedString| {
-            div().w(scaled(&theme, metrics::FIELD_NARROW_WIDTH)).child(
-                Select::new(state)
-                    .aria_label(label)
-                    .disabled(!user.desktop_sound),
-            )
-        };
         let mut sounds = Group::new("preferences.sounds", t!("prefs-how-notified"))
             .note(t!("prefs-this-computer"))
             .row(sound_row)
@@ -3824,14 +3771,7 @@ impl MainWindow {
                 .row(
                     Row::new("preferences.auto-reply", t!("prefs-auto-reply-label"))
                         .description(t!("prefs-auto-reply-detail"))
-                        .control(
-                            Switch::new("preferences.auto-reply.switch")
-                                .checked(active)
-                                .aria_label(t!("prefs-auto-reply-label"))
-                                .on_change(cx.listener(move |this, &next, _, cx| {
-                                    this.set_auto_reply(next, cx)
-                                })),
-                        )
+                        .switch(active, Self::set_auto_reply, cx)
                         .also(t!("prefs-auto-reply"))
                         .account(),
                 )
@@ -3854,8 +3794,9 @@ impl MainWindow {
         let mut away_rare = Vec::new();
         let threads_row = |id: &'static str, label, prop: &'static str| {
             let all = props.get(prop).is_none_or(|v| v == "all");
-            switch_row(id, label, all, prop, THREADS)
+            Row::new(id, label)
                 .description(t!("prefs-desktop-threads-detail"))
+                .notify_switch(all, prop, THREADS, cx)
                 .rare(!all)
         };
         if features.push_notifications {
@@ -3890,15 +3831,10 @@ impl MainWindow {
         }
         if features.email_notifications {
             away = away.row(
-                switch_row(
-                    "preferences.email",
-                    t!("prefs-email-label"),
-                    on("email", true),
-                    "email",
-                    ON,
-                )
-                .description(t!("prefs-email-detail"))
-                .also(t!("prefs-email")),
+                Row::new("preferences.email", t!("prefs-email-label"))
+                    .description(t!("prefs-email-detail"))
+                    .notify_switch(on("email", true), "email", ON, cx)
+                    .also(t!("prefs-email")),
             );
             if threads_on && on("email", true) {
                 let id = "preferences.email-threads";
@@ -4016,22 +3952,17 @@ impl MainWindow {
         let now = clock::now();
         let on = dnd::is_on(dnd, account.dnd_end, &now);
         let detail = dnd::preferences_detail(dnd, account.dnd_end, &now, ClockFormat::current(cx));
-        let (view, account) = (cx.entity().downgrade(), self.account.clone());
         Row::new("preferences.dnd", t!("prefs-dnd"))
             .description(detail)
-            .control(
-                Switch::new("preferences.dnd.switch")
-                    .checked(on)
-                    .aria_label(t!("prefs-dnd"))
-                    .on_change(move |&next, _, cx| {
-                        let presence = if next {
-                            Presence::Dnd
-                        } else {
-                            Presence::Online
-                        };
-                        account.update(cx, |account, cx| account.set_presence(presence, None, cx));
-                        view.update(cx, |_, cx| cx.notify()).ok();
-                    }),
+            .switch(
+                on,
+                |this, on, cx| {
+                    let presence = if on { Presence::Dnd } else { Presence::Online };
+                    (this.account)
+                        .update(cx, |account, cx| account.set_presence(presence, None, cx));
+                    cx.notify();
+                },
+                cx,
             )
     }
 
@@ -4043,37 +3974,17 @@ impl MainWindow {
         props: &HashMap<String, String>,
         cx: &mut Context<Self>,
     ) -> Row {
-        let theme = UiTheme::read(cx).clone();
         let keywords = matty_notify::mention::keywords(&self.username(cx), props, list);
-        let (id, label, description, input) = match list {
-            KeywordList::Mention => (
-                "preferences.keywords",
-                t!("prefs-keywords"),
-                t!("prefs-keywords-detail"),
-                &self.keywords,
-            ),
-            KeywordList::Highlight => (
-                "preferences.highlight-keywords",
-                t!("prefs-highlight-keywords"),
-                t!("prefs-highlight-keywords-detail"),
-                &self.highlight_keywords,
-            ),
+        let (row, input) = match list {
+            KeywordList::Mention => (Row::named("keywords"), &self.keywords),
+            KeywordList::Highlight => (Row::named("highlight-keywords"), &self.highlight_keywords),
         };
         let view = cx.entity().downgrade();
-        Row::new(id, label.clone())
-            .description(description)
-            .stacked()
-            .control(keyword_editor(
-                id,
-                label,
-                input,
-                keywords,
-                move |keyword, cx| {
-                    view.update(cx, |this, cx| this.remove_keyword(list, keyword, cx))
-                        .ok();
-                },
-                &theme,
-            ))
+        let remove = move |keyword: &str, cx: &mut App| {
+            view.update(cx, |this, cx| this.remove_keyword(list, keyword, cx))
+                .ok();
+        };
+        row.words(input, keywords, remove, cx)
     }
 
     fn advanced(&self, selects: &PageSelects, cx: &mut Context<Self>) -> Vec<Group> {
@@ -4727,7 +4638,7 @@ fn collected(row: Row, tags: Vec<Div>, none: SharedString, detail: SharedString,
 /// A keyword list as removable tags, then the field that adds more, in
 /// one wrapping line (#192). Each tag's remove button calls `on_remove`.
 fn keyword_editor(
-    id: &'static str,
+    id: &str,
     label: SharedString,
     input: &Entity<InputState>,
     keywords: Vec<String>,
