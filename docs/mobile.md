@@ -352,9 +352,11 @@ says what is in it. Look before and after adding a package or a file.
 ## Checks
 
 `Check` runs the Rust side's lints with every other crate's. On a pull request
-that touches the app or its bridge, the `Mobile` workflow runs `scripts/mobile
+that touches anything the app is built from, which includes the sync engine and
+the other crates under the bridge, its `phone` job runs `scripts/mobile
 check`: the generated code is up to date, formatting, sizes and `flutter
-analyze`. Beside it, `scripts/mobile test` runs the app's tests.
+analyze`. Beside it, `scripts/mobile test` runs the app's tests. Both have to
+pass before the pull request can merge.
 
 It also checks that `android/app/gradle.lockfile` lists what the Android app's
 release holds. After adding or updating a plugin, or anything in
@@ -371,7 +373,7 @@ test/reading_test.dart` runs one file. The Rust side's tests are in
 server in `MATTY_TEST_SERVER`. Rules shared with the desktop are in
 `matty-model` and tested there.
 
-After a merge the same workflow builds both apps, each on a machine of its own:
+After a merge the `Mobile` workflow runs them again and builds both apps, each on a machine of its own:
 `scripts/mobile build android` on Linux and `scripts/mobile build iphone` on a
 Mac. Run the same commands to see on your computer what CI sees. They make
 debug builds, the iPhone's for the simulator: that compiles all the code and
