@@ -15,6 +15,7 @@
 [DesktopSignIn | Sign in | One 400px card under the wordmark, never a wizard. The server first, then whatever that server offers.]
 signin-server | Connect to a server | login-server
 signin-add | Add another server | add-server
+signin-plain | A server without https | login-plain
 signin-secret | Asking for the authentication secret | login-secret
 signin-version | Server too old | login-version
 signin-methods | Password and providers | login

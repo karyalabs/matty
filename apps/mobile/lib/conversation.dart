@@ -954,12 +954,8 @@ class _ConversationState extends State<Conversation> with ForAccount {
     }
   }
 
-  void _openDetails() => Navigator.push(
-    context,
-    MaterialPageRoute<void>(
-      builder: (_) => ChannelDetails(Core.read(context).latest(widget.channel)),
-    ),
-  );
+  void _openDetails() =>
+      openScreen(context, ChannelDetails(Core.read(context).latest(widget.channel)));
 
   @override
   Widget build(BuildContext context) {
