@@ -721,6 +721,35 @@ class _ConversationState extends State<Conversation> with ForAccount {
     return true;
   }
 
+  /// What holding Send offers in a thread.
+  Future<void> _sendOtherwise(String text) {
+    final canSchedule = _core.me?.canSchedule ?? false;
+    final toChannel = text.trim().isNotEmpty;
+    if (canSchedule && !toChannel) return _sendLater(text);
+    return showActions(context, 'Send reply', [
+      if (canSchedule) (LucideIcons.clock, 'Send later', () => unawaited(_sendLater(text))),
+      if (toChannel)
+        (LucideIcons.cornerLeftUp, 'Send to the channel too', () => unawaited(_sendToBoth(text))),
+    ]);
+  }
+
+  /// Sends a reply, and its words as a message in the channel. Its files stay
+  /// in the thread, as on the desktop.
+  Future<void> _sendToBoth(String text) async {
+    final settled = await _agreed(_questions(text), text);
+    if (settled == null || !mayGo('Send it again.') || !mounted || !_send(settled)) return;
+    rust.sendMessage(
+      account: account,
+      channelId: widget.channel.id,
+      rootId: '',
+      message: settled,
+      fileIds: const [],
+      burn: false,
+    );
+    _composer.currentState?.clear(text.trim());
+    say(context, 'Sent to the channel too.');
+  }
+
   Future<void> _sendLater(String text) async {
     // As on the desktop, only what goes to the channel itself can repeat, and
     // then without its files.
@@ -1273,11 +1302,12 @@ class _ConversationState extends State<Conversation> with ForAccount {
                 busy: _commands.running || _scheduling,
                 problem: _commands.problem,
                 // What is sent later cannot be deleted once it is read.
-                onSendLater:
-                    (core.me?.canSchedule ?? false) &&
-                        (_isThread || !core.burning.contains(channel.id))
+                onSendLater: _isThread
+                    ? _sendOtherwise
+                    : (core.me?.canSchedule ?? false) && !core.burning.contains(channel.id)
                     ? _sendLater
                     : null,
+                laterLabel: _isThread ? 'More ways to send' : 'Send later',
                 onSend: (text) => mayGo('Send it again.') && _commands.send(context, text, _post),
               ),
         ],
@@ -1628,6 +1658,9 @@ class const Composer({
   /// it. Null where it cannot.
   final ValueChanged<String>? onSendLater,
 
+  /// What holding Send does, for a screen reader.
+  final String laterLabel = 'Send later',
+
   /// How it is marked, above it.
   final Widget? tag,
 
@@ -1661,13 +1694,14 @@ class const _SendButton({
   required final bool busy,
   required final VoidCallback? onSend,
   required final VoidCallback? onLater,
+  required final String laterLabel,
 }) extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = ColorScheme.of(context);
     return MergeSemantics(
       child: Semantics(
-        customSemanticsActions: {const CustomSemanticsAction(label: 'Send later'): ?onLater},
+        customSemanticsActions: {CustomSemanticsAction(label: laterLabel): ?onLater},
         // Its words show when it is held, unless that does something.
         child: TooltipTheme(
           data: TooltipThemeData(triggerMode: onLater == null ? null : .manual),
@@ -2009,6 +2043,7 @@ class _ComposerState extends State<Composer> {
                       onLater: ready && widget.onSendLater != null && !isCommand(text: value.text)
                           ? () => widget.onSendLater!(value.text)
                           : null,
+                      laterLabel: widget.laterLabel,
                     );
                   },
                 ),

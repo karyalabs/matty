@@ -103,6 +103,31 @@ void main() {
     await stop(tester);
   });
 
+  testWidgets('a reply goes to the channel too', (tester) async {
+    await begin(tester);
+    await enter(tester, 'Town Square');
+    await tester.tap(find.text('Town Square'));
+    await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
+    await tester.longPress(find.byType(Message).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Reply in thread'));
+    await waitFor(tester, () => shows('Thread'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField).last, 'Out on Friday');
+    await tester.pump();
+    await tester.longPress(find.byTooltip('Send').last);
+    await tester.pumpAndSettle();
+    await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+    await tester.tap(find.text('Send to the channel too'));
+    await waitFor(tester, () => server.placesOf('Out on Friday').length == 2);
+    expect(server.placesOf('Out on Friday'), [isNotEmpty, isEmpty]);
+    await tester.pumpAndSettle();
+    expect(shows('Sent to the channel too.'), isTrue);
+    expect(tester.widget<TextField>(find.byType(TextField).last).controller!.text, isEmpty);
+    await stop(tester);
+  });
+
   testWidgets('a message is tried again, edited and deleted', (tester) async {
     await begin(tester);
     await enter(tester, 'Town Square');

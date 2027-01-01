@@ -611,6 +611,12 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   /// The id of the message that came last.
   String get last => _posts.last['id']! as String;
 
+  /// What each message saying [text] answers, empty for one in the channel.
+  List<Object?> placesOf(String text) => [
+    for (final post in _posts)
+      if (post['message'] == text) post['root_id'],
+  ];
+
   /// What a message says.
   String message(String id) => _posts.firstWhere((post) => post['id'] == id)['message']! as String;
 
