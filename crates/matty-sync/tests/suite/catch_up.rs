@@ -10,6 +10,7 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use matty_api::Client;
 use matty_api::models::Post;
+use matty_api::ws::ConnectionState;
 use matty_store::{Store, posts};
 use matty_sync::{ChangeSet, Command, Connection, SyncHandle};
 use serde_json::{Value, json};
@@ -293,9 +294,17 @@ impl Town {
     async fn launch(&self, open: &[&str]) -> (SyncHandle, Changes) {
         let sync = self.start(open);
         let changes = sync.subscribe();
-        wait_for!(changes, ChangeSet::Connection(Connection::Resynced));
-        let up = async || self.sockets.load(Ordering::Relaxed) > 0;
-        assert!(until(up).await, "the socket did not connect");
+        // Both, in either order. That the server took the socket is not enough: a
+        // reconnect asked for before Matty knows it is up starts the first
+        // connection over, and that one catches up with less.
+        let (mut resynced, mut connected) = (false, false);
+        while !(resynced && connected) {
+            match wait_for!(changes, ChangeSet::Connection(connection) => connection) {
+                Connection::Resynced => resynced = true,
+                Connection::Socket(ConnectionState::Connected { .. }) => connected = true,
+                _ => {}
+            }
+        }
         (sync, changes)
     }
 
