@@ -1625,7 +1625,7 @@ class _NotLoadedState extends State<_NotLoaded> {
     if (!online) return const EmptyNote('This shows here once you reconnect.');
     return Container(
       width: .infinity,
-      padding: const .symmetric(horizontal: 16, vertical: 20),
+      padding: const .all(16),
       alignment: .topCenter,
       child: TextButton(
         onPressed: widget.again,
