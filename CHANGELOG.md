@@ -25,6 +25,7 @@ Fixed, Removed.
 ### Fixed
 
 - On Linux, when Matty can't open its window, which usually means that the graphics driver is missing, it now says so and names the package to install. It ended without a word. Started without a desktop, as over `ssh`, it says that too and ends.
+- Damage in the middle of the cache file, as after a power cut or on a failing disk, no longer keeps some channels from loading at every start. Matty notices it, and at the next start begins a new cache with your unsent messages and drafts.
 - Enter closes the welcome that shows after the first sign-in, and Ctrl+K or Cmd+K, which it tells you about, goes on from it. Before, the welcome stayed over the channel you picked.
 - A page copied from the browser works as the server address, such as the `/login` page you get when you are signed out. Matty said that it was not a Mattermost server.
 - A message, reply or edit that was sent at the moment the connection dropped could stay missing. It now comes when the connection is back.
@@ -37,7 +38,9 @@ Fixed, Removed.
 - The AD/LDAP field on the sign-in page has the name your admin gave it, such as "Employee number".
 - When an admin changes what you may do, such as making you a team admin or a channel read-only, Matty follows at once. Before, it took a restart.
 - A message that deletes itself opens and goes on all your devices together.
-- Damage in the middle of the cache file, as after a power cut or on a failing disk, no longer keeps some channels from loading at every start. Matty notices it, and at the next start begins a new cache with your unsent messages and drafts.
+- **Recent mentions** lists the messages that mention you in all your teams, newest first. It only looked at the team you were in, and stopped after 60.
+- **Saved** holds your 1,000 newest saved messages. It stopped after 60.
+- A shortcut that opens a dialog, such as Ctrl+Shift+N, closes the command palette or the quick switcher when pressed in one. The dialog used to open behind it.
 
 ## [1.8.0] - 2027-01-01
 

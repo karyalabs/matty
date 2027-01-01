@@ -152,6 +152,7 @@ jobs:
       - run: python3 -B scripts/ci/test_touches_phone.py
       - run: python3 -B scripts/ci/test_touches_desktop.py
       - run: python3 -B scripts/ci/test_pick_mac.py
+      - run: python3 -B scripts/ci/test_budgets.py
 
   # What only the browser compiles. It links nothing: after-merge.yml builds the
   # app and measures it.

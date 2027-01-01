@@ -68,3 +68,34 @@ fn escape_closes_a_dialog_whose_focused_row_scrolled_away(cx: &mut TestAppContex
     draw(cx);
     assert!(!members.read_with(cx, |members, _| members.handle.is_open()));
 }
+
+/// A shortcut pressed in the palette or the quick switcher closes the list and
+/// opens its dialog with the keyboard in it, not out of sight behind the list.
+#[gpui_kit::test]
+fn a_list_gives_way_to_the_dialog_a_shortcut_opens(cx: &mut TestAppContext) {
+    let (view, _sender, cx) = launch(cx);
+    cx.simulate_resize(size(px(1200.), px(800.)));
+    draw(cx);
+    let create = view.read_with(cx, |this, _| this.create_channel.clone());
+    for list in ["secondary-shift-p", "secondary-k"] {
+        cx.simulate_keystrokes(list);
+        draw(cx);
+        cx.simulate_keystrokes("secondary-shift-n");
+        draw(cx);
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        assert!(create.read_with(cx, |create, _| create.handle.is_open()));
+        cx.simulate_input("plans");
+        draw(cx);
+        let name = create.read_with(cx, |create, cx| create.typed_name(cx));
+        assert_eq!(name, "plans", "{list}");
+        // One Escape closes the dialog and leaves no list behind it.
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        assert!(!view.read_with(cx, |this, cx| this.dialog_open(cx)));
+        cx.simulate_keystrokes("secondary-shift-n");
+        draw(cx);
+        assert!(create.read_with(cx, |create, _| create.handle.is_open()));
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+    }
+}
