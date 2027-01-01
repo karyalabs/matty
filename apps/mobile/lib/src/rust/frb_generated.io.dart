@@ -725,6 +725,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<Suggestion> dco_decode_list_suggestion(dynamic raw);
 
   @protected
+  List<Task> dco_decode_list_task(dynamic raw);
+
+  @protected
   List<TeamTab> dco_decode_list_team_tab(dynamic raw);
 
   @protected
@@ -1071,6 +1074,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SuggestionMark dco_decode_suggestion_mark(dynamic raw);
+
+  @protected
+  Task dco_decode_task(dynamic raw);
 
   @protected
   TeamAbout dco_decode_team_about(dynamic raw);
@@ -1865,6 +1871,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<Suggestion> sse_decode_list_suggestion(SseDeserializer deserializer);
 
   @protected
+  List<Task> sse_decode_list_task(SseDeserializer deserializer);
+
+  @protected
   List<TeamTab> sse_decode_list_team_tab(SseDeserializer deserializer);
 
   @protected
@@ -2267,6 +2276,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SuggestionMark sse_decode_suggestion_mark(SseDeserializer deserializer);
+
+  @protected
+  Task sse_decode_task(SseDeserializer deserializer);
 
   @protected
   TeamAbout sse_decode_team_about(SseDeserializer deserializer);
@@ -3304,6 +3316,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_task(List<Task> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_team_tab(List<TeamTab> self, SseSerializer serializer);
 
   @protected
@@ -3800,6 +3815,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     SuggestionMark self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_task(Task self, SseSerializer serializer);
 
   @protected
   void sse_encode_team_about(TeamAbout self, SseSerializer serializer);

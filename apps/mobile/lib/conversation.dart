@@ -36,6 +36,7 @@ import 'src/rust/api/burn.dart' show burnsAfter;
 import 'src/rust/api/commands.dart' show isCommand;
 import 'src/rust/api/rows.dart';
 import 'src/rust/api/suggestions.dart' show Correction, Question, askBeforeSending;
+import 'src/rust/api/writing.dart' show withQuote;
 import 'suggestions.dart';
 import 'theme.dart';
 import 'transitions.dart';
@@ -591,6 +592,17 @@ class _ConversationState extends State<Conversation> with ForAccount {
     ];
   });
 
+  /// Whether the user may write here.
+  bool _writes = false;
+
+  /// Puts a message below what is written, as a quote to answer.
+  void _quote(PostRow post) {
+    if (_editing != null) setState(_stopEditing);
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) => _composer.currentState?.quote(post.source))
+      ..ensureVisualUpdate();
+  }
+
   /// Another box takes the place of the one there is.
   void _stopEditing() {
     _suggestions.close();
@@ -984,7 +996,7 @@ class _ConversationState extends State<Conversation> with ForAccount {
     final deleted = _isThread && _shown && posts.isEmpty;
     // Something of the server's stands in for its first message.
     final gone = _isThread && (posts.firstOrNull?.system ?? false);
-    final writes =
+    final writes = _writes =
         !archived &&
         !(about?.deactivated ?? false) &&
         !(about?.remote ?? false) &&
@@ -1385,6 +1397,7 @@ class _ConversationState extends State<Conversation> with ForAccount {
       replies,
       failed,
       post.id == _lit,
+      _writes,
       colors,
     );
     if (_rowOf[post] case (final before, final row) when before == from) return row;
@@ -1399,6 +1412,7 @@ class _ConversationState extends State<Conversation> with ForAccount {
       showsAuthor: showsAuthor,
       onOpenThread: _isThread ? null : open,
       onReply: _isThread ? null : () => open(replying: true),
+      onQuote: _writes ? () => _quote(post) : null,
       onEdit: () => _edit(post),
       onDelete: () => _delete(post),
     );
@@ -1805,6 +1819,12 @@ class _ComposerState extends State<Composer> {
     text: text,
     selection: .collapsed(offset: text.length),
   );
+
+  /// Puts [text] below what is written, as a quote.
+  void quote(String text) {
+    write(withQuote(written: _text.text, text: text));
+    _focus.requestFocus();
+  }
 
   /// Puts [text] where the cursor is, in place of what is selected.
   void insert(String text) {

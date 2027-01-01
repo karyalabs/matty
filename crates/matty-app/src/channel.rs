@@ -728,34 +728,7 @@ pub(crate) struct ChannelQuote(pub Option<(SharedString, String)>);
 
 impl gpui_kit::Global for ChannelQuote {}
 
-/// `body` as a Markdown quote to add after `existing` composer text: each
-/// line marked with `>`, apart from what was there by a blank line, with
-/// a blank line after it for the reply.
-pub(crate) fn quoted(existing: &str, body: &str) -> String {
-    let quote = body
-        .lines()
-        .map(|line| {
-            if line.is_empty() {
-                ">".to_string()
-            } else {
-                format!("> {line}")
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    format!("{}{quote}\n\n", blank_line_after(existing))
-}
-
-/// What sets text added after `existing` apart by a blank line.
-pub(crate) fn blank_line_after(existing: &str) -> &'static str {
-    if existing.trim().is_empty() || existing.ends_with("\n\n") {
-        ""
-    } else if existing.ends_with('\n') {
-        "\n"
-    } else {
-        "\n\n"
-    }
-}
+pub(crate) use matty_model::writing::{blank_line_after, quoted};
 
 /// [`editable`] under the server's limit, now.
 pub(crate) fn editable_now(post: &Post, cx: &App) -> bool {
@@ -10795,14 +10768,6 @@ mod tests {
             };
             assert_eq!(matty_markdown::to_plain(&bold).trim(), name, "{header:?}");
         }
-    }
-
-    #[test]
-    fn a_quote_marks_each_line_and_leaves_room_to_reply() {
-        assert_eq!(quoted("", "one\n\ntwo"), "> one\n>\n> two\n\n");
-        assert_eq!(quoted("see", "hi"), "\n\n> hi\n\n");
-        assert_eq!(quoted("see\n", "hi"), "\n> hi\n\n");
-        assert_eq!(quoted("> a\n\n", "hi"), "> hi\n\n");
     }
 
     #[test]

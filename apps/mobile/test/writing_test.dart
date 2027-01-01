@@ -56,6 +56,53 @@ void main() {
     await stop(tester);
   });
 
+  testWidgets('tasks are ticked in a message, and a message is quoted', (tester) async {
+    await begin(tester);
+    await enter(tester, 'Town Square');
+    await tester.tap(find.text('Town Square'));
+    await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
+
+    const list = 'Today:\n- [ ] Notes\n- [x] Tag';
+    await tester.enterText(find.byType(TextField), list);
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'));
+    await waitFor(tester, () {
+      final last = core.channels['town']!.last;
+      return last.source == list && last.canEdit;
+    });
+    final id = core.channels['town']!.last.id;
+
+    Future<void> choose(String action) async {
+      // The list is drawn from the newest up.
+      await tester.longPress(find.byType(Message).first);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text(action));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(action));
+      await tester.pumpAndSettle();
+    }
+
+    await choose('Tick tasks');
+    await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+    bool mayTap() => tester.widget<FilledButton>(find.byType(FilledButton)).enabled;
+    expect(mayTap(), isFalse);
+    await tester.tap(find.text('Notes').last);
+    await tester.pump();
+    expect(mayTap(), isTrue);
+    await tester.tap(find.text('Save'));
+    await waitFor(tester, () => server.message(id) == 'Today:\n- [x] Notes\n- [x] Tag');
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), 'About this');
+    await tester.pump();
+    await choose('Quote');
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      'About this\n\n> Today:\n> - [x] Notes\n> - [x] Tag\n\n',
+    );
+    await stop(tester);
+  });
+
   testWidgets('a message is tried again, edited and deleted', (tester) async {
     await begin(tester);
     await enter(tester, 'Town Square');
