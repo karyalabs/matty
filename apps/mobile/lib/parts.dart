@@ -1623,16 +1623,22 @@ class _NotLoadedState extends State<_NotLoaded> {
     }
     _online = online;
     if (!online) return const EmptyNote('This shows here once you reconnect.');
-    return Container(
-      width: .infinity,
-      padding: const .all(16),
-      alignment: .topCenter,
-      child: TextButton(
-        onPressed: widget.again,
-        child: const Text('This could not be loaded. Try again', textAlign: .center),
-      ),
-    );
+    return LoadAgain(widget.again);
   }
+}
+
+/// Says that something could not be loaded, and loads it [again] at a touch.
+class const LoadAgain(final VoidCallback again, {super.key}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => Container(
+    width: .infinity,
+    padding: const .all(16),
+    alignment: .topCenter,
+    child: TextButton(
+      onPressed: again,
+      child: const Text('This could not be loaded. Try again', textAlign: .center),
+    ),
+  );
 }
 
 /// A form that closes once the server has what it sent.

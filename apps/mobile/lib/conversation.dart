@@ -1008,6 +1008,14 @@ class _ConversationState extends State<Conversation> with ForAccount {
     }
   }
 
+  void _loadAgain() {
+    final id = _isThread ? widget.rootId : widget.channel.id;
+    _core.notLoaded.remove(id);
+    _core.look();
+    // Not opened once more, which would take the line over the first new message away.
+    unawaited(_isThread ? rust.openThread(rootId: id) : rust.watchChannel(channelId: id));
+  }
+
   void _openDetails() =>
       openScreen(context, ChannelDetails(Core.read(context).latest(widget.channel)));
 
@@ -1128,12 +1136,12 @@ class _ConversationState extends State<Conversation> with ForAccount {
                               ? const EmptyNote('This thread was deleted.')
                               : _posts == null || _awaitsReplies && _lacksReplies(posts)
                               ? core.notLoaded.contains(_isThread ? widget.rootId : channel.id)
-                                    ? EmptyNote(
-                                        // It asks again by itself then.
-                                        core.online
-                                            ? 'This could not be loaded. Go back and try again.'
-                                            : 'Messages show here once you reconnect.',
-                                      )
+                                    ? core.online
+                                          ? LoadAgain(_loadAgain)
+                                          // It asks again by itself then.
+                                          : const EmptyNote(
+                                              'Messages show here once you reconnect.',
+                                            )
                                     : const Waiting()
                               : posts.isEmpty
                               ? _nothingYet(channel)
