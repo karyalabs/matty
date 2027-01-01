@@ -23,6 +23,7 @@ const COUNTED: usize = 64;
 
 /// A post that an event brought.
 struct Arrived {
+    id: String,
     at: Instant,
     create_at: i64,
     is_root: bool,
@@ -73,22 +74,28 @@ impl Totals {
             })
     }
 
-    /// An event brought a post that counts. Whether the count already has it,
-    /// from an answer.
-    pub(crate) fn arrived(&mut self, channel_id: &str, create_at: i64, is_root: bool) -> bool {
+    /// An event, or the answer to a send, brought a post that counts. Whether
+    /// the count already has it, from an answer.
+    pub(crate) fn arrived(&mut self, post: &Post) -> bool {
         if self
             .answered
-            .get(channel_id)
-            .is_some_and(|(last, at)| create_at <= *last && at.elapsed() < LATE)
+            .get(&post.channel_id)
+            .is_some_and(|(last, at)| post.create_at <= *last && at.elapsed() < LATE)
         {
             return true;
         }
-        let posts = self.arrived.entry(channel_id.to_owned()).or_default();
+        let posts = self.arrived.entry(post.channel_id.clone()).or_default();
         posts.retain(|post| post.at.elapsed() < CROSSING);
+        // It came before its channel was cached, so nothing stored it, and
+        // the channel's answer was completed with it since.
+        if posts.iter().any(|known| known.id == post.id) {
+            return true;
+        }
         posts.push(Arrived {
+            id: post.id.clone(),
             at: Instant::now(),
-            create_at,
-            is_root,
+            create_at: post.create_at,
+            is_root: post.root_id.is_empty(),
         });
         false
     }
