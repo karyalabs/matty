@@ -37,6 +37,15 @@ class Budgets(unittest.TestCase):
         # Another way to print results must be noticed, not taken for zero of zero.
         self.assertEqual(len(self.over({"tests": 50}, runs(9), lambda _: "50 tests run: 50 passed")), 1)
 
+    def test_a_branch_that_tries_something(self):
+        def of(*passed):
+            return lambda job: log(passed[job])(job)
+
+        self.assertEqual(len(self.over({"tests": 50}, runs(9, 9, 9), of(10, 50, 50))), 1, "after a merge")
+        for passed, wrong in (((10, 50, 50), 0), ((10, 10, 50), 1), ((50, 10, 10), 1), ((10,), 1), ((10, 50), 1)):
+            over = budgets.compare("a", {"tests": 50}, runs(*[9] * len(passed)), of(*passed), 3)[0]
+            self.assertEqual(len(over), wrong, passed)
+
     def test_a_job_that_is_gone(self):
         self.assertEqual(len(self.over({"seconds": 9}, [])), 1)
         self.assertEqual(self.over({"seconds": 9, "sometimes": True}, []), [])

@@ -398,6 +398,8 @@ mod app_badge;
 mod background;
 pub(crate) use background::start_early;
 #[cfg(test)]
+mod cache_limit_tests;
+#[cfg(test)]
 mod dialog_focus_tests;
 mod drafts;
 mod font_menus;

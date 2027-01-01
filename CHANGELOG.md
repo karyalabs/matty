@@ -15,6 +15,7 @@ Fixed, Removed.
 - In Channel info and the command palette, people who may edit a channel can hide its join and leave messages for everyone (needs Mattermost 12), and choose a default category: the place in the sidebar where people who join find the channel. "Create channel" asks for a default category too.
 - When a plugin of the server blocks a file you send or download, Matty says why in the plugin's own words. Other short notices from plugins show too (needs Mattermost 11.5).
 - The channel switcher also lists the team's public channels you are not in. Enter joins and opens them.
+- Select words in a message and a **Quote** button comes up beside them. It puts them as a quote in the box below, as in Mattermost.
 
 ### Changed
 
@@ -56,6 +57,7 @@ Fixed, Removed.
 - Text copied from a web page or a document keeps its links, lists, tables, bold and code when you paste it into a message, written as Markdown, as in Mattermost. **Ctrl+Shift+V** (**Cmd+Shift+V** on a Mac) still pastes the words alone.
 - A message from a webhook that chose an emoji as its picture shows that emoji. It showed a plain webhook sign.
 - The quick switcher no longer lists a channel you have just read as unread.
+- **@channel**, **@all** and **@here** from someone who may not use them no longer notify or highlight, as in Mattermost.
 
 ## [1.8.0] - 2027-01-01
 

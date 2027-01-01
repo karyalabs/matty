@@ -21,6 +21,7 @@ use matty_api::models::{
     Preference, ScheduledPost, User,
 };
 use matty_api::{AccessToken, ApiError, Client, ProbeError, ServerCapabilities, SignedIn};
+use matty_model::mentions;
 use matty_model::messages::{patched, permalink};
 use matty_model::notices;
 use matty_model::presence::OFFLINE_AFTER;
@@ -839,11 +840,13 @@ impl Arrival {
         if files > 0 && notices::preview(&post.message, 0).is_empty() {
             event.preview = t!("notice-sent-files", count = files).to_string();
         }
+        let mut channel = ChannelPrefs::from_props(&arrived.channel_props);
+        channel.ignore_channel_mentions |= mentions::wide_off(post);
         Self {
             me: me.to_owned(),
             event,
             user: user.clone(),
-            channel: ChannelPrefs::from_props(&arrived.channel_props),
+            channel,
             collapsed_threads: arrived.collapsed_threads,
             persistent: post
                 .metadata
@@ -2340,6 +2343,12 @@ impl Live {
     /// until the roles are known the server decides. While a channel opens,
     /// sync hasn't sent it or the user's membership yet: the system roles
     /// alone don't grant posting, so it would show as read-only.
+    /// Whether `@channel` and the like are only words in what the user
+    /// writes in `channel_id`, as far as Matty knows.
+    pub fn wide_mentions_off(&self, channel_id: &str) -> bool {
+        self.is_open(channel_id) && self.rights().no_channel_mentions
+    }
+
     fn rights(&self) -> ChannelRights {
         let public = match self.view.open.as_ref().map(|row| &row.kind) {
             Some(ChannelKind::Public) => true,
@@ -9444,6 +9453,8 @@ pub(crate) mod tests {
         assert!(live.details(0).rights.read_only);
         assert!(live.details(0).rights.no_reactions);
         assert!(live.details(0).rights.no_channel_mentions);
+        assert!(live.wide_mentions_off("c1"));
+        assert!(!live.wide_mentions_off("c2"));
         assert_eq!(
             live.closed_note("c1").as_deref(),
             Some("This channel is read-only. Only members with permission can post here.")
@@ -9937,6 +9948,23 @@ pub(crate) mod tests {
         assert!(arrival.raised(true, false).decide(app.clone()).is_none());
         let shown = arrival.raised(true, true).decide(app);
         assert!(shown.is_some_and(|shown| shown.body.contains("On call: Ada")));
+    }
+
+    #[test]
+    fn a_wide_mention_its_writer_may_not_use_notifies_nobody() {
+        let on = HashMap::from([("channel".to_owned(), "true".to_owned())]);
+        let user = matty_notify::UserPrefs::from_props("me", "", &on);
+        let notifies = |props: &str| {
+            let post = ServerPost {
+                props: serde_json::from_str(props).unwrap(),
+                ..written("p1", "c1", "bob", "@channel lunch is here")
+            };
+            Arrival::new(&arrived(post, "Ops"), "me", &user)
+                .decide(matty_notify::AppState::default())
+                .is_some()
+        };
+        assert!(notifies("{}"));
+        assert!(!notifies(r#"{"mentionHighlightDisabled":true}"#));
     }
 
     #[test]
