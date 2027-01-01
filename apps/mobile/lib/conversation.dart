@@ -560,6 +560,8 @@ class _ConversationState extends State<Conversation> with ForAccount {
   int? _heard;
   String? _toSay;
   Timer? _saying;
+  final _said = ValueNotifier('');
+  Timer? _silence;
 
   /// Has a screen reader say a new message by someone else. Of many at once it
   /// says the last.
@@ -572,7 +574,7 @@ class _ConversationState extends State<Conversation> with ForAccount {
     if (heard == null) _heard = posts.lastOrNull?.createdAt ?? 0;
     if (heard == null || post == null || post.createdAt <= heard) return;
     _heard = post.createdAt;
-    if (!onScreen || !MediaQuery.supportsAnnounceOf(context)) return;
+    if (!onScreen) return;
     final words = wordsOf(post.blocks);
     _toSay = switch (post.hidden) {
       final why? => hiddenWords(why),
@@ -582,10 +584,18 @@ class _ConversationState extends State<Conversation> with ForAccount {
     if (_saying?.isActive ?? false) return;
     final view = View.of(context);
     final direction = Directionality.of(context);
-    _saying = Timer(
-      const Duration(seconds: 1),
-      () => SemanticsService.sendAnnouncement(view, _toSay!, direction),
-    );
+    // Android has no such thing, and reads what changes in a live region instead.
+    final announces = MediaQuery.supportsAnnounceOf(context);
+    _saying = Timer(const Duration(seconds: 1), () {
+      if (announces) {
+        unawaited(SemanticsService.sendAnnouncement(view, _toSay!, direction));
+        return;
+      }
+      _said.value = _toSay!;
+      // It is in the list as well, so nobody should find it here afterwards.
+      _silence?.cancel();
+      _silence = Timer(const Duration(seconds: 4), () => _said.value = '');
+    });
   }
 
   /// The ids of the files that go with [post].
@@ -815,6 +825,8 @@ class _ConversationState extends State<Conversation> with ForAccount {
     _failures.cancel();
     _pageFailures.cancel();
     _saying?.cancel();
+    _silence?.cancel();
+    _said.dispose();
     _commands.dispose();
     _suggestions.dispose();
     if (_editing case final post?) _core.endEdit(widget.channel.id, post.id);
@@ -1117,6 +1129,20 @@ class _ConversationState extends State<Conversation> with ForAccount {
       body: Stack(
         fit: .expand,
         children: [
+          // First, or it would be over the messages.
+          Align(
+            alignment: .topStart,
+            child: ValueListenableBuilder(
+              valueListenable: _said,
+              builder: (context, said, _) => Semantics(
+                container: true,
+                liveRegion: true,
+                label: said,
+                // Off the scale: nothing is drawn, and an empty box is not read.
+                child: const SizedBox.square(dimension: 1),
+              ),
+            ),
+          ),
           Column(
             children: [
               if (_banner case final banner?) BannerLine(banner),

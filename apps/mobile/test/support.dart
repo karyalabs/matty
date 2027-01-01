@@ -87,6 +87,14 @@ void onPhone(WidgetTester tester) {
   addTearDown(tester.view.reset);
 }
 
+/// Text as it is drawn. `find.text` goes by what a screen reader has, which is
+/// not there for the words beside a link: the message has them.
+Finder written(String text) => find.byWidgetPredicate(
+  (widget) =>
+      widget is RichText && widget.text.toPlainText(includeSemanticsLabels: false).contains(text),
+  description: 'text with "$text"',
+);
+
 /// The smallest phone, with the largest text an iPhone has. What does not fit throws.
 void onSmallPhone(WidgetTester tester) {
   tester.view
