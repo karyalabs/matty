@@ -22,6 +22,7 @@ Fixed, Removed.
 - After Matty starts, new messages in the open channel show sooner, most of all on a slow connection.
 - Unread channels you never opened on this device open with their messages in them: Matty fetches them in the background after it starts, and the channel your pointer rests on, or that is picked in the quick switcher, too.
 - Web: the channel you were in shows its messages sooner when you open Matty. For people in more than one team, the sidebar is complete sooner too, in every app.
+- Hosting Matty yourself: `MATTY_SERVER` may leave out `https://`. Before, the container then restarted over and over. The guide also covers bringing in colleagues, a proxy in Docker, and a "502 Bad Gateway".
 - Screenshots, WebP pictures and GIFs in messages are ready sooner, and the desktop app does less work for each message that arrives.
 - In the message box, Page Up and Page Down move the messages without leaving what you write, Ctrl+K or Cmd+K with text selected makes it a link, and Shift+Alt+X strikes it through, as in Mattermost. With nothing selected, Ctrl+K or Cmd+K still opens the quick switcher.
 - Names are suggested for `@` and `~` after a mark too, as in `(@ada`, over several words, as in `@ada love` or `~release no`, and without accents: `@jose` finds José. Nicknames find people too, also when Matty shows other names.

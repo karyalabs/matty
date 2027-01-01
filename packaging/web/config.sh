@@ -18,17 +18,19 @@ esac
 
 server="${MATTY_SERVER:-}"
 case "$server" in
-    "" | https://* | http://*) ;;
-    *)
-        echo "MATTY_SERVER is the server's full address, such as https://chat.example.com, not '$server'" >&2
+    *[\"\'\\[:space:]]*)
+        echo "MATTY_SERVER has a quote, a space or a backslash in it: $server" >&2
         exit 1
         ;;
 esac
+# An address without https:// in front means the same, as it does in the app.
 case "$server" in
-    *[\"\\[:space:]]*)
-        echo "MATTY_SERVER has a character an address can't have: '$server'" >&2
+    "" | https://?* | http://?*) ;;
+    *://* | /*)
+        echo "MATTY_SERVER is the server's address, such as https://chat.example.com, not '$server'" >&2
         exit 1
         ;;
+    *) server="https://$server" ;;
 esac
 
 printf '{"server": "%s", "usage_count": %s}\n' "$server" "$usage_count" > /tmp/matty-config.json
