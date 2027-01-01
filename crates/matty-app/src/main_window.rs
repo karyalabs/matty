@@ -5453,9 +5453,8 @@ impl MainWindow {
             .update(cx, |sidebar, cx| sidebar.set_model(model, cx));
     }
 
-    /// Opens the New message people picker, asking sync for the team's
-    /// people first when connected.
-    fn new_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Asks sync for the team's people.
+    fn find_team_people(&self) {
         if let Some(live) = &self.live
             && let Some(team_id) = live.team()
         {
@@ -5463,6 +5462,12 @@ impl MainWindow {
                 team_id: team_id.to_string(),
             });
         }
+    }
+
+    /// Opens the New message people picker, asking sync for the team's
+    /// people first when connected.
+    fn new_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.find_team_people();
         self.new_message
             .update(cx, |view, cx| view.open(window, cx));
     }
@@ -6148,7 +6153,12 @@ impl MainWindow {
     }
 
     fn show_pinned(&mut self, cx: &mut Context<Self>) {
-        let Some(channel) = self.channel.read(cx).model().cloned() else {
+        self.show_pinned_of(&self.channel.clone(), cx);
+    }
+
+    /// Lists the pinned messages of the channel `view` shows.
+    fn show_pinned_of(&mut self, view: &Entity<ChannelView>, cx: &mut Context<Self>) {
+        let Some(channel) = view.read(cx).model().cloned() else {
             return;
         };
         let posts = in_preview(|| preview::pinned(&channel));
@@ -7726,19 +7736,13 @@ impl MainWindow {
             title: t!("mark-all-read-title"),
             detail: t!("mark-all-read-detail", shortcut = shortcut.to_string()),
             action: t!("mark-all-read-confirm"),
-            body: Some(
-                Field::from_control(
-                    "mark-all-read.quiet",
-                    Checkbox::new("mark-all-read.quiet.box")
-                        .checked(self.mark_all_quiet)
-                        .on_change(cx.listener(|this, &next, _, cx| {
-                            this.mark_all_quiet = next;
-                            cx.notify();
-                        })),
-                )
-                .label(t!("mark-all-read-quiet"))
-                .into_any_element(),
-            ),
+            body: Some(tick(
+                "mark-all-read.quiet",
+                t!("mark-all-read-quiet"),
+                self.mark_all_quiet,
+                |this| &mut this.mark_all_quiet,
+                cx,
+            )),
             ..Default::default()
         }
         .ask(&self.mark_all_dialog, window, cx, move |this, _, cx| {
@@ -7848,19 +7852,13 @@ impl MainWindow {
             detail: t!("reset-status-detail", status = online.to_string()),
             cancel: Some(t!("reset-status-keep", status = from.to_string())),
             action: t!("reset-status-confirm", status = online.to_string()),
-            body: Some(
-                Field::from_control(
-                    "reset-status.quiet",
-                    Checkbox::new("reset-status.quiet.box")
-                        .checked(self.reset_quiet)
-                        .on_change(cx.listener(|this, &next, _, cx| {
-                            this.reset_quiet = next;
-                            cx.notify();
-                        })),
-                )
-                .label(t!("reset-status-quiet"))
-                .into_any_element(),
-            ),
+            body: Some(tick(
+                "reset-status.quiet",
+                t!("reset-status-quiet"),
+                self.reset_quiet,
+                |this| &mut this.reset_quiet,
+                cx,
+            )),
             ..Default::default()
         }
         .ask(&self.reset_dialog, window, cx, move |this, _, cx| {
@@ -9500,12 +9498,7 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> LinkOutcome {
-        let team_id = teams
-            .iter()
-            .find(|(_, name)| name.eq_ignore_ascii_case(named))
-            .map(|(id, _)| id.clone())
-            .or_else(|| current.map(str::to_owned));
-        let Some(team_id) = team_id else {
+        let Some(team_id) = team_named(named, teams, current) else {
             self.push_error(t!("link-group-team"), cx);
             return LinkOutcome::Dropped("a team you are not on");
         };
@@ -9589,12 +9582,7 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> LinkOutcome {
-        let team_id = teams
-            .iter()
-            .find(|(_, name)| name.eq_ignore_ascii_case(named))
-            .map(|(id, _)| id.clone())
-            .or_else(|| current.map(str::to_owned));
-        let Some(team_id) = team_id else {
+        let Some(team_id) = team_named(named, teams, current) else {
             return LinkOutcome::Dropped("a team you are not on");
         };
         // As choosing the team in its rail: where the user last was in
@@ -9622,13 +9610,7 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(live) = &self.live
-            && let Some(team_id) = live.team()
-        {
-            live.send(Command::FindPeople {
-                team_id: team_id.to_string(),
-            });
-        }
+        self.find_team_people();
         self.group_editor
             .update(cx, |view, cx| view.open(group, people, window, cx));
     }
@@ -9947,6 +9929,36 @@ impl MainWindow {
             "flag", t!("flag-title"), flag, 96.;
         }
     }
+}
+
+/// A dialog's checkbox for the choice `field` finds.
+fn tick(
+    id: &'static str,
+    label: SharedString,
+    checked: bool,
+    field: fn(&mut MainWindow) -> &mut bool,
+    cx: &mut Context<MainWindow>,
+) -> AnyElement {
+    let change = cx.listener(move |this, &next, _, cx| {
+        *field(this) = next;
+        cx.notify();
+    });
+    let check = Checkbox::new(style::id!("{id}.box"))
+        .checked(checked)
+        .on_change(change);
+    Field::from_control(id, check)
+        .label(label)
+        .into_any_element()
+}
+
+/// The id of the team a link calls `named`, or the one on screen.
+fn team_named(named: &str, teams: &[(String, String)], current: Option<&str>) -> Option<String> {
+    let team = teams
+        .iter()
+        .find(|(_, name)| name.eq_ignore_ascii_case(named));
+    team.map(|(id, _)| id.as_str())
+        .or(current)
+        .map(str::to_owned)
 }
 
 /// What the preview shows; nothing with a server.

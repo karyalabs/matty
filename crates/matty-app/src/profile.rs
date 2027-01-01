@@ -908,62 +908,105 @@ fn buttons(
         .children(pair)
 }
 
-/// A switch about this person, with its icon and label, as the profile
-/// card's last rows.
-fn profile_switch(
-    id: SharedString,
+/// A choice about this person that the card's last rows offer as a switch.
+struct Choice {
+    /// Ends its id: `profile.{id}.{name}`.
+    name: &'static str,
     icon: LucideIcon,
     label: SharedString,
-    checked: bool,
-    on_change: impl Fn(bool, &mut App) + 'static,
-    cx: &App,
-) -> impl IntoElement {
-    let theme = UiTheme::read(cx).clone();
-    row(&theme, 2.)
-        .child(muted_icon(icon, metrics::ICON, &theme))
-        .child(div().fill_w().muted(&theme).child(label.clone()))
-        .child(
-            crate::ui::switch::Switch::new(ElementId::Name(id))
-                .checked(checked)
-                .aria_label(label)
-                .on_change(move |&next, window, cx| {
-                    on_change(next, cx);
-                    window.refresh();
-                }),
-        )
+    chosen: fn(&str, &App) -> bool,
+    choose: fn(&str, bool, &mut App),
 }
 
-/// "Notify me during Do not disturb" for this person (see
-/// [`crate::people_lists::DndAllowed`]).
-fn dnd_allow_switch(id: &SharedString, user_id: &SharedString, cx: &App) -> impl IntoElement {
-    let user_id = user_id.clone();
-    profile_switch(
-        format!("profile.{id}.dnd-allow").into(),
-        LucideIcon::BellRing,
-        t!("profile-dnd-allow"),
-        DndAllowed::has(&user_id, cx),
-        move |allow, cx| DndAllowed::set(&user_id, allow, cx),
-        cx,
-    )
+impl Choice {
+    fn row(self, id: &SharedString, user_id: &SharedString, cx: &App) -> Div {
+        let theme = UiTheme::read(cx).clone();
+        let (choose, user) = (self.choose, user_id.clone());
+        row(&theme, 2.)
+            .child(muted_icon(self.icon, metrics::ICON, &theme))
+            .child(div().fill_w().muted(&theme).child(self.label.clone()))
+            .child(
+                crate::ui::switch::Switch::new(id!("profile.{id}.{}", self.name))
+                    .checked((self.chosen)(user_id, cx))
+                    .aria_label(self.label)
+                    .on_change(move |&next, window, cx| {
+                        choose(&user, next, cx);
+                        window.refresh();
+                    }),
+            )
+    }
 }
 
-/// "Notify me about all their messages" for this person (see
-/// [`crate::people_lists::Vips`]).
-fn vip_switch(id: &SharedString, user_id: &SharedString, cx: &App) -> impl IntoElement {
-    let user_id = user_id.clone();
-    profile_switch(
-        format!("profile.{id}.vip").into(),
-        LucideIcon::Star,
-        t!("profile-vip"),
-        Vips::has(&user_id, cx),
-        move |vip, cx| {
-            if vip {
-                set_quiet(&user_id, false, cx);
-            }
-            Vips::set(&user_id, vip, cx)
-        },
-        cx,
-    )
+/// What the user can choose about the person of `profile` here.
+fn choices(profile: &UserProfile, cx: &App) -> Vec<Choice> {
+    let user_id = &profile.user_id;
+    if profile.own || user_id.is_empty() {
+        return Vec::new();
+    }
+    // Asked of someone not online now, or still waiting for them.
+    let away = profile.presence != Presence::Online || OnlineWatch::has(user_id, cx);
+    let all = [
+        (
+            Vips::editable(cx),
+            Choice {
+                name: "vip",
+                icon: LucideIcon::Star,
+                label: t!("profile-vip"),
+                chosen: Vips::has,
+                choose: set_vip,
+            },
+        ),
+        (
+            true,
+            Choice {
+                name: "quiet",
+                icon: LucideIcon::BellMinus,
+                label: t!("profile-quiet"),
+                chosen: quiet,
+                choose: set_quiet,
+            },
+        ),
+        (
+            DndAllowed::editable(cx),
+            Choice {
+                name: "dnd-allow",
+                icon: LucideIcon::BellRing,
+                label: t!("profile-dnd-allow"),
+                chosen: DndAllowed::has,
+                choose: DndAllowed::set,
+            },
+        ),
+        (
+            OnlineWatch::editable(cx) && away,
+            Choice {
+                name: "online-watch",
+                icon: LucideIcon::Eye,
+                label: t!("profile-online-watch"),
+                chosen: OnlineWatch::has,
+                choose: OnlineWatch::set,
+            },
+        ),
+        (
+            hidden_users::editable(cx),
+            Choice {
+                name: "hide",
+                icon: LucideIcon::EyeOff,
+                label: t!("profile-hide"),
+                chosen: hidden_users::hidden,
+                choose: hidden_users::set,
+            },
+        ),
+    ];
+    let offered = all.into_iter().filter(|(offered, _)| *offered);
+    offered.map(|(_, choice)| choice).collect()
+}
+
+/// Puts `user_id` on the VIP list or takes them off; a VIP isn't quieted.
+fn set_vip(user_id: &str, vip: bool, cx: &mut App) {
+    if vip {
+        set_quiet(user_id, false, cx);
+    }
+    Vips::set(user_id, vip, cx);
 }
 
 /// The user's mention lists (#1761), each a chip pressed when `username`
@@ -1106,46 +1149,6 @@ fn set_quiet(user_id: &str, on: bool, cx: &mut App) {
     });
 }
 
-/// "Don't notify me for their channel messages" (#1740).
-fn quiet_switch(id: &SharedString, user_id: &SharedString, cx: &App) -> impl IntoElement {
-    let user_id = user_id.clone();
-    profile_switch(
-        format!("profile.{id}.quiet").into(),
-        LucideIcon::BellMinus,
-        t!("profile-quiet"),
-        quiet(&user_id, cx),
-        move |on, cx| set_quiet(&user_id, on, cx),
-        cx,
-    )
-}
-
-/// "Notify me when they're online" for this person (see
-/// [`crate::people_lists::OnlineWatch`]).
-fn online_watch_switch(id: &SharedString, user_id: &SharedString, cx: &App) -> impl IntoElement {
-    let user_id = user_id.clone();
-    profile_switch(
-        format!("profile.{id}.online-watch").into(),
-        LucideIcon::Eye,
-        t!("profile-online-watch"),
-        OnlineWatch::has(&user_id, cx),
-        move |watch, cx| OnlineWatch::set(&user_id, watch, cx),
-        cx,
-    )
-}
-
-/// "Hide their messages" for this person (see [`crate::hidden_users`]).
-fn hide_switch(id: &SharedString, user_id: &SharedString, cx: &App) -> impl IntoElement {
-    let user_id = user_id.clone();
-    profile_switch(
-        format!("profile.{id}.hide").into(),
-        LucideIcon::EyeOff,
-        t!("profile-hide"),
-        hidden_users::hidden(&user_id, cx),
-        move |hide, cx| hidden_users::set(&user_id, hide, cx),
-        cx,
-    )
-}
-
 /// The user's private note about this person, or a way to add one (see
 /// [`crate::user_notes`]).
 fn note_row(
@@ -1163,39 +1166,36 @@ fn note_row(
     } else {
         t!("profile-note-add")
     };
-    let has_note = note.is_some();
-    div()
-        .flex()
-        .when(has_note, |row| row.items_start())
-        .when(!has_note, |row| row.items_center())
-        .gap(theme.space(2.))
-        .child(muted_icon(LucideIcon::StickyNote, metrics::ICON, &theme))
-        .child(
-            col(&theme, 0.5)
-                .fill_w()
-                .children(note.map(|note| {
-                    div()
-                        .whitespace_normal()
-                        .line_clamp(8)
-                        .text(style::META, theme.colors.popover_foreground, &theme)
-                        .child(note)
-                }))
-                .child(
-                    div().flex().child(
-                        Button::new(id!("profile.{id}.note"))
-                            .variant(ButtonVariant::Link)
-                            .size(ButtonSize::Sm)
-                            .h_auto()
-                            .px_0()
-                            .aria_label(label.clone())
-                            .child(label)
-                            .on_click(move |_, window, cx| {
-                                on_close(window, cx);
-                                user_notes::edit(user_id.clone(), name.clone(), window, cx)
-                            }),
-                    ),
-                ),
-        )
+    let note = note.map(|note| {
+        div()
+            .whitespace_normal()
+            .line_clamp(8)
+            .text(style::META, theme.colors.popover_foreground, &theme)
+            .child(note)
+    });
+    let edit = Button::new(id!("profile.{id}.note"))
+        .variant(ButtonVariant::Link)
+        .size(ButtonSize::Sm)
+        .h_auto()
+        .px_0()
+        .aria_label(label.clone())
+        .child(label)
+        .on_click(move |_, window, cx| {
+            on_close(window, cx);
+            user_notes::edit(user_id.clone(), name.clone(), window, cx)
+        });
+    noted(metrics::ICON, note, div().flex().child(edit), &theme)
+}
+
+/// A note of the user's own with `buttons` under it, or the buttons alone.
+pub(crate) fn noted(icon: f32, note: Option<Div>, buttons: Div, theme: &UiTheme) -> Div {
+    let row = div().flex().gap(theme.space(2.));
+    let row = match note {
+        Some(_) => row.items_start(),
+        None => row.items_center(),
+    };
+    row.child(muted_icon(LucideIcon::StickyNote, icon, theme))
+        .child(col(theme, 0.5).fill_w().children(note).child(buttons))
 }
 
 /// The popover body for `profile`.
@@ -1245,28 +1245,10 @@ pub fn profile_card(
         !profile.own && !profile.user_id.is_empty() && user_notes::offered(cx),
         |card| card.child(note_row(id, profile, close(), cx)),
     )
-    .when(
-        !profile.own && !profile.user_id.is_empty() && Vips::editable(cx),
-        |card| card.child(vip_switch(id, &profile.user_id, cx)),
-    )
-    .when(!profile.own && !profile.user_id.is_empty(), |card| {
-        card.child(quiet_switch(id, &profile.user_id, cx))
-    })
-    .when(
-        !profile.own && !profile.user_id.is_empty() && DndAllowed::editable(cx),
-        |card| card.child(dnd_allow_switch(id, &profile.user_id, cx)),
-    )
-    // Asked of someone not online now, or still waiting for them.
-    .when(
-        !profile.own
-            && !profile.user_id.is_empty()
-            && OnlineWatch::editable(cx)
-            && (profile.presence != Presence::Online || OnlineWatch::has(&profile.user_id, cx)),
-        |card| card.child(online_watch_switch(id, &profile.user_id, cx)),
-    )
-    .when(
-        !profile.own && !profile.user_id.is_empty() && hidden_users::editable(cx),
-        |card| card.child(hide_switch(id, &profile.user_id, cx)),
+    .children(
+        choices(profile, cx)
+            .into_iter()
+            .map(|choice| choice.row(id, &profile.user_id, cx)),
     )
     .when(!profile.own, |card| {
         card.children(mention_lists_row(id, &profile.username, cx))

@@ -6329,45 +6329,27 @@ impl RightPaneView {
         };
         let has_note = note.is_some();
         let name = channel.name.clone();
-        div()
-            .w_full()
+        let note = note.map(|note| {
+            div()
+                .whitespace_normal()
+                .type_style(style::META, theme)
+                .child(note)
+        });
+        let edit = link_sm("info.note", label)
+            .h_auto()
+            .px_0()
+            .on_click(move |_, window, cx| {
+                crate::user_notes::edit(key.clone().into(), name.clone(), window, cx)
+            });
+        let buttons = div()
             .flex()
-            .when(has_note, |row| row.items_start())
-            .when(!has_note, |row| row.items_center())
-            .gap(theme.space(2.))
-            .child(muted_icon(
-                LucideIcon::StickyNote,
-                metrics::ICON_SMALL,
-                theme,
-            ))
-            .child(
-                col(theme, 0.5)
-                    .fill_w()
-                    .children(note.map(|note| {
-                        div()
-                            .whitespace_normal()
-                            .type_style(style::META, theme)
-                            .child(note)
-                    }))
-                    .child(
-                        div()
-                            .flex()
-                            .gap(theme.space(3.))
-                            .child(link_sm("info.note", label).h_auto().px_0().on_click(
-                                move |_, window, cx| {
-                                    crate::user_notes::edit(
-                                        key.clone().into(),
-                                        name.clone(),
-                                        window,
-                                        cx,
-                                    )
-                                },
-                            ))
-                            .when(has_note, |row| {
-                                row.child(Self::note_on_composer_button(&channel.id, cx))
-                            }),
-                    ),
-            )
+            .gap(theme.space(3.))
+            .child(edit)
+            .when(has_note, |row| {
+                row.child(Self::note_on_composer_button(&channel.id, cx))
+            });
+        crate::profile::noted(metrics::ICON_SMALL, note, buttons, theme)
+            .w_full()
             .into_any_element()
     }
 
