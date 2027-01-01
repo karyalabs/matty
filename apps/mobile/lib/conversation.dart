@@ -113,6 +113,7 @@ Future<void> openConversation(
         (waits
                 ? posts()?.any((post) => post.firstUnread) ?? false
                 : posts() != null && !(isThread && _lacksReplies(posts()))) &&
+            _named(posts()!) &&
             known() ||
         core.notLoaded.contains(id);
     await core.until(answered, const Duration(milliseconds: 250));
@@ -226,6 +227,11 @@ void _closeOver(BuildContext context, bool replace) {
 /// Only a thread's first message is on the phone, and there is more to come.
 bool _lacksReplies(List<PostRow>? posts) =>
     posts != null && posts.length == 1 && posts.first.replies > 0;
+
+/// Whether the names of who wrote the newest [posts] are here. On a slow line
+/// those of people the phone has not met come after what they wrote.
+bool _named(List<PostRow> posts) =>
+    posts.reversed.take(16).every((post) => post.system || post.author.isNotEmpty);
 
 /// Forgets the messages here too, so that it opens next on what it has then.
 /// With another screen below that shows the same, they stay.
@@ -397,6 +403,10 @@ class _ConversationState extends State<Conversation> with ForAccount {
 
   List<PostRow>? _posts;
 
+  /// Runs while the first messages wait for the names of who wrote them, which
+  /// would move what is next to them.
+  Timer? _naming;
+
   /// The newest message at the last look.
   String? _newest;
 
@@ -428,7 +438,12 @@ class _ConversationState extends State<Conversation> with ForAccount {
     // Once another workspace opens there are none, and what is here stays until
     // this closes.
     if (!_covered && _isOpen) {
-      _posts = (_isThread ? _core.threads[id] : _core.channels[id]) ?? _posts;
+      final posts = _isThread ? _core.threads[id] : _core.channels[id];
+      if (_posts == null && posts != null && !_named(posts) && (_naming?.isActive ?? true)) {
+        _naming ??= Timer(const Duration(milliseconds: 600), _core.look);
+        return;
+      }
+      _posts = posts ?? _posts;
     }
   }
 
@@ -776,6 +791,7 @@ class _ConversationState extends State<Conversation> with ForAccount {
 
   @override
   void dispose() {
+    _naming?.cancel();
     _failures.cancel();
     _pageFailures.cancel();
     _saying?.cancel();
@@ -1098,7 +1114,7 @@ class _ConversationState extends State<Conversation> with ForAccount {
                                             ? 'This could not be loaded. Go back and try again.'
                                             : 'Messages show here once you reconnect.',
                                       )
-                                    : const Center(child: CircularProgressIndicator.adaptive())
+                                    : const Waiting()
                               : posts.isEmpty
                               ? _nothingYet(channel)
                               : center >= 0

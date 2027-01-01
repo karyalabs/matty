@@ -229,6 +229,7 @@ class _ShareScreenState extends State<ShareScreen> {
 
   /// Shares to a place on another server instead.
   Future<void> _switch() async {
+    if (_picked) return;
     final core = Core.read(context);
     final accounts = [...core.accounts.all.where((account) => !account.expired)];
     // Someone can have two accounts on one server.
@@ -259,12 +260,7 @@ class _ShareScreenState extends State<ShareScreen> {
       onPick: _pick,
       above: accounts.all.where((account) => !account.expired).length < 2
           ? null
-          : SettingRow(
-              LucideIcons.server,
-              'Server',
-              value: accounts.current?.name,
-              onTap: _picked ? null : _switch,
-            ),
+          : SettingRow(LucideIcons.server, 'Server', value: accounts.current?.name, onTap: _switch),
     );
   }
 }

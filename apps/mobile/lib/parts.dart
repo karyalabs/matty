@@ -354,7 +354,7 @@ class const Dated(final Widget title, {super.key, required final String? date})
         Expanded(child: title),
         if (date case final date?)
           ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 120),
+            constraints: const BoxConstraints(maxWidth: 140),
             child: Text(date, textAlign: .end, style: style),
           ),
       ],
@@ -389,6 +389,19 @@ class _MoreRowState extends State<MoreRow> {
           ? TextButton(onPressed: widget.onMore, child: const Text('Couldn’t load more. Try again'))
           : const CircularProgressIndicator.adaptive(),
     ),
+  );
+}
+
+/// In place of what is still on its way. It only shows once that takes a
+/// moment, or it would flash up before all that is there at once.
+class const Waiting({super.key}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => TweenAnimationBuilder(
+    tween: Tween(begin: 0.0, end: 1.0),
+    duration: const Duration(milliseconds: 500),
+    curve: const Interval(.6, 1),
+    builder: (context, shown, child) => Opacity(opacity: shown, child: child),
+    child: const Center(child: CircularProgressIndicator.adaptive()),
   );
 }
 
@@ -1571,7 +1584,7 @@ mixin Waits<T extends StatefulWidget> on Owns<T> {
 
   Widget waiting() => _gaveUp
       ? const EmptyNote('This could not be loaded. Go back and try again.')
-      : const Center(child: CircularProgressIndicator.adaptive());
+      : const Waiting();
 }
 
 /// A form that closes once the server has what it sent.
