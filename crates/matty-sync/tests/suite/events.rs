@@ -1784,3 +1784,40 @@ async fn a_loaded_post_counts_when_its_event_comes_after_a_newer_ones() {
     let (seen, store, _d) = run(vec![channel_updated(2, 5, 0), q(), r1(), r1(), q()]).await;
     assert_eq!(told(&seen, &store), ((2, 2), 2));
 }
+
+/// An event that comes again, long after its post was counted, counts
+/// nothing, whatever times the posts since then have.
+#[tokio::test]
+async fn an_event_that_comes_again_counts_nothing() {
+    let p = |id: &str, at: i64| posted(post(id, "c1", "", "u2", at), &[ME]);
+    let mut events = vec![channel_updated(2, 5, 0), p("first", 101), p("old", 100)];
+    events.extend((0..80).map(|i| p(&format!("n{i}"), 200 + i)));
+    events.push(p("back-dated", 50));
+    events.push(p("first", 101));
+    events.extend((0..80).map(|i| p(&format!("n{i}"), 200 + i)));
+    let (seen, store, _d) = run(events).await;
+    assert_eq!(told(&seen, &store), ((83, 83), 83));
+}
+
+/// Nor after Matty started again, when the server's answer is an old one.
+#[tokio::test]
+async fn an_event_from_before_the_start_counts_nothing() {
+    let p = |id: &str, at: i64| posted(post(id, "c1", "", "u2", at), &[ME]);
+    let dir = tempfile::tempdir().unwrap();
+    let path = cache(dir.path(), ME);
+    let mut seen = Vec::new();
+    for events in [vec![p("p", 20)], vec![p("q", 21), p("p", 20)]] {
+        let sync = matty_sync::spawn(Store::open(&path).unwrap()).unwrap();
+        let changes = sync.subscribe();
+        sync.send(channel_updated(2, 5, 0));
+        for event in events {
+            sync.send(event);
+        }
+        drop(sync);
+        while let Ok(change) = changes.recv().await {
+            seen.push(change);
+        }
+    }
+    let store = Store::open(&path).unwrap();
+    assert_eq!(told(&seen, &store), ((2, 2), 2));
+}
