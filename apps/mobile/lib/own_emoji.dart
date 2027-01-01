@@ -94,17 +94,11 @@ class const NewEmojiScreen({super.key}) extends StatefulWidget {
   State<NewEmojiScreen> createState() => _NewEmojiScreenState();
 }
 
-class _NewEmojiScreenState extends State<NewEmojiScreen> with ForAccount {
-  final _name = TextEditingController();
+class _NewEmojiScreenState extends State<NewEmojiScreen> with Owns, ForAccount {
+  late final _name = field();
   ({Uint8List bytes, String name})? _picture;
   String? _pictureProblem;
   bool _busy = false;
-
-  @override
-  void dispose() {
-    _name.dispose();
-    super.dispose();
-  }
 
   Future<void> _choose() async {
     // Emoji are small, and the server takes no more than 512 KB.

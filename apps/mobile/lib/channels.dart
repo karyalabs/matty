@@ -48,8 +48,7 @@ class const BrowseScreen({super.key}) extends StatefulWidget {
   State<BrowseScreen> createState() => _BrowseScreenState();
 }
 
-class _BrowseScreenState extends State<BrowseScreen> with Waits {
-  late final StreamSubscription<ChannelRow> _opened;
+class _BrowseScreenState extends State<BrowseScreen> with Owns, Waits {
   String _filter = '';
   _Browsed _shown = .all;
 
@@ -59,18 +58,12 @@ class _BrowseScreenState extends State<BrowseScreen> with Waits {
   @override
   void initState() {
     super.initState();
-    _opened = Core.read(context).opened.stream.listen((channel) {
+    hear(Core.read(context).opened.stream, (channel) {
       if (!mounted || channel.id != _joining) return;
       setState(() => _joining = null);
       rust.browseChannels();
       openConversation(context, channel);
     });
-  }
-
-  @override
-  void dispose() {
-    _opened.cancel();
-    super.dispose();
   }
 
   void _tap(OpenChannel row) {
@@ -228,11 +221,9 @@ class const CreateChannelScreen({super.key}) extends StatefulWidget {
   State<CreateChannelScreen> createState() => _CreateChannelScreenState();
 }
 
-class _CreateChannelScreenState extends State<CreateChannelScreen> with ForAccount {
-  final _name = TextEditingController();
-  final _purpose = TextEditingController();
-  late final StreamSubscription<ChannelRow> _opened;
-  late final StreamSubscription<String> _failures;
+class _CreateChannelScreenState extends State<CreateChannelScreen> with Owns, ForAccount {
+  late final _name = field();
+  late final _purpose = field();
   late final _rights = Core.read(context).rights;
   late bool _private = !_rights.createPublic;
   bool _creating = false;
@@ -241,19 +232,10 @@ class _CreateChannelScreenState extends State<CreateChannelScreen> with ForAccou
   void initState() {
     super.initState();
     final core = Core.read(context);
-    _opened = core.opened.stream.listen((channel) {
+    hear(core.opened.stream, (channel) {
       if (mounted && _creating) openConversation(context, channel, replace: true);
     });
-    _failures = core.failures.stream.listen((_) => setState(() => _creating = false));
-  }
-
-  @override
-  void dispose() {
-    _opened.cancel();
-    _failures.cancel();
-    _name.dispose();
-    _purpose.dispose();
-    super.dispose();
+    hear(core.failures.stream, (_) => setState(() => _creating = false));
   }
 
   Future<void> _create() async {
@@ -793,26 +775,16 @@ class const EditChannelScreen(final ChannelRow channel, {super.key}) extends Sta
   State<EditChannelScreen> createState() => _EditChannelScreenState();
 }
 
-class _EditChannelScreenState extends State<EditChannelScreen> with ForAccount, Saves {
-  late final _name = TextEditingController(text: widget.channel.realName);
-  late final _purpose = TextEditingController(text: widget.channel.purpose);
-  late final _header = TextEditingController(
-    text: Core.read(context).about[widget.channel.id]?.header,
-  );
+class _EditChannelScreenState extends State<EditChannelScreen> with Owns, ForAccount, Saves {
+  late final _name = field(widget.channel.realName);
+  late final _purpose = field(widget.channel.purpose);
+  late final _header = field(Core.read(context).about[widget.channel.id]?.header);
 
   bool _isSaved(MattyCore core) {
     final row = core.latest(widget.channel);
     return row.realName == _name.text.trim() &&
         row.purpose == _purpose.text.trim() &&
         (core.about[row.id]?.header ?? '') == _header.text.trim();
-  }
-
-  @override
-  void dispose() {
-    _name.dispose();
-    _purpose.dispose();
-    _header.dispose();
-    super.dispose();
   }
 
   Future<void> _save() async {
@@ -932,18 +904,12 @@ class const ConvertGroupScreen(
   State<ConvertGroupScreen> createState() => _ConvertGroupScreenState();
 }
 
-class _ConvertGroupScreenState extends State<ConvertGroupScreen> with ForAccount {
-  final _name = TextEditingController();
+class _ConvertGroupScreenState extends State<ConvertGroupScreen> with Owns, ForAccount {
+  late final _name = field();
   late String _teamId = widget.teams
       .firstWhere((team) => team.$1 == Core.read(context).teamId, orElse: () => widget.teams.first)
       .$1;
   bool _converting = false;
-
-  @override
-  void dispose() {
-    _name.dispose();
-    super.dispose();
-  }
 
   Future<void> _convert() async {
     if (_converting || _name.text.trim().isEmpty) return;
@@ -1037,7 +1003,7 @@ class const EditBannerScreen(final String channelId, final BannerSettings saved,
   State<EditBannerScreen> createState() => _EditBannerScreenState();
 }
 
-class _EditBannerScreenState extends State<EditBannerScreen> with ForAccount, Saves {
+class _EditBannerScreenState extends State<EditBannerScreen> with Owns, ForAccount, Saves {
   static const _colors = [
     ('Gray', 0xdddddd),
     ('Red', 0xd24b4e),
@@ -1047,19 +1013,13 @@ class _EditBannerScreenState extends State<EditBannerScreen> with ForAccount, Sa
     ('Blue', 0x1c58d9),
   ];
 
-  late final _text = TextEditingController(text: widget.saved.text);
+  late final _text = field(widget.saved.text);
   late bool _enabled = widget.saved.enabled;
   late int _color = widget.saved.color;
 
   bool _isSaved(MattyCore core) =>
       core.about[widget.channelId]?.bannerSettings ==
       BannerSettings(enabled: _enabled, text: _text.text.trim(), color: _color);
-
-  @override
-  void dispose() {
-    _text.dispose();
-    super.dispose();
-  }
 
   Future<void> _save() async {
     final core = Core.read(context);
@@ -1195,7 +1155,7 @@ class const MembersScreen(final ChannelRow channel, {super.key}) extends Statefu
   State<MembersScreen> createState() => _MembersScreenState();
 }
 
-class _MembersScreenState extends State<MembersScreen> with Waits {
+class _MembersScreenState extends State<MembersScreen> with Owns, Waits {
   String _filter = '';
 
   Future<void> _remove(PersonRow person) async {
@@ -1260,7 +1220,7 @@ class const AddPeopleScreen(final ChannelRow channel, {super.key}) extends State
   State<AddPeopleScreen> createState() => _AddPeopleScreenState();
 }
 
-class _AddPeopleScreenState extends State<AddPeopleScreen> with Waits, Saves {
+class _AddPeopleScreenState extends State<AddPeopleScreen> with Owns, Waits, Saves {
   final _chosen = <String>{};
   String _filter = '';
 
