@@ -51,9 +51,10 @@ prepare() {
 	# Flutter's own downloads take about 20 seconds, so they go side by side.
 	{ python3 "$root/scripts/prepare-gpui.py" &&
 		cd "$root/crates/matty-mobile" && rustup toolchain install; } &
-	local rust=$!
-	(cd "$app" && flutter pub get)
+	local rust=$! flutter=0
+	(cd "$app" && flutter pub get) || flutter=$?
 	wait "$rust"
+	return "$flutter"
 }
 
 setup() {
