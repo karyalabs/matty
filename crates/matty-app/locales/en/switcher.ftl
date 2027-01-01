@@ -26,6 +26,7 @@ switcher-group-people = Other people
 switcher-group-joinable = Channels you can join
 # Under "Other people" while the server is asked.
 switcher-looking = Looking for people…
+switcher-looking-channels = Looking for channels…
 # Why someone is listed whose names shown don't have what was typed.
 switcher-nickname = Nickname: { $name }
 switcher-group-unread = Unread
