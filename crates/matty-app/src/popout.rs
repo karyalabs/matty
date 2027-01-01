@@ -32,8 +32,8 @@ use gpui_kit::base::v_flex;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle,
     Global, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render,
-    SharedString, Styled as _, Task, WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions,
-    div, point, px, size,
+    SharedString, Styled as _, Task, WeakEntity, Window, WindowHandle, WindowOptions, div, point,
+    px, size,
 };
 
 use crate::actions::{self, CloseWindow};
@@ -608,46 +608,18 @@ fn on_a_display(bounds: Bounds<Pixels>, displays: &[Bounds<Pixels>]) -> Bounds<P
 }
 
 fn window_options(saved: Option<WindowGeometry>, cx: &App) -> WindowOptions {
-    let bounds = match saved {
-        Some(geometry) => {
-            let bounds = Bounds::new(
-                point(px(geometry.x), px(geometry.y)),
-                size(
-                    px(geometry.width.max(MIN_SIZE.0)),
-                    px(geometry.height.max(MIN_SIZE.1)),
-                ),
-            );
-            let mut displays: Vec<_> = cx
-                .displays()
-                .iter()
-                .map(|display| display.bounds())
-                .collect();
-            if let Some(primary) = cx.primary_display() {
-                displays.insert(0, primary.bounds());
-            }
-            let bounds = on_a_display(bounds, &displays);
-            if geometry.maximized {
-                WindowBounds::Maximized(bounds)
-            } else {
-                WindowBounds::Windowed(bounds)
-            }
+    let fit = |bounds| {
+        let mut displays: Vec<_> = cx
+            .displays()
+            .iter()
+            .map(|display| display.bounds())
+            .collect();
+        if let Some(primary) = cx.primary_display() {
+            displays.insert(0, primary.bounds());
         }
-        None => WindowBounds::Windowed(Bounds::centered(
-            None,
-            size(px(DEFAULT_SIZE.0), px(DEFAULT_SIZE.1)),
-            cx,
-        )),
+        on_a_display(bounds, &displays)
     };
-    #[cfg(target_os = "windows")]
-    let display_id = saved.and_then(|_| crate::display_of(bounds, cx));
-    WindowOptions {
-        #[cfg(target_os = "windows")]
-        display_id,
-        window_bounds: Some(bounds),
-        window_min_size: Some(size(px(MIN_SIZE.0), px(MIN_SIZE.1))),
-        app_id: Some(crate::APP_ID.into()),
-        ..style::title_bar_window_options()
-    }
+    crate::window_at(saved, MIN_SIZE, DEFAULT_SIZE, fit, cx)
 }
 
 fn open_window(
@@ -1284,7 +1256,7 @@ impl PopOutView {
                 view.update(cx, |view, cx| view.insert_text(text, window, cx));
             }
             Content::Thread(pane) if pane.read(cx).can_reply() => {
-                pane.update(cx, |pane, cx| pane.type_reply(text, window, cx));
+                pane.update(cx, |pane, cx| pane.insert_text(text, window, cx));
             }
             _ => return,
         }

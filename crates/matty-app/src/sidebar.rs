@@ -2,6 +2,7 @@
 //! (DESIGN.md §4). Categories collapse, unread rows are stronger, mentions
 //! are `primary` pills, muted rows fade, and direct messages show presence.
 
+use crate::clock::Ago;
 use crate::pointer_menu::popup_menu;
 use crate::timed_mute::MuteFor;
 use gpui_icons::{LucideIcon, lucide};
@@ -154,32 +155,13 @@ pub struct ChannelRow {
 /// "5m", "3h" within a day, the weekday within a week, then the date.
 /// `None` when unknown.
 pub(crate) fn short_ago(millis: i64, now: &jiff::Zoned) -> Option<SharedString> {
-    if millis <= 0 {
-        return None;
-    }
-    let at = jiff::Timestamp::from_millisecond(millis).ok()?;
-    let seconds = (now.timestamp().as_second() - at.as_second()).max(0);
-    if seconds < 60 {
-        return Some(t!("sidebar-ago-now"));
-    }
-    if seconds < 60 * 60 {
-        return Some(t!("sidebar-ago-minutes", count = seconds / 60));
-    }
-    if seconds < 24 * 60 * 60 {
-        return Some(t!("sidebar-ago-hours", count = seconds / (60 * 60)));
-    }
-    let then = at.to_zoned(now.time_zone().clone());
-    let days = now
-        .date()
-        .since(then.date())
-        .map(|span| span.get_days())
-        .unwrap_or_default();
-    Some(if days < 7 {
-        crate::clock::weekday_of(then.date())
-    } else if then.year() == now.year() {
-        crate::clock::short_date(then.date()).into()
-    } else {
-        crate::clock::short_month(then.date())
+    Some(match crate::clock::ago(millis, now)? {
+        Ago::Now => t!("sidebar-ago-now"),
+        Ago::Minutes(count) => t!("sidebar-ago-minutes", count = count),
+        Ago::Hours(count) => t!("sidebar-ago-hours", count = count),
+        Ago::Days(days, then) if days < 7 => crate::clock::weekday_of(then),
+        Ago::Days(_, then) if then.year() == now.year() => crate::clock::short_date(then).into(),
+        Ago::Days(_, then) => crate::clock::short_month(then),
     })
 }
 
@@ -3847,10 +3829,7 @@ impl Render for SidebarView {
                         pills.set(now);
                         more.set(more_now);
                         // Not during the paint itself: that frame is done.
-                        let view = view.clone();
-                        cx.defer(move |cx| {
-                            view.update(cx, |_, cx| cx.notify()).ok();
-                        });
+                        crate::later::soon(&view, cx, |_, cx| cx.notify());
                     }
                 }),
         );

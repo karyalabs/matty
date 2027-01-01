@@ -3044,32 +3044,44 @@ impl MainWindow {
     /// "My meeting link" (#1739): the room "Insert my meeting link" puts
     /// in a message.
     fn meeting_link_row(&self, cx: &App) -> Row {
-        let typed = self.meeting_link.typed(cx);
-        let detail = if typed.is_empty() || settings::is_web_link(&typed) {
-            t!("prefs-meeting-link-detail")
-        } else {
-            t!("prefs-meeting-link-invalid")
-        };
-        let label = t!("prefs-meeting-link");
-        Row::new("preferences.meeting-link", label.clone())
-            .description(detail)
-            .stacked()
-            .control(Input::new(&self.meeting_link).aria_label(label))
+        let wrong = t!("prefs-meeting-link-invalid");
+        Self::link_row(
+            Row::named("meeting-link"),
+            &self.meeting_link,
+            settings::is_web_link,
+            wrong,
+            cx,
+        )
     }
 
     /// "New issue link" (#1876): where "Open an issue" on a message goes.
     fn issue_link_row(&self, cx: &App) -> Row {
-        let typed = self.issue_link.typed(cx);
-        let detail = if typed.is_empty() || issue_link::usable(&typed) {
-            t!("prefs-issue-link-detail")
-        } else {
-            t!("prefs-issue-link-invalid")
-        };
-        let label = t!("prefs-issue-link");
-        Row::new("preferences.issue-link", label.clone())
-            .description(detail)
-            .stacked()
-            .control(Input::new(&self.issue_link).aria_label(label))
+        let wrong = t!("prefs-issue-link-invalid");
+        Self::link_row(
+            Row::named("issue-link"),
+            &self.issue_link,
+            issue_link::usable,
+            wrong,
+            cx,
+        )
+    }
+
+    /// `row` for a link typed in `input`, which says `wrong` while it is
+    /// not `usable`.
+    fn link_row(
+        row: Row,
+        input: &Entity<InputState>,
+        usable: fn(&str) -> bool,
+        wrong: SharedString,
+        cx: &App,
+    ) -> Row {
+        let typed = input.typed(cx);
+        let mut row = row.stacked();
+        if !typed.is_empty() && !usable(&typed) {
+            row = row.description(wrong);
+        }
+        let label = row.title.clone();
+        row.control(Input::new(input).aria_label(label))
     }
 
     /// Keeps the new-issue link typed in Settings when it can make an

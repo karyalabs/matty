@@ -50,7 +50,7 @@ use crate::forward::ForwardView;
 use crate::hidden_users::HiddenUsers;
 use crate::integrations::IntegrationsView;
 use crate::interactive_dialog::InteractiveDialogView;
-use crate::later::Later as _;
+use crate::later::{Later as _, soon};
 use crate::links::{JoinOffer, LinkedPost};
 use crate::live::{
     AccessTokens, Arrival, ChannelUpdate, CheckFailure, CheckedServer, Live, RefusedIn,
@@ -2155,11 +2155,7 @@ impl MainWindow {
         }
         // Input can arrive while the window is being updated, as from a
         // keystroke it simulates; tell the servers once that is done.
-        let this = this.clone();
-        cx.defer(move |cx| {
-            this.update(cx, |this, cx| this.report_activity(true, cx))
-                .ok();
-        });
+        soon(this, cx, |this, cx| this.report_activity(true, cx));
     }
 
     /// Applies what `started` sync publishes, for `account`.
@@ -2182,10 +2178,7 @@ impl MainWindow {
         // Deferred: these change from inside this window's own update too.
         let window_view = cx.weak_entity();
         let send: crate::held_deletes::Send = Rc::new(move |command, cx| {
-            let window_view = window_view.clone();
-            cx.defer(move |cx| {
-                window_view.update(cx, |this, _| this.send(command)).ok();
-            });
+            soon(&window_view, cx, |this, _| this.send(command));
         });
         let save: crate::people_lists::Save = Rc::new({
             let send = send.clone();
@@ -2220,65 +2213,34 @@ impl MainWindow {
         held_deletes::install(send, cx);
         // A link in a profile field goes the way of a link in a message,
         // from a card in a pop-out too (#2458).
-        let link_view = cx.weak_entity();
-        let main_handle = window.window_handle();
-        cx.set_global(crate::profile::OpenLink(Some(Rc::new(
+        let front = Front(cx.weak_entity(), window.window_handle());
+        cx.set_global(crate::profile::OpenLink(Some(Rc::new({
+            let front = front.clone();
             move |link: SharedString, cx: &mut App| {
-                let link_view = link_view.clone();
-                cx.defer(move |cx| {
-                    main_handle
-                        .update(cx, |_, window, cx| {
-                            window.activate_window();
-                            link_view
-                                .update(cx, |this, cx| this.open_link(link, window, cx))
-                                .ok();
-                        })
-                        .ok();
-                });
-            },
-        ))));
-        let editor_view = cx.weak_entity();
-        let main_handle = window.window_handle();
+                front.run(cx, |this, window, cx| this.open_link(link, window, cx))
+            }
+        }))));
         cx.set_global(UserNotes::new(
             save,
             // The editor is this window's dialog, also for a card in a
             // pop-out, so it opens here and comes forward.
-            Rc::new(move |user_id, name, _, cx: &mut App| {
-                let editor_view = editor_view.clone();
-                cx.defer(move |cx| {
-                    main_handle
-                        .update(cx, |_, window, cx| {
-                            window.activate_window();
-                            editor_view
-                                .update(cx, |this, cx| {
-                                    this.note_editor.update(cx, |editor, cx| {
-                                        editor.open(user_id, name, window, cx)
-                                    })
-                                })
-                                .ok();
-                        })
-                        .ok();
-                });
+            Rc::new({
+                let front = front.clone();
+                move |user_id, name, _, cx: &mut App| {
+                    front.run(cx, |this, window, cx| {
+                        this.note_editor
+                            .update(cx, |editor, cx| editor.open(user_id, name, window, cx))
+                    })
+                }
             }),
         ));
         // "Find their messages" (#1528) searches here, also from a card in
         // a pop-out, and brings this window forward.
-        let find_view = cx.weak_entity();
         cx.set_global(FindMessages(Some(Rc::new(
             move |username, channel, cx: &mut App| {
-                let find_view = find_view.clone();
-                cx.defer(move |cx| {
-                    main_handle
-                        .update(cx, |_, window, cx| {
-                            window.activate_window();
-                            find_view
-                                .update(cx, |this, cx| {
-                                    this.find_messages_of(&username, channel, window, cx)
-                                })
-                                .ok();
-                        })
-                        .ok();
-                });
+                front.run(cx, move |this, window, cx| {
+                    this.find_messages_of(&username, channel, window, cx)
+                })
             },
         ))));
         self.live = Some(live);
@@ -6500,7 +6462,7 @@ impl MainWindow {
                 return false;
             }
             self.right_pane
-                .update(cx, |pane, cx| pane.type_reply(text, window, cx));
+                .update(cx, |pane, cx| pane.insert_text(text, window, cx));
             return true;
         }
         // With split view's second pane focused, its own composer (#906).
@@ -8257,12 +8219,7 @@ impl MainWindow {
         let window_view = cx.weak_entity();
         cx.set_global(Nudges::new(Rc::new(move |request, cx: &mut App| {
             // A menu's click can come from inside this window's update.
-            let window_view = window_view.clone();
-            cx.defer(move |cx| {
-                window_view
-                    .update(cx, |this, cx| this.arm_nudge(request, cx))
-                    .ok();
-            });
+            soon(&window_view, cx, |this, cx| this.arm_nudge(request, cx));
         })));
         self.time_nudges(cx);
         self.time_memos(cx);
@@ -10127,6 +10084,30 @@ impl MainWindow {
             .child(self.crash_prompt.clone())
             .child(self.move_thread_dialog(window, cx))
             .into_any_element()
+    }
+}
+
+/// The main window and its view, for what a pop-out asks of them.
+#[derive(Clone)]
+struct Front(WeakEntity<MainWindow>, gpui_kit::AnyWindowHandle);
+
+impl Front {
+    /// Brings the window forward and runs `act` on it, once whatever is
+    /// being updated now is done.
+    fn run(
+        &self,
+        cx: &mut App,
+        act: impl FnOnce(&mut MainWindow, &mut Window, &mut Context<MainWindow>) + 'static,
+    ) {
+        let Self(view, window) = self.clone();
+        cx.defer(move |cx| {
+            window
+                .update(cx, |_, window, cx| {
+                    window.activate_window();
+                    view.update(cx, |this, cx| act(this, window, cx)).ok();
+                })
+                .ok();
+        });
     }
 }
 

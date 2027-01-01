@@ -40,7 +40,7 @@ use crate::profile::{ProfileAction, ProfileActions, UserProfile, profile_card};
 use crate::saved_replies;
 use crate::scheduled::{ScheduleDialog, ScheduleDialogEvent};
 use crate::settings::{ClockFormat, SettingsChanged, SettingsStore};
-use crate::sidebar::ChannelRow;
+use crate::sidebar::{ChannelRow, Presence};
 use crate::slash::{Change, Line, Local, Place, Request};
 use crate::style::{self, TypeStyleExt as _, ghost_sm, glyph, id, metrics, outline, outline_sm};
 use crate::t;
@@ -1672,14 +1672,23 @@ pub(crate) trait PostHost:
 
     /// Quote: the post's Markdown, quoted, at the end of the composer.
     fn quote(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(body) = self.quote_of(id, window, cx) else {
-            return;
-        };
+        if let Some(body) = self.quote_of(id, window, cx) {
+            self.add_to_end(|draft| channel::quoted(draft, &body), window, cx);
+        }
+    }
+
+    /// Puts what `text` makes of the draft after it, and focuses the
+    /// composer.
+    fn add_to_end(
+        &mut self,
+        text: impl FnOnce(&str) -> String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.composer.update(cx, |composer, cx| {
-            let existing = composer.value(cx).to_string();
-            let end = existing.len();
-            composer.set_selection(end..end, cx);
-            composer.insert(channel::quoted(&existing, &body), window, cx);
+            let draft = composer.value(cx).to_string();
+            composer.set_selection(draft.len()..draft.len(), cx);
+            composer.insert(text(&draft), window, cx);
             composer.focus(window, cx);
         });
     }
@@ -1725,11 +1734,8 @@ pub(crate) trait PostHost:
     /// Asks for the rest of `profile` when its card opens without it.
     fn ask_profile(view: &WeakEntity<Self>, profile: &UserProfile, cx: &mut App) {
         if profile.attributes.is_none() {
-            let (view, user_id) = (view.clone(), profile.user_id.clone());
-            cx.defer(move |cx| {
-                view.update(cx, |_, cx| cx.emit(PostEvent::ProfileShown(user_id).into()))
-                    .ok();
-            });
+            let shown = PostEvent::ProfileShown(profile.user_id.clone());
+            crate::later::soon(view, cx, |_, cx| cx.emit(shown.into()));
         }
     }
 
@@ -1768,6 +1774,36 @@ pub(crate) trait PostHost:
             on_close: closing(Box::new(|_, _, _| {})),
             channel: Some(Box::new(move |cx| view.upgrade()?.read(cx).card_channel())),
         }
+    }
+
+    /// The picture of `post`'s author with their `presence` on it, and the
+    /// card of their `profile` on `slot` when that is known.
+    fn author_avatar(
+        view: &WeakEntity<Self>,
+        (id, slot): (&str, &str),
+        post: &Post,
+        presence: Option<Presence>,
+        profile: Option<(UserProfile, usize)>,
+        cx: &mut App,
+    ) -> AnyElement {
+        let avatar = crate::avatars::with_picture(
+            crate::ui::avatar::Avatar::new(id!("{}.{id}.avatar", Self::PREFIX))
+                .initials(post.author.to_string()),
+            &post.author_id,
+            cx,
+        );
+        let presence = style::transcript_presence(presence, cx);
+        let surface = UiTheme::read(cx).colors.background;
+        let avatar = avatar.aria_label(post.author.clone());
+        let avatar = style::with_presence(avatar, 32., presence, surface, cx);
+        let Some((profile, card)) = profile else {
+            return avatar.into_any_element();
+        };
+        let label = match presence {
+            Some(presence) => style::presence_name(&post.author, presence),
+            None => post.author.clone(),
+        };
+        Self::profile_popover(view, id, slot, card, label, avatar, profile)
     }
 
     /// `trigger` with the profile card of `profile`, on `slot` of post
