@@ -10058,7 +10058,30 @@ impl ViewDialog {
             cx,
         )
         .max_w(UiTheme::read(cx).space(self.width));
-        dialog(self.id, &self.handle, popup.child(self.view), window, cx)
+        // Enter closes the welcome, which has nothing to lose, as its Done
+        // does. The button or choice that has the focus claims its own Enter,
+        // and in another dialog Enter is for the field in it.
+        let on_enter = (self.id == "welcome").then(|| self.handle.clone());
+        div()
+            .when_some(on_enter, |this, handle| {
+                this.on_key_down(move |event, window, cx| {
+                    let key = &event.keystroke;
+                    if key.key == "enter"
+                        && !key.modifiers.modified()
+                        && !window.default_prevented()
+                    {
+                        cx.stop_propagation();
+                        handle.close(window, cx);
+                    }
+                })
+            })
+            .child(dialog(
+                self.id,
+                &self.handle,
+                popup.child(self.view),
+                window,
+                cx,
+            ))
     }
 }
 

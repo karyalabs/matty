@@ -16,7 +16,7 @@ class const DetailsScreen(final PersonRow person, {super.key}) extends StatefulW
   State<DetailsScreen> createState() => _DetailsScreenState();
 }
 
-class _DetailsScreenState extends State<DetailsScreen> with Waits {
+class _DetailsScreenState extends State<DetailsScreen> with Owns, Waits {
   List<rust.Detail>? _rows;
 
   @override
