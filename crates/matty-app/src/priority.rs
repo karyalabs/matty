@@ -129,6 +129,7 @@ impl Features {
                 access_tokens: true,
                 token_lifetime_days: Some(0),
                 token_rotation: true,
+                default_categories: true,
                 last_active: true,
                 incoming_webhooks: true,
                 outgoing_webhooks: true,

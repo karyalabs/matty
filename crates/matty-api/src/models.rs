@@ -468,6 +468,13 @@ pub struct Channel {
     pub creator_id: String,
     /// The channel's banner (Enterprise Advanced), shown under its header.
     pub banner_info: Option<ChannelBanner>,
+    /// Joins and leaves stay out of the channel for everyone (12.0).
+    #[serde(deserialize_with = "null_as_default")]
+    pub disable_join_leave_messages: bool,
+    /// The sidebar category people find the channel in once they join it;
+    /// empty for the usual one (11.10).
+    #[serde(deserialize_with = "null_as_default")]
+    pub default_category_name: String,
     /// Shared with other servers (Shared Channels): the sidebar and header
     /// mark it, as the official client does. The server sends `null` for
     /// a channel that was never shared.

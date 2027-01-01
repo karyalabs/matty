@@ -890,6 +890,8 @@ pub enum Request {
         display_name: String,
         /// What it is for; may be empty.
         purpose: String,
+        /// The sidebar category people who join find it in; may be empty.
+        default_category: String,
         /// Private instead of public.
         private: bool,
     },
@@ -1845,6 +1847,7 @@ impl Request {
                 name,
                 display_name,
                 purpose,
+                default_category,
                 private,
             } => {
                 let new = NewChannel {
@@ -1853,6 +1856,7 @@ impl Request {
                     display_name,
                     purpose,
                     kind: if private { "P" } else { "O" }.into(),
+                    default_category_name: default_category,
                 };
                 let channel = client.create_channel(&new).await?;
                 let member = client.my_channel_member(&channel.id).await?;

@@ -45,6 +45,9 @@ pub struct NewChannel {
     /// `O` public or `P` private.
     #[serde(rename = "type")]
     pub kind: String,
+    /// The sidebar category people find it in once they join; may be empty.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub default_category_name: String,
 }
 
 /// The fields of a channel to change, as `PUT channels/{id}/patch` takes
@@ -66,6 +69,12 @@ pub struct ChannelPatch {
     /// The banner across the channel (Enterprise Advanced).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub banner_info: Option<crate::models::ChannelBanner>,
+    /// Joins and leaves stay out of the channel for everyone (12.0).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disable_join_leave_messages: Option<bool>,
+    /// The sidebar category people find the channel in once they join.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_category_name: Option<String>,
 }
 
 /// The fields of the user's own profile to change, as `PUT users/{id}/patch`

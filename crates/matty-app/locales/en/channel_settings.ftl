@@ -19,6 +19,12 @@ channel-edit-purpose-label = Purpose
 channel-edit-name-placeholder = Channel name
 channel-edit-header-placeholder = What is going on this week
 channel-edit-purpose-placeholder = What this channel is for
+# The sidebar category people find a channel in once they join it.
+channel-default-category-title = Default category
+channel-default-category-description = People who join find the channel in this category of their sidebar. It is made for them if they don't have it. Leave it empty for the usual place.
+channel-default-category-label = Category
+channel-default-category-placeholder = e.g. Projects
+channel-default-category-yours = Your categories
 # Characters typed and the limit, under the field.
 channel-edit-count = { $len } / { $max }
 channel-edit-preview = Preview
