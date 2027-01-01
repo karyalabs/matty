@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import tempfile
 import unittest
@@ -32,6 +33,14 @@ class TestPrograms(unittest.TestCase):
             done = subprocess.run([SCRIPT, "--workspace"], capture_output=True, text=True,
                                   env=dict(os.environ, MATTY_TEST_LIMIT="2", PATH=f"{folder}:{os.environ['PATH']}"))
             return done.returncode, done.stdout + done.stderr
+
+    def test_builds_without_what_apples_python_adds(self):
+        without_apples = runpy.run_path(str(SCRIPT))["without_apples"]
+        variables = {"PATH": "/bin", "SDKROOT": "/sdk", "CPATH": "/a", "LIBRARY_PATH": "/b"}
+        for python in ("/Applications/Xcode.app/Contents/Developer/usr/bin/python3",
+                       "/Library/Developer/CommandLineTools/usr/bin/python3"):
+            self.assertEqual(without_apples(variables, python), {"PATH": "/bin"})
+        self.assertEqual(without_apples(variables, "/opt/homebrew/bin/python3"), variables)
 
     def test_passes_when_every_program_does(self):
         code, output = self.run_with({"one": PASSES, "two": PASSES})
