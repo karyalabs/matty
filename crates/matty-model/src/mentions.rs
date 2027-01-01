@@ -307,6 +307,28 @@ pub fn note_wide_off(props: &mut HashMap<String, Value>, text: &str, may: bool) 
     }
 }
 
+/// The same property for the mentions of user groups.
+const GROUPS_OFF: &str = "disable_group_highlight";
+
+/// Whether the group mentions in `post` are only words.
+pub fn groups_off(post: &Post) -> bool {
+    post.props.get(GROUPS_OFF) == Some(&Value::Bool(true))
+}
+
+/// Adds to the `props` of a new message that its group mentions are only
+/// words, when `text` names one of `groups` and its writer `may` not.
+pub fn note_groups_off(
+    props: &mut HashMap<String, Value>,
+    text: &str,
+    groups: &[Group],
+    may: bool,
+) {
+    let named = |handle: &String| group_named(handle, groups).is_some();
+    if !may && mentioned_handles(text).iter().any(named) {
+        props.insert(GROUPS_OFF.to_owned(), Value::Bool(true));
+    }
+}
+
 /// Whether `text` says @all, @channel or @here outside code, as the web
 /// app's `containsAtChannel` reads it: `\B@(all|channel|here)\b`.
 pub fn mentions_channel_wide(text: &str) -> bool {
@@ -606,6 +628,23 @@ mod tests {
         assert!(noted("@channel lunch", false));
         assert!(!noted("@channel lunch", true));
         assert!(!noted("`@channel` is for admins", false));
+    }
+
+    #[test]
+    fn a_group_mention_its_writer_may_not_use_is_noted() {
+        let groups = [Group {
+            name: "developers".into(),
+            ..Group::default()
+        }];
+        let noted = |text: &str, may: bool| {
+            let mut post = Post::default();
+            note_groups_off(&mut post.props, text, &groups, may);
+            groups_off(&post)
+        };
+        assert!(noted("@Developers, lunch?", false));
+        assert!(!noted("@Developers, lunch?", true));
+        assert!(!noted("@ada, lunch?", false));
+        assert!(!noted("`@developers` is for admins", false));
     }
 
     #[test]

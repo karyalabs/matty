@@ -842,10 +842,14 @@ impl Arrival {
         }
         let mut channel = ChannelPrefs::from_props(&arrived.channel_props);
         channel.ignore_channel_mentions |= mentions::wide_off(post);
+        let mut user = user.clone();
+        if mentions::groups_off(post) {
+            user.keys.groups.clear();
+        }
         Self {
             me: me.to_owned(),
             event,
-            user: user.clone(),
+            user,
             channel,
             collapsed_threads: arrived.collapsed_threads,
             persistent: post
@@ -2347,6 +2351,11 @@ impl Live {
     /// writes in `channel_id`, as far as Matty knows.
     pub fn wide_mentions_off(&self, channel_id: &str) -> bool {
         self.is_open(channel_id) && self.rights().no_channel_mentions
+    }
+
+    /// The same for the mentions of user groups.
+    pub fn group_mentions_off(&self, channel_id: &str) -> bool {
+        self.is_open(channel_id) && self.rights().no_group_mentions
     }
 
     fn rights(&self) -> ChannelRights {
@@ -9965,6 +9974,23 @@ pub(crate) mod tests {
         };
         assert!(notifies("{}"));
         assert!(!notifies(r#"{"mentionHighlightDisabled":true}"#));
+    }
+
+    #[test]
+    fn a_group_mention_its_writer_may_not_use_notifies_nobody() {
+        let mut user = matty_notify::UserPrefs::from_props("me", "", &HashMap::new());
+        user.keys.groups = vec!["developers".into()];
+        let notifies = |props: &str| {
+            let post = ServerPost {
+                props: serde_json::from_str(props).unwrap(),
+                ..written("p1", "c1", "bob", "@developers lunch is here")
+            };
+            Arrival::new(&arrived(post, "Ops"), "me", &user)
+                .decide(matty_notify::AppState::default())
+                .is_some()
+        };
+        assert!(notifies("{}"));
+        assert!(!notifies(r#"{"disable_group_highlight":true}"#));
     }
 
     #[test]

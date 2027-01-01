@@ -340,6 +340,9 @@ fn display_post(
     if mentions::wide_off(post) {
         mention.to_mut().channel_wide = false;
     }
+    if mentions::groups_off(post) {
+        mention.to_mut().groups = [].into();
+    }
     let ephemeral = crate::interactive::is_ephemeral(post);
     let known = users.get(&post.user_id);
     // The server's own ephemeral replies, such as a slash command's error,
