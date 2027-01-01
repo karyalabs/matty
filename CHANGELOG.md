@@ -12,6 +12,7 @@ Fixed, Removed.
 ### Fixed
 
 - The quick switcher no longer lists a channel you have just read as unread.
+- **Next unread** at the end of a channel stays inside a narrow pane when it names a group message with many people. Both of its ends were cut off before.
 
 ## [1.8.1] - 2027-01-01
 
