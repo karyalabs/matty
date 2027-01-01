@@ -42,3 +42,16 @@ jobs:
       - run: '[ "${{ needs.rust.result }}" = success ]'
       - if: ${{ failure() }}
         uses: karyalabs/.github/actions/explain-failure@claude/project-thread-0wj5xt
+  report:
+    if: ${{ !cancelled() }}
+    needs: [rust, tests, slow]
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      checks: read
+    steps:
+      # It may not write issues here: what it would say is printed first.
+      - uses: karyalabs/.github/actions/report-failure@claude/project-thread-0wj5xt
+        with:
+          title: Probe, ignore
+          needs: ${{ toJSON(needs) }}
