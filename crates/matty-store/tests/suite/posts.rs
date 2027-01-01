@@ -563,6 +563,51 @@ fn threads_list_with_unread_replies() {
     );
 }
 
+/// Unread threads the list has not come to are read and deleted like others,
+/// and listed once they come with their page.
+#[test]
+fn unlisted_threads_are_kept_apart_until_their_page_comes() {
+    let store = Store::open_in_memory().unwrap();
+    let conn = store.conn();
+    matty_store::sidebar::upsert_channels(conn, &[channel("c", "t", "O")]).unwrap();
+    matty_store::sidebar::upsert_channel_members(conn, &[member("c")]).unwrap();
+    let thread = |id: &str, at: i64| UserThread {
+        id: id.into(),
+        last_reply_at: at,
+        unread_replies: 1,
+        post: post(id, "c", at),
+        ..UserThread::default()
+    };
+    let listed = || -> Vec<String> {
+        let threads = posts::threads(conn, "t", false, 10).unwrap();
+        threads.into_iter().map(|thread| thread.id).collect()
+    };
+    let unread = || -> Vec<String> {
+        let threads = posts::unread_team_threads(conn, "t").unwrap();
+        threads.into_iter().map(|(id, _)| id).collect()
+    };
+    posts::upsert_threads(conn, "t", &[thread("a", 30)]).unwrap();
+    let older = [thread("a", 30), thread("b", 20), thread("c", 10)];
+    posts::set_unlisted_threads(conn, "t", &older).unwrap();
+    assert_eq!((listed(), unread().len()), (vec!["a".to_owned()], 3));
+    assert!(posts::post(conn, "b").unwrap().is_none());
+
+    // An unfollow that the server refuses is undone.
+    posts::set_following(conn, "c", false).unwrap();
+    posts::set_following(conn, "c", true).unwrap();
+    assert_eq!(
+        (listed(), unread()),
+        (vec!["a".to_owned()], vec!["a".to_owned(), "b".to_owned()])
+    );
+
+    posts::upsert_threads(conn, "t", &[thread("b", 20)]).unwrap();
+    posts::set_unlisted_threads(conn, "t", &[]).unwrap();
+    assert_eq!(listed(), ["a", "b"]);
+    posts::set_unlisted_threads(conn, "t", &[thread("c", 10)]).unwrap();
+    posts::mark_team_threads_read(conn, "t", 40).unwrap();
+    assert!(unread().is_empty());
+}
+
 #[test]
 fn threads_in_direct_messages_are_in_every_teams_list() {
     let store = Store::open_in_memory().unwrap();

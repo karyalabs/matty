@@ -319,6 +319,34 @@ async fn an_older_cache_counts_unread_threads_beyond_its_list() {
     badge_counts_all_pages(store).await;
 }
 
+/// One of those was unfollowed on another device while Matty was closed. No
+/// answer says so, and it is not in the list to be seen.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unread_thread_unfollowed_elsewhere_stops_counting() {
+    let server = common::server_with_config(json!({"CollapsedThreads": "always_on"})).await;
+    let route = format!("users/{ME}/teams/t1/threads");
+    on(&server, "GET", format!("{route}?unread=true"))
+        .answer(json!({"threads": [numbered(5)], "total": 60}))
+        .await;
+    on(&server, "GET", route)
+        .answer(json!({"threads": [], "total": 60}))
+        .await;
+    let store = Store::open_in_memory().unwrap();
+    let thread = |i| serde_json::from_value(numbered(i)).unwrap();
+    let conn = store.conn();
+    posts::upsert_threads(conn, "t1", &[thread(5)]).unwrap();
+    posts::set_unlisted_threads(conn, "t1", &[thread(64)]).unwrap();
+    posts::set_cursor(conn, &posts::threads_since_key("t1"), "1000").unwrap();
+    posts::set_cursor(conn, "me", ME).unwrap();
+    let (_sync, changes) = common::opened_over(store, &server);
+    for mentions in [2, 1] {
+        wait_for!(
+            changes, ChangeSet::Unreads { teams }
+                if teams.iter().any(|t| t.id == "t1" && t.mentions == mentions)
+        );
+    }
+}
+
 // #1917: a root can change without a separate thread_updated event.
 #[tokio::test(flavor = "multi_thread")]
 async fn editing_then_deleting_a_root_updates_the_open_thread_list() {

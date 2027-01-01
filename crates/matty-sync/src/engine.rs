@@ -3447,21 +3447,18 @@ impl Engine {
         Ok(())
     }
 
-    /// Reads the thread lists of the teams whose older unread threads are not
-    /// stored, for their badges, where no resync is about to. An open list
-    /// does it by itself.
-    fn count_unread_threads(&self) -> Result<(), StoreError> {
-        let Some(session) = self.session.as_ref().filter(|s| s.collapsed_threads) else {
+    /// Reads the thread lists of the teams whose unread threads were never
+    /// counted, for their badges, where no resync is about to.
+    fn count_unread_threads(&mut self) -> Result<(), StoreError> {
+        if !self.session.as_ref().is_some_and(|s| s.collapsed_threads) {
             return Ok(());
-        };
+        }
         let conn = self.store.conn();
-        let mut teams = thread_lists(conn, &cached_team_ids(conn)?)?;
-        teams.retain(|(team_id, _, unread)| *unread && !self.open_thread_lists.contains(team_id));
-        let (client, user_id) = (session.client.clone(), session.user_id.clone());
-        let (asked, results) = (self.thread_words.count, self.loaded.clone());
-        matty_api::rt::spawn(async move {
-            load::thread_lists(&client, &user_id, teams, asked, &results).await;
-        });
+        for (team_id, since, unread) in thread_lists(conn, &cached_team_ids(conn)?, false)? {
+            if unread {
+                self.fetch_thread_list(team_id, since);
+            }
+        }
         Ok(())
     }
 
@@ -4062,7 +4059,8 @@ impl Engine {
         let conn = self.store.conn();
         let teams = cached_team_ids(conn)?;
         let threads = if session.collapsed_threads {
-            thread_lists(conn, &teams)?
+            // Another device may have unfollowed one while this was closed.
+            thread_lists(conn, &teams, !with_teams)?
         } else {
             Vec::new()
         };
@@ -5372,18 +5370,10 @@ impl Engine {
                 pages.extra += page.threads.len();
                 pages.total = Some(page.total);
                 pages.complete = page.threads.len() + left_out < THREADS_PAGE as usize;
-                let last = page.threads.iter().map(|thread| thread.last_reply_at).min();
                 let tx = self.store.write()?;
                 self.thread_words
                     .keep(&tx, &team_id, asked, &mut page.threads)?;
                 posts::upsert_threads(&tx, &team_id, &page.threads)?;
-                // The list has no gap down to the last thread of this page.
-                let key = posts::threads_floor_key(&team_id);
-                if let Some(floor) = since(&tx, &key)? {
-                    let last = if pages.complete { Some(0) } else { last };
-                    let floor = last.map_or(floor, |last| last.min(floor));
-                    posts::set_cursor(&tx, &key, &floor.to_string())?;
-                }
                 tx.commit()?;
             }
             Loaded::UnreadThreads {
@@ -5391,21 +5381,9 @@ impl Engine {
                 mut threads,
                 asked,
             } => {
+                self.thread_words.leave_out(&team_id, asked, &mut threads);
                 let tx = self.store.write()?;
-                let floor = posts::threads_floor_key(&team_id);
-                if !threads.is_empty() && posts::cursor(&tx, &floor)?.is_none() {
-                    // Down to the last one listed now there is no gap.
-                    let listed = posts::threads(&tx, &team_id, false, usize::MAX)?;
-                    let newest = threads.iter().map(|thread| thread.last_reply_at).max();
-                    let last = match listed.last() {
-                        Some(thread) => thread.last_reply_at,
-                        None => newest.unwrap_or(0) + 1,
-                    };
-                    posts::set_cursor(&tx, &floor, &last.to_string())?;
-                }
-                self.thread_words.keep(&tx, &team_id, asked, &mut threads)?;
-                posts::add_unread_threads(&tx, &team_id, &threads)?;
-                posts::set_cursor(&tx, &posts::threads_unread_key(&team_id), "1")?;
+                posts::set_unlisted_threads(&tx, &team_id, &threads)?;
                 tx.commit()?;
                 dirty.thread_lists.insert(team_id);
             }
@@ -7056,12 +7034,20 @@ fn since(conn: &Db, key: &str) -> Result<Option<i64>, StoreError> {
     Ok(posts::cursor(conn, key)?.and_then(|value| value.parse().ok()))
 }
 
-/// What to ask for to catch up the teams' thread lists.
-fn thread_lists(conn: &Db, teams: &[String]) -> Result<Vec<load::ThreadListPlan>, StoreError> {
+/// What to ask for to catch up the teams' thread lists; with `again`, also
+/// for the unread threads that are not listed, where there are any.
+fn thread_lists(
+    conn: &Db,
+    teams: &[String],
+    again: bool,
+) -> Result<Vec<load::ThreadListPlan>, StoreError> {
     let list = |team_id: &String| {
         let since = since(conn, &posts::threads_since_key(team_id))?;
-        let stored = posts::cursor(conn, &posts::threads_unread_key(team_id))?;
-        Ok((team_id.clone(), since, stored.is_none()))
+        let unread = match posts::cursor(conn, &posts::threads_unread_key(team_id))? {
+            Some(kept) => again && kept == posts::ANY_UNLISTED,
+            None => true,
+        };
+        Ok((team_id.clone(), since, unread))
     };
     teams.iter().map(list).collect()
 }
@@ -7922,6 +7908,16 @@ impl ThreadWords {
     fn all_read(&mut self, team_id: &str) {
         self.count += 1;
         self.all_read.insert(team_id.to_owned(), self.count);
+    }
+
+    /// Takes the threads the user did something to since `asked` out of a list
+    /// of the team's unread ones.
+    fn leave_out(&self, team_id: &str, asked: usize, threads: &mut Vec<UserThread>) {
+        let since = |at: Option<&usize>| at.is_some_and(|at| *at > asked);
+        if since(self.all_read.get(team_id)) {
+            threads.clear();
+        }
+        threads.retain(|thread| !since(self.last.get(&thread.id)));
     }
 
     /// Leaves the threads the user did something to since `asked` as they are
