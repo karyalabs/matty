@@ -310,7 +310,11 @@ impl Engine {
             return Ok(());
         }
         let key = posts::channel_since_key(&channel_id);
-        if since(self.store.conn(), &key)? != asked {
+        // A live event sets the cursor of a channel whose first page is on its
+        // way, and that page has all from before it.
+        let first = |s: &Session| gap == s.catch_ups.gap && s.catch_ups.first(&channel_id);
+        let first = asked.is_none() && self.session.as_ref().is_some_and(first);
+        if !first && since(self.store.conn(), &key)? != asked {
             // The cache has moved on. In place of its posts, this
             // page would undo what the cursor says is there, and
             // nothing would ask for it again.

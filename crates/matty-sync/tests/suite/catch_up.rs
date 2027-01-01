@@ -380,6 +380,15 @@ impl Town {
         assert!(until(landed).await, "{id} did not arrive");
     }
 
+    /// The cache never held a post.
+    fn forget_posts(&self) {
+        let store = Store::open(&self.cache()).unwrap();
+        for table in ["posts", "sync_cursors WHERE key LIKE 'posts_since:%'"] {
+            let forget = format!("DELETE FROM {table}");
+            store.conn().execute(&forget, []).unwrap();
+        }
+    }
+
     fn delete(&self, post_id: &str, channel_id: &str, at: i64) {
         self.change(channel_id, |posts| {
             let post = posts.get_mut(post_id).unwrap();
@@ -980,6 +989,39 @@ async fn a_post_that_arrives_while_a_channel_starts_over_is_kept() {
     assert!(until(live).await);
 }
 
+/// A message can come before its channel's first page, which then never does.
+/// Its delete is found all the same, also after a newer message.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delete_is_not_missed_when_the_first_page_never_came() {
+    let town = Town::new(1).await;
+    town.forget_posts();
+    town.failing.store(true, Ordering::Relaxed);
+    let (sync, changes) = town.start(&["c000"]);
+    wait_for!(
+        changes,
+        ChangeSet::Connection(Connection::ChannelFailed { .. })
+    );
+    assert!(until(async || town.sockets.load(Ordering::Relaxed) > 0).await);
+    town.failing.store(false, Ordering::Relaxed);
+    town.slow.store(true, Ordering::Relaxed);
+    town.pages.store(0, Ordering::Relaxed);
+    sync.send(Command::Reconnect);
+    assert!(until(async || town.pages.load(Ordering::Relaxed) > 0).await);
+    town.live(post("doomed", "c000", 1500)).await;
+    town.quit(sync, changes).await;
+    let store = Store::open(&town.cache()).unwrap();
+    assert!(!posts::exists(store.conn(), "c000-old").unwrap());
+    drop(store);
+
+    town.slow.store(false, Ordering::Relaxed);
+    town.delete("doomed", "c000", 1600);
+    let (sync, changes) = town.launch(&[]).await;
+    // Long after, past what a catch-up asks for again.
+    town.live(post("live", "c000", 200_000)).await;
+    open(&sync, "c000");
+    shows(&changes, "c000", &["c000-old", "live"]).await;
+}
+
 /// An event the cache could not store does not come again. The channel's
 /// catch-up brings it, also after a later event that was stored.
 #[tokio::test(flavor = "multi_thread")]
@@ -1019,12 +1061,7 @@ async fn a_socket_the_server_cannot_resume_misses_nothing_before_its_hello() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_post_that_comes_before_a_channels_first_page_does_not_replace_it() {
     let town = Town::new(1).await;
-    let store = Store::open(&town.cache()).unwrap();
-    for table in ["posts", "sync_cursors WHERE key LIKE 'posts_since:%'"] {
-        let forget = format!("DELETE FROM {table}");
-        store.conn().execute(&forget, []).unwrap();
-    }
-    drop(store);
+    town.forget_posts();
     town.failing.store(true, Ordering::Relaxed);
     let (sync, changes) = town.start(&["c000"]);
     wait_for!(

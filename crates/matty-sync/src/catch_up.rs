@@ -19,6 +19,8 @@ struct Channel {
     caught_up: bool,
     /// Its catch-up is on its way.
     asked: bool,
+    /// What is on its way is its first page, which needs no catch-up after it.
+    first: bool,
     /// The live events that came before it caught up.
     events: usize,
 }
@@ -49,6 +51,19 @@ impl CatchUps {
         !channel.caught_up && !std::mem::replace(&mut channel.asked, true)
     }
 
+    /// The first page of a channel the cache never held is asked for.
+    pub(crate) fn ask_first(&mut self, channel_id: &str) {
+        let channel = self.channels.entry(channel_id.to_owned()).or_default();
+        channel.asked = true;
+        channel.first = true;
+    }
+
+    /// Whether the channel's first page is on its way, and nothing was missed
+    /// since it was asked for.
+    pub(crate) fn first(&self, channel_id: &str) -> bool {
+        self.channels.get(channel_id).is_some_and(|c| c.first)
+    }
+
     /// Whether the channel's catch-up, or its first page, is on its way.
     pub(crate) fn asked(&self, channel_id: &str) -> bool {
         self.channels.get(channel_id).is_some_and(|c| c.asked)
@@ -58,6 +73,7 @@ impl CatchUps {
     pub(crate) fn failed(&mut self, channel_id: &str) {
         if let Some(channel) = self.channels.get_mut(channel_id) {
             channel.asked = false;
+            channel.first = false;
         }
     }
 
@@ -66,6 +82,7 @@ impl CatchUps {
         if gap == self.gap {
             let channel = self.channels.entry(channel_id.to_owned()).or_default();
             channel.caught_up = true;
+            channel.first = false;
         }
     }
 
