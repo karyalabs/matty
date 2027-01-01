@@ -26,7 +26,7 @@ class const AppsScreen({super.key}) extends StatefulWidget {
   State<AppsScreen> createState() => _AppsScreenState();
 }
 
-class _AppsScreenState extends State<AppsScreen> with Waits {
+class _AppsScreenState extends State<AppsScreen> with Owns, Waits {
   Future<void> _deauthorize(AuthorizedApp app) async {
     final sure = await confirm(
       context,

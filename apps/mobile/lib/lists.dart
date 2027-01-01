@@ -96,7 +96,7 @@ class const SavedScreen({super.key}) extends StatefulWidget {
   State<SavedScreen> createState() => _SavedScreenState();
 }
 
-class _SavedScreenState extends State<SavedScreen> with Waits {
+class _SavedScreenState extends State<SavedScreen> with Owns, Waits {
   bool _done = false;
 
   Future<void> _pickDue(ActivityRow row) async {
@@ -214,7 +214,7 @@ class const PinnedScreen(final ChannelRow channel, {super.key}) extends Stateful
   State<PinnedScreen> createState() => _PinnedScreenState();
 }
 
-class _PinnedScreenState extends State<PinnedScreen> with Waits {
+class _PinnedScreenState extends State<PinnedScreen> with Owns, Waits {
   Future<void> _ask() => rust.loadPinned(channelId: widget.channel.id);
 
   @override
@@ -263,7 +263,7 @@ class const FilesScreen(final ChannelRow channel, {super.key}) extends StatefulW
   State<FilesScreen> createState() => _FilesScreenState();
 }
 
-class _FilesScreenState extends State<FilesScreen> with Waits {
+class _FilesScreenState extends State<FilesScreen> with Owns, Waits {
   String _filter = '';
 
   @override
@@ -311,9 +311,9 @@ class const SearchScreen(
   State<SearchScreen> createState() => _SearchScreenState();
 }
 
-class _SearchScreenState extends State<SearchScreen> {
-  late final _box = TextEditingController(text: widget.terms);
-  final _focus = FocusNode();
+class _SearchScreenState extends State<SearchScreen> with Owns {
+  late final _box = field(widget.terms);
+  late final _focus = owned(FocusNode());
   late final bool _runs = widget.run && widget.terms.isNotEmpty;
   late String _terms = _runs ? widget.terms : '';
   _Find _find = .messages;
@@ -425,13 +425,6 @@ class _SearchScreenState extends State<SearchScreen> {
   void _add(String term) {
     final written = _box.text.trimRight();
     _write(written.isEmpty ? term : '$written $term');
-  }
-
-  @override
-  void dispose() {
-    _box.dispose();
-    _focus.dispose();
-    super.dispose();
   }
 
   Future<void> _pickDays(SearchDays chosen, int firstWeekday) async {
@@ -1126,7 +1119,7 @@ class const NewMessageScreen({super.key, final ChannelRow? group}) extends State
   State<NewMessageScreen> createState() => _NewMessageScreenState();
 }
 
-class _NewMessageScreenState extends State<NewMessageScreen> with Waits {
+class _NewMessageScreenState extends State<NewMessageScreen> with Owns, Waits {
   String _filter = '';
 
   /// Who it goes to: one person, or a group.
@@ -1134,7 +1127,7 @@ class _NewMessageScreenState extends State<NewMessageScreen> with Waits {
 
   /// Whether those in the group are among them, which takes a moment to know.
   late bool _complete = widget.group == null;
-  final _search = TextEditingController();
+  late final _search = field();
   bool _opening = false;
 
   /// Mattermost has groups of up to eight, with the user.
@@ -1191,12 +1184,6 @@ class _NewMessageScreenState extends State<NewMessageScreen> with Waits {
         if (person.id != core.me?.id) person.id,
     ]);
     _complete = true;
-  }
-
-  @override
-  void dispose() {
-    _search.dispose();
-    super.dispose();
   }
 
   @override

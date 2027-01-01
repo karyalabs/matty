@@ -36,25 +36,17 @@ class const ServerScreen({
   State<ServerScreen> createState() => _ServerScreenState();
 }
 
-class _ServerScreenState extends State<ServerScreen> with _Asks {
-  late final _address = TextEditingController(text: widget.address ?? widget.again?.info.address);
-  late final _secret = TextEditingController(text: widget.again?.info.secret);
+class _ServerScreenState extends State<ServerScreen> with Owns, _Asks {
+  late final _address = field(widget.address ?? widget.again?.info.address);
+  late final _secret = field(widget.again?.info.secret);
 
-  final _secretFocus = FocusNode();
+  late final _secretFocus = owned(FocusNode());
 
   /// A proxy in front of the server at [_address] wants a secret.
   bool _guarded = false;
 
   /// It did not take the one it was sent.
   bool _wrong = false;
-
-  @override
-  void dispose() {
-    _address.dispose();
-    _secret.dispose();
-    _secretFocus.dispose();
-    super.dispose();
-  }
 
   Future<void> _continue() => ask(() async {
     final secret = _secret.text.trim();
@@ -158,14 +150,8 @@ class const SecretScreen(final rust.AccountInfo server, {super.key}) extends Sta
   State<SecretScreen> createState() => _SecretScreenState();
 }
 
-class _SecretScreenState extends State<SecretScreen> with _Asks {
-  final _secret = TextEditingController();
-
-  @override
-  void dispose() {
-    _secret.dispose();
-    super.dispose();
-  }
+class _SecretScreenState extends State<SecretScreen> with Owns, _Asks {
+  late final _secret = field();
 
   Future<void> _save() => ask(() async {
     final address = widget.server.address;
@@ -209,9 +195,9 @@ class const SignInScreen(final rust.ServerInfo server, {super.key}) extends Stat
   State<SignInScreen> createState() => _SignInScreenState();
 }
 
-class _SignInScreenState extends State<SignInScreen> with _Asks {
-  final _login = TextEditingController();
-  final _password = TextEditingController();
+class _SignInScreenState extends State<SignInScreen> with Owns, _Asks {
+  late final _login = field();
+  late final _password = field();
   bool _shown = false;
   bool _wrong = false;
 
@@ -222,13 +208,6 @@ class _SignInScreenState extends State<SignInScreen> with _Asks {
 
   /// The password is one of the company's directory.
   bool get _ldap => _server.ldap && (!_server.password || _picked);
-
-  @override
-  void dispose() {
-    _login.dispose();
-    _password.dispose();
-    super.dispose();
-  }
 
   Future<rust.SignInAnswer> _signIn(String code) => rust.signIn(
     server: _server,
@@ -418,14 +397,8 @@ class const CodeScreen(
   State<CodeScreen> createState() => _CodeScreenState();
 }
 
-class _CodeScreenState extends State<CodeScreen> with _Asks {
-  final _code = TextEditingController();
-
-  @override
-  void dispose() {
-    _code.dispose();
-    super.dispose();
-  }
+class _CodeScreenState extends State<CodeScreen> with Owns, _Asks {
+  late final _code = field();
 
   Future<void> _verify() => ask(() async {
     final answer = await widget.onCode(_code.text);
@@ -480,14 +453,8 @@ class const TokenScreen(final rust.ServerInfo server, {super.key}) extends State
   State<TokenScreen> createState() => _TokenScreenState();
 }
 
-class _TokenScreenState extends State<TokenScreen> with _Asks {
-  final _token = TextEditingController();
-
-  @override
-  void dispose() {
-    _token.dispose();
-    super.dispose();
-  }
+class _TokenScreenState extends State<TokenScreen> with Owns, _Asks {
+  late final _token = field();
 
   Future<void> _signIn() => ask(() async {
     if (_token.text.trim().isEmpty) {
@@ -599,15 +566,9 @@ class const _CodeField(final TextEditingController code, {required final VoidCal
   State<_CodeField> createState() => _CodeFieldState();
 }
 
-class _CodeFieldState extends State<_CodeField> {
+class _CodeFieldState extends State<_CodeField> with Owns {
   static const _digits = 6;
-  final _focus = FocusNode();
-
-  @override
-  void dispose() {
-    _focus.dispose();
-    super.dispose();
-  }
+  late final _focus = owned(FocusNode());
 
   @override
   Widget build(BuildContext context) {
