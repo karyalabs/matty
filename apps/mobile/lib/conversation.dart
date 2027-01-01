@@ -35,7 +35,7 @@ import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/burn.dart' show burnsAfter;
 import 'src/rust/api/commands.dart' show isCommand;
 import 'src/rust/api/rows.dart';
-import 'src/rust/api/suggestions.dart' show Correction, Question, askBeforeSending;
+import 'src/rust/api/suggestions.dart' show Question, askBeforeSending;
 import 'src/rust/api/writing.dart' show withQuote;
 import 'suggestions.dart';
 import 'theme.dart';
@@ -142,7 +142,8 @@ Future<void> openConversation(
         return;
       }
     }
-    // The pictures on its first screen, so none of them blinks.
+    // The pictures on its first screen, so none of them blinks, with the
+    // room each gets.
     final all = posts() ?? const <PostRow>[];
     final unread = isThread || showing.isNotEmpty || _opensAtNewest(core)
         ? -1
@@ -154,30 +155,30 @@ Future<void> openConversation(
                 : (at < 0 ? all : all.take(at + 8)).toList().reversed)
             .take(16)
             .toList();
-    final files = [
-      for (final post in first) ...[
-        ...post.images,
-        ...writtenImages(post.blocks),
-        ?switch (post.preview) {
-          Preview_Page(:final image) => image,
-          Preview_Picture(:final image) => image,
-          _ => null,
+    final files = <ImageTile, Size?>{
+      for (final post in first) ...{
+        for (final image in post.images) image: post.images.length == 1 ? onlyOne : amongOthers,
+        for (final image in writtenImages(post.blocks)) image: onlyOne,
+        ...switch (post.preview) {
+          Preview_Page(:final image?) => {image: null},
+          Preview_Picture(:final image) => {image: onlyOne},
+          _ => const {},
         },
-      ],
-    ];
+      },
+    };
     final icons = [
       for (final post in first)
         if (post.webhook case final webhook? when webhook.icon != null) webhook,
     ];
     // Asks for all of them, not only up to the first that is not here.
     icons.forEach(core.icon);
-    files.forEach(core.image);
+    files.keys.forEach(core.image);
     bool loaded() =>
         first.every((post) => post.webhook != null || core.avatars.containsKey(post.userId)) &&
         icons.every(
           (webhook) => core.icon(webhook) != null || core.noImage.contains(webhook.icon),
         ) &&
-        files.every((file) => core.image(file) != null || core.noImage.contains(file.fileId));
+        files.keys.every((file) => core.image(file) != null || core.noImage.contains(file.fileId));
     await core.until(loaded, const Duration(milliseconds: 100));
     if (context.mounted) {
       await Future.wait([
@@ -185,9 +186,9 @@ Future<void> openConversation(
           for (final bytes in {for (final post in first) core.avatars[post.userId]})
             if (bytes != null) MemoryImage(bytes),
           for (final webhook in icons)
-            if (core.icon(webhook) case final bytes?) inMessage(bytes),
-          for (final file in files)
-            if (core.image(file) case final bytes?) inMessage(bytes),
+            if (core.icon(webhook) case final bytes?) inMessage(context, bytes),
+          for (final MapEntry(key: file, value: room) in files.entries)
+            if (core.image(file) case final bytes?) inMessage(context, bytes, file, room),
         ])
           precacheImage(picture, context, onError: (_, _) {}),
       ]).timeout(const Duration(milliseconds: 100), onTimeout: () => const []);
@@ -663,37 +664,8 @@ class _ConversationState extends State<Conversation> with ForAccount {
     later: later,
   );
 
-  /// The message to send once every question is answered, which an answer can
-  /// change. Null when it is not to go.
-  Future<String?> _agreed(List<Question> questions, String message) async {
-    var settled = message;
-    for (final question in questions) {
-      final answer = await showAdaptiveDialog<String>(
-        context: context,
-        builder: (context) => AlertDialog.adaptive(
-          scrollable: true,
-          title: Text(question.title),
-          content: Text(question.text),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text(question.send == null ? 'OK' : 'Cancel'),
-            ),
-            if (question.send case final send?)
-              TextButton(onPressed: () => Navigator.pop(context, settled), child: Text(send)),
-            if (question.instead case Correction(:final action, :final text))
-              TextButton(onPressed: () => Navigator.pop(context, text), child: Text(action)),
-          ],
-        ),
-      );
-      if (answer == null || !mounted) return null;
-      settled = answer;
-    }
-    return settled;
-  }
-
   Future<void> _ask(List<Question> questions, String message) async {
-    final settled = await _agreed(questions, message);
+    final settled = await agreed(context, questions, message);
     if (settled == null || !mayGo('Send it again.') || !mounted) return;
     if (_send(settled)) _composer.currentState?._text.clear();
   }
@@ -740,7 +712,7 @@ class _ConversationState extends State<Conversation> with ForAccount {
   /// Sends a reply, and its words as a message in the channel. Its files stay
   /// in the thread, as on the desktop.
   Future<void> _sendToBoth(String text) async {
-    final settled = await _agreed(_questions(text), text);
+    final settled = await agreed(context, _questions(text), text);
     if (settled == null || !mayGo('Send it again.') || !mounted || !_send(settled)) return;
     rust.sendMessage(
       account: account,
@@ -764,7 +736,7 @@ class _ConversationState extends State<Conversation> with ForAccount {
           }
         : await pickSendTimes(context, widget.channel);
     if (times == null || !mayGo('Send it again.') || !mounted) return;
-    final settled = await _agreed(_questions(text, later: true), text);
+    final settled = await agreed(context, _questions(text, later: true), text);
     if (settled == null || !mayGo('Send it again.') || !mounted) return;
     // What was wrong the last time.
     ScaffoldMessenger.of(context).removeCurrentSnackBar();

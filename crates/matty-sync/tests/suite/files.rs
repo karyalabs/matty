@@ -316,6 +316,58 @@ async fn a_profile_picture_is_fetched_once_per_version_and_kept() {
     assert_eq!(times_asked(&server, "/u2/image").await, 2);
 }
 
+/// Someone's messages come before their profile, so their picture is asked
+/// for first without its version and then with it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_picture_asked_for_before_its_version_was_known_is_fetched_once() {
+    use matty_sync::Connection;
+
+    let server = server().await;
+    for user in ["slow", "landed"] {
+        on(&server, "GET", format!("users/{user}/image"))
+            .answer(
+                ResponseTemplate::new(200)
+                    .set_delay(Duration::from_millis(if user == "slow" { 300 } else { 0 }))
+                    .insert_header("content-type", "image/png")
+                    .set_body_bytes(b"\x89PNGface".to_vec()),
+            )
+            .await;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let avatar = |user_id: &str, version| Command::LoadPicture {
+        picture: Picture::Avatar,
+        id: user_id.into(),
+        version,
+    };
+    let (sync, changes) = kept(dir.path());
+    sync.send(connect(&server));
+    wait_for!(changes, ChangeSet::Connection(Connection::Loaded));
+
+    // The version comes while the picture is on its way.
+    sync.send(avatar("slow", None));
+    sync.send(avatar("slow", Some(10)));
+    let (_, version, image) = answer(&changes).await;
+    assert_eq!((version, image.is_some()), (10, true));
+    // It comes after the picture.
+    sync.send(avatar("landed", None));
+    assert_eq!(answer(&changes).await.1, 0);
+    sync.send(avatar("landed", Some(-10)));
+    let (_, version, image) = answer(&changes).await;
+    assert_eq!((version, image.is_some()), (-10, true));
+    for user in ["/slow/image", "/landed/image"] {
+        assert_eq!(times_asked(&server, user).await, 1);
+    }
+
+    // A picture changed about now may be newer than the one that came.
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    sync.send(avatar("landed", Some(now)));
+    assert_eq!(answer(&changes).await.1, now);
+    assert_eq!(times_asked(&server, "/landed/image").await, 2);
+}
+
 type Answer = (String, i64, Option<(bytes::Bytes, String)>);
 
 /// The next picture answer.

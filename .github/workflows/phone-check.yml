@@ -43,6 +43,13 @@ jobs:
           path: target/mobile-tools/bin
           key: ${{ steps.tools.outputs.cache-primary-key }}
       - run: scripts/mobile check
+
+  libraries:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/flutter
       - name: The list of the Android app's libraries is up to date
         run: |
           scripts/mobile libraries
@@ -52,8 +59,13 @@ jobs:
             exit 1
           fi
 
-  # A machine of its own, since the tests build the Rust library another way.
+  # Machines of their own, since the tests build the Rust library another way.
   test:
+    strategy:
+      # Both halves say what fails in them.
+      fail-fast: false
+      matrix:
+        half: [0, 1]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -64,4 +76,6 @@ jobs:
           shared-key: mobile-test
           workspaces: . -> apps/mobile/.dart_tool/rust
           save-if: ${{ github.ref == 'refs/heads/master' }}
-      - run: scripts/mobile test
+      # Flutter deals every test to one of the halves. By itself it runs as many
+      # files at a time as half the processors.
+      - run: scripts/mobile test --concurrency "$(nproc)" --total-shards 2 --shard-index ${{ matrix.half }}

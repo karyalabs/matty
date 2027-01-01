@@ -17,8 +17,16 @@ out="$root/target/server-plugin"
 cd "$root/server-plugin"
 field() { python3 -c 'import json, sys; print(json.load(open("plugin.json"))[sys.argv[1]])' "$1"; }
 
+need() {
+	command -v "$1" >/dev/null && return
+	echo "$2 is missing: $3" >&2
+	exit 1
+}
+
 check() {
 	local unformatted
+	need gofmt "Go $(sed -n 's/^go //p' go.mod)" https://go.dev/dl
+	need node Node.js https://nodejs.org
 	unformatted="$(gofmt -l .)"
 	[[ -z "$unformatted" ]] || { echo "Run gofmt -w on: $unformatted" >&2; exit 1; }
 	go mod tidy -diff
@@ -30,6 +38,7 @@ check() {
 
 build() {
 	local id bundle arch module folder
+	need go "Go $(sed -n 's/^go //p' go.mod)" https://go.dev/dl
 	id="$(field id)"
 	bundle="$out/$id"
 	rm -rf "$out"

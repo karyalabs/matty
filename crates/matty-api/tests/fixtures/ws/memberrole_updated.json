@@ -1,0 +1,15 @@
+{
+  "event": "memberrole_updated",
+  "data": {
+    "member": "{\"team_id\":\"hnd865bkzj87pg83sii8ay1ngh\",\"user_id\":\"wexedtbgnj8fuycd6yhddno8ky\",\"roles\":\"team_user team_admin\",\"delete_at\":0,\"scheme_guest\":false,\"scheme_user\":true,\"scheme_admin\":true,\"explicit_roles\":\"\"}"
+  },
+  "broadcast": {
+    "omit_users": null,
+    "user_id": "wexedtbgnj8fuycd6yhddno8ky",
+    "channel_id": "",
+    "team_id": "",
+    "connection_id": "",
+    "omit_connection_id": ""
+  },
+  "seq": 1
+}
