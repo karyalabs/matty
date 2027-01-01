@@ -35,12 +35,14 @@ ALSO = (
 
 LIBRARIES = (
     "apps/mobile/android/",
-    "apps/mobile/pubspec.",
+    "apps/mobile/pubspec",
     "scripts/ci/touches-phone.py",
     "scripts/mobile",
     ".github/actions/flutter/",
     ".github/workflows/check.yml",
     ".github/workflows/phone-check.yml",
+    # build.gradle.kts reads the version of a library from it.
+    "Cargo.lock",
 )
 
 

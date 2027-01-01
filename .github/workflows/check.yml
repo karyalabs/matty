@@ -270,10 +270,11 @@ jobs:
           TRAIN: ${{ needs.release-train.result }}
           TOUCHED: ${{ needs.touched.result }}
           PHONE: ${{ needs.touched.outputs.phone }} ${{ needs.phone.result }}
+          LIBRARIES: ${{ needs.touched.outputs.libraries }}
           MACOS: ${{ needs.touched.outputs.desktop }} ${{ needs.macos.result }}
         run: |
           echo "$RESULTS release-train=$TRAIN" | tr ' ' '\n'
-          echo "touched=$TOUCHED; touched and result: phone $PHONE, macos $MACOS"
+          echo "touched=$TOUCHED; touched and result: phone $PHONE (its libraries $LIBRARIES), macos $MACOS"
           # Only success passes: a job no machine picked up ends as "abandoned".
           [[ "$RESULTS" == "linux=success deny=success web=success" ]]
           [[ "$TRAIN" == success || "$TRAIN" == skipped ]]
