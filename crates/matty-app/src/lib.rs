@@ -1433,3 +1433,9 @@ mod tests {
         });
     }
 }
+
+#[cfg(not(target_family = "wasm"))]
+pub fn probe() {}
+pub fn uses_probe() {
+    probe();
+}
