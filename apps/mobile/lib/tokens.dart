@@ -55,18 +55,10 @@ class _TokensScreenState extends State<TokensScreen> with Waits {
   Widget build(BuildContext context) {
     final tokens = Core.of(context).tokens;
     return Screen(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: const Text('Access tokens'),
-        bottom: const BarLine(),
+      appBar: topBar(
+        'Access tokens',
         actions: [
-          BarButton(
-            'Create',
-            onPressed: () => Navigator.push(
-              context,
-              MaterialPageRoute<void>(builder: (_) => const NewTokenScreen()),
-            ),
-          ),
+          BarButton('Create', onPressed: () => openScreen(context, const NewTokenScreen())),
         ],
       ),
       body: tokens == null
@@ -132,7 +124,7 @@ class _NewTokenScreenState extends State<NewTokenScreen> {
 
   @override
   Widget build(BuildContext context) => Screen(
-    appBar: AppBar(titleSpacing: 0, title: const Text('Create token'), bottom: const BarLine()),
+    appBar: topBar('Create token'),
     body: ListView(
       keyboardDismissBehavior: .onDrag,
       padding: pagePadding(context),
