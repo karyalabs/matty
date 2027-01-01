@@ -143,7 +143,7 @@ class const GroupScreen(final rust.GroupRow group, {super.key}) extends Stateful
   State<GroupScreen> createState() => _GroupScreenState();
 }
 
-class _GroupScreenState extends State<GroupScreen> with Waits {
+class _GroupScreenState extends State<GroupScreen> with Owns, Waits {
   String _filter = '';
 
   Future<void> _archive(rust.GroupRow group) async {
@@ -222,9 +222,9 @@ class const GroupEditScreen(final rust.GroupRow? group, {super.key}) extends Sta
   State<GroupEditScreen> createState() => _GroupEditScreenState();
 }
 
-class _GroupEditScreenState extends State<GroupEditScreen> with Saves {
-  late final _name = TextEditingController(text: widget.group?.name);
-  late final _handle = TextEditingController(text: widget.group?.handle);
+class _GroupEditScreenState extends State<GroupEditScreen> with Owns, Saves {
+  late final _name = field(widget.group?.name);
+  late final _handle = field(widget.group?.handle);
 
   /// Who is in it already.
   late final List<PersonRow> _before = [...?Core.read(context).members[widget.group?.id]];
@@ -240,13 +240,6 @@ class _GroupEditScreenState extends State<GroupEditScreen> with Saves {
   void initState() {
     super.initState();
     rust.loadPeople();
-  }
-
-  @override
-  void dispose() {
-    _name.dispose();
-    _handle.dispose();
-    super.dispose();
   }
 
   rust.GroupProblems get _problems =>

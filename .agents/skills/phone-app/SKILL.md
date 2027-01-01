@@ -6,7 +6,7 @@ description: Work on Matty's Flutter phone app in apps/mobile and its Rust bridg
 # The phone app
 
 Read `docs/mobile.md` first: it holds the design rules and how the bridge works.
-Flutter's version is `FLUTTER_VERSION` in `.github/workflows/mobile.yml`.
+Flutter's version is in `.github/actions/flutter/action.yml`.
 
 ```sh
 scripts/mobile setup     # once; minutes, more on a cold cache

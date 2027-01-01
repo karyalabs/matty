@@ -603,9 +603,9 @@ class const _RenameScreen(final String name) extends StatefulWidget {
   State<_RenameScreen> createState() => _RenameScreenState();
 }
 
-class _RenameScreenState extends State<_RenameScreen> {
+class _RenameScreenState extends State<_RenameScreen> with Owns {
   // Its ending stays, so it is not there to type over.
-  late final _name = TextEditingController(text: _withoutEnding(widget.name));
+  late final _name = field(_withoutEnding(widget.name));
 
   static String _withoutEnding(String name) => switch (name.lastIndexOf('.')) {
     <= 0 => name,
@@ -616,12 +616,6 @@ class _RenameScreenState extends State<_RenameScreen> {
   void initState() {
     super.initState();
     _name.selection = TextSelection(baseOffset: 0, extentOffset: _name.text.length);
-  }
-
-  @override
-  void dispose() {
-    _name.dispose();
-    super.dispose();
   }
 
   void _save() => Navigator.pop(context, renamedFile(old: widget.name, typed: _name.text));

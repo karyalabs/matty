@@ -13,9 +13,12 @@ Fixed, Removed.
 
 - Screen readers call the reply box in a thread "Reply to thread", so it no longer sounds the same as the channel's message box.
 - Signing in to a server without https, such as `192.168.1.20:8065`, no longer needs `http://` in front. Matty says that the connection isn't secure and asks before it connects. On your own computer, `localhost:8065` just works.
+- Screenshots, WebP pictures and GIFs in messages are ready sooner, and the desktop app does less work for each message that arrives.
 
 ### Fixed
 
+- On Linux, when Matty can't open its window, which usually means that the graphics driver is missing, it now says so and names the package to install. It ended without a word. Started without a desktop, as over `ssh`, it says that too and ends.
+- Enter closes the welcome that shows after the first sign-in.
 - A page copied from the browser works as the server address, such as the `/login` page you get when you are signed out. Matty said that it was not a Mattermost server.
 - A message, reply or edit that was sent at the moment the connection dropped could stay missing. It now comes when the connection is back.
 
