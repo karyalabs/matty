@@ -22,6 +22,9 @@ PLACES = {OURS: 2, GITHUBS: 5}
 # When a job has waited this many minutes for ours, ours may be away, which so
 # far took it ten more.
 AWAY_AFTER, AWAY = 5, 10
+# GitHub answers a repository's workflows 1,000 times an hour. This asks once for
+# each run there is, and leaves so many to those that report a failure.
+LEAVE = 400
 
 
 def ask(path):
@@ -35,6 +38,10 @@ def ask(path):
 def look(now, ask=ask):
     """For each kind of Mac: how many minutes each waiting job has waited, and
     how many jobs run."""
+    left = ask("rate_limit").get("resources", {}).get("core", {}).get("remaining", 0)
+    if left < LEAVE:
+        print(f"GitHub answers only {left} more times this hour, so nothing is asked", file=sys.stderr)
+        return {mac: ([], 0) for mac in WORK}
     runs = {f"repos/{repository}/actions/runs/{run['id']}/jobs?per_page=100"
             for repository in ("karyalabs/matty", "karyalabs/gpuicn")
             for status in ("queued", "in_progress")
