@@ -91,6 +91,12 @@ Future<void> moveChannel({
 Future<void> markRead({required List<String> channelIds}) =>
     RustLib.instance.api.crateApiSectionsMarkRead(channelIds: channelIds);
 
+/// Marks a channel unread from its newest message on.
+Future<void> markChannelUnread({required String channelId}) => RustLib
+    .instance
+    .api
+    .crateApiSectionsMarkChannelUnread(channelId: channelId);
+
 /// Where a channel is on Home, and where it can go.
 class ChannelPlace {
   /// The section it is in.
