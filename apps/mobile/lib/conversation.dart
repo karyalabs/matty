@@ -35,7 +35,7 @@ import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/burn.dart' show burnsAfter;
 import 'src/rust/api/commands.dart' show isCommand;
 import 'src/rust/api/rows.dart';
-import 'src/rust/api/suggestions.dart' show Correction, Question, askBeforeSending;
+import 'src/rust/api/suggestions.dart' show Question, askBeforeSending;
 import 'src/rust/api/writing.dart' show withQuote;
 import 'suggestions.dart';
 import 'theme.dart';
@@ -663,37 +663,8 @@ class _ConversationState extends State<Conversation> with ForAccount {
     later: later,
   );
 
-  /// The message to send once every question is answered, which an answer can
-  /// change. Null when it is not to go.
-  Future<String?> _agreed(List<Question> questions, String message) async {
-    var settled = message;
-    for (final question in questions) {
-      final answer = await showAdaptiveDialog<String>(
-        context: context,
-        builder: (context) => AlertDialog.adaptive(
-          scrollable: true,
-          title: Text(question.title),
-          content: Text(question.text),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text(question.send == null ? 'OK' : 'Cancel'),
-            ),
-            if (question.send case final send?)
-              TextButton(onPressed: () => Navigator.pop(context, settled), child: Text(send)),
-            if (question.instead case Correction(:final action, :final text))
-              TextButton(onPressed: () => Navigator.pop(context, text), child: Text(action)),
-          ],
-        ),
-      );
-      if (answer == null || !mounted) return null;
-      settled = answer;
-    }
-    return settled;
-  }
-
   Future<void> _ask(List<Question> questions, String message) async {
-    final settled = await _agreed(questions, message);
+    final settled = await agreed(context, questions, message);
     if (settled == null || !mayGo('Send it again.') || !mounted) return;
     if (_send(settled)) _composer.currentState?._text.clear();
   }
@@ -740,7 +711,7 @@ class _ConversationState extends State<Conversation> with ForAccount {
   /// Sends a reply, and its words as a message in the channel. Its files stay
   /// in the thread, as on the desktop.
   Future<void> _sendToBoth(String text) async {
-    final settled = await _agreed(_questions(text), text);
+    final settled = await agreed(context, _questions(text), text);
     if (settled == null || !mayGo('Send it again.') || !mounted || !_send(settled)) return;
     rust.sendMessage(
       account: account,
@@ -764,7 +735,7 @@ class _ConversationState extends State<Conversation> with ForAccount {
           }
         : await pickSendTimes(context, widget.channel);
     if (times == null || !mayGo('Send it again.') || !mounted) return;
-    final settled = await _agreed(_questions(text, later: true), text);
+    final settled = await agreed(context, _questions(text, later: true), text);
     if (settled == null || !mayGo('Send it again.') || !mounted) return;
     // What was wrong the last time.
     ScaffoldMessenger.of(context).removeCurrentSnackBar();
