@@ -143,6 +143,11 @@ def prepare():
             git(repo, "checkout-index", "--all", "--index")
             keep_times(repo, "gpui", tree)
             repo.rename(TARGET)
+    # matty-app's build script compares this with series.json, and says so when
+    # a pull moved the patches and this script has not run since.
+    held = TARGET / ".git" / "matty-tree"
+    if not held.exists() or held.read_text() != tree:
+        held.write_text(tree)
     print("GPUI", tree)
 
 
