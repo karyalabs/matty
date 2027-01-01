@@ -27,7 +27,7 @@ async fn browse_people_and_create_answer_with_their_change_sets() {
     on(&server, "POST", "channels")
         .and(body_json(json!({
             "team_id": "t1", "name": "ship-it", "display_name": "Ship it",
-            "purpose": "", "type": "O"
+            "purpose": "", "type": "O", "default_category_name": "Projects"
         })))
         .answer(made(json!({
             "id": "c9", "team_id": "t1", "type": "O", "name": "ship-it", "display_name": "Ship it"
@@ -57,6 +57,7 @@ async fn browse_people_and_create_answer_with_their_change_sets() {
     assert_eq!(users[0].first_name, "Ada");
 
     sync.send(Request::CreateChannel {
+        default_category: "Projects".into(),
         team_id: "t1".into(),
         name: "ship-it".into(),
         display_name: "Ship it".into(),

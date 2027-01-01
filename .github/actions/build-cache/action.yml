@@ -10,6 +10,9 @@ inputs:
   save:
     description: Whether this job saves the cache. Only master's caches reach other branches.
     default: ${{ github.ref == 'refs/heads/master' }}
+  target:
+    description: Where the job builds.
+    default: target
 runs:
   using: composite
   steps:
@@ -28,6 +31,7 @@ runs:
       uses: Swatinem/rust-cache@v2
       with:
         shared-key: ${{ inputs.name }}
+        workspaces: ". -> ${{ inputs.target }}"
         # New GPUI patches rebuild GPUI and all that uses it.
         key: ${{ hashFiles('patches/**') }}
         save-if: ${{ inputs.save }}
@@ -47,8 +51,8 @@ runs:
           echo "paths<<END"
           echo "${{ runner.temp }}/vendor-times"
           for part in .fingerprint build deps; do
-            echo "target/*/$part/*gpui*"
-            echo "target/*/*/$part/*gpui*"
+            echo "${{ inputs.target }}/*/$part/*gpui*"
+            echo "${{ inputs.target }}/*/*/$part/*gpui*"
           done
           echo "END"
         } >> "$GITHUB_OUTPUT"

@@ -555,6 +555,25 @@ async fn teams_load_in_one_go_with_direct_messages_once() {
     assert_eq!(direct, 1);
 }
 
+/// Each round trip that waits for another is one the sidebar waits for.
+#[tokio::test(flavor = "multi_thread")]
+async fn memberships_and_categories_do_not_wait_for_the_channels() {
+    let slow = request("GET", "users/me/channels")
+        .respond_with(ok(json!([])).set_delay(Duration::from_secs(60)));
+    let server = server_with(Duration::ZERO, Some(slow)).await;
+    let members = format!("users/{ME}/channel_members");
+    get(&members, json!([])).mount(&server).await;
+    let (_sync, _changes) = spawned(&server);
+    for path in [
+        &members,
+        "users/me/teams/t1/channels/categories",
+        "users/me/teams/t2/channels/categories",
+    ] {
+        let asked = crate::common::until(async || times_asked(&server, path).await == 1).await;
+        assert!(asked, "{path}");
+    }
+}
+
 /// The user left a channel between two pages, so a membership moved to the
 /// page before and was missed.
 #[tokio::test(flavor = "multi_thread")]

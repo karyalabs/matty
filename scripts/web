@@ -4,7 +4,7 @@
 # with static assets). See docs/web.md.
 #
 #   scripts/web setup            install the toolchain pieces the build needs
-#   scripts/web check            only type-check; pull request CI doesn't build for the web
+#   scripts/web check            only type-check, as pull request CI does
 #   scripts/web build [--dev]    build into crates/matty-web/dist/matty/app (release by default)
 #   scripts/web serve [--dev]    build, then serve on http://127.0.0.1:8080/matty/app/
 #   scripts/web deploy           release build, then `wrangler deploy`

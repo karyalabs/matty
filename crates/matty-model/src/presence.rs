@@ -4,6 +4,10 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
+use jiff::Timestamp;
+use jiff::civil::Weekday;
+use jiff::tz::TimeZone;
+
 /// How long a typing notice lasts without another.
 pub const TYPING_FOR: Duration = Duration::from_secs(5);
 
@@ -123,4 +127,63 @@ pub fn time_zone(props: &HashMap<String, String>) -> Option<&str> {
         .get(key)
         .filter(|zone| !zone.is_empty())
         .map(String::as_str)
+}
+
+/// Whether `hour` (0 to 23) is late at night, when a message may wake someone.
+pub fn late_hour(hour: i8) -> bool {
+    const FROM: i8 = 22;
+    const UNTIL: i8 = 6;
+    !(UNTIL..FROM).contains(&hour)
+}
+
+/// The next working morning at 09:00 where `zone` is, as a timestamp:
+/// today's when it is not 09:00 there yet, else a later day's, skipping
+/// Saturday and Sunday.
+pub fn their_morning(zone: &str, now: Timestamp) -> Option<i64> {
+    let zone = TimeZone::get(zone).ok()?;
+    let local = now.to_zoned(zone.clone());
+    let mut date = local.date();
+    if local.hour() >= 9 {
+        date = date.tomorrow().ok()?;
+    }
+    while matches!(date.weekday(), Weekday::Saturday | Weekday::Sunday) {
+        date = date.tomorrow().ok()?;
+    }
+    let at = date.at(9, 0, 0, 0).to_zoned(zone).ok()?;
+    Some(at.timestamp().as_millisecond())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn their_morning_is_the_next_working_nine_oclock_there() {
+        let at = |text: &str| text.parse::<jiff::Timestamp>().unwrap();
+        // Thursday 23:40 in Berlin: Friday 09:00 there.
+        assert_eq!(
+            their_morning("Europe/Berlin", at("2026-12-10T22:40:00Z")),
+            Some(at("2026-12-11T08:00:00Z").as_millisecond())
+        );
+        // Friday 02:00 there: the same morning.
+        assert_eq!(
+            their_morning("Europe/Berlin", at("2026-12-11T01:00:00Z")),
+            Some(at("2026-12-11T08:00:00Z").as_millisecond())
+        );
+        // Friday 23:00 there: Monday.
+        assert_eq!(
+            their_morning("Europe/Berlin", at("2026-12-11T22:00:00Z")),
+            Some(at("2026-12-14T08:00:00Z").as_millisecond())
+        );
+        assert_eq!(
+            their_morning("Nowhere/Atlantis", at("2026-12-11T22:00:00Z")),
+            None
+        );
+    }
+
+    #[test]
+    fn late_is_from_ten_at_night_until_six_in_the_morning() {
+        let late: Vec<i8> = (0..24).filter(|hour| late_hour(*hour)).collect();
+        assert_eq!(late, [0, 1, 2, 3, 4, 5, 22, 23]);
+    }
 }

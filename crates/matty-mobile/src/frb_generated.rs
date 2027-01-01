@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 964641595;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1700918818;
 
 // Section: executor
 
@@ -2876,6 +2876,7 @@ fn wire__crate__api__actions__edit_message_impl(
             let api_post_id = <String>::sse_decode(&mut deserializer);
             let api_message = <String>::sse_decode(&mut deserializer);
             let api_removed = <Vec<String>>::sse_decode(&mut deserializer);
+            let api_added = <Vec<String>>::sse_decode(&mut deserializer);
             deserializer.end();
             transform_result_sse::<_, ()>((move || {
                 let output_ok = Ok::<_, ()>(crate::api::actions::edit_message(
@@ -2883,6 +2884,7 @@ fn wire__crate__api__actions__edit_message_impl(
                     api_post_id,
                     api_message,
                     api_removed,
+                    api_added,
                 ))?;
                 std::result::Result::Ok(output_ok)
             })())
@@ -9986,6 +9988,36 @@ fn wire__crate__api__choices__tag_channel_impl(
         },
     )
 }
+fn wire__crate__api__writing__tasks_in_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "tasks_in",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_text = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>(crate::api::writing::tasks_in(api_text))?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
 fn wire__crate__api__teams__team_name_problem_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -10011,6 +10043,67 @@ fn wire__crate__api__teams__team_name_problem_impl(
             deserializer.end();
             transform_result_sse::<_, ()>((move || {
                 let output_ok = Ok::<_, ()>(crate::api::teams::team_name_problem(api_name))?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__writing__their_time_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "their_time",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_channel_id = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>(crate::api::writing::their_time(api_channel_id))?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__writing__tick_tasks_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "tick_tasks",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_text = <String>::sse_decode(&mut deserializer);
+            let api_ticks = <Vec<bool>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>(crate::api::writing::tick_tasks(api_text, api_ticks))?;
                 std::result::Result::Ok(output_ok)
             })())
         },
@@ -10347,6 +10440,38 @@ fn wire__crate__api__actions__watch_channel_impl(
                     std::result::Result::Ok(output_ok)
                 })())
             }
+        },
+    )
+}
+fn wire__crate__api__writing__with_quote_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "with_quote",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_written = <String>::sse_decode(&mut deserializer);
+            let api_text = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok =
+                    Ok::<_, ()>(crate::api::writing::with_quote(api_written, api_text))?;
+                std::result::Result::Ok(output_ok)
+            })())
         },
     )
 }
@@ -10963,6 +11088,8 @@ impl SseDecode for crate::api::rows::ChannelAbout {
         let mut var_shared = <bool>::sse_decode(deserializer);
         let mut var_canPost = <bool>::sse_decode(deserializer);
         let mut var_deactivated = <bool>::sse_decode(deserializer);
+        let mut var_remote = <bool>::sse_decode(deserializer);
+        let mut var_noSharedTeam = <bool>::sse_decode(deserializer);
         let mut var_canEdit = <bool>::sse_decode(deserializer);
         let mut var_canAdd = <bool>::sse_decode(deserializer);
         let mut var_canRemove = <bool>::sse_decode(deserializer);
@@ -10985,6 +11112,8 @@ impl SseDecode for crate::api::rows::ChannelAbout {
             shared: var_shared,
             can_post: var_canPost,
             deactivated: var_deactivated,
+            remote: var_remote,
+            no_shared_team: var_noSharedTeam,
             can_edit: var_canEdit,
             can_add: var_canAdd,
             can_remove: var_canRemove,
@@ -13555,6 +13684,18 @@ impl SseDecode for Vec<crate::api::suggestions::Suggestion> {
     }
 }
 
+impl SseDecode for Vec<crate::api::writing::Task> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::writing::Task>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::rows::TeamTab> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -14434,6 +14575,17 @@ impl SseDecode for Option<crate::api::attachments::TextFile> {
             return Some(<crate::api::attachments::TextFile>::sse_decode(
                 deserializer,
             ));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<crate::api::rows::TheirTime> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::rows::TheirTime>::sse_decode(deserializer));
         } else {
             return None;
         }
@@ -15622,6 +15774,18 @@ impl SseDecode for crate::api::suggestions::SuggestionMark {
     }
 }
 
+impl SseDecode for crate::api::writing::Task {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_ticked = <bool>::sse_decode(deserializer);
+        let mut var_text = <String>::sse_decode(deserializer);
+        return crate::api::writing::Task {
+            ticked: var_ticked,
+            text: var_text,
+        };
+    }
+}
+
 impl SseDecode for crate::api::teams::TeamAbout {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -15736,6 +15900,20 @@ impl SseDecode for crate::api::integrations::TextInput {
             5 => crate::api::integrations::TextInput::Phone,
             6 => crate::api::integrations::TextInput::Link,
             _ => unreachable!("Invalid variant for TextInput: {}", inner),
+        };
+    }
+}
+
+impl SseDecode for crate::api::rows::TheirTime {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_clock = <i32>::sse_decode(deserializer);
+        let mut var_atNight = <bool>::sse_decode(deserializer);
+        let mut var_morning = <i64>::sse_decode(deserializer);
+        return crate::api::rows::TheirTime {
+            clock: var_clock,
+            at_night: var_atNight,
+            morning: var_morning,
         };
     }
 }
@@ -16080,15 +16258,15 @@ fn pde_ffi_dispatcher_primary_impl(
         283 => {
             wire__crate__api__suggestions__suggested_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        287 => wire__crate__api__actions__toggle_reaction_impl(port, ptr, rust_vec_len, data_len),
-        288 => wire__crate__api__actions__typing_impl(port, ptr, rust_vec_len, data_len),
-        289 => wire__crate__api__actions__unarchive_channel_impl(port, ptr, rust_vec_len, data_len),
-        291 => wire__crate__api__actions__unread_thread_impl(port, ptr, rust_vec_len, data_len),
-        293 => wire__crate__api__actions__upload_impl(port, ptr, rust_vec_len, data_len),
-        294 => wire__crate__api__account__watch_account_impl(port, ptr, rust_vec_len, data_len),
-        295 => wire__crate__api__actions__watch_channel_impl(port, ptr, rust_vec_len, data_len),
-        297 => wire__crate__api__rows__zone_choice_default_impl(port, ptr, rust_vec_len, data_len),
-        298 => wire__crate__api__you__zones_impl(port, ptr, rust_vec_len, data_len),
+        290 => wire__crate__api__actions__toggle_reaction_impl(port, ptr, rust_vec_len, data_len),
+        291 => wire__crate__api__actions__typing_impl(port, ptr, rust_vec_len, data_len),
+        292 => wire__crate__api__actions__unarchive_channel_impl(port, ptr, rust_vec_len, data_len),
+        294 => wire__crate__api__actions__unread_thread_impl(port, ptr, rust_vec_len, data_len),
+        296 => wire__crate__api__actions__upload_impl(port, ptr, rust_vec_len, data_len),
+        297 => wire__crate__api__account__watch_account_impl(port, ptr, rust_vec_len, data_len),
+        298 => wire__crate__api__actions__watch_channel_impl(port, ptr, rust_vec_len, data_len),
+        301 => wire__crate__api__rows__zone_choice_default_impl(port, ptr, rust_vec_len, data_len),
+        302 => wire__crate__api__you__zones_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -16212,10 +16390,14 @@ fn pde_ffi_dispatcher_sync_impl(
         282 => wire__crate__api__groups__suggest_handle_impl(ptr, rust_vec_len, data_len),
         284 => wire__crate__api__suggestions__suggestions_for_impl(ptr, rust_vec_len, data_len),
         285 => wire__crate__api__choices__tag_channel_impl(ptr, rust_vec_len, data_len),
-        286 => wire__crate__api__teams__team_name_problem_impl(ptr, rust_vec_len, data_len),
-        290 => wire__crate__api__choices__unmute_word_impl(ptr, rust_vec_len, data_len),
-        292 => wire__crate__api__account__unwatch_account_impl(ptr, rust_vec_len, data_len),
-        296 => wire__crate__api__account__with_secret_impl(ptr, rust_vec_len, data_len),
+        286 => wire__crate__api__writing__tasks_in_impl(ptr, rust_vec_len, data_len),
+        287 => wire__crate__api__teams__team_name_problem_impl(ptr, rust_vec_len, data_len),
+        288 => wire__crate__api__writing__their_time_impl(ptr, rust_vec_len, data_len),
+        289 => wire__crate__api__writing__tick_tasks_impl(ptr, rust_vec_len, data_len),
+        293 => wire__crate__api__choices__unmute_word_impl(ptr, rust_vec_len, data_len),
+        295 => wire__crate__api__account__unwatch_account_impl(ptr, rust_vec_len, data_len),
+        299 => wire__crate__api__writing__with_quote_impl(ptr, rust_vec_len, data_len),
+        300 => wire__crate__api__account__with_secret_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -16741,6 +16923,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::rows::ChannelAbout {
             self.shared.into_into_dart().into_dart(),
             self.can_post.into_into_dart().into_dart(),
             self.deactivated.into_into_dart().into_dart(),
+            self.remote.into_into_dart().into_dart(),
+            self.no_shared_team.into_into_dart().into_dart(),
             self.can_edit.into_into_dart().into_dart(),
             self.can_add.into_into_dart().into_dart(),
             self.can_remove.into_into_dart().into_dart(),
@@ -20261,6 +20445,22 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::suggestions::SuggestionMark>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::writing::Task {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.ticked.into_into_dart().into_dart(),
+            self.text.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::writing::Task {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::writing::Task> for crate::api::writing::Task {
+    fn into_into_dart(self) -> crate::api::writing::Task {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::teams::TeamAbout {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -20400,6 +20600,25 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::integrations::TextInput>
     for crate::api::integrations::TextInput
 {
     fn into_into_dart(self) -> crate::api::integrations::TextInput {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::rows::TheirTime {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.clock.into_into_dart().into_dart(),
+            self.at_night.into_into_dart().into_dart(),
+            self.morning.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::rows::TheirTime {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::rows::TheirTime>
+    for crate::api::rows::TheirTime
+{
+    fn into_into_dart(self) -> crate::api::rows::TheirTime {
         self
     }
 }
@@ -20926,6 +21145,8 @@ impl SseEncode for crate::api::rows::ChannelAbout {
         <bool>::sse_encode(self.shared, serializer);
         <bool>::sse_encode(self.can_post, serializer);
         <bool>::sse_encode(self.deactivated, serializer);
+        <bool>::sse_encode(self.remote, serializer);
+        <bool>::sse_encode(self.no_shared_team, serializer);
         <bool>::sse_encode(self.can_edit, serializer);
         <bool>::sse_encode(self.can_add, serializer);
         <bool>::sse_encode(self.can_remove, serializer);
@@ -23003,6 +23224,16 @@ impl SseEncode for Vec<crate::api::suggestions::Suggestion> {
     }
 }
 
+impl SseEncode for Vec<crate::api::writing::Task> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::writing::Task>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::rows::TeamTab> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -23764,6 +23995,16 @@ impl SseEncode for Option<crate::api::attachments::TextFile> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <crate::api::attachments::TextFile>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<crate::api::rows::TheirTime> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::rows::TheirTime>::sse_encode(value, serializer);
         }
     }
 }
@@ -24665,6 +24906,14 @@ impl SseEncode for crate::api::suggestions::SuggestionMark {
     }
 }
 
+impl SseEncode for crate::api::writing::Task {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.ticked, serializer);
+        <String>::sse_encode(self.text, serializer);
+    }
+}
+
 impl SseEncode for crate::api::teams::TeamAbout {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -24754,6 +25003,15 @@ impl SseEncode for crate::api::integrations::TextInput {
             },
             serializer,
         );
+    }
+}
+
+impl SseEncode for crate::api::rows::TheirTime {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.clock, serializer);
+        <bool>::sse_encode(self.at_night, serializer);
+        <i64>::sse_encode(self.morning, serializer);
     }
 }
 

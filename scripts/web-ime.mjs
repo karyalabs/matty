@@ -6,10 +6,9 @@
 // key pressed while composing arrives as `keydown` with its own name and key
 // code 229, beside the composition events. The page must be the demo
 // (`?demo=1` is added to a local build). Takes about half a minute.
-import { createServer } from 'node:http';
-import { readFile, stat } from 'node:fs/promises';
-import { extname, join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { createRequire } from 'node:module';
+import { serve } from './web-serve.mjs';
 const { chromium } = createRequire(import.meta.url)('playwright');
 
 const args = process.argv.slice(2);
@@ -17,20 +16,9 @@ const shots = args.includes('--shots') ? args[args.indexOf('--shots') + 1] : nul
 let url = args[0];
 let server;
 if (!/^https?:/.test(url)) {
-  const root = resolve(url);
-  const types = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.ttf': 'font/ttf' };
-  server = createServer(async (req, res) => {
-    let path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
-    if (path.endsWith('/')) path += 'index.html';
-    try {
-      const body = await readFile(join(root, path));
-      res.writeHead(200, { 'Content-Type': types[extname(path)] || 'application/octet-stream', 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' });
-      res.end(body);
-    } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(done => server.listen(0, '127.0.0.1', done));
-  const sub = await stat(join(root, 'matty', 'index.html')).then(() => 'matty/', () => '');
-  url = `http://127.0.0.1:${server.address().port}/${sub}?demo=1`;
+  const local = await serve(url);
+  server = local.server;
+  url = `${local.base}?demo=1`;
 }
 const at = new URL(url);
 at.searchParams.set('backend', 'webgl');

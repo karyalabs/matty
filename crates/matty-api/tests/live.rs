@@ -79,7 +79,7 @@ async fn login_load_and_logout() {
         assert!(everywhere.iter().any(same), "{}", channel.name);
     }
     let unread_everywhere = session
-        .my_channel_members_everywhere(&signed_in.user.id, everywhere.len())
+        .my_channel_members_everywhere(&signed_in.user.id)
         .await
         .unwrap();
     for member in &members {
@@ -1157,6 +1157,7 @@ async fn channel_members_admins_and_files_round_trip() {
             display_name: name.clone(),
             purpose: String::new(),
             kind: "P".into(),
+            default_category_name: String::new(),
         })
         .await
         .unwrap();

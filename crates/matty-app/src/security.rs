@@ -2,6 +2,8 @@
 //! personal access tokens, and the devices signed in to the account, as the
 //! web app's Profile > Security.
 
+mod expiry;
+
 use std::sync::Arc;
 
 use base64::Engine as _;
@@ -21,6 +23,7 @@ use crate::style::{
     self, TypeStyleExt as _, closes, col, ghost, ghost_sm, id, outline, outline_sm, primary, row,
 };
 use crate::t;
+use crate::ui::theme::locale::DirectionalStyled as _;
 use crate::ui::{
     button::{Button, ButtonSize, ButtonVariant},
     dialog::{DialogHandle, dialog, dialog_description, dialog_popup, dialog_title},
@@ -28,6 +31,7 @@ use crate::ui::{
     input::{InputEvent, InputState},
     theme::UiTheme,
 };
+use matty_model::tokens;
 use matty_sync::Request;
 
 /// Where Deactivate account stands.
@@ -48,8 +52,8 @@ enum Deactivation {
 struct Tokens {
     /// `None` until the server answers.
     list: Option<Arc<[AccessToken]>>,
-    /// The description field for a new token is up.
-    creating: bool,
+    /// The form for a secret that is up.
+    form: Option<TokenForm>,
     /// The token just made: its secret shows this once.
     created: Option<Arc<AccessToken>>,
     /// The token whose Delete waits for a second click.
@@ -57,6 +61,15 @@ struct Tokens {
     /// Why the server refused the last change.
     error: Option<SharedString>,
     busy: bool,
+}
+
+/// What a personal access token's form makes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum TokenForm {
+    /// A new token.
+    New,
+    /// A new secret for the token with this id.
+    Again(String),
 }
 
 /// Where multi-factor authentication stands, as the Security dialog shows
@@ -108,6 +121,11 @@ pub struct SecurityView {
     /// `None` when the server or the account's roles allow no tokens.
     tokens: Option<Tokens>,
     token_description: Entity<InputState>,
+    token_expiry: expiry::ExpiryPicker,
+    /// How long a token may last, where the server lets them expire.
+    token_days: Option<u32>,
+    /// A token can be given a new secret.
+    token_rotation: bool,
     deactivation: Deactivation,
     /// Only multi-factor setup shows: the server requires it before
     /// anything else works (#1284).
@@ -168,6 +186,32 @@ fn password_problem(
     }
 }
 
+/// A token by what it is for.
+fn token_name(token: &AccessToken) -> SharedString {
+    if token.description.is_empty() {
+        t!("security-token-untitled")
+    } else {
+        token.description.clone().into()
+    }
+}
+
+/// When a token expires, if it ever does.
+fn token_expiry_line(
+    token: &AccessToken,
+    status: tokens::Status,
+    now: &jiff::Zoned,
+) -> Option<SharedString> {
+    let day = tokens::expiry_day(token, now)?;
+    let date = crate::clock::long_date(day, false, true);
+    Some(match status {
+        tokens::Status::Expired => t!("security-token-expired-on", date = date),
+        tokens::Status::Active {
+            days_left: Some(days),
+        } => t!("security-token-expires-soon", date = date, days = days),
+        _ => t!("security-token-expires-on", date = date),
+    })
+}
+
 impl SecurityView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut masked = || cx.new(|cx| InputState::new(window, cx).masked(true));
@@ -204,10 +248,11 @@ impl SecurityView {
             &token_description,
             window,
             |this, _, event: &InputEvent, _, cx| match event {
-                InputEvent::PressEnter { .. } => this.create_token(cx),
+                InputEvent::PressEnter { .. } => this.submit_token(cx),
                 _ => cx.notify(),
             },
         ));
+        let token_expiry = expiry::ExpiryPicker::new(window, cx);
         Self {
             dialog: DialogHandle::new(false),
             current,
@@ -226,6 +271,9 @@ impl SecurityView {
             mfa_busy: false,
             tokens: None,
             token_description,
+            token_expiry,
+            token_days: None,
+            token_rotation: false,
             deactivation: Deactivation::Idle,
             mfa_only: false,
             focus_first: false,
@@ -246,6 +294,14 @@ impl SecurityView {
     pub fn set_oauth(&mut self, enabled: bool, cx: &mut Context<Self>) {
         self.apps = enabled.then_some(None);
         cx.notify();
+    }
+
+    /// What the server allows for tokens: how many days one may last (0 for
+    /// no limit, `None` where they never expire), and whether one can get a
+    /// new secret.
+    pub fn set_token_rules(&mut self, days: Option<u32>, rotation: bool) {
+        self.token_days = days;
+        self.token_rotation = rotation;
     }
 
     pub fn set_apps(&mut self, apps: Arc<[OAuthApp]>, cx: &mut Context<Self>) {
@@ -480,7 +536,7 @@ impl SecurityView {
                 tokens.error = None;
                 if let Some(created) = answer.created {
                     tokens.created = Some(created);
-                    tokens.creating = false;
+                    tokens.form = None;
                     self.token_description.set_text("", window, cx);
                 }
             }
@@ -489,34 +545,54 @@ impl SecurityView {
         cx.notify();
     }
 
-    fn start_token(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn start_token(&mut self, form: TokenForm, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tokens) = self.tokens.as_mut() else {
             return;
         };
-        tokens.creating = true;
+        let new = form == TokenForm::New;
+        tokens.form = Some(form);
         tokens.created = None;
+        tokens.confirm_delete = None;
         tokens.error = None;
-        self.token_description.focus_soon(window, cx);
+        self.token_expiry
+            .reset(self.token_days.unwrap_or_default(), window, cx);
+        if new {
+            self.token_description.focus_soon(window, cx);
+        }
         cx.notify();
     }
 
-    fn create_token(&mut self, cx: &mut Context<Self>) {
-        let description = self.token_description.typed(cx);
-        let Some(tokens) = self.tokens.as_mut() else {
-            return;
+    /// What the token form asks the server for, once it can.
+    fn token_request(&self, cx: &gpui_kit::App) -> Option<Request> {
+        let tokens = self.tokens.as_ref().filter(|tokens| !tokens.busy)?;
+        let expires_at = match self.token_days {
+            Some(_) => self.token_expiry.expires_at(cx)?,
+            None => 0,
         };
-        if tokens.busy || !tokens.creating || description.is_empty() {
-            return;
+        match tokens.form.as_ref()? {
+            TokenForm::New => {
+                let description = self.token_description.typed(cx);
+                (!description.is_empty()).then_some(Request::CreateAccessToken {
+                    description,
+                    expires_at,
+                })
+            }
+            TokenForm::Again(token_id) => Some(Request::RotateAccessToken {
+                token_id: token_id.clone(),
+                expires_at,
+            }),
         }
-        tokens.busy = true;
-        tokens.error = None;
-        cx.emit(Request::CreateAccessToken { description });
-        cx.notify();
+    }
+
+    fn submit_token(&mut self, cx: &mut Context<Self>) {
+        if let Some(request) = self.token_request(cx) {
+            self.token_action(request, cx);
+        }
     }
 
     fn cancel_token(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(tokens) = self.tokens.as_mut() {
-            tokens.creating = false;
+            tokens.form = None;
             tokens.error = None;
         }
         self.token_description.set_text("", window, cx);
@@ -559,6 +635,7 @@ impl SecurityView {
                 .child(
                     div()
                         .flex()
+                        .mirror_row(theme.direction)
                         .justify_end()
                         .gap(theme.space(2.))
                         .child(
@@ -581,6 +658,7 @@ impl SecurityView {
                         ),
                 )
         });
+        let now = crate::clock::now();
         let rows: Vec<_> = match &tokens.list {
             None => vec![note(t!("security-loading"), muted).into_any_element()],
             Some(list) if list.is_empty() => {
@@ -624,6 +702,22 @@ impl SecurityView {
                     } else {
                         let active = token.is_active;
                         style::row(&theme, 2.)
+                            .when(active && self.token_rotation, |row| {
+                                row.child(
+                                    outline_sm(
+                                        element("regenerate"),
+                                        t!("security-token-regenerate"),
+                                    )
+                                    .disabled(tokens.busy)
+                                    .on_click(cx.listener({
+                                        let id = id.clone();
+                                        move |this, _, window, cx| {
+                                            let form = TokenForm::Again(id.clone());
+                                            this.start_token(form, window, cx)
+                                        }
+                                    })),
+                                )
+                            })
                             .child(
                                 outline_sm(
                                     element("toggle"),
@@ -661,12 +755,15 @@ impl SecurityView {
                                     })),
                             )
                     };
-                    let description: SharedString = if token.description.is_empty() {
-                        t!("security-token-untitled")
-                    } else {
-                        token.description.clone().into()
+                    let description = token_name(token);
+                    let status = tokens::status(token, &now);
+                    let badge = match status {
+                        tokens::Status::Active { .. } => None,
+                        tokens::Status::Expired => Some(t!("security-token-expired")),
+                        tokens::Status::Off => Some(t!("security-token-off")),
                     };
-                    style::row(&theme, 3.)
+                    // Three actions leave no room for the words beside them.
+                    col(&theme, 2.)
                         .py(theme.space(2.))
                         .when(index > 0, |row| {
                             row.border_t_1().border_color(theme.colors.border)
@@ -683,7 +780,7 @@ impl SecurityView {
                                                 .truncate()
                                                 .child(description),
                                         )
-                                        .when(!token.is_active, |line| {
+                                        .when_some(badge, |line, badge| {
                                             line.child(
                                                 div()
                                                     .flex_none()
@@ -693,10 +790,19 @@ impl SecurityView {
                                                     .border_color(theme.colors.border)
                                                     .text_size(theme.text(11.))
                                                     .text_color(muted)
-                                                    .child(t!("security-token-off")),
+                                                    .child(badge),
                                             )
                                         }),
                                 )
+                                .children(token_expiry_line(token, status, &now).map(|line| {
+                                    note(
+                                        line,
+                                        match status {
+                                            tokens::Status::Active { days_left: None } => muted,
+                                            _ => theme.colors.destructive,
+                                        },
+                                    )
+                                }))
                                 .child(div().text_size(theme.text(12.)).truncate().map(|line| {
                                     if confirming {
                                         line.text_color(theme.colors.destructive)
@@ -707,54 +813,95 @@ impl SecurityView {
                                     }
                                 })),
                         )
-                        .child(div().flex_none().child(actions))
+                        .child(div().flex().mirror_row(theme.direction).child(actions))
                         .into_any_element()
                 })
                 .collect(),
         };
-        let description_typed = !self.token_description.read(cx).value().trim().is_empty();
-        let create = if tokens.creating {
-            div()
-                .flex()
-                .items_end()
-                .gap(theme.space(2.))
-                .child(
-                    div().flex_1().child(
-                        Field::new("security.token.description", &self.token_description)
-                            .label(t!("security-token-description")),
-                    ),
-                )
-                .child(
-                    ghost("security.token.cancel", t!("word-cancel"))
-                        .on_click(cx.listener(|this, _, window, cx| this.cancel_token(window, cx))),
-                )
-                .child(
-                    primary("security.token.create", t!("security-token-create"))
-                        .disabled(tokens.busy || !description_typed)
-                        .on_click(cx.listener(|this, _, _, cx| this.create_token(cx))),
-                )
-                .into_any_element()
-        } else {
-            div()
+        let form = match &tokens.form {
+            Some(form) => self.token_form(form, tokens, cx).into_any_element(),
+            None => div()
                 .flex()
                 .pt(theme.space(1.))
                 .child(
-                    outline("security.token.new", t!("security-token-new"))
-                        .on_click(cx.listener(|this, _, window, cx| this.start_token(window, cx))),
+                    outline("security.token.new", t!("security-token-new")).on_click(cx.listener(
+                        |this, _, window, cx| this.start_token(TokenForm::New, window, cx),
+                    )),
                 )
-                .into_any_element()
+                .into_any_element(),
         };
         col(&theme, 1.)
             .child(section_heading(t!("security-tokens"), &theme))
             .child(note(t!("security-tokens-hint"), muted))
             .children(created)
             .child(v_flex().children(rows))
-            .child(create)
+            .child(form)
             .children(
                 tokens
                     .error
                     .clone()
                     .map(|error| note(error, theme.colors.destructive)),
+            )
+    }
+
+    /// The form for a new token, or for a new secret of one there is.
+    fn token_form(
+        &self,
+        form: &TokenForm,
+        tokens: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let theme = UiTheme::read(cx).clone();
+        let ready = self.token_request(cx).is_some();
+        let (top, submit) = match form {
+            TokenForm::New => (
+                Field::new("security.token.description", &self.token_description)
+                    .label(t!("security-token-description"))
+                    .into_any_element(),
+                primary("security.token.create", t!("security-token-create")),
+            ),
+            TokenForm::Again(id) => {
+                let name = tokens
+                    .list
+                    .iter()
+                    .flat_map(|list| list.iter())
+                    .find(|token| token.id == *id)
+                    .map_or_else(|| t!("security-token-untitled"), token_name);
+                (
+                    note(
+                        t!("security-token-regenerate-ask", name = name.to_string()),
+                        theme.colors.foreground,
+                        &theme,
+                    )
+                    .into_any_element(),
+                    Button::new("security.token.regenerate")
+                        .variant(ButtonVariant::Destructive)
+                        .label(t!("security-token-regenerate")),
+                )
+            }
+        };
+        col(&theme, 2.)
+            .pt(theme.space(1.))
+            .child(top)
+            .when(self.token_days.is_some(), |form| {
+                form.child(self.token_expiry.element(cx))
+            })
+            .child(
+                div()
+                    .flex()
+                    .mirror_row(theme.direction)
+                    .justify_end()
+                    .gap(theme.space(2.))
+                    .child(
+                        ghost("security.token.cancel", t!("word-cancel")).on_click(
+                            cx.listener(|this, _, window, cx| this.cancel_token(window, cx)),
+                        ),
+                    )
+                    .child(
+                        submit
+                            .disabled(!ready)
+                            .on_click(cx.listener(|this, _, _, cx| this.submit_token(cx))),
+                    ),
             )
     }
 
@@ -857,6 +1004,7 @@ impl SecurityView {
                             .child(
                                 div()
                                     .flex()
+                                    .mirror_row(theme.direction)
                                     .justify_end()
                                     .gap(theme.space(2.))
                                     .child(
@@ -1300,7 +1448,14 @@ mod tests {
         let events = cx.update(|_, cx| {
             crate::surface::heard(&view, cx, |event| {
                 Some(match event {
-                    Request::CreateAccessToken { description } => format!("create {description}"),
+                    Request::CreateAccessToken {
+                        description,
+                        expires_at,
+                    } => format!("create {description} {}", *expires_at > 0),
+                    Request::RotateAccessToken {
+                        token_id,
+                        expires_at,
+                    } => format!("regenerate {token_id} {}", *expires_at > 0),
                     Request::SetAccessTokenActive { token_id, active } => {
                         format!("active {token_id} {active}")
                     }
@@ -1314,6 +1469,7 @@ mod tests {
             token: token.into(),
             description: "deploy bot".into(),
             is_active: true,
+            expires_at: 0,
         };
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
@@ -1326,11 +1482,11 @@ mod tests {
                     window,
                     cx,
                 );
-                view.start_token(window, cx);
-                view.create_token(cx);
+                view.start_token(TokenForm::New, window, cx);
+                view.submit_token(cx);
                 view.token_description
                     .update(cx, |input, cx| input.set_value(" deploy bot ", window, cx));
-                view.create_token(cx);
+                view.submit_token(cx);
                 view.set_tokens(
                     Ok(crate::live::AccessTokens {
                         created: Some(Arc::new(token("t1", "secret"))),
@@ -1341,7 +1497,7 @@ mod tests {
                 );
                 let tokens = view.tokens.as_ref().unwrap();
                 assert_eq!(tokens.created.as_ref().unwrap().token, "secret");
-                assert!(!tokens.creating);
+                assert_eq!(tokens.form, None);
                 // Only the new one came with it: the others stay listed.
                 view.set_tokens(
                     Ok(crate::live::AccessTokens {
@@ -1373,13 +1529,24 @@ mod tests {
                     cx,
                 );
 
+                view.set_tokens(Err("Gone.".into()), window, cx);
+                // An admin who limits how long tokens last leaves no "never".
+                view.set_token_rules(Some(30), true);
+                view.start_token(TokenForm::Again("t1".into()), window, cx);
+                view.submit_token(cx);
+
                 view.open(true, None, false, window, cx);
                 assert!(view.tokens.is_none(), "no tokens without the role");
             })
         });
         assert_eq!(
             *events.borrow(),
-            ["create deploy bot", "active t1 false", "delete t1"],
+            [
+                "create deploy bot false",
+                "active t1 false",
+                "delete t1",
+                "regenerate t1 true"
+            ],
             "an empty description sends nothing"
         );
     }

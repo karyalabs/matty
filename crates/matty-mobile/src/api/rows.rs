@@ -956,6 +956,17 @@ pub struct PersonRow {
     pub server_admin: bool,
 }
 
+/// The time where someone is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TheirTime {
+    /// How far their clock is ahead of UTC, in seconds.
+    pub clock: i32,
+    /// It is late at night there.
+    pub at_night: bool,
+    /// The next working morning at 9:00 there, in milliseconds since 1970.
+    pub morning: i64,
+}
+
 /// Whether someone is here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Presence {
@@ -1168,6 +1179,12 @@ pub struct ChannelAbout {
     pub can_post: bool,
     /// It is with someone whose account is deactivated, who gets no messages.
     pub deactivated: bool,
+    /// It is with people of another server, whom this server lets nobody
+    /// write to.
+    pub remote: bool,
+    /// It is with people who share no team with the user any more, and the
+    /// server keeps messages within teams.
+    pub no_shared_team: bool,
     /// The user may change its name, purpose and header.
     pub can_edit: bool,
     /// The user may add people.
