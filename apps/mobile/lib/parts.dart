@@ -801,6 +801,7 @@ Future<T?> openSheet<T>(BuildContext context, WidgetBuilder builder) => showModa
   context: context,
   isScrollControlled: true,
   useSafeArea: true,
+  barrierLabel: 'Close',
   sheetAnimationStyle: MediaQuery.reduceMotionOf(context) ? .noAnimation : null,
   builder: (context) => Column(
     mainAxisSize: .min,
