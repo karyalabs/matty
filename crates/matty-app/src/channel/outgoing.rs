@@ -287,7 +287,7 @@ impl ChannelView {
             }
         };
         let (cancel, action) = if ask == PersistentAsk::Confirm {
-            (t!("chan-cancel"), t!("persistent-send"))
+            (t!("word-cancel"), t!("persistent-send"))
         } else {
             (SharedString::default(), t!("persistent-got-it"))
         };
@@ -296,7 +296,7 @@ impl ChannelView {
             name: Some(t!("priority-persistent")),
             title,
             detail,
-            cancel,
+            cancel: Some(cancel),
             action,
             ..Default::default()
         }
@@ -376,7 +376,6 @@ impl ChannelView {
             name: Some(t!("chan-wide-label")),
             title,
             detail: description,
-            cancel: t!("chan-cancel"),
             action: t!("chan-wide-send"),
             body: away.map(|away| {
                 crate::ui::dialog::dialog_description("channel.wide.away", cx)
@@ -792,7 +791,7 @@ impl ChannelView {
             hint(LucideIcon::Clock, line, &theme)
                 .child(send.on_click(sends(ChannelEvent::SendHeldNow, cx)))
                 .child(
-                    hint_link("composer.held.cancel", t!("chan-held-cancel"), &theme).on_click(
+                    hint_link("composer.held.cancel", t!("word-cancel"), &theme).on_click(
                         cx.listener(move |this, _, window, cx| {
                             if let Some(last) = held.last() {
                                 this.put_back_held(

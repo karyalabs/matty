@@ -248,7 +248,7 @@ impl TeamSettingsView {
                                 ),
                         )
                         .children((version > 0).then(|| {
-                            ghost_sm("team-settings.icon.remove", t!("team-settings-icon-remove"))
+                            ghost_sm("team-settings.icon.remove", t!("word-remove"))
                                 .on_click(cx.listener(|this, _, _, cx| this.remove_icon(cx)))
                         })),
                 )
@@ -388,13 +388,9 @@ impl Render for TeamSettingsView {
             .when(!group_synced, |form| form.child(invite))
             .child(
                 actions_row(&theme)
-                    .child(cancel(
-                        "team-settings.cancel",
-                        t!("channel-settings-cancel"),
-                        &self.handle,
-                    ))
+                    .child(cancel("team-settings.cancel", &self.handle))
                     .child(
-                        primary("team-settings.save", t!("channel-settings-save"))
+                        primary("team-settings.save", t!("word-save"))
                             .disabled(!self.can_save(cx))
                             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                     ),

@@ -392,7 +392,6 @@ impl DraftsView {
             id: "drafts.confirm".into(),
             title,
             detail,
-            cancel: t!("drafts-cancel"),
             action,
             action_id: Some("drafts.confirm.ok"),
             destructive,
@@ -458,7 +457,7 @@ impl DraftsView {
                 );
             }
             items.push(MenuItem::separator());
-            let (label, delete) = (t!("drafts-delete"), Confirm::Delete(draft.clone()));
+            let (label, delete) = (t!("word-delete"), Confirm::Delete(draft.clone()));
             items.push(ask("draft.delete", label, LucideIcon::Trash2, delete).destructive());
         } else {
             items.push(MenuItem::label("drafts.sort", t!("drafts-sort")));

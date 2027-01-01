@@ -26,8 +26,6 @@ schedule-time-passed = Pick a time that is still ahead.
 schedule-repeat = Repeat
 schedule-repeat-once = Once
 schedule-repeat-weeks = Every week, { $weeks } times
-schedule-cancel = Cancel
-schedule-save = Save
 schedule-confirm = Schedule
 
 scheduled-in-channel = { $count ->
@@ -60,7 +58,6 @@ scheduled-error-thread-deleted = The thread was deleted.
 scheduled-error-unable = The server couldn't post it.
 scheduled-error-invalid = The server couldn't post it.
 scheduled-options = Scheduled message options
-scheduled-delete = Delete
 scheduled-open = Open conversation
 scheduled-files = { $count ->
     [one] 1 attachment
@@ -103,8 +100,6 @@ memo-repeat-weekdays = Every weekday
 memo-repeat-weekly = Every week
 memo-repeats-weekdays = every weekday
 memo-repeats-weekly = every week
-memo-close = Close
-memo-remove = Remove
 memo-change = Change
 memo-change-cancel = Keep as it was
 memo-save = Save reminder

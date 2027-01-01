@@ -12,7 +12,6 @@ drafts-unsent = { $count ->
 drafts-resume = Resume draft
 drafts-thread-in = Thread in #{ $channel }
 drafts-thread-to = Thread with { $channel }
-drafts-delete = Delete
 drafts-open = Open
 drafts-send = Send
 drafts-schedule = Schedule
@@ -32,7 +31,6 @@ drafts-filter-clear = Clear draft filter
 drafts-filter-close = Close draft filter
 drafts-filter-empty = No drafts match
 drafts-filter-empty-detail = Try other words, or clear the filter.
-drafts-cancel = Cancel
 drafts-delete-title = Delete draft
 drafts-delete-text = Are you sure you want to delete this draft to { $name }?
 drafts-delete-confirm = Yes, delete
@@ -41,7 +39,6 @@ drafts-deleted = { $count ->
     [one] Draft deleted
    *[other] { $count } drafts deleted
 }
-drafts-deleted-undo = Undo
 drafts-delete-all-title = Delete all drafts
 drafts-delete-all-text = { $count ->
     [one] Delete your draft? You can undo this for a few seconds.

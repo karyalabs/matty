@@ -20,7 +20,6 @@ pane-profile = Profile
 pane-open-in-window = Open in new window
 pane-expand = Expand
 pane-collapse = Collapse
-pane-close = Close
 pane-message-actions = Message actions
 pane-jump = Jump
 # What a screen reader calls the Jump and Done buttons beside a message or a file.
@@ -53,7 +52,6 @@ pane-waiting-dismiss-label = Stop showing that this thread waits on { $names }
 pane-follow = Follow
 pane-older-offline = Older replies load when you're back online.
 pane-older-failed = Couldn't load older replies.
-pane-older-retry = Retry
 pane-older-loading = Loading older replies
 pane-older-loading-text = Loading older replies…
 pane-no-thread = No thread open
@@ -258,7 +256,6 @@ pane-emails-copied-some = Copied, { $missing ->
 }
 pane-unsaved = Removed from saved
 pane-unpinned = Unpinned
-pane-undo = Undo
 pane-add-members = Add members
 pane-add = Add
 pane-all-members = Show all { $count } members
@@ -273,7 +270,6 @@ pane-remove-member = Remove from channel
 pane-admin = Admin
 pane-member = Member
 pane-manage = Manage
-pane-manage-done = Done
 pane-leave-this-channel = this channel
 # Your private note on a channel (#1526).
 pane-note-add = Add a private note
@@ -398,4 +394,3 @@ search-between-title = Search between two dates
 search-between-first = Pick the first day.
 search-between-last = From { $from }. Now pick the last day.
 search-between-back = Change the first day
-search-between-cancel = Cancel

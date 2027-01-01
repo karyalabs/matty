@@ -510,7 +510,7 @@ fn deleting_bar<H: PostHost>(id: &SharedString, body: &str, theme: &UiTheme) -> 
         .child(t!("chan-deleting"))
         .child(button(
             "deleting.undo",
-            t!("chan-deleting-undo"),
+            t!("word-undo"),
             t!("chan-deleting-undo-label", text = excerpt.clone()),
             false,
         ))

@@ -189,7 +189,7 @@ impl Render for ForwardView {
             .child(Input::new(&self.comment).aria_label(t!("forward-comment")))
             .child(
                 actions_row(&theme)
-                    .child(cancel("forward.cancel", t!("forward-cancel"), &self.handle))
+                    .child(cancel("forward.cancel", &self.handle))
                     .child(
                         primary("forward.send", t!("forward-send"))
                             .on_click(cx.listener(|this, _, window, cx| this.send(window, cx))),

@@ -313,7 +313,7 @@ pub fn undo_edit_button(
                 cx.stop_propagation()
             })
             .child(
-                link_sm(id, t!("chan-edit-undo"))
+                link_sm(id, t!("word-undo"))
                     // The hint's line, so Undo coming moves nothing.
                     .h(theme.text(style::META.line))
                     .text_size(theme.text(style::META.size))
@@ -1025,13 +1025,12 @@ pub(crate) fn post_editor(
     let theme = UiTheme::read(cx).clone();
     let (composer, cap) = (&editor.composer, editor.cap);
     let text = composer.clone();
-    let cancel = ghost_sm(id!("{prefix}.cancel"), t!("chan-cancel"))
+    let cancel = ghost_sm(id!("{prefix}.cancel"), t!("word-cancel"))
         .on_click(move |_, window, cx| cancel(window, cx));
-    let save =
-        primary_sm(id!("{prefix}.save"), t!("chan-save-edit")).on_click(move |_, window, cx| {
-            let value = text.read(cx).value(cx);
-            save(value, window, cx)
-        });
+    let save = primary_sm(id!("{prefix}.save"), t!("word-save")).on_click(move |_, window, cx| {
+        let value = text.read(cx).value(cx);
+        save(value, window, cx)
+    });
     let mut box_ = composer_box::ComposerBox::new(prefix.to_owned(), composer, cap).tools(
         format_bar::format_tools(composer, &editor.heading, &editor.date),
     );
@@ -1126,7 +1125,6 @@ pub(crate) fn delete_confirm(
     use crate::ui::alert::{Alert, AlertVariant};
     let common = Confirm {
         id: id.into(),
-        cancel: t!("chan-cancel"),
         destructive: true,
         ..Default::default()
     };
@@ -1157,7 +1155,7 @@ pub(crate) fn delete_confirm(
         name: Some(t!("chan-delete-label")),
         title: t!("chan-delete-title"),
         detail: delete_description(place, replies, undo),
-        action: t!("chan-delete"),
+        action: t!("word-delete"),
         body: shared,
         ..common
     }
@@ -1180,7 +1178,6 @@ pub(crate) fn leave_confirm(
         } else {
             t!("chan-leave-description")
         },
-        cancel: t!("chan-cancel"),
         action: t!("chan-leave"),
         destructive: true,
         other: mute.map(|mute| {
@@ -1210,7 +1207,6 @@ fn delete_many_confirm(count: usize, place: &str, cx: &App) -> Confirm {
         } else {
             t!("chan-delete-many-description", place = place)
         },
-        cancel: t!("chan-cancel"),
         action: t!("chan-delete-many", count = count),
         destructive: true,
         ..Default::default()
@@ -3988,7 +3984,7 @@ impl PostHost for ChannelView {
         ]);
         // Only when every picked message is the user's own (#1889).
         if !self.away && !self.picked_deletable().is_empty() {
-            let label = t!("chan-delete");
+            let label = t!("word-delete");
             let delete = self.picked_action("delete", label, Self::ask_delete_picked, cx);
             actions.push(delete.text_color(UiTheme::read(cx).colors.destructive));
         }
@@ -5371,7 +5367,7 @@ impl ChannelView {
         } else if self.history.failed_newer || first_load {
             row.child(t!("chan-newer-failed"))
                 .child(div().debug_selector(|| "channel.newer.retry".into()).child(
-                    ghost_sm("channel.newer.retry", t!("chan-retry")).on_click(cx.listener(
+                    ghost_sm("channel.newer.retry", t!("word-retry")).on_click(cx.listener(
                         move |this, _, _, cx| {
                             if first_load {
                                 return this.load_again(cx);
@@ -5427,7 +5423,7 @@ impl ChannelView {
         } else if self.history.failed {
             row.child(t!("chan-older-failed"))
                 .child(
-                    ghost_sm("channel.history.retry", t!("chan-retry")).on_click(cx.listener(
+                    ghost_sm("channel.history.retry", t!("word-retry")).on_click(cx.listener(
                         |this, _, _, cx| {
                             this.history.failed = false;
                             this.request_older(cx);
@@ -7436,7 +7432,6 @@ impl ChannelView {
                 name = self.channel_label().to_string()
             ),
             detail: t!("chan-archive-description"),
-            cancel: t!("chan-cancel"),
             action: t!("chan-archive"),
             destructive: true,
             ..Default::default()
@@ -7466,7 +7461,6 @@ impl ChannelView {
             id: "channel.convert".into(),
             title,
             detail,
-            cancel: t!("chan-cancel"),
             action,
             destructive: true,
             ..Default::default()

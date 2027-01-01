@@ -193,7 +193,7 @@ impl MainWindow {
             let undo = Self::pressed(cx, move |this, window, cx| {
                 this.put_back_unsent(&send, window, cx)
             });
-            notice = notice.action(t!("outbox-undo"), undo);
+            notice = notice.action(t!("word-undo"), undo);
         }
         self.show_notice(
             format!("outbox-discarded.{}", send.pending_post_id),
