@@ -26,6 +26,7 @@ import 'files.dart';
 import 'form.dart';
 import 'later.dart';
 import 'links.dart';
+import 'lists.dart' show directWith;
 import 'message.dart';
 import 'parts.dart';
 import 'pasting.dart';
@@ -614,6 +615,25 @@ class _ConversationState extends State<Conversation> with ForAccount {
     WidgetsBinding.instance
       ..addPostFrameCallback((_) => _composer.currentState?.quote(post.source))
       ..ensureVisualUpdate();
+  }
+
+  /// Opens the direct message with who wrote [post], with what they wrote
+  /// quoted in its box, below what the user had written there.
+  Future<void> _replyPrivately(PostRow post) async {
+    final link = '[Original message](${rust.linkTo(postId: post.id)})';
+    final channel = await directWith(context, post.userId);
+    if (channel == null || !mounted || !_isOpen) return;
+    final written = _core.draft(channel.id, '')?.text ?? '';
+    // It can have been chosen before, and not sent.
+    final text = written.contains(link)
+        ? written
+        : withQuote(written: written, text: '${post.source}\n$link');
+    // Files of a draft stay with it only once they were asked for.
+    _core
+      ..attached(channel.id, '')
+      ..saveDraft(channel.id, '', text);
+    await _core.until(() => _core.draft(channel.id, '')?.text == text, const Duration(seconds: 1));
+    if (mounted && _isOpen) await openConversation(context, channel);
   }
 
   /// Another box takes the place of the one there is.
@@ -1441,6 +1461,13 @@ class _ConversationState extends State<Conversation> with ForAccount {
       onOpenThread: _isThread ? null : open,
       onReply: _isThread ? null : () => open(replying: true),
       onQuote: _writes ? () => _quote(post) : null,
+      onReplyPrivately:
+          switch (widget.channel.kind) {
+            .direct || .group => false,
+            _ => !post.mine && !post.bot && post.webhook == null,
+          }
+          ? () => _replyPrivately(post)
+          : null,
       onEdit: () => _edit(post),
       onDelete: () => _delete(post),
     );

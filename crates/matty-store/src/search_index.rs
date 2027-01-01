@@ -119,7 +119,7 @@ pub fn remove(conn: &Connection) -> Result<bool> {
 /// Takes the index out of the database's list of tables without touching
 /// its pages: SQLite reads those to drop a table, and cannot when they are
 /// damaged. They stay in the file, unused; nothing else refers to them.
-fn forget(conn: &Connection) -> Result<()> {
+pub(crate) fn forget(conn: &Connection) -> Result<()> {
     conn.execute_batch("PRAGMA writable_schema = ON")?;
     // Other connections read the list again when its version moves.
     let forgotten = conn

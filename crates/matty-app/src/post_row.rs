@@ -1116,6 +1116,28 @@ fn chosen_actions<H: PostHost>(
     .collect()
 }
 
+/// A row of a link's or a file's own menu, called `name`, which runs `click`.
+fn own_item<H: PostHost>(
+    name: &str,
+    icon: LucideIcon,
+    label: SharedString,
+    click: impl Fn(&mut App) + 'static,
+) -> MenuItem {
+    MenuItem::new(id!("{}.{name}", H::PREFIX), label)
+        .icon(icon)
+        .on_click(move |_, _, cx| click(cx))
+}
+
+/// What `act` does to the view with `item`, a link or a file.
+fn to_item<H: PostHost>(
+    view: &WeakEntity<H>,
+    item: &SharedString,
+    act: fn(&mut H, SharedString, &mut Context<H>),
+) -> impl Fn(&mut App) + 'static {
+    let (view, item) = (view.clone(), item.clone());
+    move |cx| with(&view, cx, |this, cx| act(this, item.clone(), cx))
+}
+
 /// A link's own menu items (#757): open it, copy it, then a separator
 /// before the post's menu. `matty:` links (mentions, channels, hashtags)
 /// only open.
@@ -1125,67 +1147,51 @@ pub(crate) fn link_items<H: PostHost>(
     post: &Post,
     cx: &App,
 ) -> Vec<MenuItem> {
-    let open = {
-        let (view, url) = (view.clone(), url.clone());
-        MenuItem::new(id!("{}.link.open", H::PREFIX), t!("chan-open-link"))
-            .icon(LucideIcon::ExternalLink)
-            .on_click(move |_, _, cx| {
-                let url = url.clone();
-                with(&view, cx, |this, cx| this.open_post_link(url, cx))
-            })
-    };
-    let mut items = vec![open];
+    let (link, open) = (
+        LucideIcon::ExternalLink,
+        to_item(view, url, H::open_post_link),
+    );
+    let mut items = vec![own_item::<H>("link.open", link, t!("chan-open-link"), open)];
     let all = crate::channel::web_links(post, cx);
     if all.len() >= 2 {
+        let label = t!("chan-open-all-links", count = all.len());
         let view = view.clone();
-        let count = all.len();
-        items.push(
-            MenuItem::new(
-                id!("{}.link.open-all", H::PREFIX),
-                t!("chan-open-all-links", count = count),
-            )
-            .icon(LucideIcon::ExternalLink)
-            .on_click(move |_, _, cx| {
-                for url in &all {
-                    let url = url.clone();
-                    with(&view, cx, |this, cx| this.open_post_link(url, cx));
-                }
-            }),
-        );
+        items.push(own_item::<H>("link.open-all", link, label, move |cx| {
+            for url in &all {
+                with(&view, cx, |this, cx| this.open_post_link(url.clone(), cx));
+            }
+        }));
     }
     if !url.starts_with("matty:") {
-        let url = url.clone();
-        items.push(
-            MenuItem::new(id!("{}.link.copy", H::PREFIX), t!("chan-copy-link-address"))
-                .icon(LucideIcon::Link)
-                .on_click(move |_, _, cx| {
-                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(url.to_string()))
-                }),
-        );
+        let (label, url) = (t!("chan-copy-link-address"), url.clone());
+        items.push(own_item::<H>(
+            "link.copy",
+            LucideIcon::Link,
+            label,
+            move |cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(url.to_string())),
+        ));
     }
     if let Some(host) = previewed_site(url, post, cx) {
-        items.push(
-            MenuItem::new(
-                id!("{}.link.mute-previews", H::PREFIX),
-                t!("chan-mute-previews", host = host.clone()),
-            )
-            .icon(LucideIcon::EyeOff)
-            .on_click(move |_, _, cx| {
+        let label = t!("chan-mute-previews", host = host.clone());
+        items.push(own_item::<H>(
+            "link.mute-previews",
+            LucideIcon::EyeOff,
+            label,
+            move |cx| {
                 crate::settings::change(cx, |s| s.mute_previews(&host, true));
-            }),
-        );
+            },
+        ));
     }
     if let Some(host) = asked_site(url, post, cx) {
-        items.push(
-            MenuItem::new(
-                id!("{}.link.trust-images", H::PREFIX),
-                t!("chan-trust-images", host = host.clone()),
-            )
-            .icon(LucideIcon::ShieldCheck)
-            .on_click(move |_, _, cx| {
+        let label = t!("chan-trust-images", host = host.clone());
+        items.push(own_item::<H>(
+            "link.trust-images",
+            LucideIcon::ShieldCheck,
+            label,
+            move |cx| {
                 crate::settings::change(cx, |s| s.trust_images(&host, true));
-            }),
-        );
+            },
+        ));
     }
     items.push(MenuItem::separator());
     items
@@ -1259,71 +1265,54 @@ pub(crate) fn file_items<H: PostHost>(
     files: &[crate::attachments::PostFile],
     cx: &App,
 ) -> Vec<MenuItem> {
-    let download = {
-        let (view, file) = (view.clone(), file.clone());
-        MenuItem::new(id!("{}.file.download", H::PREFIX), t!("chan-download"))
-            .icon(LucideIcon::Download)
-            .on_click(move |_, _, cx| {
-                let file = file.clone();
-                with(&view, cx, |this, cx| this.open_post_file(file, cx))
-            })
-    };
-    let mut items = vec![download];
+    let (down, open) = (LucideIcon::Download, to_item(view, file, H::open_post_file));
+    let mut items = vec![own_item::<H>(
+        "file.download",
+        down,
+        t!("chan-download"),
+        open,
+    )];
     // Every file of the post at once, as the official media gallery's
     // Download all; ones already saved or on their way are left alone, so
     // nothing opens.
     if files.len() > 1 {
         let view = view.clone();
         let ids: Vec<SharedString> = files.iter().map(|file| file.id.clone()).collect();
-        items.push(
-            MenuItem::new(
-                id!("{}.file.download-all", H::PREFIX),
-                t!("chan-download-all", count = files.len()),
-            )
-            .icon(LucideIcon::Download)
-            .on_click(move |_, _, cx| {
-                let waiting = quiet_downloads(&ids, cx);
-                with(&view, cx, |this, cx| {
-                    for file in waiting {
-                        this.open_post_file(file, cx);
-                    }
-                })
-            }),
-        );
+        let label = t!("chan-download-all", count = files.len());
+        items.push(own_item::<H>("file.download-all", down, label, move |cx| {
+            let waiting = quiet_downloads(&ids, cx);
+            with(&view, cx, |this, cx| {
+                for file in waiting {
+                    this.open_post_file(file, cx);
+                }
+            })
+        }));
     }
-    let is_image = files
-        .iter()
-        .find(|shown| shown.id == *file)
-        .is_some_and(|shown| {
-            matches!(
-                shown.preview,
-                Some(crate::attachments::UploadSource::Image(_))
-            )
-        });
+    let is_image = files.iter().any(|shown| {
+        let preview = &shown.preview;
+        shown.id == *file && matches!(preview, Some(crate::attachments::UploadSource::Image(_)))
+    });
     if is_image {
-        let (view, file) = (view.clone(), file.clone());
-        items.push(
-            MenuItem::new(id!("{}.file.copy-image", H::PREFIX), t!("chan-copy-image"))
-                .icon(LucideIcon::Image)
-                .on_click(move |_, _, cx| {
-                    let file = file.clone();
-                    with(&view, cx, |this, cx| this.copy_post_image(file, cx))
-                }),
+        let (label, copy) = (
+            t!("chan-copy-image"),
+            to_item(view, file, H::copy_post_image),
         );
+        items.push(own_item::<H>(
+            "file.copy-image",
+            LucideIcon::Image,
+            label,
+            copy,
+        ));
     }
     if crate::priority::Features::read(cx).public_links {
-        let (view, file) = (view.clone(), file.clone());
-        items.push(
-            MenuItem::new(
-                id!("{}.file.public-link", H::PREFIX),
-                t!("chan-copy-public-link"),
-            )
-            .icon(LucideIcon::Link)
-            .on_click(move |_, _, cx| {
-                let file = file.clone();
-                with(&view, cx, |this, cx| this.copy_post_file_link(file, cx))
-            }),
-        );
+        let label = t!("chan-copy-public-link");
+        let copy = to_item(view, file, H::copy_post_file_link);
+        items.push(own_item::<H>(
+            "file.public-link",
+            LucideIcon::Link,
+            label,
+            copy,
+        ));
     }
     items.push(MenuItem::separator());
     items

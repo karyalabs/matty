@@ -98,10 +98,7 @@ impl<T: 'static> Render for PanePart<T> {
                     // It outgrew the height it was given, as a wrapped draft
                     // does in a narrower pane: draw it again, measured.
                     Some(given) if f32::from(given - height).abs() >= 1. => {
-                        let part = part.clone();
-                        cx.defer(move |cx| {
-                            part.update(cx, |this, cx| this.changed(cx)).ok();
-                        });
+                        crate::later::soon(&part, cx, |this, cx| this.changed(cx));
                     }
                     Some(_) => {}
                     None if sliding => {}

@@ -305,7 +305,6 @@ chan-download-all = Download all { $count } files
 
 ## The header
 
-chan-menu = Channel menu
 # For screen readers: which channel, or whose conversation.
 chan-menu-label = Channel menu, { $name }
 chan-menu-notifications = Notifications…
@@ -345,6 +344,8 @@ chan-members-count =
         [one] 1 member
        *[other] { $count } members
     }
+# In place of the count while it has not come from the server.
+chan-members = Members
 chan-pinned-tip = Pinned messages
 chan-files-tip = Channel files
 chan-pinned-count =

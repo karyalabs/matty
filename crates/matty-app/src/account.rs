@@ -20,7 +20,7 @@ use crate::channel::ChannelCommand;
 use crate::confirm::Confirm;
 use crate::custom_status::{self, Duration, StatusLine};
 use crate::dnd::{self, DURATIONS, DndDuration};
-use crate::fields::{FocusSoon as _, TextEntity as _, field_hinting};
+use crate::fields::{FocusSoon as _, TextEntity as _, field_hinting, save_on_enter};
 use crate::menu_commands::{self, Recording};
 use crate::pointer_menu::popup_menu;
 use crate::settings::{ClockFormat, STATUS_PRESETS_MAX, StatusPreset};
@@ -39,7 +39,7 @@ use crate::ui::{
     dialog::{DialogHandle, dialog, dialog_description, dialog_popup, dialog_title},
     emoji_picker::{EmojiPicker, EmojiPickerEvent, EmojiPickerState},
     field::Field,
-    input::{InputEvent, InputState},
+    input::InputState,
     menu::{Menu, MenuItem, MenuState},
     popover::popover,
     select::{Select, SelectItem, SelectState},
@@ -187,15 +187,7 @@ impl AccountView {
             // The picker shows while "Choose date and time" is picked.
             cx.observe(&status_duration, |_, _, cx| cx.notify()),
             cx.subscribe(&status_end, |_, _, _: &DateTimeEvent, cx| cx.notify()),
-            cx.subscribe_in(
-                &status_input,
-                window,
-                |this, _, event: &InputEvent, window, cx| {
-                    if let InputEvent::PressEnter { .. } = event {
-                        this.save_status(window, cx);
-                    }
-                },
-            ),
+            save_on_enter(&status_input, Self::save_status, window, cx),
             cx.subscribe_in(
                 &status_picker,
                 window,
@@ -211,7 +203,6 @@ impl AccountView {
                 },
             ),
             // The suggestions show while the field is empty.
-            cx.subscribe(&status_input, |_, _, _: &InputEvent, cx| cx.notify()),
             // The Done button follows whether the pick is still ahead.
             cx.subscribe(&custom_end, |_, _, _: &DateTimeEvent, cx| cx.notify()),
         ];

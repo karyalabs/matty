@@ -4,10 +4,10 @@
 //! first. The server moves a channel's last post time together with its
 //! count, so that time says which posts an answer holds.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
-use matty_api::models::Channel;
+use matty_api::models::{Channel, Post};
 use matty_store::{StoreError, sidebar};
 use rusqlite::Connection;
 use web_time::Instant;
@@ -17,6 +17,9 @@ const CROSSING: Duration = Duration::from_secs(60);
 
 /// How much later than an answer that holds its post an event may come.
 const LATE: Duration = Duration::from_secs(10);
+
+/// How many of a channel's newest posts are remembered as counted.
+const COUNTED: usize = 64;
 
 /// A post that an event brought.
 struct Arrived {
@@ -33,9 +36,43 @@ pub(crate) struct Totals {
     answered: HashMap<String, (i64, Instant)>,
     /// The posts that count and that an answer still on its way may miss.
     arrived: HashMap<String, Vec<Arrived>>,
+    /// What went through each channel's counts.
+    counted: HashMap<String, Counted>,
+}
+
+#[derive(Default)]
+struct Counted {
+    /// The latest posts, with their times.
+    posts: VecDeque<(String, i64)>,
+    /// A post up to this time may have been counted and forgotten here.
+    forgotten: i64,
 }
 
 impl Totals {
+    /// A post goes through the counts, whatever it adds to them.
+    pub(crate) fn counted(&mut self, post: &Post) {
+        let counted = self.counted.entry(post.channel_id.clone()).or_default();
+        if counted.posts.len() == COUNTED
+            && let Some((_, at)) = counted.posts.pop_front()
+        {
+            counted.forgotten = counted.forgotten.max(at);
+        }
+        counted.posts.push_back((post.id.clone(), post.create_at));
+    }
+
+    /// Whether a post that the store has never went through the counts,
+    /// though its channel has a newer one: the server tells of posts made
+    /// at once in any order. Only when that is certain.
+    pub(crate) fn missed(&self, post: &Post) -> bool {
+        let answered = self.answered.get(&post.channel_id);
+        answered.is_some_and(|(last, _)| *last < post.create_at)
+            && self.counted.get(&post.channel_id).is_some_and(|counted| {
+                !counted.posts.is_empty()
+                    && counted.forgotten < post.create_at
+                    && counted.posts.iter().all(|(id, _)| *id != post.id)
+            })
+    }
+
     /// An event brought a post that counts. Whether the count already has it,
     /// from an answer.
     pub(crate) fn arrived(&mut self, channel_id: &str, create_at: i64, is_root: bool) -> bool {
@@ -69,6 +106,13 @@ impl Totals {
         let taken = cached
             .as_ref()
             .is_none_or(|cached| channel.update_at >= cached.update_at);
+        // What was counted before Matty started is known by time alone.
+        self.counted
+            .entry(channel.id.clone())
+            .or_insert_with(|| Counted {
+                forgotten: cached.as_ref().map_or(0, |cached| cached.last_post_at),
+                ..Counted::default()
+            });
         let newest = self.answered.get(&channel.id).map_or(0, |(last, _)| *last);
         // An answer without a time says nothing about a post.
         if taken && held > 0 && held >= newest {

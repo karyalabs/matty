@@ -47,7 +47,7 @@ login-add-title = Add a Mattermost server
 login-connect-title = Connect to Mattermost
 login-address-hint = Enter your server address or paste a Mattermost channel or message link.
 # The session on { $server } ended; the card goes straight to its sign-in.
-login-signed-out = You were signed out of { $server }. Sign in to continue.
+login-signed-out = You were signed out of { $server }. Sign in to continue. Your drafts and unsent messages are still here.
 login-address = Server address
 login-continue = Continue
 # A shared secret some companies ask for in front of their server, before anyone signs in.

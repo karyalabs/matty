@@ -267,6 +267,14 @@ impl WindowHost for MainWindow {
         }
     }
 
+    fn say_upload_failed(&mut self, id: &str, why: SharedString, cx: &mut Context<Self>) {
+        for pane in self.thread_panes(cx).map(Entity::clone) {
+            pane.update(cx, |pane, cx| pane.say_upload_failed(id, &why, cx));
+        }
+        self.channel
+            .update(cx, |view, cx| view.say_upload_failed(id, &why, cx));
+    }
+
     fn set_upload_queued(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if id.starts_with(crate::right_pane::UPLOAD_PREFIX) {
             self.in_replies_with(id, window, cx, |view, window, cx| {

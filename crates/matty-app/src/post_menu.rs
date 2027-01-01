@@ -529,28 +529,34 @@ impl<H: PostHost> Builder<'_, H> {
         Some(Row::of("react", item))
     }
 
-    fn remind(&self) -> Row {
-        let menu = t!("chan-remind");
-        let choice = |id: String, label: SharedString, act: Act| {
-            let (view, post) = (self.view.clone(), self.post.clone());
-            menu_commands::act_in(&menu, self.id(&id), label, move |_, window, cx| {
-                let act = act.clone();
-                view.update(cx, |host, cx| host.menu_act(&post, act, window, cx))
-                    .ok();
-            })
-        };
-        let choices = RemindAt::ALL
+    /// The submenu `key`, whose `choices` each do their `Act` on the post.
+    fn choices(
+        &self,
+        key: &'static str,
+        menu: SharedString,
+        icon: LucideIcon,
+        choices: impl IntoIterator<Item = (String, SharedString, Act)>,
+    ) -> Row {
+        let items: Vec<_> = choices
             .into_iter()
-            .map(|at| choice(format!("remind.{at:?}"), at.label(), Act::Remind(at)))
-            .chain([choice(
-                "remind.custom".into(),
-                t!("chan-remind-custom"),
-                Act::RemindCustom,
-            )])
-            .collect::<Vec<_>>();
-        let item =
-            MenuItem::submenu(self.id("remind"), menu.clone(), choices).icon(LucideIcon::Clock);
-        Row::of("remind", item)
+            .map(|(name, label, act)| {
+                let (view, post) = (self.view.clone(), self.post.clone());
+                let id = self.id(&format!("{key}.{name}"));
+                menu_commands::act_in(&menu, id, label, move |_, window, cx| {
+                    let act = act.clone();
+                    view.update(cx, |host, cx| host.menu_act(&post, act, window, cx))
+                        .ok();
+                })
+            })
+            .collect();
+        Row::of(key, MenuItem::submenu(self.id(key), menu, items).icon(icon))
+    }
+
+    fn remind(&self) -> Row {
+        let choices = RemindAt::ALL.map(|at| (format!("{at:?}"), at.label(), Act::Remind(at)));
+        let custom = ("custom".into(), t!("chan-remind-custom"), Act::RemindCustom);
+        let choices = choices.into_iter().chain([custom]);
+        self.choices("remind", t!("chan-remind"), LucideIcon::Clock, choices)
     }
 
     /// The text as written, Markdown and all, as Mattermost copies it.
@@ -1003,27 +1009,13 @@ impl<H: PostHost> Builder<'_, H> {
 
     /// "Copy thread" (#1517), as text or Markdown.
     fn copy_thread(&self) -> Row {
-        let menu = t!("pane-copy-thread");
+        let copy = |markdown| Act::Thread(ThreadAct::Copy { markdown });
         let choices = [
-            ("text", t!("chan-copy-text"), false),
-            ("markdown", t!("chan-copy-markdown"), true),
-        ]
-        .map(|(name, label, markdown)| {
-            let (view, post) = (self.view.clone(), self.post.clone());
-            menu_commands::act_in(
-                &menu,
-                self.id(&format!("copy-thread.{name}")),
-                label,
-                move |_, window, cx| {
-                    let act = Act::Thread(ThreadAct::Copy { markdown });
-                    view.update(cx, |host, cx| host.menu_act(&post, act, window, cx))
-                        .ok();
-                },
-            )
-        });
-        let item = MenuItem::submenu(self.id("copy-thread"), menu.clone(), choices)
-            .icon(LucideIcon::ClipboardCopy);
-        Row::of("copy-thread", item)
+            ("text".into(), t!("chan-copy-text"), copy(false)),
+            ("markdown".into(), t!("chan-copy-markdown"), copy(true)),
+        ];
+        let icon = LucideIcon::ClipboardCopy;
+        self.choices("copy-thread", t!("pane-copy-thread"), icon, choices)
     }
 
     /// The checklist items not ticked yet, as a list.

@@ -207,6 +207,40 @@ async fn a_thread_that_did_not_load_says_so() {
     wait_for!(changes, ChangeSet::Thread { failed: false, posts, .. } if posts.len() == 1);
 }
 
+/// A thread whose first message is cached, and its reply is not, says that
+/// the replies did not load.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_without_its_replies_says_so() {
+    let server = server().await;
+    let mut root = post("root1", "", 100);
+    root["reply_count"] = json!(1);
+    request("GET", "posts/root1/thread")
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "order": ["root1"], "posts": {"root1": root}, "has_next": false,
+        })))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    request("GET", "posts/root1/thread")
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+    let (sync, changes) = connected(&server).await;
+    let root_id = String::from("root1");
+    sync.send(Command::OpenThread {
+        root_id: root_id.clone(),
+    });
+    wait_for!(changes, ChangeSet::Thread { failed: false, posts, .. } if posts.len() == 1);
+    sync.send(Command::CloseThread {
+        root_id: root_id.clone(),
+    });
+    sync.send(Command::OpenThread { root_id });
+    wait_for!(
+        changes, ChangeSet::Thread { older: false, failed: true, posts, .. } if posts.len() == 1
+    );
+}
+
 /// With collapsed reply threads off, a reply whose root is older than the
 /// channel's window comes with that root, for the "Commented on" line
 /// (#123).

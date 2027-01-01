@@ -105,6 +105,39 @@ void main() {
     await stop(tester);
   });
 
+  testWidgets('a message in a channel is answered privately', (tester) async {
+    await begin(tester);
+    await enter(tester, 'Town Square');
+    await tester.tap(find.text('Town Square'));
+    await waitFor(tester, () => shows('Lunch is at one today.'));
+    await tester.pumpAndSettle();
+    final lunch = core.channels['town']!.firstWhere((post) => post.source.startsWith('Lunch'));
+
+    Future<void> answer() async {
+      await tester.longPress(
+        find.textContaining('Lunch is at one today.', findRichText: true).last,
+      );
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Reply privately'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Reply privately'));
+    }
+
+    final quote =
+        '> Lunch is at one today.\n> [Original message](${rust.linkTo(postId: lunch.id)})\n\n';
+    // Chosen twice, it is there once.
+    for (var times = 0; times < 2; times++) {
+      await answer();
+      await waitFor(tester, () => shows('Message ${lunch.author}'));
+      await tester.pumpAndSettle();
+      final box = find.byType(TextField).hitTestable();
+      expect(tester.widget<TextField>(box).controller!.text, quote);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+    }
+    await stop(tester);
+  });
+
   testWidgets('a reply goes to the channel too', (tester) async {
     await begin(tester);
     await enter(tester, 'Town Square');

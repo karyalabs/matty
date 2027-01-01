@@ -4,17 +4,17 @@
 
 use gpui_kit::{
     AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render,
-    Styled as _, Window, div, prelude::FluentBuilder as _,
+    Window, prelude::FluentBuilder as _,
 };
 
 use crate::style::{actions_row, cancel, ghost};
 use crate::t;
 use crate::ui::{
-    calendar::{Calendar, CalendarDate, CalendarState},
+    calendar::{CalendarDate, CalendarState},
     dialog::{DialogHandle, dialog, dialog_description, dialog_popup, dialog_title},
     theme::UiTheme,
 };
-use crate::when::today;
+use crate::when;
 
 /// The first and last day picked, both included.
 pub struct SearchBetweenEvent {
@@ -49,29 +49,13 @@ impl SearchBetween {
         self.from = None;
         self.reset_calendar(cx);
         self.handle.open(window, cx);
-        // Once the dialog has been drawn, which takes the focus as it opens:
-        // the next frame is the one that draws it.
-        let calendar = self.calendar.clone();
-        window.on_next_frame(move |window, _| {
-            window
-                .on_next_frame(move |window, cx| calendar.read(cx).focus.clone().focus(window, cx))
-        });
+        when::focus_calendar(&self.calendar, window);
         cx.notify();
     }
 
     fn reset_calendar(&mut self, cx: &mut Context<Self>) {
-        let today = today();
-        let from = self.from;
-        self.calendar.update(cx, |calendar, cx| {
-            calendar.set_today(today, cx);
-            calendar.set_first_weekday(
-                crate::settings::WeekStart::current(cx).calendar_weekday(),
-                cx,
-            );
-            calendar.set_selected(from, cx);
-            calendar.set_cursor(from.unwrap_or(today), cx);
-            calendar.set_limits(from, Some(today), cx);
-        });
+        let (from, today) = (self.from, when::today());
+        when::reset_calendar(&self.calendar, from, Some(today), cx);
     }
 
     fn pick(&mut self, day: CalendarDate, window: &mut Window, cx: &mut Context<Self>) {
@@ -93,8 +77,6 @@ impl SearchBetween {
 impl Render for SearchBetween {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        let view = cx.weak_entity();
-        let cancelled = view.clone();
         let step = match self.from {
             None => t!("search-between-first"),
             Some(from) => t!("search-between-last", from = from.long_label()),
@@ -102,21 +84,12 @@ impl Render for SearchBetween {
         let popup = dialog_popup("search-between.popup", t!("search-between-title"), cx)
             .child(dialog_title("search-between.title", cx).child(t!("search-between-title")))
             .child(dialog_description("search-between.description", cx).child(step))
-            .child(
-                div().pt(theme.space(2.)).flex().justify_center().child(
-                    Calendar::new(&self.calendar)
-                        .on_select(move |day, window, cx| {
-                            let day = *day;
-                            view.update(cx, |this, cx| this.pick(day, window, cx)).ok();
-                        })
-                        // The calendar keeps Escape to itself.
-                        .on_cancel(move |window, cx| {
-                            cancelled
-                                .update(cx, |this, cx| this.handle.close(window, cx))
-                                .ok();
-                        }),
-                ),
-            )
+            .child(when::day_picker(
+                &self.calendar,
+                &self.handle,
+                Self::pick,
+                cx,
+            ))
             .child(
                 actions_row(&theme)
                     .when_some(self.from, |row, _| {
@@ -143,7 +116,7 @@ mod tests {
     /// The arrow keys work at once, and closing gives the keyboard back.
     #[gpui_kit::test]
     fn the_calendar_has_the_keyboard_while_it_is_open(cx: &mut gpui_kit::TestAppContext) {
-        use gpui_kit::{FocusHandle, InteractiveElement as _};
+        use gpui_kit::{FocusHandle, InteractiveElement as _, Styled as _, div};
         struct Host(FocusHandle, Entity<SearchBetween>);
         impl Render for Host {
             fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {

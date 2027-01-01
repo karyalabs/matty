@@ -32,6 +32,17 @@ STARTED = re.compile(r"^running (\d+) tests?$", re.M)
 ENDED = re.compile(r"test result: (\w+)\. (\d+) passed; (\d+) failed; (\d+) ignored; (\d+) measured")
 
 
+def without_apples(variables, python=sys.executable):
+    """The variables this was started with. Apple's python3 is started through
+    xcrun, which adds some for its compilers. The crates that compile C read them,
+    so they and all that uses them would be built again here, and then again by
+    the next Cargo command that is not started from Python."""
+    if "/Developer/" not in python:
+        return dict(variables)
+    return {name: value for name, value in variables.items()
+            if name not in ("SDKROOT", "CPATH", "LIBRARY_PATH")}
+
+
 def build(arguments):
     """Build what `cargo test` would run. Returns (package, target, folder, file)."""
     command = ["cargo", "test", "--no-run", "--message-format=json-render-diagnostics", *arguments]
@@ -87,6 +98,9 @@ def count(output):
 
 def main():
     arguments = sys.argv[1:]
+    started_with = without_apples(os.environ)
+    for name in set(os.environ) - set(started_with):
+        print(f"without Apple's {name}={os.environ.pop(name)}", flush=True)
     programs = build(arguments)
     waiting, busy = [], []
     for package, target, folder, file in programs:

@@ -26,7 +26,7 @@ pub use open::{
 pub enum StoreError {
     /// SQLite reported an error.
     #[error("database error: {0}")]
-    Sqlite(#[from] rusqlite::Error),
+    Sqlite(#[source] rusqlite::Error),
     /// A file or folder of the cache could not be made, read or deleted.
     #[error("file error: {0}")]
     Io(#[from] std::io::Error),
@@ -41,6 +41,30 @@ pub enum StoreError {
     /// The file says it has the newest schema, but a table of it is gone.
     #[error("the database has no table `{0}`")]
     MissingTable(String),
+}
+
+thread_local! {
+    /// Whether an error since [`take_damage_seen`] said that a file is
+    /// damaged.
+    static DAMAGE_SEEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Every error of SQLite's passes here on its way out of this crate, so none
+/// of the many that only read and log one has to look for damage itself.
+impl From<rusqlite::Error> for StoreError {
+    fn from(error: rusqlite::Error) -> Self {
+        let error = Self::Sqlite(error);
+        if error.is_damaged() {
+            DAMAGE_SEEN.set(true);
+        }
+        error
+    }
+}
+
+/// Whether anything on this thread met a damaged database since this was last
+/// asked.
+pub(crate) fn take_damage_seen() -> bool {
+    DAMAGE_SEEN.take()
 }
 
 impl StoreError {

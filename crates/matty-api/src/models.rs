@@ -165,6 +165,41 @@ pub struct ProfileField {
     pub delete_at: i64,
 }
 
+impl ProfileField {
+    /// What the field is called.
+    pub fn label(&self) -> String {
+        match self.attrs.display_name.trim() {
+            "" => self.name.clone(),
+            name => name.to_owned(),
+        }
+    }
+
+    /// Whether the sign-in service fills it in, so the user can't.
+    pub fn is_synced(&self) -> bool {
+        let attrs = &self.attrs;
+        !attrs.ldap.is_empty() || !attrs.saml.is_empty() || !attrs.openid.is_empty()
+    }
+
+    /// Whether only an admin or a plugin can change it.
+    pub fn is_locked(&self) -> bool {
+        let attrs = &self.attrs;
+        !attrs.managed.is_empty()
+            || attrs.protected
+            || attrs.options_omitted
+            || attrs.access_mode == "source_only"
+    }
+}
+
+/// The fields a profile has, in the admin's order.
+pub fn profile_fields(fields: &[ProfileField]) -> Vec<&ProfileField> {
+    let mut fields: Vec<&ProfileField> = fields
+        .iter()
+        .filter(|field| field.delete_at == 0 && field.attrs.visibility != "hidden")
+        .collect();
+    fields.sort_by(|a, b| a.attrs.sort_order.total_cmp(&b.attrs.sort_order));
+    fields
+}
+
 /// How a [`ProfileField`] shows.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
@@ -251,17 +286,9 @@ pub fn profile_attributes(
     fields: &[ProfileField],
     values: &std::collections::HashMap<String, serde_json::Value>,
 ) -> Vec<ProfileAttribute> {
-    let mut fields: Vec<&ProfileField> = fields
-        .iter()
-        .filter(|field| {
-            field.delete_at == 0
-                && field.attrs.access_mode != "source_only"
-                && field.attrs.visibility != "hidden"
-        })
-        .collect();
-    fields.sort_by(|a, b| a.attrs.sort_order.total_cmp(&b.attrs.sort_order));
-    fields
+    profile_fields(fields)
         .into_iter()
+        .filter(|field| field.attrs.access_mode != "source_only")
         .filter_map(|field| {
             let option = |id: &str| {
                 field
@@ -287,17 +314,17 @@ pub fn profile_attributes(
             if value.is_empty() && field.attrs.visibility != "always" {
                 return None;
             }
-            let label = match field.attrs.display_name.trim() {
-                "" => field.name.clone(),
-                name => name.to_owned(),
-            };
             let kind = match (field.kind.as_str(), field.attrs.value_type.as_str()) {
                 ("text", "phone") => ProfileValueKind::Phone,
                 ("text", "url") => ProfileValueKind::Url,
                 ("text", "email") => ProfileValueKind::Email,
                 _ => ProfileValueKind::Text,
             };
-            Some(ProfileAttribute { label, value, kind })
+            Some(ProfileAttribute {
+                label: field.label(),
+                value,
+                kind,
+            })
         })
         .collect()
 }

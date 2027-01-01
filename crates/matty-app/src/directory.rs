@@ -658,6 +658,33 @@ pub(crate) fn short_list(
     )
 }
 
+/// What a search in a dialog found, in a [`short_list`] about ten rows high.
+/// `row` draws each, at least as tall as it is told; the words `empty` stand
+/// there instead when there are any.
+pub(crate) fn found_list<V: 'static, T: 'static>(
+    id: &'static str,
+    state: &gpui_kit::ListState,
+    empty: Option<SharedString>,
+    found: Vec<T>,
+    row: fn(&V, &T, Pixels, &mut Context<V>) -> gpui_kit::Stateful<gpui_kit::Div>,
+    cx: &Context<V>,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let theme = UiTheme::read(cx);
+    if let Some(empty) = empty {
+        return div().id(id).child(style::empty_list(empty, theme));
+    }
+    let (count, gap) = (found.len(), theme.space(0.5));
+    let max_h = scaled(theme, metrics::ROW_HEIGHT * 10.);
+    let height = scaled(theme, metrics::ROW_HEIGHT + 8.);
+    let height = row_height(height, count, max_h, gap);
+    let row = cx.processor(move |view: &mut V, index: usize, _, cx| {
+        let row = row(view, found.get(index)?, height, cx);
+        let row = row.aria_position_in_set(index + 1).aria_size_of_set(count);
+        Some(row.into_any_element())
+    });
+    short_list(id, state, max_h, gap, row)
+}
+
 /// How tall each of `count` rows is in a [`short_list`] of at most `max_h`:
 /// `height`, or their share of `max_h` where they don't all fit. Taken as the
 /// least a row is, a long list's rows are as tall as what they hold.

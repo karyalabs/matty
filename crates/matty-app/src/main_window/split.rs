@@ -733,30 +733,8 @@ impl MainWindow {
     }
 
     fn show_split_pinned(&mut self, pane: &Entity<PopOutView>, cx: &mut Context<Self>) {
-        let Some(channel) = pane
-            .read(cx)
-            .channel_view()
-            .and_then(|view| view.read(cx).model().cloned())
-        else {
-            return;
-        };
-        let posts = if crate::preview::enabled() {
-            crate::preview::pinned(&channel)
-        } else {
-            vec![]
-        };
-        self.show_listing(
-            RightPaneContent::Pinned {
-                channel_name: channel.name.clone(),
-                direct: channel.kind.is_direct(),
-                posts,
-            },
-            cx,
-        );
-        if let Some(live) = self.live.as_mut() {
-            live.show_pinned(&channel.id);
-            self.right_pane
-                .update(cx, |right, cx| right.set_loading(true, cx));
+        if let Some(view) = pane.read(cx).channel_view().cloned() {
+            self.show_pinned_of(&view, cx);
         }
     }
 
