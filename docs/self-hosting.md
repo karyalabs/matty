@@ -41,7 +41,15 @@ docker run -d --name matty --restart unless-stopped \
 ```
 
 `MATTY_SERVER` is the server's full address as people type it in a browser.
-Matty opens on that server's sign-in, so nobody has to enter it.
+Matty opens on that server's sign-in, so nobody has to enter it. To see that
+it runs:
+
+```sh
+curl http://127.0.0.1:8070/config.json    # {"server": "https://chat.example.com", ...}
+```
+
+If port 8070 is taken, run `docker rm matty` and start it again with another
+port in front of `:8080`, here and in step 2.
 
 **2. Send `/matty/` to it** from your reverse proxy, and reload the proxy.
 
@@ -66,15 +74,18 @@ handle {
 }
 ```
 
-**3. Open `https://chat.example.com/matty/`** and sign in.
+**3. Open `https://chat.example.com/matty/`** and sign in. Then
+[bring in the others](#bring-in-the-others).
 
 If your proxy runs in Docker too, put Matty on the same Docker network and
-use `http://matty:8080/` in place of `http://127.0.0.1:8070/`; the `-p` line
-isn't needed then. With Docker Compose:
+use `http://matty:8080/` in place of `http://127.0.0.1:8070/`. With Docker
+Compose, add this to the `services` of the file your proxy is in, since
+another file makes a network of its own. Start Matty before you reload nginx,
+which refuses a name it can't find:
 
 ```yaml
 services:
-  matty:
+  matty:    # beside your proxy's service
     image: ghcr.io/karyalabs/matty-web:latest
     restart: unless-stopped
     environment:
@@ -103,6 +114,9 @@ required: without them the browser won't start Matty.
 nginx, inside the `server` block for `chat.example.com`:
 
 ```nginx
+location = /matty {
+    return 301 /matty/;
+}
 location /matty/ {
     alias /var/www/matty/;
     gzip_static on;
@@ -131,7 +145,8 @@ handle {
 }
 ```
 
-**3. Open `https://chat.example.com/matty/`** and sign in.
+**3. Open `https://chat.example.com/matty/`** and sign in. Then
+[bring in the others](#bring-in-the-others).
 
 Each large file in the release has two compressed copies beside it: Brotli
 (`.br`), about 7 MB for a first visit, and gzip (`.gz`), about 10 MB. Without
@@ -170,6 +185,19 @@ these two settings only as it starts. The same two settings, with
 `https://karyalabs.dev`, let people use the copy at
 <https://karyalabs.dev/matty/app/> without hosting anything.
 
+## Bring in the others
+
+Send people Matty's address. They sign in with the Mattermost account they
+already have, and find the same channels and messages. Mattermost's own web
+app keeps working beside it.
+
+Someone without an account needs one first, and Matty can't create it. In
+Matty, click the server's name at the top left, choose **Invite people to**
+your team, then **Copy invite link**. The link opens Mattermost's own page,
+where they choose a username and a password, and it leaves them in
+Mattermost. So send Matty's address along with it. The link works without
+email being set up in Mattermost.
+
 ## Settings
 
 The Docker image takes environment variables; the unpacked files take a
@@ -180,13 +208,15 @@ The Docker image takes environment variables; the unpacked files take a
 | `MATTY_SERVER=https://chat.example.com` | `"server": "https://chat.example.com"` | The server Matty opens on. Without it, people type an address, as in the desktop app. |
 | `MATTY_USAGE_COUNT=off` | `"usage_count": false` | Stops the [anonymous usage count](usage-count.md) for everyone who uses this copy. On by default. |
 
-A change takes effect the next time someone loads the page (after
-`docker restart` or re-creating the container, for the image).
+A change takes effect the next time someone loads the page. For the image,
+remove the container and start it again with the new values first
+(`docker restart` keeps the old ones).
 
 ## Updating
 
-- **Docker**: `docker pull ghcr.io/karyalabs/matty-web:latest`, then remove
-  and start the container again. To choose when you move, use a version tag
+- **Docker**: run `docker pull ghcr.io/karyalabs/matty-web:latest` and
+  `docker rm -f matty`, then the `docker run` from above again. With Compose:
+  `docker compose pull matty && docker compose up -d matty`. To choose when you move, use a version tag
   such as `:1.2.0` instead of `:latest`.
 - **Files**: unpack the newer release over the old one with the same `tar`
   command. Your `config.json` stays. People with Matty open keep the version
@@ -244,6 +274,8 @@ about them reaches the machine that serves Matty's files.
 | "Matty needs a secure connection" | Open the page with `https://`. |
 | "This page is missing two headers Matty needs" | The `Cross-Origin-…` headers aren't reaching the browser. Check with `curl -I https://chat.example.com/matty/`. In nginx, an `add_header` inside a nested `location` replaces the ones outside it. |
 | "Can't reach chat.example.com" at sign-in | At its own address: the two Mattermost settings, spelled exactly like the address in the browser, with `https://` and no slash at the end. Next to Mattermost: `MATTY_SERVER` must be the same address as the page's. |
+| "A browser won't let this page talk to chat.example.com over http" | `MATTY_SERVER` starts with `http://`. Use the server's `https://` address. |
+| "502 Bad Gateway" at `/matty/` | Matty isn't running, or on another port than the proxy asks. If `docker ps` says `Restarting`, `docker logs matty` says which setting it can't read. |
 | Mattermost's own page, or a 404, at `/matty/` | The proxy still sends the folder to Mattermost. Reload its configuration, and check that the `location` is in the right `server` block. |
 | "Matty can't draw in this browser" | The browser has no WebGL 2: turn on hardware acceleration in its settings. |
 | "The browser's graphics stopped working" | The browser's graphics process crashed and Matty couldn't start drawing again. Reload the page with the browser's own reload button. Chrome keeps graphics from a page after two crashes in two minutes, until it is reloaded that way. |
