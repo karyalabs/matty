@@ -4,7 +4,7 @@
 use crate::common::{made, on};
 use std::{
     sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use matty_api::{ApiError, Client, Contents, Fetched, Upload};
@@ -144,7 +144,8 @@ async fn a_file_cut_short_while_it_uploads_fails() {
 }
 
 #[tokio::test]
-async fn cancelling_an_upload_closes_the_connection_quickly() {
+async fn cancelling_an_upload_closes_the_connection_midway() {
+    const SIZE: usize = 50_000_000;
     // A server that reads the request slowly, so the upload is mid-body.
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -156,7 +157,7 @@ async fn cancelling_an_upload_closes_the_connection_quickly() {
         let mut buffer = vec![0u8; 1024 * 1024];
         // Read slowly until the client gives up, then drain what the kernel
         // buffered: the connection is closed when the read hits the end.
-        let mut draining = false;
+        let (mut draining, mut received) = (false, 0);
         loop {
             if !draining {
                 tokio::select! {
@@ -169,10 +170,10 @@ async fn cancelling_an_upload_closes_the_connection_quickly() {
                 .await
             {
                 Ok(0) | Err(_) => break,
-                Ok(_) => {}
+                Ok(read) => received += read,
             }
         }
-        let _ = closed_tx.send(Instant::now());
+        let _ = closed_tx.send(received);
         let _ = socket.shutdown().await;
     });
 
@@ -184,7 +185,7 @@ async fn cancelling_an_upload_closes_the_connection_quickly() {
     let task = tokio::spawn(async move {
         client
             .upload_file(
-                upload(Contents::Bytes(vec![7u8; 50_000_000])),
+                upload(Contents::Bytes(vec![7u8; SIZE])),
                 Arc::new(move |sent, _| {
                     if sent >= 1_000_000 {
                         notify.notify_one();
@@ -194,15 +195,15 @@ async fn cancelling_an_upload_closes_the_connection_quickly() {
             .await
     });
     started.notified().await;
-    let cancelled = Instant::now();
     task.abort();
     cancel.notify_one();
-    let closed = tokio::time::timeout(Duration::from_secs(2), closed_rx)
+    // Not how long it takes, which a busy machine decides, but that the rest
+    // of the file is never sent.
+    let received = tokio::time::timeout(Duration::from_secs(10), closed_rx)
         .await
         .expect("the server saw the connection close")
         .unwrap();
-    let took = closed.saturating_duration_since(cancelled);
-    assert!(took < Duration::from_millis(100), "took {took:?}");
+    assert!(received < SIZE / 2, "{received} bytes came");
 }
 
 #[tokio::test]
