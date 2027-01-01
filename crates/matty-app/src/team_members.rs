@@ -4,13 +4,13 @@
 
 use gpui_icons::LucideIcon;
 use gpui_kit::{
-    AppContext as _, Context, Div, Entity, EventEmitter, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Render, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, Window, div, prelude::FluentBuilder as _,
+    Context, Div, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _,
+    Pixels, Render, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window,
+    div, prelude::FluentBuilder as _,
 };
 
 use crate::directory::{KeptList, kept_list, row_height, short_list};
-use crate::fields::{TextEntity as _, focus_once};
+use crate::fields::{TextEntity as _, field_hinting, focus_once};
 use crate::profile::UserProfile;
 use crate::right_pane::list_for;
 use crate::style::{
@@ -71,8 +71,7 @@ impl EventEmitter<Request> for TeamMembersView {}
 
 impl TeamMembersView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder(t!("directory-search-people")));
+        let search = field_hinting(t!("directory-search-people"), window, cx);
         let subscription = cx.subscribe_in(
             &search,
             window,
@@ -222,18 +221,7 @@ impl TeamMembersView {
             .on_click(
                 cx.listener(move |this, _, window, cx| this.message(chosen.clone(), window, cx)),
             )
-            .child(style::with_presence(
-                crate::avatars::small(
-                    id!("team-members.{username}.avatar"),
-                    &profile.display_name,
-                    &profile.user_id,
-                    cx,
-                ),
-                24.,
-                style::shown_presence(profile.presence, profile.tag),
-                theme.colors.popover,
-                cx,
-            ))
+            .child(profile.small_avatar(id!("team-members.{username}.avatar"), cx))
             // The handle gives way first, so the name stays readable.
             .child(style::kept_name(profile.display_name.clone(), 160., &theme))
             .child(one_line(format!("@{username}")).muted(&theme))
@@ -392,6 +380,8 @@ impl Render for TeamMembersView {
 
 #[cfg(test)]
 mod tests {
+    use gpui_kit::AppContext as _;
+
     use super::*;
     use gpui_kit::base::Root;
     use gpui_kit::test::TestQueryExt as _;

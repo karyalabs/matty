@@ -15,10 +15,7 @@ use crate::palette::CommandList;
 use crate::style::{self, ghost_sm, id};
 use crate::surface::{PostEvent, ghost_xs};
 use crate::t;
-use crate::ui::{
-    command::{CommandEvent, CommandItem},
-    theme::UiTheme,
-};
+use crate::ui::{command::CommandItem, theme::UiTheme};
 
 /// A link and the newest message that has it.
 #[derive(Clone, Debug, PartialEq)]
@@ -113,20 +110,10 @@ impl LinksDialog {
     }
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let list = CommandList::new(t!("chan-links-placeholder"), window, cx);
-        let subscription = cx.subscribe_in(
-            &list.command,
-            window,
-            |this: &mut Self, _, event, window, cx| match event {
-                CommandEvent::Confirm(url) => {
-                    this.list.close(window, cx);
-                    cx.emit(LinksEvent::Open(url.clone()));
-                }
-                CommandEvent::Cancel => {
-                    this.list.close(window, cx);
-                }
-                CommandEvent::Query(_) => {}
-            },
-        );
+        let pick = |_: &mut Self, url: &SharedString, _: &mut Window, cx: &mut Context<Self>| {
+            cx.emit(LinksEvent::Open(url.clone()))
+        };
+        let subscription = list.on_pick(|this: &Self| &this.list, pick, window, cx);
         Self {
             list,
             links: Rc::default(),
@@ -230,12 +217,8 @@ impl Render for LinksDialog {
                     ),
             )
         });
-        let element = self.list.element("links", popup, window, cx);
-        if self.list.handle.is_open() {
-            element.accessibility_label(self.label.clone())
-        } else {
-            element
-        }
+        let name = self.label.clone();
+        self.list.element("links", popup, name, window, cx)
     }
 }
 

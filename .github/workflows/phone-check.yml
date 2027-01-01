@@ -7,6 +7,11 @@ name: Phone check
 # covers the rest of it.
 on:
   workflow_call:
+    inputs:
+      libraries:
+        description: '"false" when the change was looked at and can not change the Android app''s libraries'
+        type: string
+        default: 'true'
   workflow_dispatch:
 
 permissions:
@@ -44,7 +49,10 @@ jobs:
           key: ${{ steps.tools.outputs.cache-primary-key }}
       - run: scripts/mobile check
 
+  # Takes three minutes, and most changes can't change the answer. A merge always
+  # runs it.
   libraries:
+    if: inputs.libraries != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

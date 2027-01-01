@@ -5962,11 +5962,12 @@ impl Live {
         update
     }
 
-    /// The details for a channel view that has its model; before that the
-    /// first snapshot carries them.
+    /// The details for the open channel's view, which has them above its
+    /// loading rows too.
     fn shown_details(&self) -> Option<Details> {
-        let shown = self.view.shown.as_ref()?;
-        Some(self.details(shown.iter().filter(|post| post.pinned).count()))
+        self.view.open.as_ref()?;
+        let shown = self.view.shown.iter().flatten();
+        Some(self.details(shown.filter(|post| post.pinned).count()))
     }
 
     /// Whether the shown team's sidebar has a direct message with any of
@@ -9078,6 +9079,25 @@ pub(crate) mod tests {
         let update = live.apply(&change::connected());
         let model = whole(update);
         assert!(!model.offline);
+    }
+
+    #[test]
+    fn a_channel_has_its_header_while_its_messages_load() {
+        let mut live = live();
+        assert!(
+            live.open(ChannelRow::new("c1", "town", ChannelKind::Public))
+                .loading
+        );
+        let update = live.apply(&ChangeSet::Channel {
+            channel: Arc::new(Channel {
+                id: "c1".into(),
+                header: "Ask here".into(),
+                ..Channel::default()
+            }),
+            member: None,
+        });
+        assert!(update.channel.is_none(), "still loading");
+        assert_eq!(update.details.unwrap().header.unwrap().as_ref(), "Ask here");
     }
 
     fn opened(live: &mut Live) {

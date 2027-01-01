@@ -15,8 +15,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, Global, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Window, div,
+    App, Context, Entity, Global, IntoElement, ParentElement as _, Render, SharedString,
+    Styled as _, Window, div,
 };
 use matty_api::models::Preference;
 use matty_model::choices;
@@ -27,7 +27,7 @@ pub use matty_model::choices::{
     SAVED_NOTES as SAVED_CATEGORY, TAGS as TAG_CATEGORY, one_line as clean,
 };
 
-use crate::fields::{focus_once, save_on_enter};
+use crate::fields::{field_hinting, focus_once, save_on_enter};
 use crate::people_lists::Save;
 use crate::sidebar::TagLook as _;
 use crate::style::{cancel, col, primary, row};
@@ -483,7 +483,7 @@ pub struct NoteEditor {
 
 impl NoteEditor {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(t!("note-placeholder")));
+        let input = field_hinting(t!("note-placeholder"), window, cx);
         let subscription = save_on_enter(&input, Self::save, window, cx);
         Self {
             input,

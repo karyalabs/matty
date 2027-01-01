@@ -25,16 +25,21 @@ class PickMac(unittest.TestCase):
 
     def test_ours_when_few_wait_and_not_for_long(self):
         self.assertEqual(self.pick(), "ours")
-        self.assertEqual(self.pick(("queued", "karya-ci-macos", 58), ("queued", "karya-ci-macos", 57)), "ours")
+        self.assertEqual(self.pick(*[("queued", "karya-ci-macos", 57)] * 3), "ours")
 
-    def test_github_when_three_wait(self):
-        self.assertEqual(self.pick(*[("queued", "karya-ci-macos", 59)] * 3), "github")
+    def test_github_when_many_wait_for_ours(self):
+        self.assertEqual(self.pick(*[("queued", "karya-ci-macos", 59)] * 5), "github")
 
     def test_github_when_ours_does_not_come(self):
         self.assertEqual(self.pick(("queued", "karya-ci-macos", 54)), "github")
 
-    def test_only_jobs_that_wait_for_ours_count(self):
-        self.assertEqual(self.pick(*[("queued", "macos-15", 10)] * 5, *[("in_progress", "karya-ci-macos", 10)] * 5), "ours")
+    def test_ours_when_even_more_wait_for_github(self):
+        many = [("queued", "karya-ci-macos", 50)] * 4
+        self.assertEqual(self.pick(*many), "github")
+        self.assertEqual(self.pick(*many, *[("queued", "macos-15", 50)] * 5), "ours")
+
+    def test_only_waiting_jobs_count(self):
+        self.assertEqual(self.pick(*[("in_progress", "karya-ci-macos", 10)] * 9), "ours")
 
     def test_ours_when_github_does_not_answer(self):
         self.assertEqual(SCRIPT["pick"](SCRIPT["waits"](NOW, lambda path: {})), "ours")

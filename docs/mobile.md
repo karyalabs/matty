@@ -358,8 +358,9 @@ check`: the generated code is up to date, formatting, sizes and `flutter
 analyze`. Beside it, `scripts/mobile test` runs the app's tests. Both have to
 pass before the pull request can merge.
 
-It also checks that `android/app/gradle.lockfile` lists what the Android app's
-release holds. After adding or updating a plugin, or anything in
+A change to the plugins, the Gradle files or Flutter, and every merge, is also checked
+for an `android/app/gradle.lockfile` that lists what the Android app's release
+holds. After adding or updating a plugin, or anything in
 `android/*.gradle.kts`, run `scripts/mobile libraries` and commit the file. Only the
 [look for security flaws](CI.md#known-security-flaws) reads it; builds do not.
 

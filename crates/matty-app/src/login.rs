@@ -12,7 +12,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 
-use crate::fields::{FocusSoon as _, TextEntity as _};
+use crate::fields::{FocusSoon as _, TextEntity as _, field_hinting};
 use crate::style::{self, TypeStyleExt as _, col, ghost, glyph, id, muted_icon, row, scaled};
 use crate::t;
 use crate::ui::{
@@ -386,8 +386,8 @@ impl Focusable for LoginView {
 
 impl LoginView {
     pub fn new(model: LoginModel, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let server = cx.new(|cx| InputState::new(window, cx).placeholder("chat.example.com"));
-        let login_id = cx.new(|cx| InputState::new(window, cx).placeholder("you@example.com"));
+        let server = field_hinting("chat.example.com", window, cx);
+        let login_id = field_hinting("you@example.com", window, cx);
         let password = cx.new(|cx| InputState::new(window, cx).masked(true));
         let token = cx.new(|cx| InputState::new(window, cx).masked(true));
         let secret = cx.new(|cx| InputState::new(window, cx).masked(true));
