@@ -48,3 +48,5 @@ pub mod teams;
 pub mod threads;
 pub mod usernames;
 pub mod writing;
+
+fn badly( ) {}
