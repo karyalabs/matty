@@ -1231,12 +1231,17 @@ async fn after_any_bad_network_the_cache_is_what_the_server_has() {
 async fn an_open_channels_news_does_not_wait_for_a_page_after_the_account() {
     let town = Town::new(2).await;
     let (me, unread) = ("/users/me$", "/channels/c001/posts/unread$");
-    let slow = |path: &str, answer: ResponseTemplate| {
+    let slow = |path: &str, answer: ResponseTemplate, wait: Duration| {
         let mock = wiremock::Mock::given(method("GET")).and(path_regex(path));
-        mock.respond_with(answer.set_delay(Duration::from_millis(600)))
+        mock.respond_with(answer.set_delay(wait))
     };
+    // Long enough for a busy computer to ask for the page meanwhile.
+    let account_takes = Duration::from_secs(2);
     let account = ok(json!({"id": ME, "username": "me"}));
-    slow(me, account).with_priority(1).mount(&town._api).await;
+    slow(me, account, account_takes)
+        .with_priority(1)
+        .mount(&town._api)
+        .await;
     town.add(post("news", "c001", 2000));
     town.add(post("deleted", "c001", 2001));
     let page = list(town.channels.lock().unwrap()["c001"].clone().into_values());
@@ -1248,21 +1253,25 @@ async fn an_open_channels_news_does_not_wait_for_a_page_after_the_account() {
         .mount(&town._api)
         .await;
     let refused = ResponseTemplate::new(500);
-    slow(unread, refused)
+    slow(unread, refused, Duration::from_millis(600))
         .with_priority(2)
         .mount(&town._api)
         .await;
 
+    let started = std::time::Instant::now();
     let (_sync, changes) = town.start(&["c001"]);
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    town.delete("deleted", "c001", 2500);
-    town.add(post("later", "c001", 3000));
     let asked = || async {
         let requests = town._api.received_requests().await.unwrap();
         let at = |r: &&Request| r.url.path().ends_with("/channels/c001/posts/unread");
         requests.iter().filter(at).count()
     };
-    assert_eq!(asked().await, 1, "before the account answered");
+    assert!(until(async || asked().await == 1).await);
+    assert!(
+        started.elapsed() < account_takes,
+        "before the account answered"
+    );
+    town.delete("deleted", "c001", 2500);
+    town.add(post("later", "c001", 3000));
     shows(&changes, "c001", &["c001-old", "news", "later"]).await;
     assert_eq!(asked().await, 2, "and once more after it");
 }
