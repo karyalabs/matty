@@ -302,7 +302,7 @@ class _MyNotifyScreenState extends State<MyNotifyScreen> {
           if (me.display.threads)
             Setting(
               icon: LucideIcons.bellPlus,
-              title: 'Follow threads that mention the channel',
+              title: 'Follow @channel threads',
               about: 'Threads with @channel, @here or @all show in Threads.',
               value: notify.followEveryone,
               onChanged: (on) => rust.changeMyNotify(change: .followEveryone(on)),
