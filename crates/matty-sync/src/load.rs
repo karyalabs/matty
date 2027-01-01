@@ -587,6 +587,10 @@ pub(crate) async fn fetch(
                 let capabilities = client.capabilities().await?;
                 Ok(Loaded::Capabilities(Box::new(capabilities)))
             }
+            Fetch::TeamRoles => {
+                let members = client.my_team_members().await?;
+                Ok(Loaded::change(ChangeSet::TeamMembers(members.into())))
+            }
             Fetch::Groups => groups(&client, &user_id).await,
             Fetch::Stats(channel_id) => client.channel_stats(channel_id).await.map(Loaded::Stats),
             Fetch::UnreadPosts {

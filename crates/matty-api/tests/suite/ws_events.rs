@@ -26,10 +26,11 @@ fn every_fixture_decodes_to_its_variant() {
         .map(|e| e.unwrap().file_name().into_string().unwrap())
         .filter_map(|name| name.strip_suffix(".json").map(str::to_string))
         .collect();
-    assert_eq!(names.len(), 56);
+    assert_eq!(names.len(), 60);
     for name in names {
         let variant: String = match name.as_str() {
             "preference_changed" => "PreferencesChanged".into(),
+            "memberrole_updated" => "TeamRolesUpdated".into(),
             "hello" => "Unknown".into(),
             _ => name
                 .split('_')
@@ -38,7 +39,8 @@ fn every_fixture_decodes_to_its_variant() {
         };
         let debug = format!("{:?}", decode(&name));
         assert!(
-            debug.starts_with(&format!("{variant}("))
+            debug == variant
+                || debug.starts_with(&format!("{variant}("))
                 || debug.starts_with(&format!("{variant} {{")),
             "{name} decoded to {debug:.200}"
         );

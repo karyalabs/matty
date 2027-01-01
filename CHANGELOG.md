@@ -33,6 +33,8 @@ Fixed, Removed.
 - **Edit profile** shows your name and username as fixed when your admin locks them. Matty let you type, and the server said no.
 - **Report a problem** writes an email when your admin takes reports by email, and is gone when they turned it off.
 - The AD/LDAP field on the sign-in page has the name your admin gave it, such as "Employee number".
+- When an admin changes what you may do, such as making you a team admin or a channel read-only, Matty follows at once. Before, it took a restart.
+- A message that deletes itself opens and goes on all your devices together.
 
 ## [1.8.0] - 2027-01-01
 

@@ -5280,6 +5280,9 @@ impl Live {
             ChangeSet::Roles(roles) => {
                 self.roles.know(roles);
                 update.details = self.shown_details();
+                if self.view.posts.is_some() {
+                    update.channel = self.channel_update();
+                }
                 if loaded(&self.view.thread) {
                     update.thread = self.thread_model();
                 }
@@ -5605,6 +5608,13 @@ impl Live {
                 self.refresh_reply_footers(&mut update);
             }
             ChangeSet::Users(users) => {
+                let mine = users.iter().find(|user| user.id == self.me.0);
+                if mine.is_some_and(|user| self.roles.know_own(&user.roles)) {
+                    // Made an admin, or a guest: what they may do now.
+                    self.ask_roles();
+                    update.details = self.shown_details();
+                    update.teams = Some(self.rail_teams());
+                }
                 for user in users.iter() {
                     self.learn_user(user);
                     self.take_me(user, &mut update);
