@@ -15,6 +15,8 @@ Fixed, Removed.
 
 ### Fixed
 
+- On Linux, when Matty can't open its window, which usually means that the graphics driver is missing, it now says so and names the package to install. It ended without a word. Started without a desktop, as over `ssh`, it says that too and ends.
+- Enter closes the welcome that shows after the first sign-in.
 - A page copied from the browser works as the server address, such as the `/login` page you get when you are signed out. Matty said that it was not a Mattermost server.
 - A message, reply or edit that was sent at the moment the connection dropped could stay missing. It now comes when the connection is back.
 
