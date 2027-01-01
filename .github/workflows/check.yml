@@ -11,13 +11,15 @@ name: Check
 #   and the app icon through actool.
 # - deny: advisories, bans, licenses and sources, and the release train's
 #   tests.
+# - web: the browser app type-checks.
 # - phone: the phone app's checks and tests, when the change can reach it.
 # - check: green when all of them passed. This is the required check.
 #
-# Pull requests from this repository run on Karya's own machines, which keep
-# their build output warm between jobs. Pull requests from forks run the same
-# jobs on GitHub's machines, so outside code never runs on ours. Nightly runs
-# them there too (`hosted`), which fills the build cache those jobs start from.
+# Pull requests from this repository run the macOS job on Karya's own Mac, which
+# keeps its build output warm between jobs, and the rest on GitHub's machines.
+# Pull requests from forks run every job on GitHub's machines, so outside code
+# never runs on ours. Nightly runs them there too (`hosted`), which fills the
+# build cache those jobs start from.
 #
 # Heavier work (Linux tests, web build, live Mattermost, packages, Windows) runs after
 # merge and nightly, and reports a failure as an issue without blocking
@@ -51,7 +53,9 @@ env:
 
 jobs:
   linux:
-    runs-on: ${{ fromJSON(!inputs.hosted && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.KARYA_LINUX_RUNNER || '"ubuntu-latest"') }}
+    # A pull request never waits for our two Linux machines: the web build and
+    # the Linux tests of a merge hold both for minutes.
+    runs-on: ${{ fromJSON(!inputs.hosted && github.event_name != 'pull_request' && vars.KARYA_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -137,6 +141,24 @@ jobs:
       - run: python3 -B scripts/ci/test_touches_phone.py
       - run: python3 -B scripts/ci/test_budgets.py
 
+  # What only the browser compiles. It links nothing: after-merge.yml builds the
+  # app and measures it.
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: karyalabs/.github/actions/rust-toolchain@v1
+        with:
+          toolchain: nightly-2026-11-28
+          components: rust-src
+          targets: wasm32-unknown-unknown
+      - uses: ./.github/actions/build-cache
+        with:
+          name: check-web
+          target: target/web
+      - run: scripts/web check
+
   # Whether the change can reach the phone app. After a merge mobile.yml runs
   # the same checks by itself.
   touched:
@@ -207,12 +229,12 @@ jobs:
     # A hosted run only fills the cache. GitHub drops its Mac job when no Mac
     # is free, and that must not report Nightly as failing.
     if: ${{ !cancelled() && !inputs.hosted }}
-    needs: [linux, macos, deny, touched, phone, release-train]
+    needs: [linux, macos, deny, web, touched, phone, release-train]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - env:
-          RESULTS: linux=${{ needs.linux.result }} macos=${{ needs.macos.result }} deny=${{ needs.deny.result }}
+          RESULTS: linux=${{ needs.linux.result }} macos=${{ needs.macos.result }} deny=${{ needs.deny.result }} web=${{ needs.web.result }}
           TRAIN: ${{ needs.release-train.result }}
           TOUCHED: ${{ needs.touched.result }} ${{ needs.touched.outputs.phone }}
           PHONE: ${{ needs.phone.result }}
@@ -220,7 +242,7 @@ jobs:
           echo "$RESULTS release-train=$TRAIN" | tr ' ' '\n'
           echo "phone=$PHONE (touched: $TOUCHED)"
           # Only success passes: a job no machine picked up ends as "abandoned".
-          [[ "$RESULTS" == "linux=success macos=success deny=success" ]]
+          [[ "$RESULTS" == "linux=success macos=success deny=success web=success" ]]
           [[ "$TRAIN" == success || "$TRAIN" == skipped ]]
           # Left out only when the change was looked at and can't reach the app.
           [[ "$TOUCHED $PHONE" == "success true success" || "$TOUCHED $PHONE" == "success false skipped" ]]

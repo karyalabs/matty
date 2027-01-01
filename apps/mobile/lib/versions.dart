@@ -61,7 +61,7 @@ class _VersionsScreenState extends State<VersionsScreen> with Waits, ForAccount 
 
   @override
   Widget build(BuildContext context) => Screen(
-    appBar: AppBar(titleSpacing: 0, title: const Text('Edit history'), bottom: const BarLine()),
+    appBar: topBar('Edit history'),
     body: switch (Core.of(context).versions[widget.post.id]) {
       null => waiting(),
       final rows => ListView.separated(

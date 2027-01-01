@@ -26,7 +26,7 @@ Future<void> forwardMessage(BuildContext context, String postId) async {
     say(context, 'Open the message in its channel to forward it.');
     return;
   }
-  await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => screen));
+  await openScreen(context, screen);
 }
 
 /// Picks a channel or a person to forward a message to.
@@ -150,9 +150,9 @@ class _PlaceScreenState extends State<PlaceScreen> with Waits {
         ? const <PersonRow>[]
         : everyone.where((person) => !known.contains(person.id)).named(_filter);
     return Screen(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: Text(widget.title),
+      appBar: topBar(
+        widget.title,
+        line: false,
         actions: [
           if (widget.busy)
             const Padding(
@@ -272,11 +272,7 @@ class _ForwardScreenState extends State<ForwardScreen> with ForAccount {
 
   @override
   Widget build(BuildContext context) => Screen(
-    appBar: AppBar(
-      titleSpacing: 0,
-      title: Text('Forward to ${isolated(widget.name)}', overflow: .ellipsis),
-      bottom: const BarLine(),
-    ),
+    appBar: topBar('Forward to ${isolated(widget.name)}'),
     body: ListView(
       keyboardDismissBehavior: .onDrag,
       padding: pagePadding(context),

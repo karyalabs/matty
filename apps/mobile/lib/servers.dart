@@ -41,14 +41,7 @@ class const ServersScreen({super.key}) extends StatelessWidget {
     return showActions(
       screen,
       account.name,
-      [
-        (
-          LucideIcons.pencil,
-          'Rename',
-          () =>
-              Navigator.push(screen, MaterialPageRoute<void>(builder: (_) => _NameScreen(account))),
-        ),
-      ],
+      [(LucideIcons.pencil, 'Rename', () => openScreen(screen, _NameScreen(account)))],
       last: ('Sign out', () => _leave(screen, account)),
       lastIcon: LucideIcons.logOutDir,
     );
@@ -60,7 +53,7 @@ class const ServersScreen({super.key}) extends StatelessWidget {
     final accounts = core.accounts;
     final colors = ColorScheme.of(context);
     return Screen(
-      appBar: AppBar(titleSpacing: 0, title: const Text('Servers'), bottom: const BarLine()),
+      appBar: topBar('Servers'),
       body: ListView(
         padding: rowsPadding(context),
         children: [
@@ -137,12 +130,7 @@ class _NameScreenState extends State<_NameScreen> {
 
   @override
   Widget build(BuildContext context) => Screen(
-    appBar: AppBar(
-      titleSpacing: 0,
-      title: const Text('Rename server'),
-      bottom: const BarLine(),
-      actions: [BarButton('Save', onPressed: _save)],
-    ),
+    appBar: topBar('Rename server', actions: [BarButton('Save', onPressed: _save)]),
     body: ListView(
       padding: pagePadding(context),
       children: [
