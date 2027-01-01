@@ -144,12 +144,16 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     'update_at': 1,
     'delete_at': 0,
     'is_bot': id == 'helper',
+    'timezone': {'useAutomaticTimezone': 'false', 'manualTimezone': ?zones[id]},
     'last_picture_update': ?_pictures[id]?.$1,
     if (id == 'ada') ...{'auth_service': directory ? 'ldap' : '', ..._profile},
   };
 
   /// When people were last online, in milliseconds since 1970.
   final lastOnline = <String, int>{};
+
+  /// Where people are, as they say.
+  final zones = <String, String>{};
 
   /// What people like to be called.
   final nicknames = <String, String>{};

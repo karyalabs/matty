@@ -713,11 +713,11 @@ class _ConversationState extends State<Conversation> with ForAccount {
     // As on the desktop, only what goes to the channel itself can repeat, and
     // then without its files.
     final times = _isThread || text.trim().isEmpty
-        ? switch (await pickSendTime(context)) {
+        ? switch (await pickSendTime(context, widget.channel)) {
             final at? => [at],
             null => null,
           }
-        : await pickSendTimes(context);
+        : await pickSendTimes(context, widget.channel);
     if (times == null || !mayGo('Send it again.') || !mounted) return;
     final settled = await _agreed(_questions(text, later: true), text);
     if (settled == null || !mayGo('Send it again.') || !mounted) return;
@@ -987,6 +987,8 @@ class _ConversationState extends State<Conversation> with ForAccount {
     final writes =
         !archived &&
         !(about?.deactivated ?? false) &&
+        !(about?.remote ?? false) &&
+        !(about?.noSharedTeam ?? false) &&
         (about?.canPost ?? true) &&
         !deleted &&
         !gone;
@@ -1140,6 +1142,7 @@ class _ConversationState extends State<Conversation> with ForAccount {
                 ),
               ),
               const OfflineNote(),
+              if (writes && !_isThread && channel.kind == .direct) LateNote(channel),
               if (_showsScheduled ?? false)
                 ScheduledLine(core.scheduledIn(channel.id, widget.rootId), isThread: _isThread),
             ],
@@ -1167,6 +1170,22 @@ class _ConversationState extends State<Conversation> with ForAccount {
             ArchivedNote(channel)
           else if (about?.deactivated ?? false)
             const DeactivatedNote()
+          else if (about?.remote ?? false)
+            const _NoWriting([
+              EmptyNote(
+                "Your server doesn't allow messages with people from other servers.",
+                padding: .all(16),
+              ),
+            ])
+          else if (about?.noSharedTeam ?? false)
+            _NoWriting([
+              EmptyNote(
+                'You no longer share a team with '
+                "${channel.kind == .direct ? 'this person' : 'these people'}. "
+                "New messages can't be sent.",
+                padding: const .all(16),
+              ),
+            ])
           else if (!(about?.canPost ?? true))
             const ReadOnlyNote()
           else if (gone)

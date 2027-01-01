@@ -5,6 +5,9 @@ use std::ops::Range;
 use flutter_rust_bridge::frb;
 use matty_model::writing::{LineFormat, format_lines, toggle_mark};
 
+use super::rows::TheirTime;
+use crate::session;
+
 /// A format for what is selected.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextFormat {
@@ -84,4 +87,10 @@ fn code_block(before: &str, selected: &str, after: &str) -> (String, Range<usize
         format!("{before}{open}{selected}{close}{after}"),
         start..start + selected.len(),
     )
+}
+
+/// The time where the other person of a direct message is, if anyone knows.
+#[frb(sync)]
+pub fn their_time(channel_id: String) -> Option<TheirTime> {
+    session::current()?.their_time(&channel_id)
 }
