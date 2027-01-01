@@ -12,6 +12,7 @@ Fixed, Removed.
 ### Fixed
 
 - The quick switcher no longer lists a channel you have just read as unread.
+- In a form from an integration, a button that opens another form looks like a button again, and shows when the keyboard is on it.
 
 ## [1.8.1] - 2027-01-01
 
