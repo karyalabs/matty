@@ -58,6 +58,8 @@ jobs:
         env:
           # The same as check.yml, whose build output this job starts from.
           CARGO_INCREMENTAL: ${{ runner.environment == 'self-hosted' && '1' || '0' }}
+      - name: What only scripts/dev and the benchmarks build still compiles
+        run: cargo check --locked -p matty --features gpui-profiler,bench-session-file,hot-reload
 
   macos:
     runs-on: ${{ fromJSON(vars.KARYA_MACOS_RUNNER || '"macos-15"') }}

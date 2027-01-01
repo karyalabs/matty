@@ -114,14 +114,8 @@ class const _NameScreen(final SavedAccount account) extends StatefulWidget {
   State<_NameScreen> createState() => _NameScreenState();
 }
 
-class _NameScreenState extends State<_NameScreen> {
-  late final _name = TextEditingController(text: widget.account.label);
-
-  @override
-  void dispose() {
-    _name.dispose();
-    super.dispose();
-  }
+class _NameScreenState extends State<_NameScreen> with Owns {
+  late final _name = field(widget.account.label);
 
   void _save() {
     Core.read(context).nameServer(widget.account, _name.text.trim());

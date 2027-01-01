@@ -122,7 +122,7 @@ class const PlaceScreen({
   State<PlaceScreen> createState() => _PlaceScreenState();
 }
 
-class _PlaceScreenState extends State<PlaceScreen> with Waits {
+class _PlaceScreenState extends State<PlaceScreen> with Owns, Waits {
   /// As they were when the screen opened, so that no row moves.
   late final List<ChannelRow> _channels;
   String _filter = '';
@@ -243,15 +243,9 @@ class const ForwardScreen(
   State<ForwardScreen> createState() => _ForwardScreenState();
 }
 
-class _ForwardScreenState extends State<ForwardScreen> with ForAccount {
-  final _comment = TextEditingController();
+class _ForwardScreenState extends State<ForwardScreen> with Owns, ForAccount {
+  late final _comment = field();
   bool _sending = false;
-
-  @override
-  void dispose() {
-    _comment.dispose();
-    super.dispose();
-  }
 
   Future<void> _send() async {
     if (!mayGo('Forward it again.')) return;

@@ -119,17 +119,10 @@ class const OwnLinkScreen(final String channelId, {super.key}) extends StatefulW
   State<OwnLinkScreen> createState() => _OwnLinkScreenState();
 }
 
-class _OwnLinkScreenState extends State<OwnLinkScreen> with ForAccount {
-  final _link = TextEditingController();
-  final _name = TextEditingController();
+class _OwnLinkScreenState extends State<OwnLinkScreen> with Owns, ForAccount {
+  late final _link = field();
+  late final _name = field();
   bool _wrong = false;
-
-  @override
-  void dispose() {
-    _link.dispose();
-    _name.dispose();
-    super.dispose();
-  }
 
   void _add() {
     if (!mayGo('Add it again.')) return;

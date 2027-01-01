@@ -204,15 +204,9 @@ class const SectionNameScreen({super.key, final ChannelSection? section, final C
   State<SectionNameScreen> createState() => _SectionNameScreenState();
 }
 
-class _SectionNameScreenState extends State<SectionNameScreen> with Saves {
+class _SectionNameScreenState extends State<SectionNameScreen> with Owns, Saves {
   static final _longest = rust.longestSectionName();
-  late final _name = TextEditingController(text: widget.section?.title);
-
-  @override
-  void dispose() {
-    _name.dispose();
-    super.dispose();
-  }
+  late final _name = field(widget.section?.title);
 
   bool get _tooLong => _name.text.trim().characters.length > _longest;
   bool get _ready => _name.text.trim().isNotEmpty && !_tooLong && !saving;
