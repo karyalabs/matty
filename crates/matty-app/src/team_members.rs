@@ -221,18 +221,7 @@ impl TeamMembersView {
             .on_click(
                 cx.listener(move |this, _, window, cx| this.message(chosen.clone(), window, cx)),
             )
-            .child(style::with_presence(
-                crate::avatars::small(
-                    id!("team-members.{username}.avatar"),
-                    &profile.display_name,
-                    &profile.user_id,
-                    cx,
-                ),
-                24.,
-                style::shown_presence(profile.presence, profile.tag),
-                theme.colors.popover,
-                cx,
-            ))
+            .child(profile.small_avatar(id!("team-members.{username}.avatar"), cx))
             // The handle gives way first, so the name stays readable.
             .child(style::kept_name(profile.display_name.clone(), 160., &theme))
             .child(one_line(format!("@{username}")).muted(&theme))

@@ -6077,6 +6077,20 @@ impl ChannelView {
             .is_some_and(|model| of(crate::settings::get(cx), &model.id))
     }
 
+    /// Turns something of this channel `on` or off, and says so with one of
+    /// `words`: for off, for on.
+    fn switch_here(
+        &mut self,
+        on: bool,
+        words: [SharedString; 2],
+        set: fn(&mut Settings, &str, bool),
+        cx: &mut Context<Self>,
+    ) {
+        let [off, now_on] = words;
+        let notice = if on { now_on } else { off };
+        self.change_here(Some(notice), cx, |settings, id| set(settings, id, on));
+    }
+
     /// How messages show in this channel (#1804).
     fn set_display_here(&mut self, display: Option<MessageDisplay>, cx: &mut Context<Self>) {
         self.change_here(None, cx, |settings, id| {
@@ -6256,59 +6270,35 @@ impl ChannelView {
     /// being added notifies, whatever the channel's settings. On this
     /// computer.
     fn toggle_join_watch(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        let watch = !self.set_here(cx, Settings::watches_joins);
-        let notice = if watch {
-            t!("chan-join-watch-on")
-        } else {
-            t!("chan-join-watch-off")
-        };
-        self.change_here(Some(notice), cx, |settings, id| {
-            settings.set_join_watch(id, watch)
-        });
+        let on = self.set_here(cx, Settings::watches_joins);
+        let words = [t!("chan-join-watch-off"), t!("chan-join-watch-on")];
+        self.switch_here(!on, words, Settings::set_join_watch, cx);
     }
 
     /// "Tell me when the header changes" (#2032): a header change by
     /// someone else notifies, whatever the channel's settings. On this
     /// computer.
     fn toggle_header_watch(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        let watch = !self.set_here(cx, Settings::watches_header);
-        let notice = if watch {
-            t!("chan-header-watch-on")
-        } else {
-            t!("chan-header-watch-off")
-        };
-        self.change_here(Some(notice), cx, |settings, id| {
-            settings.set_header_watch(id, watch)
-        });
+        let on = self.set_here(cx, Settings::watches_header);
+        let words = [t!("chan-header-watch-off"), t!("chan-header-watch-on")];
+        self.switch_here(!on, words, Settings::set_header_watch, cx);
     }
 
     /// "Keep unread until I mark it read" (#1852): opening the channel
     /// leaves its unread messages and New messages line, as for a queue
     /// of requests; Mark as read clears it. On this computer.
     fn toggle_keep_unread(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        let keep = !self.set_here(cx, Settings::keeps_unread);
-        let notice = if keep {
-            t!("chan-keep-unread-on")
-        } else {
-            t!("chan-keep-unread-off")
-        };
-        self.change_here(Some(notice), cx, |settings, id| {
-            settings.set_keep_unread(id, keep)
-        });
+        let on = self.set_here(cx, Settings::keeps_unread);
+        let words = [t!("chan-keep-unread-off"), t!("chan-keep-unread-on")];
+        self.switch_here(!on, words, Settings::set_keep_unread, cx);
     }
 
     /// "Ask before I send here" (#1669): turns the question on or off
     /// for this channel, on this computer.
     fn toggle_guard(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        let guard = self.guard_question(cx).is_none();
-        let notice = if guard {
-            t!("chan-guard-on")
-        } else {
-            t!("chan-guard-off")
-        };
-        self.change_here(Some(notice), cx, |settings, id| {
-            settings.guard_channel(id, guard)
-        });
+        let on = self.guard_question(cx).is_some();
+        let words = [t!("chan-guard-off"), t!("chan-guard-on")];
+        self.switch_here(!on, words, Settings::guard_channel, cx);
     }
 
     /// The preview's stand-in for sync taking a send

@@ -1147,18 +1147,7 @@ impl NewMessageView {
                     ))
                     .on_change(cx.listener(move |this, _, _, cx| this.toggle(ticked.clone(), cx))),
             ))
-            .child(style::with_presence(
-                crate::avatars::small(
-                    id!("new-message.{username}.avatar"),
-                    &profile.display_name,
-                    &profile.user_id,
-                    cx,
-                ),
-                24.,
-                style::shown_presence(profile.presence, profile.tag),
-                theme.colors.popover,
-                cx,
-            ))
+            .child(profile.small_avatar(id!("new-message.{username}.avatar"), cx))
             .child(
                 v_flex()
                     .fill_w()
