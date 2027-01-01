@@ -132,6 +132,8 @@ pub enum IntegrationChange {
         user_id: String,
         /// What the token is for.
         description: String,
+        /// When it expires, in milliseconds; 0 for never.
+        expires_at: i64,
     },
     /// An outgoing webhook goes away (#1073).
     DeleteOutgoing {
@@ -615,6 +617,16 @@ pub enum Request {
     CreateAccessToken {
         /// What it is for.
         description: String,
+        /// When it expires, in milliseconds; 0 for never.
+        expires_at: i64,
+    },
+    /// Gives a personal access token a new secret, which comes back once as
+    /// a new token's does. The old one stops working.
+    RotateAccessToken {
+        /// The token's id, not its secret.
+        token_id: String,
+        /// When the new one expires, in milliseconds; 0 for never.
+        expires_at: i64,
     },
     /// Turns a personal access token on or off.
     SetAccessTokenActive {
@@ -1009,6 +1021,7 @@ impl Request {
             Self::FileInfos { .. } => "load draft files",
             Self::ChangeIntegration(_, change) => change.action(),
             Self::CreateAccessToken { .. } => "create an access token",
+            Self::RotateAccessToken { .. } => "regenerate an access token",
             Self::SetAccessTokenActive { active: true, .. } => "turn on an access token",
             Self::SetAccessTokenActive { active: false, .. } => "turn off an access token",
             Self::RevokeAccessToken { .. } => "delete an access token",
@@ -1048,6 +1061,7 @@ impl Request {
             | Self::AccessTokens
             | Self::OwnProfileAttributes { .. }
             | Self::CreateAccessToken { .. }
+            | Self::RotateAccessToken { .. }
             | Self::TeamRoles
             | Self::BrowseTeams
             | Self::JoinTeamByInvite { .. }
@@ -1886,9 +1900,12 @@ impl Request {
                     IntegrationChange::BotToken {
                         user_id,
                         description,
+                        expires_at,
                         ..
                     } => {
-                        let token = client.create_access_token(&user_id, &description).await?;
+                        let token = client
+                            .create_access_token(&user_id, &description, expires_at)
+                            .await?;
                         made.secret = Some(token.token);
                     }
                     IntegrationChange::CreateApp { app, .. } => {
@@ -1932,9 +1949,21 @@ impl Request {
                 Some(integrations(client, made, true).await?)
             }
             Self::GroupMembers { group_id } => Some(group_members(client, group_id).await?),
-            Self::CreateAccessToken { description } => {
-                let created = client.create_access_token(user_id, &description).await?;
+            Self::CreateAccessToken {
+                description,
+                expires_at,
+            } => {
+                let created = client
+                    .create_access_token(user_id, &description, expires_at)
+                    .await?;
                 Some(access_tokens(client, user_id, Some(created)).await?)
+            }
+            Self::RotateAccessToken {
+                token_id,
+                expires_at,
+            } => {
+                let rotated = client.rotate_access_token(&token_id, expires_at).await?;
+                Some(access_tokens(client, user_id, Some(rotated)).await?)
             }
             Self::SetAccessTokenActive { token_id, active } => {
                 client.set_access_token_active(&token_id, active).await?;

@@ -512,6 +512,7 @@ impl RefusedIn {
             | "validate an OAuth connection" => Self::Integrations,
             "list your access tokens" // i18n-ignore: an action key
             | "create an access token"
+            | "regenerate an access token"
             | "turn on an access token"
             | "turn off an access token"
             | "delete an access token" => Self::AccessTokens,

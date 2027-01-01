@@ -55,7 +55,8 @@ typedef NewAttachment = ({String path, String name, int size, bool named});
 /// channel its priority or that it is deleted once it is read, where the
 /// server has that. [onWords] adds to its text:
 /// what a GIF or one of the user's saved replies says. With [extra] it does not
-/// ask.
+/// ask. A message that was sent already takes only files: it is the one
+/// [MattyCore.edited] names for [rootId].
 Future<void> attachFiles(
   BuildContext context,
   String channelId,
@@ -66,14 +67,15 @@ Future<void> attachFiles(
 }) async {
   final core = Core.read(context);
   final workspace = core.workspace;
+  final edits = MattyCore.isEdit(rootId);
   final source =
       extra ??
       await _ask(context, [
         if (core.me?.takesFiles ?? true) ..._files,
-        if (core.me?.hasGifs ?? false) .gif,
+        if (!edits && (core.me?.hasGifs ?? false)) .gif,
         if (rootId.isEmpty && (core.me?.canPrioritize ?? false)) .priority,
         if (rootId.isEmpty && burnsAfter(channelId: channelId) != null) .burn,
-        .replies,
+        if (!edits) .replies,
       ]);
   if (source == null) return;
   if (source == .replies || source == .gif) {
@@ -108,7 +110,8 @@ abstract final class Unpicked {
     String rootId,
     Future<T> Function() pick,
   ) async {
-    if (!_isAndroid) return pick();
+    // The change itself would be gone.
+    if (!_isAndroid || MattyCore.isEdit(rootId)) return pick();
     final note = await _note;
     try {
       await note.writeAsString(jsonEncode([core.accounts.open, channelId, rootId]));

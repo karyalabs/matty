@@ -3,10 +3,9 @@
 // Serves a local dist with COOP/COEP, opens the demo workspace, and measures
 // startup, scrolling the Standup channel, hovering messages and scrolling the
 // sidebar. Prints one JSON line per scenario and appends them to results.jsonl.
-import { createServer } from 'node:http';
-import { readFile, appendFile, stat } from 'node:fs/promises';
-import { extname, join, resolve } from 'node:path';
+import { appendFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
+import { serve } from './web-serve.mjs';
 const require = createRequire(import.meta.url);
 let playwright;
 try { playwright = require('playwright'); } catch { playwright = require('playwright-core'); }
@@ -23,21 +22,7 @@ const headed = args.includes('--headed');
 let base = target;
 let server;
 if (!/^https?:/.test(target)) {
-  const root = resolve(target);
-  const types = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.ttf': 'font/ttf' };
-  server = createServer(async (req, res) => {
-    let p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
-    if (p.endsWith('/')) p += 'index.html';
-    try {
-      const body = await readFile(join(root, p));
-      res.writeHead(200, { 'Content-Type': types[extname(p)] || 'application/octet-stream', 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp', 'Cache-Control': 'no-store' });
-      res.end(body);
-    } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  // scripts/web builds the app into dist/matty/app and copies it to dist/matty for the demo.
-  const sub = await stat(join(root, 'matty', 'index.html')).then(() => 'matty/', () => '');
-  base = `http://127.0.0.1:${server.address().port}/${sub}`;
+  ({ server, base } = await serve(target, { 'Cache-Control': 'no-store' }));
 }
 
 const launchOpts = { headless: !headed, args: ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--window-size=1280,860'] };

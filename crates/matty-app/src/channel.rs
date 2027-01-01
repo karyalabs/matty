@@ -728,34 +728,7 @@ pub(crate) struct ChannelQuote(pub Option<(SharedString, String)>);
 
 impl gpui_kit::Global for ChannelQuote {}
 
-/// `body` as a Markdown quote to add after `existing` composer text: each
-/// line marked with `>`, apart from what was there by a blank line, with
-/// a blank line after it for the reply.
-pub(crate) fn quoted(existing: &str, body: &str) -> String {
-    let quote = body
-        .lines()
-        .map(|line| {
-            if line.is_empty() {
-                ">".to_string()
-            } else {
-                format!("> {line}")
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    format!("{}{quote}\n\n", blank_line_after(existing))
-}
-
-/// What sets text added after `existing` apart by a blank line.
-pub(crate) fn blank_line_after(existing: &str) -> &'static str {
-    if existing.trim().is_empty() || existing.ends_with("\n\n") {
-        ""
-    } else if existing.ends_with('\n') {
-        "\n"
-    } else {
-        "\n\n"
-    }
-}
+pub(crate) use matty_model::writing::{blank_line_after, quoted};
 
 /// [`editable`] under the server's limit, now.
 pub(crate) fn editable_now(post: &Post, cx: &App) -> bool {
@@ -10099,16 +10072,6 @@ pub(crate) fn typing_text(names: &[SharedString]) -> String {
     }
 }
 
-/// The hours the official client counts as late where the other person
-/// is: from 10 PM to 6 AM.
-const LATE_FROM: i8 = 22;
-const LATE_UNTIL: i8 = 6;
-
-/// Whether `hour` (0 to 23) is late at night.
-pub(crate) fn late_hour(hour: i8) -> bool {
-    !(LATE_UNTIL..LATE_FROM).contains(&hour)
-}
-
 /// Above a direct message's composer, as the official client: that the
 /// other person is on Do Not Disturb, and the time where they are when it
 /// is late there (#1286). `None` when neither applies, for a bot, and in
@@ -10130,14 +10093,14 @@ fn dm_notes(
     let away = person.presence == crate::sidebar::Presence::OutOfOffice;
     let late = person.time_zone.as_ref().and_then(|zone| {
         let now = jiff::Timestamp::now().to_zoned(jiff::tz::TimeZone::get(zone).ok()?);
-        late_hour(now.hour()).then(|| {
+        matty_model::presence::late_hour(now.hour()).then(|| {
             crate::settings::ClockFormat::current(cx)
                 .format(now.hour() as u16 * 60 + now.minute() as u16)
         })
     });
     let morning = schedule.filter(|_| late.is_some()).and_then(|view| {
         let zone = person.time_zone.as_deref()?;
-        let at = crate::scheduled::their_morning(zone, jiff::Timestamp::now())?;
+        let at = matty_model::presence::their_morning(zone, jiff::Timestamp::now())?;
         let clock = crate::settings::ClockFormat::current(cx);
         let time = crate::scheduled::time_in(zone, at, clock)?;
         Some(
@@ -10811,20 +10774,6 @@ mod tests {
             };
             assert_eq!(matty_markdown::to_plain(&bold).trim(), name, "{header:?}");
         }
-    }
-
-    #[test]
-    fn late_is_from_ten_at_night_until_six_in_the_morning() {
-        let late: Vec<i8> = (0..24).filter(|hour| late_hour(*hour)).collect();
-        assert_eq!(late, [0, 1, 2, 3, 4, 5, 22, 23]);
-    }
-
-    #[test]
-    fn a_quote_marks_each_line_and_leaves_room_to_reply() {
-        assert_eq!(quoted("", "one\n\ntwo"), "> one\n>\n> two\n\n");
-        assert_eq!(quoted("see", "hi"), "\n\n> hi\n\n");
-        assert_eq!(quoted("see\n", "hi"), "\n> hi\n\n");
-        assert_eq!(quoted("> a\n\n", "hi"), "> hi\n\n");
     }
 
     #[test]
