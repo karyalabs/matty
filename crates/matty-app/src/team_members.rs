@@ -14,7 +14,7 @@ use crate::fields::{TextEntity as _, focus_once};
 use crate::profile::UserProfile;
 use crate::right_pane::list_for;
 use crate::style::{
-    self, TypeStyleExt as _, cancel, col, ghost_icon, ghost_sm, id, metrics, muted_icon, one_line,
+    self, TypeStyleExt as _, closes, col, ghost_icon, ghost_sm, id, metrics, muted_icon, one_line,
     outline, scaled,
 };
 use crate::t;
@@ -382,11 +382,10 @@ impl Render for TeamMembersView {
                         )
                     })
                     .child(div().flex_1())
-                    .child(cancel(
-                        "team-members.close",
-                        t!("team-members-close"),
-                        &self.handle,
-                    )),
+                    .child(
+                        outline("team-members.close", t!("word-close"))
+                            .on_click(closes(&self.handle)),
+                    ),
             )
     }
 }

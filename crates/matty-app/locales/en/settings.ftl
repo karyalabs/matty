@@ -36,7 +36,6 @@ prefs-more-changed = { $count ->
     [one] 1 changed
    *[other] { $count } changed
 }
-prefs-cancel = Cancel
 
 settings-search = Search settings
 settings-search-results = Search results
@@ -164,8 +163,6 @@ prefs-preview-message = The notes are in
 prefs-preview-link = the plan
 prefs-preview-mention = @you
 prefs-preview-reply = can you take a look?
-prefs-preview-save = Save
-prefs-preview-cancel = Cancel
 prefs-preview-saved = Saved
 prefs-preview-failed = Not sent
 prefs-preview-composer = Write to general
@@ -212,7 +209,6 @@ prefs-style-rename-title = Rename theme
 prefs-style-rename-confirm = Rename
 prefs-style-delete-title = Delete “{ $name }”?
 prefs-style-delete-detail = The theme goes from this computer. Anyone you shared it with keeps their copy.
-prefs-style-delete-confirm = Delete
 prefs-customise = Edit { $name }
 prefs-customise-forks = Changes go to a copy
 prefs-contrast-tag = Hard to read
@@ -313,7 +309,6 @@ prefs-quick-reactions = Quick reactions
 prefs-quick-reactions-detail = Your recent emoji in a message's hover bar, one click to react.
 prefs-hover-buttons = Message toolbar
 prefs-hover-reply = Reply in thread
-prefs-hover-save = Save
 prefs-hover-forward = Forward
 prefs-hover-copy-link = Copy link
 prefs-hover-mark-unread = Mark as unread
@@ -732,12 +727,10 @@ prefs-server-rename-confirm = Rename
 prefs-server-secret = Authentication secret…
 prefs-server-secret-title = Authentication secret for { $server }
 prefs-server-secret-detail = Some servers need this before you can connect. Your server's administrator gives it out. Leave it empty if yours doesn't need one.
-prefs-server-secret-save = Save
 prefs-server-sign-out = Sign out…
 prefs-server-remove = Remove…
 prefs-remove-title = Remove { $server }?
 prefs-remove-detail = This signs you out of the server and removes Matty's copy of its messages, files and drafts from this computer.
-prefs-remove = Remove
 prefs-sign-out-title = Sign out of { $server }?
 prefs-sign-out-detail = This removes Matty's copy of your messages, files and drafts from this computer. You'll sign in again next time.
 prefs-sign-out = Sign out

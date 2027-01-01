@@ -140,11 +140,7 @@ impl Render for SelfNote {
             }))
             .child(
                 actions_row(&theme)
-                    .child(cancel(
-                        "self-note.cancel",
-                        t!("self-note-cancel"),
-                        &self.handle,
-                    ))
+                    .child(cancel("self-note.cancel", &self.handle))
                     .child(
                         primary(
                             "self-note.send",

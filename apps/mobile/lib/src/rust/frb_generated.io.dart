@@ -168,6 +168,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DisplayChange dco_decode_box_autoadd_display_change(dynamic raw);
 
   @protected
+  EmailEvery dco_decode_box_autoadd_email_every(dynamic raw);
+
+  @protected
   FileRow dco_decode_box_autoadd_file_row(dynamic raw);
 
   @protected
@@ -403,6 +406,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Elsewhere dco_decode_elsewhere(dynamic raw);
+
+  @protected
+  EmailEvery dco_decode_email_every(dynamic raw);
 
   @protected
   EmojiChoice dco_decode_emoji_choice(dynamic raw);
@@ -725,6 +731,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<WrittenPicture> dco_decode_list_written_picture(dynamic raw);
 
   @protected
+  LooseReplies dco_decode_loose_replies(dynamic raw);
+
+  @protected
   MatrixRow dco_decode_matrix_row(dynamic raw);
 
   @protected
@@ -819,6 +828,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Disguise? dco_decode_opt_box_autoadd_disguise(dynamic raw);
+
+  @protected
+  EmailEvery? dco_decode_opt_box_autoadd_email_every(dynamic raw);
 
   @protected
   FileRow? dco_decode_opt_box_autoadd_file_row(dynamic raw);
@@ -1249,6 +1261,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  EmailEvery sse_decode_box_autoadd_email_every(SseDeserializer deserializer);
+
+  @protected
   FileRow sse_decode_box_autoadd_file_row(SseDeserializer deserializer);
 
   @protected
@@ -1494,6 +1509,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Elsewhere sse_decode_elsewhere(SseDeserializer deserializer);
+
+  @protected
+  EmailEvery sse_decode_email_every(SseDeserializer deserializer);
 
   @protected
   EmojiChoice sse_decode_emoji_choice(SseDeserializer deserializer);
@@ -1846,6 +1864,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  LooseReplies sse_decode_loose_replies(SseDeserializer deserializer);
+
+  @protected
   MatrixRow sse_decode_matrix_row(SseDeserializer deserializer);
 
   @protected
@@ -1962,6 +1983,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Disguise? sse_decode_opt_box_autoadd_disguise(SseDeserializer deserializer);
+
+  @protected
+  EmailEvery? sse_decode_opt_box_autoadd_email_every(
+    SseDeserializer deserializer,
+  );
 
   @protected
   FileRow? sse_decode_opt_box_autoadd_file_row(SseDeserializer deserializer);
@@ -2469,6 +2495,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_email_every(
+    EmailEvery self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_file_row(FileRow self, SseSerializer serializer);
 
   @protected
@@ -2785,6 +2817,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_elsewhere(Elsewhere self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_email_every(EmailEvery self, SseSerializer serializer);
 
   @protected
   void sse_encode_emoji_choice(EmojiChoice self, SseSerializer serializer);
@@ -3255,6 +3290,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_loose_replies(LooseReplies self, SseSerializer serializer);
+
+  @protected
   void sse_encode_matrix_row(MatrixRow self, SseSerializer serializer);
 
   @protected
@@ -3389,6 +3427,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_disguise(
     Disguise? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_email_every(
+    EmailEvery? self,
     SseSerializer serializer,
   );
 

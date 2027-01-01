@@ -7,7 +7,6 @@ forward-title-unknown = Forward to the channel
 forward-description = The message shows there as a quoted card, under your comment.
 forward-description-many = Each message shows there as its own quoted card, oldest first, under your comment.
 forward-comment = Comment
-forward-cancel = Cancel
 forward-send = Forward
 # A message from a private channel or conversation goes back into it only,
 # as in the official client: nobody else could open the quoted card.

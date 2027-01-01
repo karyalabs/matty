@@ -340,7 +340,7 @@ impl Render for CrashPrompt {
             host: Some("crash.dialog".into()),
             title: t!("crash-title"),
             detail: t!("crash-detail"),
-            cancel: t!("crash-dismiss"),
+            cancel: Some(t!("crash-dismiss")),
             action: t!("crash-report"),
             ..Default::default()
         }

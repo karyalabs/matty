@@ -658,7 +658,7 @@ impl ThreadsView {
             .px(theme.space(3.))
             .debug_selector(|| "threads.more".into());
         let row = if self.model.failed {
-            let retry = ghost_sm("threads.more.retry", t!("threads-retry"))
+            let retry = ghost_sm("threads.more.retry", t!("word-retry"))
                 .on_click(cx.listener(|this, _, _, cx| this.load_more(cx)));
             row.child(t!("threads-more-failed")).child(
                 div()

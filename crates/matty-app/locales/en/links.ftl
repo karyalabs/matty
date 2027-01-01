@@ -5,7 +5,6 @@ link-join-title-unknown = You're not in this channel
 link-join-post = The link points to a message there. Join the channel to read it.
 link-join-channel = Join the channel to read it and get its new messages.
 link-join = Join channel
-link-join-cancel = Cancel
 # A link in a message, or from the system, that opens nothing.
 link-group-team = That group message is on a team you're not on.
 link-group-unknown = Matty can't find @{ $username } on this server, so it can't open that group message.
@@ -22,5 +21,4 @@ link-check-title = Open this link?
 link-check-description = The link reads { $shown } but goes to { $real }. Open it only if you trust where it goes.
 link-app-title = Open this in another app?
 link-app-detail = { $url } is not a web page. Open it only if you trust it.
-link-check-back = Cancel
 link-check-open = Open anyway

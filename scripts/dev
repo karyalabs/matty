@@ -7,6 +7,9 @@
 #   MATTY_PREVIEW=1 scripts/dev    the preview fixtures, no server needed
 #   scripts/dev -- --offline       pass arguments to Matty
 #
+# It says what this computer still needs before anything is built, and keeps
+# the patched GPUI up to date after a pull.
+#
 # Hot reload needs Dioxus's `dx` tool at the version Cargo.lock pins; without
 # it this runs Matty plainly. What it can and cannot patch: docs/dev-loop.md.
 set -euo pipefail
@@ -23,6 +26,42 @@ if [[ "${1:-}" == "--" ]]; then
     shift
 fi
 
+# What is missing would otherwise only show when the program is linked, at the
+# end of a build of several minutes.
+if ! command -v cargo >/dev/null; then
+    echo "Matty is built with Rust. Install it from https://rustup.rs, then run this again." >&2
+    exit 1
+fi
+features=()
+if [[ "$(uname)" == Linux ]]; then
+    missing=()
+    for tool in cc pkg-config; do
+        command -v "$tool" >/dev/null || missing+=("$tool")
+    done
+    if command -v pkg-config >/dev/null; then
+        for library in xcb xkbcommon xkbcommon-x11 wayland-client fontconfig; do
+            pkg-config --exists "$library" || missing+=("$library")
+        done
+    fi
+    if ((${#missing[@]})); then
+        echo "Matty can't be built here yet. Missing: ${missing[*]}" >&2
+        if command -v apt-get >/dev/null; then
+            echo "    sudo apt-get install build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig-dev" >&2
+        elif command -v dnf >/dev/null; then
+            echo "    sudo dnf install gcc pkgconf-pkg-config libxkbcommon-devel libxkbcommon-x11-devel libxcb-devel wayland-devel fontconfig-devel" >&2
+        elif command -v pacman >/dev/null; then
+            echo "    sudo pacman -S gcc pkgconf libxkbcommon libxkbcommon-x11 libxcb wayland fontconfig" >&2
+        else
+            echo "Install them with their headers, then run this again." >&2
+        fi
+        exit 1
+    fi
+elif [[ "$(uname)" == Darwin ]] && ! xcrun metal --version >/dev/null 2>&1; then
+    # Xcode's Metal compiler is a download of its own. Without it GPUI's
+    # shaders are compiled as Matty starts.
+    features=(runtime_shaders)
+fi
+
 python3 scripts/prepare-gpui.py
 
 # dx and the subsecond library in the app must be the same version.
@@ -35,12 +74,12 @@ if $hot && [[ "$(dx --version 2>/dev/null || true)" != "dioxus $version"* ]]; th
 fi
 
 if ! $hot; then
-    exec cargo run -p matty -- "$@"
+    exec cargo run -p matty ${features[@]+--features "${features[@]}"} -- "$@"
 fi
 # dx links each patch with the linker Cargo is set up with, and mold 2.30
 # crashes on those. Rust's own lld, which it brings on Linux, does not.
 if [[ "$(uname)" == Linux ]]; then
     export RUSTFLAGS="-C link-arg=-fuse-ld=lld"
 fi
-exec dx serve --hot-patch --package matty --features hot-reload \
+exec dx serve --hot-patch --package matty --features "hot-reload${features[*]:+,${features[*]}}" \
     --desktop --renderer native --args="$*"

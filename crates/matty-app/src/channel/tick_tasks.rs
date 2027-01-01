@@ -290,13 +290,9 @@ pub(crate) fn dialog<H: PostHost>(
         .child(
             actions_row(&theme)
                 .type_style(style::UI, &theme)
-                .child(cancel(
-                    "tick-tasks.cancel",
-                    t!("chan-cancel"),
-                    &ticks.dialog,
-                ))
+                .child(cancel("tick-tasks.cancel", &ticks.dialog))
                 .child(
-                    primary("tick-tasks.save", t!("chan-tick-tasks-save"))
+                    primary("tick-tasks.save", t!("word-save"))
                         .on_click(cx.listener(|this, _, window, cx| save(this, window, cx))),
                 ),
         );

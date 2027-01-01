@@ -207,7 +207,7 @@ impl Render for MessagingHelpView {
                     ),
             )
             .child(div().flex().justify_end().child(
-                primary("messaging-help.close", t!("help-close")).on_click(closes(&self.handle)),
+                primary("messaging-help.close", t!("word-close")).on_click(closes(&self.handle)),
             ))
     }
 }

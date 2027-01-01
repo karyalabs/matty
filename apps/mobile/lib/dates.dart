@@ -41,6 +41,18 @@ extension type const Moment(int ms) {
   /// For something that lasts until then: 16:10 today, otherwise as [coming].
   String until(BuildContext context) => _daysAgo == 0 ? time(context) : coming(context);
 
+  /// Just now, 5 min ago, 3 hr ago, yesterday, or on Dec 21, 2026.
+  String ago(BuildContext context) {
+    final since = DateTime.now().difference(_local);
+    return switch (since.inHours) {
+      0 when since.inMinutes < 1 => 'just now',
+      0 => '${since.inMinutes} min ago',
+      < 24 => '${since.inHours} hr ago',
+      < 48 => 'yesterday',
+      _ => 'on ${date(context)}',
+    };
+  }
+
   /// Today, Yesterday, or Mon, Dec 21.
   String day(BuildContext context) => switch (_daysAgo) {
     0 => 'Today',
