@@ -15,6 +15,7 @@ Fixed, Removed.
 - A thread is no longer unread for a reply that was deleted. After a lost connection, Matty counted deleted replies too, and the last one's mark stayed until you opened the thread.
 - The quick switcher no longer lists a channel you have just read as unread.
 - Older messages that could not load because the connection dropped load by themselves once it is back. They waited for a press on "Retry".
+- When the server kept failing while a channel's older and newer messages were both missing, Matty asked for them again without end. Now it stops and offers "Retry".
 - In a form from an integration, a button that opens another form looks like a button again, and shows when the keyboard is on it.
 
 ## [1.8.1] - 2027-01-01

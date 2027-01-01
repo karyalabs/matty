@@ -5223,8 +5223,10 @@ impl ChannelView {
             at_end,
             loading: false,
             loading_newer: false,
-            failed: failed && !newer,
-            failed_newer: failed && newer,
+            // One edge's failure leaves the other's: cleared, its row would
+            // ask again, and the two would take turns for good.
+            failed: failed && (!newer || self.history.failed),
+            failed_newer: failed && (newer || self.history.failed_newer),
         };
         let changed = std::mem::replace(&mut self.history, history) != history;
         let last = self.rows.len();
@@ -12675,6 +12677,30 @@ mod tests {
         assert_eq!(asked(cx), 0, "it failed: Retry asks");
         view.update(cx, |view, cx| view.set_away(false, cx));
         assert_eq!(asked(cx), 1);
+    }
+
+    /// Both edges show and the server fails every page: each is asked for
+    /// once, then both wait for Retry.
+    #[gpui_kit::test]
+    fn a_failing_server_is_not_asked_without_end(cx: &mut TestAppContext) {
+        let (view, cx) = open(small(vec![post("p1", "Today")]), cx);
+        let events = cx.update(|_, cx| {
+            crate::surface::heard(&view, cx, |event| {
+                matches!(event, ChannelEvent::NearTop | ChannelEvent::NearBottom).then_some(())
+            })
+        });
+        view.update(cx, |view, cx| view.set_history(false, false, false, cx));
+        for _ in 0..6 {
+            draw(cx);
+            cx.run_until_parked();
+            view.update(cx, |view, cx| view.set_history(false, false, true, cx));
+        }
+        draw(cx);
+        let asked = events.borrow().len();
+        assert!((2..=3).contains(&asked), "asked {asked} times");
+        view.read_with(cx, |view, _| {
+            assert!(view.history.failed && view.history.failed_newer);
+        });
     }
 
     /// Mattermost's edit box takes files off a sent message and adds new
