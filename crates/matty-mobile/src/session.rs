@@ -4745,6 +4745,15 @@ impl State {
         Some(called.unwrap_or(name).to_owned())
     }
 
+    /// A channel's name, or a conversation's people in the user's name format.
+    pub(crate) fn title(&self, channel: &SidebarChannel) -> String {
+        match &channel.dm_user {
+            Some(user) => self.names.of(user),
+            None if channel.kind == "G" => self.group_name(&channel.display_name),
+            None => channel.display_name.clone(),
+        }
+    }
+
     /// The first names of the others in a group message, which Mattermost
     /// names after everyone's username.
     fn group_name(&self, usernames: &str) -> String {
@@ -5301,11 +5310,7 @@ impl State {
             self.know_names(user);
         }
         let (preview, preview_bot) = self.preview(channel);
-        let real_name = match &channel.dm_user {
-            Some(user) => self.names.of(user),
-            None if channel.kind == "G" => self.group_name(&channel.display_name),
-            None => channel.display_name.clone(),
-        };
+        let real_name = self.title(channel);
         let unread = channel.unreads.messages > 0 && !channel.muted;
         let mentions = channel.unreads.mentions as i32;
         ChannelRow {

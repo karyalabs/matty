@@ -53,17 +53,52 @@ pub fn between(from: Date, to: Date) -> Option<String> {
     ))
 }
 
+/// The terms of a search that name something. The server reads them in any
+/// case, and `channel:` as `in:`.
+const TERMS: [(&str, Naming); 6] = [
+    ("from:", Naming::Person),
+    ("in:", Naming::Channel),
+    ("channel:", Naming::Channel),
+    (DAY_TERMS[0], Naming::Day),
+    (DAY_TERMS[1], Naming::Day),
+    (DAY_TERMS[2], Naming::Day),
+];
+
+/// What `word` names and the length of its term, with the `-` that leaves
+/// something out.
+fn term_of(word: &str) -> Option<(Naming, usize)> {
+    let minus = usize::from(word.starts_with('-'));
+    TERMS.into_iter().find_map(|(term, naming)| {
+        let head = word.get(minus..minus + term.len())?;
+        let fits = head.eq_ignore_ascii_case(term) && (minus == 0 || naming != Naming::Day);
+        fits.then_some((naming, minus + term.len()))
+    })
+}
+
+/// Whether `word` is a term and nothing after it, so that the next word is
+/// its value, as in `from: ada`.
+fn awaits_value(word: &str) -> bool {
+    term_of(word).is_some_and(|(_, len)| len == word.len())
+}
+
 /// Whether `word` of a search names a day.
 pub fn is_day(word: &str) -> bool {
-    DAY_TERMS.iter().any(|term| word.starts_with(term))
+    matches!(term_of(word), Some((Naming::Day, _)))
 }
 
 /// `query` with its days swapped for `term`, so a preset replaces the date
 /// it had rather than stacking a second one. An empty `term` takes them out.
 pub fn with_date(query: &str, term: &str) -> String {
-    query
-        .split_whitespace()
-        .filter(|word| !is_day(word))
+    let mut words = query.split_whitespace().peekable();
+    let mut kept = Vec::new();
+    while let Some(word) = words.next() {
+        if !is_day(word) {
+            kept.push(word);
+        } else if awaits_value(word) {
+            words.next_if(|value| term_of(value).is_none());
+        }
+    }
+    kept.into_iter()
         .chain((!term.is_empty()).then_some(term))
         .collect::<Vec<_>>()
         .join(" ")
@@ -85,44 +120,54 @@ pub enum Naming {
 pub struct Typed<'a> {
     /// What it names.
     pub naming: Naming,
-    /// What stands before the name, such as `from:` or, to leave a channel
-    /// out, `-in:`.
+    /// What stands before the name, as it was typed: `from:`, `In: ` or, to
+    /// leave a channel out, `-in:`.
     pub term: &'a str,
+    /// Where `term` starts in the search.
+    pub start: usize,
     /// The name so far, without `@`, `~` or `#` in front.
     pub name: &'a str,
 }
 
 /// The name being typed at the end of `query`, if any (#129).
 pub fn typed(query: &str) -> Option<Typed<'_>> {
-    let word = query.rsplit(char::is_whitespace).next()?;
-    let (naming, start) = if let Some(term) = DAY_TERMS.iter().find(|term| word.starts_with(**term))
-    {
-        (Naming::Day, term.len())
-    } else {
-        let minus = usize::from(word.starts_with('-'));
-        let bare = &word[minus..];
-        if bare.starts_with("from:") {
-            (Naming::Person, minus + "from:".len())
-        } else if bare.starts_with("in:") {
-            (Naming::Channel, minus + "in:".len())
-        } else {
-            return None;
+    let last = query.rfind(char::is_whitespace).map_or(0, |at| {
+        at + query[at..].chars().next().map_or(0, char::len_utf8)
+    });
+    let (start, naming, name) = match term_of(&query[last..]) {
+        Some((naming, len)) => (last, naming, last + len),
+        // `from: ada`, where the name is a word of its own.
+        None => {
+            let before = query[..last].trim_end();
+            let start = before.rfind(char::is_whitespace).map_or(0, |at| {
+                at + before[at..].chars().next().map_or(0, char::len_utf8)
+            });
+            let word = &before[start..];
+            let (naming, _) = term_of(word).filter(|_| awaits_value(word))?;
+            (start, naming, last)
         }
     };
-    let (term, name) = word.split_at(start);
+    let (term, name) = (&query[start..name], &query[name..]);
     let name = match naming {
         Naming::Person => name.trim_start_matches('@'),
         Naming::Channel => name.trim_start_matches(['~', '#']),
         Naming::Day => name,
     };
-    Some(Typed { naming, term, name })
+    Some(Typed {
+        naming,
+        term,
+        start,
+        name,
+    })
 }
 
 impl Typed<'_> {
     /// How well someone or a channel with `handle`, shown as `shown`, fits
     /// what was typed, the best being 0: as the box a message is written in
     /// matches them. Nothing when they do not, or when nothing is left to
-    /// complete.
+    /// complete. The `handle` of a direct or group message is what
+    /// [`SidebarChannel::in_search`](crate::sidebar::SidebarChannel::in_search)
+    /// says, and after `in:@` only those fit.
     pub fn suggests(&self, handle: &str, shown: &str) -> Option<u8> {
         let typed = self.name.to_lowercase();
         if handle == typed {
@@ -130,15 +175,23 @@ impl Typed<'_> {
         }
         match self.naming {
             Naming::Person => mentions::person_match(&typed, handle, [shown], ""),
-            Naming::Channel => mentions::channel_matches(&typed, shown, Some(handle)).then_some(0),
+            Naming::Channel => match (handle.strip_prefix('@'), typed.strip_prefix('@')) {
+                (None, Some(_)) => None,
+                (None, None) => mentions::channel_matches(&typed, shown, Some(handle)).then_some(0),
+                (Some(people), marked) => {
+                    let typed = marked.unwrap_or(&typed);
+                    (people != typed && mentions::channel_matches(typed, shown, Some(people)))
+                        .then_some(1)
+                }
+            },
             Naming::Day => None,
         }
     }
 }
 
 /// `terms` with each `from:` and `in:` (and `-from:`, `-in:`) value in the
-/// form the server matches: no `@`, `#` or `~` in front, a channel name in
-/// lower case, and a person's name swapped for their username when
+/// form the server matches: right after its term, no `@`, `#` or `~` in front
+/// but for the `@` of a direct message, a channel name in lower case, and a person's name swapped for their username when
 /// `username` finds one. Quoted phrases are left as they are.
 pub fn tidy(terms: &str, username: impl Fn(&str) -> Option<String>) -> String {
     let mut words = Vec::new();
@@ -151,27 +204,38 @@ pub fn tidy(terms: &str, username: impl Fn(&str) -> Option<String>) -> String {
             rest = &rest[end..];
             continue;
         }
-        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-        words.push(tidy_word(&rest[..end], &username));
-        rest = &rest[end..];
+        let end = |text: &str| text.find(char::is_whitespace).unwrap_or(text.len());
+        let (word, after) = rest.split_at(end(rest));
+        let value = after.trim_start();
+        let (value, later) = value.split_at(end(value));
+        rest = after;
+        if !awaits_value(word) || value.starts_with('"') || term_of(value).is_some() {
+            words.push(tidy_word(word, &username));
+        } else {
+            words.push(tidy_word(&format!("{word}{value}"), &username));
+            rest = later;
+        }
     }
     words.join(" ")
 }
 
 fn tidy_word(word: &str, username: &impl Fn(&str) -> Option<String>) -> String {
-    let (minus, bare) = match word.strip_prefix('-') {
-        Some(bare) => ("-", bare),
-        None => ("", word),
+    let Some((naming, len)) = term_of(word) else {
+        return word.to_owned();
     };
-    if let Some(name) = bare.strip_prefix("from:") {
-        let name = name.trim_start_matches('@');
-        let name = username(name).unwrap_or_else(|| name.to_owned());
-        format!("{minus}from:{name}")
-    } else if let Some(name) = bare.strip_prefix("in:") {
-        let name = name.trim_start_matches(['#', '~']).to_lowercase();
-        format!("{minus}in:{name}")
-    } else {
-        word.to_owned()
+    let minus = if word.starts_with('-') { "-" } else { "" };
+    let (term, name) = word.split_at(len);
+    match naming {
+        Naming::Person => {
+            let name = name.trim_start_matches('@');
+            let name = username(name).unwrap_or_else(|| name.to_owned());
+            format!("{minus}from:{name}")
+        }
+        Naming::Channel => {
+            let name = name.trim_start_matches(['#', '~']).to_lowercase();
+            format!("{minus}in:{name}")
+        }
+        Naming::Day => format!("{}{name}", term.to_lowercase()),
     }
 }
 
@@ -218,6 +282,7 @@ mod tests {
             "deploy from:ada on:2026-12-10"
         );
         assert_eq!(with_date(query, ""), "deploy from:ada");
+        assert_eq!(with_date("a On: 2026-01-01 b", ""), "a b");
     }
 
     #[test]
@@ -237,6 +302,30 @@ mod tests {
         assert_eq!(read("on:2026"), Some((Naming::Day, "on:", "2026")));
         assert_eq!(read("from:ada "), None);
         assert_eq!(read("deploy"), None);
+        // As the server reads them: in any case, and the name a word later.
+        assert_eq!(read("x From: @ad"), Some((Naming::Person, "From: ", "ad")));
+        assert_eq!(read("from: "), Some((Naming::Person, "from: ", "")));
+        assert_eq!(
+            read("Channel:to"),
+            Some((Naming::Channel, "Channel:", "to"))
+        );
+        assert_eq!(
+            read("BEFORE: 2026"),
+            Some((Naming::Day, "BEFORE: ", "2026"))
+        );
+        assert_eq!(read("from: ada "), None);
+        assert_eq!(read("from:ada lo"), None);
+        assert_eq!(typed("à from: ad").map(|typed| typed.start), Some(3));
+        // Direct and group messages, by any of their people.
+        let fits = |query: &str, handle: &str, shown: &str| {
+            typed(query).unwrap().suggests(handle, shown).is_some()
+        };
+        assert!(fits("in:lov", "@ada", "Ada Lovelace"));
+        assert!(fits("in:@a", "@ada", "Ada Lovelace"));
+        assert!(fits("in:@bo", "@ada,bob,cy", "Bob, Cy"));
+        assert!(!fits("in:@ada", "@ada", "Ada Lovelace"), "already whole");
+        assert!(!fits("in:@a", "apples", "Apples"), "a channel");
+        assert!(!fits("in:x", "@ada", "Ada Lovelace"));
         let person = typed("from:lo").unwrap();
         assert_eq!(person.suggests("ada", "Ada Lovelace"), Some(1));
         assert_eq!(person.suggests("lola", "Lola"), Some(0));
@@ -270,6 +359,15 @@ mod tests {
         );
         assert_eq!(tidy("\"open quote in:#x", none), "\"open quote in:#x");
         assert_eq!(tidy("from: in:", none), "from: in:");
+        assert_eq!(
+            tidy(
+                "From: @ada In:Town-Square ON:2026-01-02 CHANNEL: ~b x",
+                none
+            ),
+            "from:ada in:town-square on:2026-01-02 in:b x"
+        );
+        assert_eq!(tidy("in:@ada,Bob", none), "in:@ada,bob");
+        assert_eq!(tidy("from: \"a b\"", none), "from: \"a b\"");
     }
 
     #[test]

@@ -25,6 +25,7 @@ Fixed, Removed.
 - Screenshots, WebP pictures and GIFs in messages are ready sooner, and the desktop app does less work for each message that arrives.
 - In the message box, Page Up and Page Down move the messages without leaving what you write, Ctrl+K or Cmd+K with text selected makes it a link, and Shift+Alt+X strikes it through, as in Mattermost. With nothing selected, Ctrl+K or Cmd+K still opens the quick switcher.
 - Names are suggested for `@` and `~` after a mark too, as in `(@ada`, over several words, as in `@ada love` or `~release no`, and without accents: `@jose` finds José. Nicknames find people too, also when Matty shows other names.
+- Search suggests your direct and group messages after `in:`, and "Search in this conversation" works in a group message. `From: ada`, with a capital or a space, is suggested and read like `from:ada`. In the phone app too.
 
 ### Fixed
 

@@ -472,17 +472,13 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
                     : chooseMute(context, row),
               ),
             ],
-            // A group message has no name to search in.
-            if (row.kind != .group)
-              (
-                icon: LucideIcons.search,
-                label: 'Search',
-                on: false,
-                onTap: () => openScreen(
-                  context,
-                  SearchScreen(searchInChannel(channelId: row.id), run: false),
-                ),
-              ),
+            (
+              icon: LucideIcons.search,
+              label: 'Search',
+              on: false,
+              onTap: () =>
+                  openScreen(context, SearchScreen(searchInChannel(channelId: row.id), run: false)),
+            ),
             if (row.kind == .group)
               (
                 icon: LucideIcons.userPlus,
