@@ -1249,32 +1249,16 @@ def walk_looks():
 
 
 READER = "com.google.android.marvin.talkback"
+# Numbers of keys, as Linux has them.
+TAB, SHIFT, ALT, RIGHT, META = 15, 42, 56, 106, 125
 
 
-def touches():
-    """The touch screen's device, and how far its numbers go."""
-    found = None
-    for part in sh("su 0 getevent -pl").split("add device ")[1:]:
-        wide = re.search(r"ABS_MT_POSITION_X.*max (\d+)", part)
-        high = re.search(r"ABS_MT_POSITION_Y.*max (\d+)", part)
-        if wide and high and found is None:
-            found = re.search(r"(/dev/input/\S+)", part)[1], int(wide[1]), int(high[1])
-    return found
-
-
-def finger(*ways):
-    """Moves a finger on the glass itself. What `input` does goes past a screen reader."""
-    device, wide, high = touches()
-    lines = []
-    for number, (x1, y1, x2, y2) in enumerate(ways):
-        lines.append(f"3 47 0;3 57 {100 + number};1 330 1")
-        for step in range(7):
-            x = int((x1 + (x2 - x1) * step / 6) * wide)
-            y = int((y1 + (y2 - y1) * step / 6) * high)
-            lines.append(f"3 53 {x};3 54 {y};0 0 0")
-        lines.append("3 57 -1;1 330 0;0 0 0")
-    script = "; ".join(f"sendevent {device} {one}" for line in lines for one in line.split(";"))
-    sh(f"su 0 sh -c '{script}'")
+def keys(*codes):
+    """Presses keys of the built-in keyboard together. What `input` does goes past a screen reader."""
+    part = next(p for p in sh("su 0 getevent -pl").split("add device ")[1:] if "KEY_LEFTALT" in p)
+    device = re.search(r"(/dev/input/\S+)", part)[1]
+    lines = [f"1 {code} 1" for code in codes] + [f"1 {code} 0" for code in reversed(codes)]
+    sh("su 0 sh -c '" + "; ".join(f"sendevent {device} {line}; sendevent {device} 0 0 0" for line in lines) + "'")
 
 
 def walk_talkback():
@@ -1282,8 +1266,6 @@ def walk_talkback():
     print(sh("pm list packages | grep -iE 'talkback|accessib|tts'"))
     if READER not in sh("pm list packages"):
         raise Missing("TalkBack on this phone")
-    print(touches())
-    print(sh("su 0 getevent -pl")[:3000])
     api, _ = as_user("admin")
     place = channel(api, "town-square")["id"]
     service = f"{READER}/{READER}.TalkBackService"
@@ -1293,9 +1275,7 @@ def walk_talkback():
     time.sleep(8)
     shot("talkback-started")
     folder = f"/data/user_de/0/{READER}/shared_prefs"
-    print(sh(f"su 0 ls -la {folder}"))
     file = f"{folder}/{READER}_preferences.xml"
-    print(sh(f"su 0 cat {file}")[:3000])
     more = (
         '<string name="pref_log_level">2</string>'
         '<boolean name="pref_tts_overlay" value="true" />'
@@ -1307,7 +1287,7 @@ def walk_talkback():
     adb("push", str(OUT / "prefs.sh"), "/data/local/tmp/prefs.sh")
     sh("settings delete secure enabled_accessibility_services")
     sh("su 0 sh /data/local/tmp/prefs.sh")
-    print(sh(f"su 0 cat {file}")[:3000])
+    print("\n".join(l for l in sh(f"su 0 cat {file}").splitlines() if "keymap" in l or "model" in l))
     sh(f"settings put secure enabled_accessibility_services {service}")
     sh("settings put secure accessibility_enabled 1")
     time.sleep(6)
@@ -1324,19 +1304,17 @@ def walk_talkback():
             heard.append(f"##### {number}\n{log}")
         (OUT / f"{name}.log").write_text("\n".join(heard))
         for part in heard:
-            said = [l[:260] for l in part.splitlines() if re.search(r"speak|utter|onFragment", l, re.I)]
-            print(name, part.splitlines()[0], "\n   ".join(["", *said[:6]]))
+            said = re.findall(r'Speaking fragment text="(.*?)", utteranceId', part)
+            print(name, part.splitlines()[0], " | ".join(said))
 
     def on():
-        finger((0.3, 0.5, 0.75, 0.5))
-
-    def press():
-        finger((0.5, 0.5, 0.5, 0.5), (0.5, 0.5, 0.5, 0.5))
+        keys(ALT, RIGHT)
 
     try:
         home()
         time.sleep(4)
-        listen("reader-home", lambda: None, *[on] * 24)
+        listen("reader-keys", on, lambda: keys(ALT, SHIFT, RIGHT), lambda: keys(META, RIGHT), lambda: keys(RIGHT), lambda: keys(TAB))
+        listen("reader-home", *[on] * 20)
         tap(row("Town Square"))
         time.sleep(4)
         listen(
@@ -1347,7 +1325,6 @@ def walk_talkback():
                 "/posts", {"channel_id": place, "message": "The **build** is ready, see https://example.com"}
             ),
             *[on] * 4,
-            press,
         )
     finally:
         sh("settings delete secure enabled_accessibility_services")
