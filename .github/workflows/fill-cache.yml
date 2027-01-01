@@ -5,7 +5,9 @@ name: Fill the build cache
 # our machines. Without this, a merge that changes what the cache is built from
 # makes every pull request build GPUI again until the next Nightly.
 #
-# It reports nothing: after-merge.yml checks the same commit.
+# A red run here needs nobody: after-merge.yml tests the same commit and reports
+# it, Nightly fills the cache too and reports that, and pull requests that build
+# without it go over their time in scripts/ci/budgets.json.
 on:
   push:
     branches: [master]
