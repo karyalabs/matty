@@ -157,6 +157,26 @@ security-token-off = Off
 security-token-untitled = Untitled token
 security-token-delete = Delete
 security-token-delete-ask = Delete this token?
+security-token-expiry = Expires
+security-token-expiry-never = Never
+security-token-expiry-days = In { $days } days
+security-token-expiry-year = In a year
+security-token-expiry-custom = On a day I pick
+security-token-expiry-day = The day it expires
+security-token-expiry-limit = { $days ->
+    [one] This server allows a token for one day at most.
+   *[other] This server allows a token for { $days } days at most.
+}
+security-token-expired = Expired
+security-token-expired-on = Expired on { $date }
+security-token-expires-on = Expires on { $date }
+security-token-expires-soon = { $days ->
+    [0] Expires today
+    [one] Expires tomorrow
+   *[other] Expires in { $days } days, on { $date }
+}
+security-token-regenerate = Regenerate
+security-token-regenerate-ask = Regenerate “{ $name }”? Its current secret stops working at once, and whatever uses it needs the new one.
 reset-status-title = Your status is set to “{ $status }”
 reset-status-detail = Would you like to switch your status to “{ $status }”?
 reset-status-quiet = Don't ask me again

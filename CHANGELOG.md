@@ -9,6 +9,10 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+### Added
+
+- Personal access tokens show when they expire, and you choose that when you create one. On a server that limits how long a token may last, creating one failed before. "Regenerate" gives a token a new secret without making a new one (needs Mattermost 11.10).
+
 ### Fixed
 
 - A message, reply or edit that was sent at the moment the connection dropped could stay missing. It now comes when the connection is back.

@@ -485,6 +485,7 @@ fn open(
             reporting: HashSet::new(),
             offers_mfa: (false, false),
             offers_tokens: false,
+            token_days: 0,
             notifies_phones: false,
             sends_email: false,
             replies_by_itself: false,
@@ -636,6 +637,19 @@ impl Session {
     /// Hands the sync engine something to do.
     pub fn send(&self, command: impl Into<Command>) {
         self.sync.send(command);
+    }
+
+    /// When a token made now expires: as late as the server allows, or never.
+    fn token_end(&self) -> i64 {
+        matty_model::tokens::longest(lock(&self.state).token_days, &jiff::Zoned::now())
+    }
+
+    /// Makes a personal access token.
+    pub fn create_token(&self, description: String) {
+        self.send(Request::CreateAccessToken {
+            description,
+            expires_at: self.token_end(),
+        });
     }
 
     /// Reports a message to the content reviewers. While the server has not
@@ -2025,6 +2039,8 @@ struct State {
     /// The server offers multi-factor authentication, and it asks for it.
     offers_mfa: (bool, bool),
     offers_tokens: bool,
+    /// The most days a token may last; 0 for no limit.
+    token_days: u32,
     notifies_phones: bool,
     sends_email: bool,
     replies_by_itself: bool,
@@ -2622,6 +2638,7 @@ impl State {
                     self.password_rules = server.password_rules;
                     self.offers_mfa = (server.mfa, server.mfa_required);
                     self.offers_tokens = server.access_tokens;
+                    self.token_days = server.token_lifetime_days.unwrap_or_default();
                     self.notifies_phones = server.push_notifications;
                     self.sends_email = server.email_notifications;
                     self.replies_by_itself = server.automatic_replies;

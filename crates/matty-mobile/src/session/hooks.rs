@@ -730,6 +730,7 @@ impl Session {
                 team_id,
                 user_id: id,
                 description: format!("Made in Matty for @{username}"),
+                expires_at: self.token_end(),
             }
         } else {
             IntegrationChange::RegenerateAppSecret {

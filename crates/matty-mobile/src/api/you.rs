@@ -167,7 +167,9 @@ pub fn load_tokens() {
 
 /// Makes a token. `description` says what it is for.
 pub fn create_token(description: String) {
-    session::send(Request::CreateAccessToken { description });
+    if let Some(session) = session::current() {
+        session.create_token(description);
+    }
 }
 
 /// Turns a token on or off.

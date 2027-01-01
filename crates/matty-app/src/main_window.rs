@@ -9287,6 +9287,7 @@ impl MainWindow {
             });
         self.security.update(cx, |view, cx| {
             view.open(password, mfa, tokens, window, cx);
+            view.set_token_rules(features.token_lifetime_days, features.token_rotation);
             view.set_account(&sign_in, password_updated, cx);
             view.set_oauth(oauth, cx);
         });
