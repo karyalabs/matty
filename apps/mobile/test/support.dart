@@ -35,13 +35,16 @@ late FakeServer server;
 late MattyCore core;
 
 /// Rust and the server answer on their own time. This waits for [ready] and,
-/// where it is to [settle], for what still loads or moves.
+/// where it is to [settle], for what still loads or moves. An answer may take
+/// 30 seconds, since CI builds other tests on the same processors.
 Future<void> waitFor(WidgetTester tester, bool Function() ready, {bool settle = true}) async {
   bool waiting() =>
       !ready() || settle && find.byType(CircularProgressIndicator).evaluate().isNotEmpty;
   bool moving() => settle && tester.binding.hasScheduledFrame;
-  for (var tries = 0; tries < 400 && (waiting() || moving()); tries++) {
+  for (var waits = 0, moves = 0; waits < 1500 && moves < 400;) {
     final answer = waiting();
+    if (!answer && !moving()) break;
+    answer ? waits++ : moves++;
     if (answer) await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
     await tester.pump(Duration(milliseconds: answer ? 20 : 100));
   }
