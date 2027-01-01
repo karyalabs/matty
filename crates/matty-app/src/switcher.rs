@@ -1123,16 +1123,11 @@ impl Switcher {
         let longest = theme.space(30.) + theme.space(8.) * LINES as f32;
         let margin = theme.space(4.);
         let top = (height / 3.).min(height - longest - margin).max(margin);
-        let element = self
-            .list
-            .element("switcher", popup, window, cx)
+        let name = t!("keymap-quick-switcher");
+        self.list
+            .element("switcher", popup, name, window, cx)
             .items_start()
-            .pt(top);
-        if self.list.handle.is_open() {
-            element.accessibility_label(t!("keymap-quick-switcher"))
-        } else {
-            element
-        }
+            .pt(top)
     }
 }
 

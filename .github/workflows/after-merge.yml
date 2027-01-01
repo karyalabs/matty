@@ -19,13 +19,16 @@ on:
       - '!**/*.md'
       - 'docs/accessibility/contrast.md'
       - 'docs/markdown-deviations.md'
+  # Only when the repository has a merge queue (docs/CI.md): then all of this runs
+  # before the merge, and the `queue` job below is what has to be green.
+  merge_group:
   workflow_dispatch:
 
 # Merges in quick succession: a running check finishes, and only the
 # newest waiting one is kept. A release commit ("Release 1.2.3") waits in a
 # group of its own, because Release needs the run of that exact commit.
 concurrency:
-  group: after-merge${{ startsWith(github.event.head_commit.message, 'Release ') && '-release' || '' }}
+  group: after-merge${{ github.event_name == 'merge_group' && github.sha || startsWith(github.event.head_commit.message, 'Release ') && '-release' || '' }}
   cancel-in-progress: false
 
 permissions:
@@ -120,6 +123,21 @@ jobs:
       - name: Show the server logs
         if: failure()
         run: docker compose -f docker/compose.yml logs --no-color | tail -n 200
+
+  queue:
+    name: check
+    if: ${{ !cancelled() && github.event_name == 'merge_group' }}
+    needs: [check, web, integration]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: check=${{ needs.check.result }} web=${{ needs.web.result }} integration=${{ needs.integration.result }}
+        run: |
+          echo "$RESULTS"
+          [[ "$RESULTS" == "check=success web=success integration=success" ]]
+      - if: ${{ failure() }}
+        uses: karyalabs/.github/actions/explain-failure@main
 
   report:
     needs: [check, web, integration]

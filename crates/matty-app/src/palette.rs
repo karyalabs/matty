@@ -99,6 +99,25 @@ impl CommandList {
         self.focus_field = true;
     }
 
+    /// Calls `pick` with the value of the row chosen, the dialog `list`
+    /// finds in the view closed again; Escape only closes it.
+    pub(crate) fn on_pick<V: 'static>(
+        &self,
+        list: fn(&V) -> &Self,
+        pick: fn(&mut V, &SharedString, &mut Window, &mut Context<V>),
+        window: &mut Window,
+        cx: &mut Context<V>,
+    ) -> Subscription {
+        cx.subscribe_in(&self.command, window, move |this, _, event, window, cx| {
+            if !matches!(event, CommandEvent::Query(_)) {
+                list(this).close(window, cx);
+            }
+            if let CommandEvent::Confirm(value) = event {
+                pick(this, value, window, cx);
+            }
+        })
+    }
+
     /// Closes the dialog and clears what was typed.
     pub(crate) fn close(&self, window: &mut Window, cx: &mut App) {
         self.handle.close(window, cx);
@@ -114,21 +133,26 @@ impl CommandList {
             .type_style(style::UI, theme)
     }
 
-    /// The dialog around `popup`, for every frame.
+    /// The dialog around `popup`, called `name` while open, for every frame.
     pub(crate) fn element(
         &mut self,
         id: &'static str,
         popup: Stateful<Div>,
+        name: SharedString,
         window: &mut Window,
         cx: &mut App,
     ) -> Dialog {
         // Building the dialog moves focus onto it as it opens; the field
         // takes it from there in the same frame.
         let element = dialog(id, &self.handle, popup, window, cx);
-        if std::mem::take(&mut self.focus_field) && self.handle.is_open() {
+        if !self.handle.is_open() {
+            self.focus_field = false;
+            return element;
+        }
+        if std::mem::take(&mut self.focus_field) {
             self.command.update(cx, |state, cx| state.focus(window, cx));
         }
-        element
+        element.accessibility_label(name)
     }
 }
 
@@ -304,42 +328,27 @@ fn command_description(label: &str) -> Option<SharedString> {
 impl Palette {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let list = CommandList::new(t!("palette-placeholder"), window, cx);
-        let subscription = cx.subscribe_in(
-            &list.command,
-            window,
-            |this: &mut Self, _, event, window, cx| match event {
-                CommandEvent::Confirm(value) => {
-                    this.list.close(window, cx);
-                    let value = value.to_string();
-                    crate::settings::change(cx, |settings| {
-                        remember(&mut settings.recent_commands, &value)
-                    });
-                    let label = actions::bindings()
-                        .into_iter()
-                        .find(|binding| binding.label == value)
-                        .map(|binding| binding.label);
-                    if let Some(label) = label {
-                        cx.emit(PaletteEvent::Run(label));
-                    } else if let Some(command) =
-                        this.channel.iter().find(|command| command.id == *value)
-                    {
-                        // After the palette has handed focus back, so a
-                        // dialog the command opens keeps it.
-                        let run = command.run.clone();
-                        window.defer(cx, move |window, cx| run(window, cx));
-                    }
-                }
-                CommandEvent::Cancel => {
-                    this.list.close(window, cx);
-                }
-                CommandEvent::Query(_) => {}
-            },
-        );
+        let subscription = list.on_pick(|this: &Self| &this.list, Self::run, window, cx);
         Self {
             list,
             origin: None,
             channel: Vec::new(),
             _subscription: subscription,
+        }
+    }
+
+    fn run(&mut self, value: &SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        crate::settings::change(cx, |settings| {
+            remember(&mut settings.recent_commands, value)
+        });
+        let mut bindings = actions::bindings().into_iter();
+        if let Some(binding) = bindings.find(|binding| *value == binding.label) {
+            cx.emit(PaletteEvent::Run(binding.label));
+        } else if let Some(command) = self.channel.iter().find(|command| command.id == **value) {
+            // After the palette has handed focus back, so a dialog the
+            // command opens keeps it.
+            let run = command.run.clone();
+            window.defer(cx, move |window, cx| run(window, cx));
         }
     }
 
@@ -417,12 +426,8 @@ impl Palette {
     /// The dialog element; the window mounts it every frame.
     pub fn element(&mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let popup = self.list.popup("palette.popup", cx);
-        let element = self.list.element("palette", popup, window, cx);
-        if self.list.handle.is_open() {
-            element.accessibility_label(t!("keymap-command-palette"))
-        } else {
-            element
-        }
+        let name = t!("keymap-command-palette");
+        self.list.element("palette", popup, name, window, cx)
     }
 }
 

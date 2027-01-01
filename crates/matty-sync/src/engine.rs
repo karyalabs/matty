@@ -877,6 +877,8 @@ struct Session {
     collapsed_threads: bool,
     /// Open channels fetched over this session.
     fetched: BTreeSet<String>,
+    /// Those of them whose posts are still on their way.
+    awaited: BTreeSet<String>,
     /// Those of them fetched before they opened, whose bookmarks are still
     /// to be asked for.
     prefetched: HashMap<String, Prefetched>,
@@ -947,6 +949,12 @@ impl Session {
 }
 
 impl Session {
+    /// Whether the channel's first posts are on their way, over a connection
+    /// that is up. Without one the app says so rather than wait.
+    fn awaits(&self, channel_id: &str) -> bool {
+        self.online && self.awaited.contains(channel_id)
+    }
+
     /// Gives up the connection unless the server answers on it `within` a
     /// while. False without one.
     fn check(&self, within: Duration) -> bool {
@@ -1252,6 +1260,11 @@ impl Engine {
             }
             holds_pages = true;
             self.publish(dirty);
+            match self.store.note_damage() {
+                Ok(false) => {}
+                Ok(true) => tracing::error!("the cache is damaged; the next start reads it whole"),
+                Err(error) => tracing::error!(%error, "could not note that the cache is damaged"),
+            }
         }
         if let Some(session) = self.session.take() {
             session.load.abort();
@@ -1492,6 +1505,7 @@ impl Engine {
                         user_id: String::new(),
                         collapsed_threads: cached_crt(&tx)?,
                         fetched: BTreeSet::new(),
+                        awaited: BTreeSet::new(),
                         prefetched: HashMap::new(),
                         prefetch: Vec::new(),
                         early: HashMap::new(),
@@ -2977,6 +2991,9 @@ impl Engine {
     /// A channel's posts came. An open one says so, so the app takes its
     /// "couldn't load" line away and knows an empty channel from a new one.
     fn channel_loaded(&mut self, channel_id: &str, dirty: &mut Dirty) {
+        if let Some(session) = &mut self.session {
+            session.awaited.remove(channel_id);
+        }
         if self.failed_channels.remove(channel_id) || self.open_channels.contains(channel_id) {
             dirty.connection(Connection::ChannelLoaded {
                 channel_id: channel_id.to_owned(),
@@ -4045,6 +4062,7 @@ impl Engine {
             gap: session.catch_ups.gap,
         };
         session.prefetched.insert(channel_id.to_owned(), asked);
+        session.awaited.insert(channel_id.to_owned());
         first_page(self.store.conn(), &mut session.catch_ups, channel_id);
         matty_api::rt::spawn(load::open_channel(
             session.client.clone(),
@@ -5377,6 +5395,9 @@ impl Engine {
                         // the requests theirs. A dial that fails says
                         // nothing about them.
                         let dropped = std::mem::replace(&mut session.online, online) && !online;
+                        if dropped {
+                            dirty.channels.extend(session.awaited.iter().cloned());
+                        }
                         if dropped && !std::mem::take(&mut session.moved) {
                             session.client.fresh_connections();
                         }
@@ -5995,9 +6016,11 @@ impl Engine {
             Loaded::PostsFailed { channel_id, error } => {
                 if let Some(session) = &mut self.session {
                     session.fetched.remove(&channel_id);
+                    session.awaited.remove(&channel_id);
                     session.catch_ups.failed(&channel_id);
                 }
                 self.ahead_answered(&channel_id);
+                dirty.channels.insert(channel_id.clone());
                 self.failed_channels.insert(channel_id.clone());
                 dirty.connection(Connection::ChannelFailed { channel_id, error });
             }
@@ -6302,6 +6325,24 @@ impl Engine {
                 floor,
                 roots_only,
             ) {
+                // The messages are on their way. Without them the channel
+                // would look empty, or as if the one that a thread or a
+                // mention brought along were all of it.
+                Ok(window)
+                    if self
+                        .session
+                        .as_ref()
+                        .is_some_and(|session| session.awaits(&channel_id))
+                        && self
+                            .history
+                            .get(&channel_id)
+                            .is_none_or(|history| history.anchor.is_none())
+                        && window.iter().all(|post| post.id != post.pending_post_id)
+                        && (window.is_empty()
+                            || matches!(
+                                since(conn, &posts::channel_since_key(&channel_id)),
+                                Ok(None)
+                            )) => {}
                 Ok(window) => {
                     if !roots_only {
                         match reply_roots(conn, &window) {
@@ -9366,6 +9407,42 @@ mod tests {
             queue::for_channel(engine.store.conn(), "c1").unwrap().len(),
             1
         );
+    }
+
+    /// A read that meets damage is only logged where it happens. The mark it
+    /// leaves has the next start heal the cache.
+    #[tokio::test]
+    async fn a_damaged_page_met_by_any_read_marks_the_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("account.sqlite");
+        let store = Store::open(&path).unwrap();
+        let made = (0..500).map(|n| Post {
+            id: format!("p{n}"),
+            channel_id: "c1".into(),
+            message: format!("{n} {}", "word ".repeat(100)),
+            create_at: n,
+            ..Post::default()
+        });
+        posts::insert_posts(store.conn(), &made.collect::<Vec<_>>()).unwrap();
+        drop(store);
+        let mut bytes = std::fs::read(&path).unwrap();
+        let newest = |page: &[u8]| page.windows(8).any(|part| part == b"499 word");
+        let page = bytes.chunks(4096).position(newest).unwrap();
+        bytes[page * 4096..(page + 1) * 4096].fill(0xA5);
+        std::fs::write(&path, bytes).unwrap();
+
+        let (store, rebuilt) = Store::open_or_rebuild(&path).unwrap();
+        assert_eq!(rebuilt, None, "opening does not read so far");
+        let (commands, inbox) = mpsc::unbounded_channel();
+        let engine = tokio::spawn(Engine::new(store).run(inbox));
+        let open = Command::OpenChannel {
+            channel_id: "c1".into(),
+        };
+        commands.send(Message::Command(open)).unwrap();
+        drop(commands);
+        engine.await.unwrap();
+        let (_, rebuilt) = Store::open_or_rebuild(&path).unwrap();
+        assert!(rebuilt.is_some());
     }
 
     /// A damaged search index refuses every post: it goes, what the failed

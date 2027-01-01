@@ -43,7 +43,7 @@ use crate::directory::{
 };
 use crate::drafts::{DraftsEvent, DraftsModel, DraftsView};
 use crate::emoji_manager::EmojiManager;
-use crate::fields::TextEntity as _;
+use crate::fields::{TextEntity as _, field_hinting};
 use crate::file_preview::FilePreviewView;
 use crate::flag::{FlagEvent, FlagView};
 use crate::forward::ForwardView;
@@ -66,6 +66,7 @@ use crate::nudges::{Nudge, Nudges};
 use crate::palette::{CommandGroup, Palette, PaletteEvent};
 use crate::paused_summary::Tally;
 use crate::people_lists::{DndAllowed, OnlineWatch, Vips};
+use crate::pointer_menu::popup_menu;
 use crate::priority::Features;
 use crate::profile::{FindMessages, UserProfile};
 use crate::profile_editor::ProfileEditor;
@@ -1314,10 +1315,7 @@ impl MainWindow {
                 let unread = threads.read(cx).model().unread();
                 let mentions = threads.read(cx).model().mentions();
                 this.sidebar.update(cx, |sidebar, cx| {
-                    let mut model = sidebar.model().clone();
-                    model.unread_threads = unread;
-                    model.thread_mentions = mentions;
-                    sidebar.set_model(model, cx);
+                    sidebar.count_threads(unread, mentions, cx)
                 });
                 match event {
                     ThreadsEvent::Search(query) => return this.search(query.clone(), window, cx),
@@ -1677,7 +1675,7 @@ impl MainWindow {
             pdf_waiters: Vec::new(),
             queued: preview::queued(),
             outbox: Vec::new(),
-            outbox_menu: cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press()),
+            outbox_menu: popup_menu([], cx),
             history,
             history_at: 0,
             live: None,
@@ -1943,7 +1941,7 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<InputState> {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        let input = field_hinting(placeholder, window, cx);
         cx.subscribe_in(
             &input,
             window,
@@ -2603,6 +2601,16 @@ impl MainWindow {
     /// The panes a thread shows in: the right pane's and the Threads view's.
     fn thread_panes<'a>(&'a self, cx: &'a App) -> [&'a Entity<RightPaneView>; 2] {
         [&self.right_pane, self.threads.read(cx).detail()]
+    }
+
+    fn update_threads(
+        &self,
+        cx: &mut App,
+        mut change: impl FnMut(&mut RightPaneView, &mut Context<RightPaneView>),
+    ) {
+        for pane in self.thread_panes(cx).map(Entity::clone) {
+            pane.update(cx, &mut change);
+        }
     }
 
     /// The channel's real name, as others know it, for the dialogs that
@@ -3830,11 +3838,9 @@ impl MainWindow {
             self.channel.update(cx, |channel, cx| {
                 channel.set_suggested(term.clone(), people.clone(), cx)
             });
-            for pane in self.thread_panes(cx).map(Entity::clone) {
-                pane.update(cx, |pane, cx| {
-                    pane.set_suggested(term.clone(), people.clone(), cx)
-                });
-            }
+            self.update_threads(cx, |pane, cx| {
+                pane.set_suggested(term.clone(), people.clone(), cx)
+            });
             self.new_message
                 .update(cx, |view, cx| view.add_found(people, cx));
         }
@@ -3959,9 +3965,7 @@ impl MainWindow {
                 self.refresh_drafts(cx);
                 // `~` completes from the sidebar's channels in both composers.
                 let directory: Arc<[_]> = model.rows().cloned().collect();
-                for pane in self.thread_panes(cx).map(Entity::clone) {
-                    pane.update(cx, |pane, _| pane.set_directory(directory.clone()));
-                }
+                self.update_threads(cx, |pane, _| pane.set_directory(directory.clone()));
                 self.channel
                     .update(cx, |channel, _| channel.set_directory(directory));
             }
@@ -4068,9 +4072,7 @@ impl MainWindow {
             }
         }
         if let Some((id, image)) = update.full_image.take() {
-            for pane in self.thread_panes(cx).map(Entity::clone) {
-                pane.update(cx, |pane, cx| pane.set_full_image(&id, image.clone(), cx));
-            }
+            self.update_threads(cx, |pane, cx| pane.set_full_image(&id, image.clone(), cx));
             self.channel
                 .update(cx, |view, cx| view.set_full_image(&id, image, cx));
         }
@@ -4080,9 +4082,7 @@ impl MainWindow {
         if let Some(bytes) = update.max_file_size.take() {
             self.channel
                 .update(cx, |view, _| view.set_max_file_size(bytes));
-            for pane in self.thread_panes(cx).map(Entity::clone) {
-                pane.update(cx, |pane, _| pane.set_max_file_size(bytes));
-            }
+            self.update_threads(cx, |pane, _| pane.set_max_file_size(bytes));
         }
         let mut someone_typing = false;
         if let Some(names) = update.typing.take().filter(|_| !pending) {
@@ -4198,16 +4198,11 @@ impl MainWindow {
                 view.set_model(model, cx)
             });
             self.sidebar.update(cx, |sidebar, cx| {
-                let mut model = sidebar.model().clone();
-                model.unread_threads = unread;
-                model.thread_mentions = mentions;
-                sidebar.set_model(model, cx);
+                sidebar.count_threads(unread, mentions, cx)
             });
         }
         if let Some((url, card)) = update.link_preview.take() {
-            for pane in self.thread_panes(cx).map(Entity::clone) {
-                pane.update(cx, |pane, cx| pane.set_link_preview(&url, card.clone(), cx));
-            }
+            self.update_threads(cx, |pane, cx| pane.set_link_preview(&url, card.clone(), cx));
             self.channel
                 .update(cx, |view, cx| view.set_link_preview(&url, card, cx));
         }
@@ -4355,9 +4350,7 @@ impl MainWindow {
             let name = SharedString::from(name);
             self.channel
                 .update(cx, |view, _| view.set_my_name(name.clone()));
-            for pane in self.thread_panes(cx).map(Entity::clone) {
-                pane.update(cx, |pane, _| pane.set_my_name(name.clone()));
-            }
+            self.update_threads(cx, |pane, _| pane.set_my_name(name.clone()));
         }
         self.send_device_zone();
     }
@@ -7100,9 +7093,7 @@ impl MainWindow {
 
     /// Who is typing in the open thread, wherever it shows.
     fn set_thread_typing(&mut self, names: &[SharedString], cx: &mut Context<Self>) {
-        for pane in self.thread_panes(cx).map(Entity::clone) {
-            pane.update(cx, |pane, cx| pane.set_typing(names.to_vec(), cx));
-        }
+        self.update_threads(cx, |pane, cx| pane.set_typing(names.to_vec(), cx));
     }
 
     /// Replaces the connection state; sync calls this as it goes.
@@ -7118,12 +7109,10 @@ impl MainWindow {
                 view.set_away(away, cx);
                 view.set_offline(offline);
             });
-            for pane in self.thread_panes(cx).map(Entity::clone) {
-                pane.update(cx, |pane, cx| {
-                    pane.set_away(away, cx);
-                    pane.set_offline(offline, cx);
-                });
-            }
+            self.update_threads(cx, |pane, cx| {
+                pane.set_away(away, cx);
+                pane.set_offline(offline, cx);
+            });
             self.update_banner(cx);
             cx.notify();
         }

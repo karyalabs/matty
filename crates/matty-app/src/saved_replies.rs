@@ -20,7 +20,7 @@ use matty_api::models::Preference;
 use matty_model::replies;
 pub use matty_model::replies::{CATEGORY, MAX_CHARS, encode};
 
-use crate::fields::{TextEntity as _, focus_once};
+use crate::fields::{TextEntity as _, field_hinting, focus_once};
 use crate::menu_commands::act_in;
 use crate::people_lists::Save;
 use crate::style::{self, TypeStyleExt as _, actions_row, cancel, col, id, primary};
@@ -660,8 +660,7 @@ pub struct ReplyEditor {
 
 impl ReplyEditor {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let name =
-            cx.new(|cx| InputState::new(window, cx).placeholder(t!("saved-replies-name-hint")));
+        let name = field_hinting(t!("saved-replies-name-hint"), window, cx);
         let text = cx.new(|cx| TextareaState::new(window, cx).rows(6));
         cx.observe(&name, |_, _, cx| cx.notify()).detach();
         cx.observe(&text, |_, _, cx| cx.notify()).detach();

@@ -380,6 +380,25 @@ void main() {
     await stop(tester);
   });
 
+  testWidgets('a picture that was sent shows at once', (tester) async {
+    await begin(tester);
+    await enter(tester, 'Town Square');
+    final picture = File('${folder.path}/plan.png');
+    await tester.runAsync(() => picture.writeAsBytes(red));
+    core.attach('town', '', path: picture.path, name: 'plan.png');
+    final file = core.attached('town', '').single;
+    await waitFor(tester, () => file.state is Transfer_Done);
+    final id = (file.state as Transfer_Done).result;
+    for (var tries = 0; tries < 15; tries++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump();
+    }
+    // The first to ask would have to wait for the server.
+    final tile = ImageTile(fileId: id, name: 'plan.png', width: 800, height: 600, animated: false);
+    expect(core.image(tile), red);
+    await stop(tester);
+  });
+
   testWidgets('a file is attached, sent and fetched again', (tester) async {
     await begin(tester);
     await enter(tester, 'Town Square');

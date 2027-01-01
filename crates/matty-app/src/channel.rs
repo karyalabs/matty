@@ -43,6 +43,7 @@ use crate::dnd::{DndDuration, end_time};
 use crate::later::Later as _;
 use crate::menu_commands;
 use crate::pane_part::PanePart;
+use crate::pointer_menu::popup_menu;
 use crate::post_menu::{self, Act, Place};
 use crate::post_row::{self, RowParts, post_message};
 use crate::profile::UserProfile;
@@ -4217,7 +4218,7 @@ impl ChannelView {
         let schedule_dialog =
             cx.new(|cx| crate::scheduled::ScheduleDialog::new(window, cx).with_repeat(window, cx));
         let mut surface = Surface::new(me.into(), list, 8, schedule_dialog, window, cx);
-        let header_menu = cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press());
+        let header_menu = popup_menu([], cx);
         // The menu counts the posts it hides, so it is made again as it opens.
         let mut was_open = false;
         let opening = cx.observe(&header_menu, move |this: &mut Self, menu, cx| {
@@ -6090,6 +6091,20 @@ impl ChannelView {
             .is_some_and(|model| of(crate::settings::get(cx), &model.id))
     }
 
+    /// Turns something of this channel `on` or off, and says so with one of
+    /// `words`: for off, for on.
+    fn switch_here(
+        &mut self,
+        on: bool,
+        words: [SharedString; 2],
+        set: fn(&mut Settings, &str, bool),
+        cx: &mut Context<Self>,
+    ) {
+        let [off, now_on] = words;
+        let notice = if on { now_on } else { off };
+        self.change_here(Some(notice), cx, |settings, id| set(settings, id, on));
+    }
+
     /// How messages show in this channel (#1804).
     fn set_display_here(&mut self, display: Option<MessageDisplay>, cx: &mut Context<Self>) {
         self.change_here(None, cx, |settings, id| {
@@ -6269,59 +6284,35 @@ impl ChannelView {
     /// being added notifies, whatever the channel's settings. On this
     /// computer.
     fn toggle_join_watch(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        let watch = !self.set_here(cx, Settings::watches_joins);
-        let notice = if watch {
-            t!("chan-join-watch-on")
-        } else {
-            t!("chan-join-watch-off")
-        };
-        self.change_here(Some(notice), cx, |settings, id| {
-            settings.set_join_watch(id, watch)
-        });
+        let on = self.set_here(cx, Settings::watches_joins);
+        let words = [t!("chan-join-watch-off"), t!("chan-join-watch-on")];
+        self.switch_here(!on, words, Settings::set_join_watch, cx);
     }
 
     /// "Tell me when the header changes" (#2032): a header change by
     /// someone else notifies, whatever the channel's settings. On this
     /// computer.
     fn toggle_header_watch(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        let watch = !self.set_here(cx, Settings::watches_header);
-        let notice = if watch {
-            t!("chan-header-watch-on")
-        } else {
-            t!("chan-header-watch-off")
-        };
-        self.change_here(Some(notice), cx, |settings, id| {
-            settings.set_header_watch(id, watch)
-        });
+        let on = self.set_here(cx, Settings::watches_header);
+        let words = [t!("chan-header-watch-off"), t!("chan-header-watch-on")];
+        self.switch_here(!on, words, Settings::set_header_watch, cx);
     }
 
     /// "Keep unread until I mark it read" (#1852): opening the channel
     /// leaves its unread messages and New messages line, as for a queue
     /// of requests; Mark as read clears it. On this computer.
     fn toggle_keep_unread(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        let keep = !self.set_here(cx, Settings::keeps_unread);
-        let notice = if keep {
-            t!("chan-keep-unread-on")
-        } else {
-            t!("chan-keep-unread-off")
-        };
-        self.change_here(Some(notice), cx, |settings, id| {
-            settings.set_keep_unread(id, keep)
-        });
+        let on = self.set_here(cx, Settings::keeps_unread);
+        let words = [t!("chan-keep-unread-off"), t!("chan-keep-unread-on")];
+        self.switch_here(!on, words, Settings::set_keep_unread, cx);
     }
 
     /// "Ask before I send here" (#1669): turns the question on or off
     /// for this channel, on this computer.
     fn toggle_guard(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        let guard = self.guard_question(cx).is_none();
-        let notice = if guard {
-            t!("chan-guard-on")
-        } else {
-            t!("chan-guard-off")
-        };
-        self.change_here(Some(notice), cx, |settings, id| {
-            settings.guard_channel(id, guard)
-        });
+        let on = self.guard_question(cx).is_some();
+        let words = [t!("chan-guard-off"), t!("chan-guard-on")];
+        self.switch_here(!on, words, Settings::guard_channel, cx);
     }
 
     /// The preview's stand-in for sync taking a send
@@ -11166,6 +11157,57 @@ mod tests {
             assert_eq!(view.editing.as_ref().unwrap().added.uploads().len(), 1);
             assert!(view.tray.uploads().is_empty());
         });
+    }
+
+    /// What a page or a document copied keeps its links and lists, and an
+    /// address stays an address.
+    #[gpui_kit::test]
+    fn formatted_text_pastes_as_markdown(cx: &mut TestAppContext) {
+        let (view, cx) = open(small(vec![post("p:1", "Today")]), cx);
+        view.update_in(cx, |view, window, cx| {
+            view.composer
+                .update(cx, |composer, cx| composer.focus(window, cx))
+        });
+        let list = "<ul><li><a href=\"https://example.com/plan\">Plan</a></li><li>Notes</li></ul>";
+        for (typed, text, html, draft) in [
+            (
+                "See ",
+                "the plan",
+                "<a href=\"https://example.com/plan\">the plan</a>",
+                "See [the plan](https://example.com/plan)",
+            ),
+            (
+                "See",
+                "Plan\nNotes",
+                list,
+                "See\n- [Plan](https://example.com/plan)\n- Notes\n\n",
+            ),
+            ("`", "the plan", "<b>the plan</b>", "`the plan"),
+            (
+                "",
+                "https://example.com/plan",
+                "<a href=\"https://example.com/plan\">The plan</a>",
+                "https://example.com/plan",
+            ),
+        ] {
+            view.update_in(cx, |view, window, cx| {
+                view.composer.update(cx, |composer, cx| {
+                    composer.set_value(typed.to_string(), window, cx);
+                    composer.set_selection(typed.len()..typed.len(), cx);
+                })
+            });
+            let copied = gpui_kit::ClipboardString::new(text.to_string());
+            cx.write_to_clipboard(gpui_kit::ClipboardItem {
+                entries: vec![gpui_kit::ClipboardEntry::String(
+                    copied.with_html_bytes(html.as_bytes()),
+                )],
+            });
+            cx.simulate_keystrokes("secondary-v");
+            cx.run_until_parked();
+            view.read_with(cx, |view, cx| {
+                assert_eq!(view.composer.read(cx).value(cx), draft, "{html}")
+            });
+        }
     }
 
     /// With "Open unread channels at: The newest message" on, new messages

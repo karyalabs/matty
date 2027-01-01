@@ -20,8 +20,9 @@ use crate::channel::ChannelCommand;
 use crate::confirm::Confirm;
 use crate::custom_status::{self, Duration, StatusLine};
 use crate::dnd::{self, DURATIONS, DndDuration};
-use crate::fields::{FocusSoon as _, TextEntity as _};
+use crate::fields::{FocusSoon as _, TextEntity as _, field_hinting};
 use crate::menu_commands::{self, Recording};
+use crate::pointer_menu::popup_menu;
 use crate::settings::{ClockFormat, STATUS_PRESETS_MAX, StatusPreset};
 use crate::sidebar::Presence;
 use crate::style::{
@@ -169,9 +170,8 @@ impl EventEmitter<AccountEvent> for AccountView {}
 
 impl AccountView {
     pub fn new(account: Account, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let menu = cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press());
-        let status_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(t!("status-placeholder")));
+        let menu = popup_menu([], cx);
+        let status_input = field_hinting(t!("status-placeholder"), window, cx);
         let status_picker = cx.new(|cx| emoji::new_picker(window, cx));
         let status_duration = cx.new(|cx| {
             SelectState::new(

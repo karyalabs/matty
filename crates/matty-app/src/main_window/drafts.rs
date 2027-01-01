@@ -127,9 +127,7 @@ impl MainWindow {
             };
             let file = live.draft_upload(file_id);
             DraftBook::fill(&file, cx);
-            for pane in self.thread_panes(cx).map(Entity::clone) {
-                pane.update(cx, |pane, cx| pane.fill_draft_file(&file, cx));
-            }
+            self.update_threads(cx, |pane, cx| pane.fill_draft_file(&file, cx));
             let second = self.split.pane.as_ref();
             let second = second.and_then(|pane| pane.read(cx).channel_view().cloned());
             for view in std::iter::once(self.channel.clone()).chain(second) {
@@ -147,9 +145,7 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) {
         if key.is_thread() {
-            for pane in self.thread_panes(cx).map(Entity::clone) {
-                pane.update(cx, |pane, cx| pane.refresh_draft(window, cx));
-            }
+            self.update_threads(cx, |pane, cx| pane.refresh_draft(window, cx));
         } else {
             let second = self.split.pane.as_ref();
             let second = second.and_then(|pane| pane.read(cx).channel_view().cloned());
