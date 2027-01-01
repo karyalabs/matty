@@ -318,6 +318,9 @@ Map<String, Object?> _shape(ShapeBorder? s) => switch (s) {
   Border() => {
     'border': [_side(s.top), _side(s.right), _side(s.bottom), _side(s.left)],
   },
+  BorderDirectional() => {
+    'border': [_side(s.top), _side(s.end), _side(s.bottom), _side(s.start)],
+  },
   InputBorder() => {
     'radius': s is OutlineInputBorder ? _radius(s.borderRadius) : null,
     'side': _side(s.borderSide),
@@ -329,8 +332,7 @@ Map<String, Object?> _deco(Decoration d) {
   if (d is BoxDecoration) {
     return {
       if (d.color != null) 'bg': _hex(d.color!),
-      if (d.border case final Border b)
-        'border': [_side(b.top), _side(b.right), _side(b.bottom), _side(b.left)],
+      if (d.border case final border?) ..._shape(border),
       if (d.borderRadius != null) 'radius': _radius(d.borderRadius),
       if (d.shape == BoxShape.circle) 'round': 'circle',
       if (d.gradient case LinearGradient(:final end, :final colors, :final stops))
