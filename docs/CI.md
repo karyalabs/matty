@@ -71,10 +71,11 @@ and Linux on the OVH box (`KARYA_LINUX_RUNNER`), except for a pull request's
 `linux` job. That one runs on GitHub's machines: on ours it took 50 seconds, but
 waited up to half an hour behind the web build and the Linux tests of other
 merges. A pull request's
-`macos` job goes to one of GitHub's Macs when three other checks already wait for a
-machine: it takes 10 minutes there and 3 on ours, but ours does one or two at a
-time. If GitHub has no Mac free, run the job again: a second attempt always waits
-for ours. Our machines keep `target/` warm
+`macos` job goes to one of GitHub's Macs when three jobs already wait for ours, or
+one has waited for five minutes (`scripts/ci/pick-mac.py`): it takes 10 minutes
+there and 3 on ours, but ours does two at a time and can be away. If GitHub has no
+Mac free, run the failed job again and it goes to ours. If ours does not come,
+cancel the run and run all its jobs again, which chooses anew. Our machines keep `target/` warm
 between jobs, and `check.yml` and the nightly tests build incrementally
 there (`CARGO_INCREMENTAL`). Pull requests from forks run every job on GitHub's machines,
 so outside code never runs on ours; GitHub still asks a maintainer to
@@ -84,7 +85,7 @@ request read only caches saved on master, and master runs on our machines, so
 the nightly `fork-check` job runs `check.yml` on GitHub's machines to save it.
 
 `check.yml` runs the workspace tests with `scripts/ci/test-programs`: the programs
-`cargo test` would run, built with the same arguments, but all at the same time.
+`cargo test` would run, built with the same arguments, but at the same time.
 Most of them wait on timers and small servers with the processor idle. Each
 program's output is a folded group in the log, and what failed is printed again
 at the end. It never tries anything again. Nightly still uses plain `cargo test`.
