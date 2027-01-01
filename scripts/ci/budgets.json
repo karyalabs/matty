@@ -3,6 +3,7 @@
     "linux": {"seconds": 150},
     "macos": {"seconds": 200, "tests": 2660, "ignored": 0},
     "deny": {"seconds": 40},
+    "web": {"seconds": 180, "sometimes": true},
     "phone / mobile": {"seconds": 270, "sometimes": true},
     "phone / test": {"seconds": 330, "tests": 140, "sometimes": true}
   },
