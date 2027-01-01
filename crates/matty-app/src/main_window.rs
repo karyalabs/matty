@@ -521,7 +521,7 @@ pub struct MainWindow {
     /// This window, for what Settings' pages do in it.
     window_handle: gpui_kit::AnyWindowHandle,
     /// The cache limit last sent to sync.
-    cache_limit_sent: Option<u32>,
+    cache_limit_sent: u32,
     /// Preferences' field for a new mention keyword, added on Enter or
     /// when the field loses focus (#192).
     keywords: Entity<InputState>,
@@ -880,6 +880,13 @@ fn shows_text(cx: &App) -> bool {
 /// at least one, since something held back stays due.
 fn look_again(next: i64) -> Duration {
     Duration::from_millis((next - channel::now_ms()).clamp(1_000, 20_000) as u64)
+}
+
+/// The cache limit Settings holds, as an engine hears it.
+fn cache_limit(cx: &App) -> Command {
+    Command::SetCacheLimit {
+        bytes: i64::from(settings::get(cx).cache_size_mb) * 1024 * 1024,
+    }
 }
 
 impl MainWindow {
@@ -1571,7 +1578,7 @@ impl MainWindow {
             was_covered: false,
             dialog_shown: false,
             window_handle: window.window_handle(),
-            cache_limit_sent: None,
+            cache_limit_sent: settings::get(cx).cache_size_mb,
             keywords,
             highlight_keywords,
             muted_words,
@@ -1994,6 +2001,7 @@ impl MainWindow {
                 return;
             }
         };
+        sync.send(cache_limit(cx));
         crate::set_demo(true);
         let account = SavedAccount {
             server: demo.server,
@@ -2250,8 +2258,6 @@ impl MainWindow {
         gifs::reset(cx);
         self.zone_checked = false;
         self.account_loaded = false;
-        self.cache_limit_sent = None;
-        self.send_cache_limit(cx);
         self.account.update(cx, |view, cx| {
             // Sync says when it starts to load.
             view.set_loading(false, cx);
@@ -6888,18 +6894,15 @@ impl MainWindow {
         }
     }
 
-    /// Tells sync the cache limit Settings holds, when it changed.
+    /// Tells every server's sync the cache limit Settings holds, when it
+    /// changed. Each has the whole of it.
     fn send_cache_limit(&mut self, cx: &mut Context<Self>) {
         let mb = settings::get(cx).cache_size_mb;
-        if self.cache_limit_sent == Some(mb) {
+        if self.cache_limit_sent == mb {
             return;
         }
-        if let Some(live) = &self.live {
-            live.send(Command::SetCacheLimit {
-                bytes: i64::from(mb) * 1024 * 1024,
-            });
-            self.cache_limit_sent = Some(mb);
-        }
+        self.watches.send_all(&cache_limit(cx));
+        self.cache_limit_sent = mb;
     }
 
     /// Runs `f` with this window, for what Settings' pages do from their

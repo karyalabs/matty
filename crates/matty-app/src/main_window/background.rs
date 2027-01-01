@@ -59,6 +59,13 @@ impl Watches {
             .find(|watch| watch.data_key() == data_key)
     }
 
+    /// Sends every server's engine `command`.
+    pub(super) fn send_all(&self, command: &Command) {
+        for running in &self.running {
+            running.watch.send(command.clone());
+        }
+    }
+
     /// Whether the server still waits for its session.
     pub(super) fn is_locked(&self, data_key: &str) -> bool {
         self.locked.contains_key(data_key)
@@ -283,6 +290,9 @@ impl MainWindow {
         account: &SavedAccount,
         cx: &mut Context<Self>,
     ) {
+        // A server never shown would otherwise keep all it is sent: its
+        // engine knows no limit until it hears one.
+        sync.send(super::cache_limit(cx));
         let (watch, changes) = ServerWatch::new(sync, account);
         let key = account.data_key();
         let task = cx.spawn(async move |this, cx| {
