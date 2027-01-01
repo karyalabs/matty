@@ -347,58 +347,61 @@ async fn a_form_answered_with_a_call_makes_that_call() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn without_the_apps_plugin_nothing_shows_and_a_call_failure_is_told() {
-    // A server of its own: its 404 is remembered by address.
-    let server = common::server_unpooled().await;
-    on(
-        &server,
-        "GET",
-        "/plugins/com.mattermost.apps/api/v1/bindings",
-    )
-    .once(ResponseTemplate::new(404))
-    .await;
-    on(&server, "POST", "/plugins/com.mattermost.apps/api/v1/call")
-        .answer(ResponseTemplate::new(404))
-        .await;
-    let (sync, changes) = connected(&server).await;
-    let bindings = || {
-        Command::App(AppCommand::Bindings {
-            channel_id: "c1".into(),
-            team_id: "t1".into(),
-        })
-    };
-    sync.send(bindings());
-    // Once the 404 is in, the next channel does not ask again.
-    until(async || asked(&server, "/bindings").await).await;
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    sync.send(bindings());
-    sync.send(Command::App(AppCommand::Run {
-        call_id: "8".into(),
-        binding: Box::new(AppBinding {
-            submit: Some(AppCall {
-                path: "/x".into(),
-                ..AppCall::default()
-            }),
-            ..AppBinding::default()
-        }),
-        context: Box::new(context()),
-    }));
-    let answered = next(&changes, |c| {
-        matches!(
-            c,
-            ChangeSet::AppAnswered { .. } | ChangeSet::AppBindings { .. }
+    // 501 is what a server says with plugins turned off.
+    for status in [404, 501] {
+        // A server of its own: its answer is remembered by address.
+        let server = common::server_unpooled().await;
+        on(
+            &server,
+            "GET",
+            "/plugins/com.mattermost.apps/api/v1/bindings",
         )
-    })
-    .await;
-    assert!(
-        matches!(
-            &answered,
-            ChangeSet::AppAnswered {
-                answer: AppAnswer::Failed(_),
-                ..
-            }
-        ),
-        "{answered:?}"
-    );
+        .once(ResponseTemplate::new(status))
+        .await;
+        on(&server, "POST", "/plugins/com.mattermost.apps/api/v1/call")
+            .answer(ResponseTemplate::new(404))
+            .await;
+        let (sync, changes) = connected(&server).await;
+        let bindings = || {
+            Command::App(AppCommand::Bindings {
+                channel_id: "c1".into(),
+                team_id: "t1".into(),
+            })
+        };
+        sync.send(bindings());
+        // Once the answer is in, the next channel does not ask again.
+        until(async || asked(&server, "/bindings").await).await;
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        sync.send(bindings());
+        sync.send(Command::App(AppCommand::Run {
+            call_id: "8".into(),
+            binding: Box::new(AppBinding {
+                submit: Some(AppCall {
+                    path: "/x".into(),
+                    ..AppCall::default()
+                }),
+                ..AppBinding::default()
+            }),
+            context: Box::new(context()),
+        }));
+        let answered = next(&changes, |c| {
+            matches!(
+                c,
+                ChangeSet::AppAnswered { .. } | ChangeSet::AppBindings { .. }
+            )
+        })
+        .await;
+        assert!(
+            matches!(
+                &answered,
+                ChangeSet::AppAnswered {
+                    answer: AppAnswer::Failed(_),
+                    ..
+                }
+            ),
+            "{answered:?}"
+        );
+    }
 }
 
 /// A dynamic select's options come from the App's lookup call, with the

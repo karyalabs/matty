@@ -60,3 +60,8 @@ notice-sent-files = { $count ->
     [one] Sent a file
    *[other] Sent { $count } files
 }
+
+# A plugin of the server, such as a virus scanner, refused a file.
+# { $reason } is its own words.
+notice-upload-blocked = Upload blocked: { $reason }
+notice-file-blocked = The server blocked this file: { $reason }

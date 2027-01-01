@@ -9,7 +9,8 @@ Hand-written, because this server does not send them (they need a license,
 or Mattermost 10.5 sends a different event), and marked with a `_source`
 key: `channel_viewed` (10.5 sends `multiple_channels_viewed`),
 `channel_scheme_updated` and `license_changed` (license),
-`open_dialog` (needs an integration), `direct_added` and `group_added` (not delivered to a connection opened
+`open_dialog` (needs an integration), `show_toast`, `file_upload_rejected` and
+`file_download_rejected` (need a plugin), `direct_added` and `group_added` (not delivered to a connection opened
 before the channel existed), `draft_updated` (10.5 sends `draft_created`
 for every save), `post_acknowledgement_added` and
 `post_acknowledgement_removed` (license), and `preference_changed` (the

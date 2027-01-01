@@ -13,6 +13,7 @@ Fixed, Removed.
 
 - Personal access tokens show when they expire, and you choose that when you create one. On a server that limits how long a token may last, creating one failed before. "Regenerate" gives a token a new secret without making a new one (needs Mattermost 11.10).
 - In Channel info and the command palette, people who may edit a channel can hide its join and leave messages for everyone (needs Mattermost 12), and choose a default category: the place in the sidebar where people who join find the channel. "Create channel" asks for a default category too.
+- When a plugin of the server blocks a file you send or download, Matty says why in the plugin's own words. Other short notices from plugins show too (needs Mattermost 11.5).
 
 ### Changed
 
@@ -23,6 +24,7 @@ Fixed, Removed.
 - Web: the channel you were in shows its messages sooner when you open Matty. For people in more than one team, the sidebar is complete sooner too, in every app.
 - Screenshots, WebP pictures and GIFs in messages are ready sooner, and the desktop app does less work for each message that arrives.
 - In the message box, Page Up and Page Down move the messages without leaving what you write, Ctrl+K or Cmd+K with text selected makes it a link, and Shift+Alt+X strikes it through, as in Mattermost. With nothing selected, Ctrl+K or Cmd+K still opens the quick switcher.
+- Names are suggested for `@` and `~` after a mark too, as in `(@ada`, over several words, as in `@ada love` or `~release no`, and without accents: `@jose` finds José. Nicknames find people too, also when Matty shows other names.
 
 ### Fixed
 

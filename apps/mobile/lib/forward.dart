@@ -137,8 +137,11 @@ class _PlaceScreenState extends State<PlaceScreen> with Owns, Waits {
         if (channel.id != widget.except) channel.id: channel,
     };
     _channels = all.values.toList()..sort((a, b) => b.lastPostAt.compareTo(a.lastPostAt));
-    rust.loadPeople();
+    ask();
   }
+
+  @override
+  void ask() => rust.loadPeople();
 
   @override
   Widget build(BuildContext context) {

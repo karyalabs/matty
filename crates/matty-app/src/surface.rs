@@ -301,7 +301,8 @@ pub(crate) struct Editing {
     pub(crate) removed: Vec<SharedString>,
     /// Files added to the post, uploading until the edit is saved.
     pub(crate) added: UploadTray,
-    _subscription: Subscription,
+    names: crate::typed_names::TypedNames,
+    _subscriptions: [Subscription; 2],
 }
 
 /// Edits left for another message or place before they were saved, by post
@@ -400,6 +401,8 @@ pub struct Surface {
     pub(crate) file_rename: Entity<FileRename>,
     pub(crate) reply_editor: Entity<crate::saved_replies::ReplyEditor>,
     /// What the server said about typed `@` names.
+    /// Names the composer's own triggers don't see.
+    names: crate::typed_names::TypedNames,
     pub(crate) people: channel::PeopleAsk,
     /// The sidebar's channels, for `~` autocomplete.
     pub(crate) directory: Arc<[ChannelRow]>,
@@ -581,10 +584,22 @@ impl Surface {
             ),
             // Typed or set (a draft, a send, a cleared command): the slash
             // command line's suggestions follow the text.
-            cx.observe(&composer_input, |this: &mut H, input, cx| {
-                let text = input.read(cx).value().to_string();
-                this.slash_line(&text, cx);
-            }),
+            cx.observe_in(
+                &composer_input,
+                window,
+                |this: &mut H, input, window, cx| {
+                    let text = input.read(cx).value().to_string();
+                    this.slash_line(&text, cx);
+                    let composer = this.composer.clone();
+                    // Not for a draft that is put back while the user is elsewhere.
+                    if this.slash.line().is_none()
+                        && input.focus_handle(cx).is_focused(window)
+                        && let Some((trigger, query)) = this.names.typed(&composer, cx)
+                    {
+                        Self::complete_name(this, &composer, trigger, &query, cx);
+                    }
+                },
+            ),
             cx.subscribe_in(&composer, window, Self::composer_event::<H>),
             cx.subscribe_in(
                 &picker,
@@ -670,6 +685,7 @@ impl Surface {
             file_rename,
             reply_editor: cx.new(|cx| crate::saved_replies::ReplyEditor::new(window, cx)),
             people: Default::default(),
+            names: Default::default(),
             directory: Arc::default(),
             slash: Default::default(),
             sent: Default::default(),
@@ -789,18 +805,32 @@ impl Surface {
                 trigger: '/',
                 query,
             } => this.slash_typing(query, cx),
-            ComposerEvent::AutocompleteClosed => this.slash.closed(),
+            ComposerEvent::AutocompleteClosed => {
+                this.slash.closed();
+                this.names.closed(composer, cx);
+            }
             ComposerEvent::Autocomplete { trigger, query } => {
                 this.slash.closed();
-                if let Some(term) = this.people.ask(*trigger, query) {
-                    cx.emit(PostEvent::SuggestPeople(term.into()).into());
-                }
-                this.completing(*trigger, cx);
-                let suggestions = this.suggestions(*trigger, query, cx);
-                composer.update(cx, |composer, cx| composer.set_suggestions(suggestions, cx));
+                Self::complete_name(this, composer, *trigger, query, cx);
             }
             _ => {}
         }
+    }
+
+    /// Suggests what goes on from `trigger` and `query` in the message box.
+    fn complete_name<H: PostHost>(
+        this: &mut H,
+        composer: &Entity<ComposerState>,
+        trigger: char,
+        query: &str,
+        cx: &mut Context<H>,
+    ) {
+        if let Some(term) = this.people.ask(trigger, query) {
+            cx.emit(PostEvent::SuggestPeople(term.into()).into());
+        }
+        this.completing(trigger, cx);
+        let suggestions = this.suggestions(trigger, query, cx);
+        composer.update(cx, |composer, cx| composer.set_suggestions(suggestions, cx));
     }
 
     pub fn set_my_name(&mut self, name: SharedString) {
@@ -2058,19 +2088,36 @@ pub(crate) trait PostHost:
                     let suggestions = this.suggestions(*trigger, query, cx);
                     composer.update(cx, |composer, cx| composer.set_suggestions(suggestions, cx));
                 }
+                ComposerEvent::AutocompleteClosed => {
+                    if let Some(editing) = &mut this.editing {
+                        editing.names.closed(composer, cx);
+                    }
+                }
                 _ => {}
             },
         );
+        let input = composer.read(cx).input().clone();
+        let typed = cx.observe(&input, |this, _, cx| {
+            let Some(editing) = &mut this.editing else {
+                return;
+            };
+            let composer = editing.composer.clone();
+            if let Some((trigger, query)) = editing.names.typed(&composer, cx) {
+                let suggestions = this.suggestions(trigger, &query, cx);
+                composer.update(cx, |composer, cx| composer.set_suggestions(suggestions, cx));
+            }
+        });
         let mut added = UploadTray::new(Self::EDIT_UPLOADS);
         added.set_max_file_size(self.tray.max_file_size());
         self.editing = Some(Editing {
             post: id.clone(),
             body,
             heading: format_bar::heading_menu(&composer, cx),
+            names: crate::typed_names::TypedNames::opened(&composer, cx),
             composer,
             removed: Vec::new(),
             added,
-            _subscription: subscription,
+            _subscriptions: [subscription, typed],
         });
         self.remeasure(cx);
         self.edit_opened(&id, cx);
