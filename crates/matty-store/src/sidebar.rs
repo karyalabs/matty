@@ -173,16 +173,17 @@ pub fn forget_other_memberships(
 /// post marked unread elsewhere, has a newer `last_update_at` and wins.
 pub fn upsert_channel_members(conn: &Connection, members: &[ChannelMember]) -> Result<()> {
     // Not older on both clocks: the server's state from after the stored one.
-    // Or with more read than here, and all there is: a view here has this
-    // computer's time, past that of the post it did not know of, and the
-    // server's view of both has the post's. With more still unread, the answer
-    // can be from before a mention that has come since.
+    // Or with more read than here: a view here has this computer's time, past
+    // that of the post it did not know of, and the server's view of both has
+    // the post's. But not when it has fewer mentions and a post came after
+    // that view: the post can be a mention that the answer is from before.
     let fresh = "(excluded.last_update_at = 0
                   OR excluded.last_update_at >= channel_members.last_update_at
                   OR excluded.last_viewed_at > channel_members.last_viewed_at
                   OR (excluded.msg_count > channel_members.msg_count
-                      AND excluded.msg_count >= (SELECT total_msg_count FROM channels
-                                                 WHERE id = excluded.channel_id)))";
+                      AND (excluded.mention_count >= channel_members.mention_count
+                           OR excluded.last_viewed_at >= (SELECT last_post_at FROM channels
+                                                          WHERE id = excluded.channel_id))))";
     let read_state = [
         "last_viewed_at",
         "msg_count",

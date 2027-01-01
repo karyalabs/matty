@@ -401,7 +401,8 @@ artifacts. `-f app_from=<run>` takes the app an earlier run built, for when only
 the walks changed. The app reaches the server over a line the script holds, so
 walks can lose it, hang it or slow it down, and end the app as Android does:
 `offline`, `send_now`, `turn` and `day`, which is seven minutes of chatting on
-a line that keeps going bad.
+a line that keeps going bad. `talkback` turns Android's screen reader on and
+prints what it says on Home, in a channel, and when a message comes.
 
 A walk is a function in that script. It is no test: nothing runs it on its own,
 and somebody has to look at the pictures.

@@ -1248,6 +1248,99 @@ def walk_looks():
         sh("settings put system user_rotation 0")
 
 
+READER = "com.google.android.marvin.talkback"
+# Numbers of keys, as Linux has them.
+TAB, SHIFT, ALT, RIGHT, META = 15, 42, 56, 106, 125
+
+
+def keys(*codes):
+    """Presses keys of the built-in keyboard together. What `input` does goes past a screen reader."""
+    part = next(p for p in sh("su 0 getevent -pl").split("add device ")[1:] if "KEY_LEFTALT" in p)
+    device = re.search(r"(/dev/input/\S+)", part)[1]
+    lines = [f"1 {code} 1" for code in codes] + [f"1 {code} 0" for code in reversed(codes)]
+    sh("su 0 sh -c '" + "; ".join(f"sendevent {device} {line}; sendevent {device} 0 0 0" for line in lines) + "'")
+
+
+def walk_talkback():
+    """What Google's screen reader says on Home, in a channel, and when a message comes."""
+    if READER not in sh("pm list packages") or "uid=0" not in sh("su 0 id"):
+        return print("This phone has no TalkBack, or does not let its settings be changed")
+    api, _ = as_user("admin")
+    place = channel(api, "town-square")["id"]
+    service = f"{READER}/{READER}.TalkBackService"
+    sh(f"pm grant {READER} android.permission.POST_NOTIFICATIONS")
+    sh(f"settings put secure enabled_accessibility_services {service}")
+    sh("settings put secure accessibility_enabled 1")
+    time.sleep(8)
+    shot("talkback-started")
+    folder = f"/data/user_de/0/{READER}/shared_prefs"
+    file = f"{folder}/{READER}_preferences.xml"
+    more = (
+        '<string name="pref_log_level">2</string>'
+        '<boolean name="pref_tts_overlay" value="true" />'
+        '<boolean name="pref_first_time_user" value="false" />'
+    )
+    (OUT / "prefs.sh").write_text(
+        f"am force-stop {READER}\nsed -i 's#</map>#{more}</map>#' {file}\n"
+    )
+    adb("push", str(OUT / "prefs.sh"), "/data/local/tmp/prefs.sh")
+    for _ in range(4):
+        # It writes its settings once more as it goes, over these.
+        sh("settings delete secure enabled_accessibility_services")
+        time.sleep(4)
+        sh("su 0 sh /data/local/tmp/prefs.sh")
+        sh(f"settings put secure enabled_accessibility_services {service}")
+        sh("settings put secure accessibility_enabled 1")
+        time.sleep(6)
+        if "pref_log_level" in sh(f"su 0 cat {file}"):
+            break
+    else:
+        raise Missing("a log of what TalkBack says")
+
+    def listen(name, *steps):
+        """What is said at each step, kept with a picture and the whole log."""
+        logs, all_said = [], []
+        for number, step in enumerate(steps):
+            adb("logcat", "-c")
+            step()
+            time.sleep(1.8)
+            log = adb("logcat", "-d").decode(errors="replace")
+            (OUT / f"{name}-{number:02}.png").write_bytes(adb("exec-out", "screencap -p"))
+            logs.append(f"##### {number}\n{log}")
+            # A line of its own in the log for each line of a message.
+            lines = re.sub(r"(?m)^\S+ \S+ +\d+ +\d+ \w talkback: (?:\w+: (?! ))?", "", log)
+            said = re.findall(r'act\(\) .*?action=SPEAK  text="(.*?)"  options', lines, re.S)
+            said = [" / ".join(words.split("\n")) for words in dict.fromkeys(said)]
+            print(name, number, " | ".join(said))
+            all_said.append(" ".join(said))
+        (OUT / f"{name}.log").write_text("\n".join(logs))
+        return all_said
+
+    def on():
+        keys(ALT, RIGHT)
+
+    try:
+        home()
+        time.sleep(4)
+        said = listen("reader-home", *[on] * 14)
+        assert all(said), "TalkBack was silent on a row of Home"
+        tap(row("Town Square"))
+        time.sleep(4)
+        said = listen(
+            "reader-channel",
+            lambda: None,
+            *[on] * 12,
+            lambda: api.post(
+                "/posts", {"channel_id": place, "message": "The **build** is ready, see https://example.com"}
+            ),
+            *[on] * 6,
+        )
+        assert sum("The build is ready" in words for words in said) == 1, "not said once"
+    finally:
+        sh("settings delete secure enabled_accessibility_services")
+        sh("settings put secure accessibility_enabled 0")
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     named = [name.replace("-", "_") for name in sys.argv[2:]]

@@ -269,9 +269,13 @@ class const Message(
                           spacing: 8,
                           children: [
                             Expanded(
-                              child: Text(
-                                'Not sent. $reason',
-                                style: text.bodySmall!.copyWith(color: colors.error),
+                              child: Semantics(
+                                container: true,
+                                liveRegion: true,
+                                child: Text(
+                                  'Not sent. $reason',
+                                  style: text.bodySmall!.copyWith(color: colors.error),
+                                ),
                               ),
                             ),
                             TextButton(
@@ -335,7 +339,8 @@ class const Message(
     return Semantics(
       container: true,
       label: switch (showsAuthor) {
-        true when post.system => time,
+        // Its time is under its words.
+        _ when post.system => null,
         true => null,
         false when post.author.isEmpty => time,
         false => '${post.author}, $time',
@@ -906,10 +911,17 @@ bool onlyEmoji(List<RichBlock> blocks) {
 /// [text] with its emoji as large as iPhone draws them. In small text it
 /// draws them a quarter larger than the letters; Flutter leaves the room for
 /// that and draws them small, with a hole after each.
-List<TextSpan> emojiSized(String text, TextStyle style, {GestureRecognizer? recognizer}) {
+/// It is not read out when it is [said] elsewhere.
+List<TextSpan> emojiSized(
+  String text,
+  TextStyle style, {
+  GestureRecognizer? recognizer,
+  bool said = false,
+}) {
+  final label = said ? '' : null;
   final size = style.fontSize!;
   if (defaultTargetPlatform != .iOS) {
-    return [TextSpan(text: text, recognizer: recognizer)];
+    return [TextSpan(text: text, semanticsLabel: label, recognizer: recognizer)];
   }
   final large = TextStyle(
     fontFamily: emojiFont,
@@ -923,11 +935,13 @@ List<TextSpan> emojiSized(String text, TextStyle style, {GestureRecognizer? reco
       // That font has no other look for them to ask for, and the mark that
       // asks would be tightened as a letter of its own.
       final text = match[0]!.replaceAll(RegExp('\ufe0f(?![\u20e3\u200d])'), '');
-      spans.add(TextSpan(text: text, style: large, recognizer: recognizer));
+      spans.add(TextSpan(text: text, semanticsLabel: label, style: large, recognizer: recognizer));
       return '';
     },
     onNonMatch: (rest) {
-      if (rest.isNotEmpty) spans.add(TextSpan(text: rest, recognizer: recognizer));
+      if (rest.isNotEmpty) {
+        spans.add(TextSpan(text: rest, semanticsLabel: label, recognizer: recognizer));
+      }
       return '';
     },
   );
@@ -1033,8 +1047,14 @@ class _SpanTextState extends State<SpanText> {
     final base = DefaultTextStyle.of(context).style;
     final message = OfMessage.of(context);
     final buttons = message != null && widget.spans.any((span) => span.button != null);
-    final mixed = reachesRight(_text(widget.spans));
-    return Text.rich(
+    final words = _text(widget.spans);
+    final mixed = reachesRight(words);
+    // A screen reader would stop at each side of a link and at each picture. It
+    // reads the whole text, and has only what can be pressed as stops of their own.
+    final apart = widget.spans.any(
+      (span) => span.url != null || span.customEmoji != null || span.button != null,
+    );
+    final text = Text.rich(
       textDirection: _directionOf(widget.spans),
       // Every line the same height, with emoji or without. Buttons are higher.
       strutStyle: .fromTextStyle(base, forceStrutHeight: !buttons),
@@ -1051,6 +1071,7 @@ class _SpanTextState extends State<SpanText> {
                   key: ValueKey(emoji),
                   size: base.fontSize! > 20 ? base.fontSize! : 20,
                   label: span.text,
+                  said: true,
                 ),
               )
             else if ((span.button, message) case (final button?, final message?))
@@ -1071,6 +1092,7 @@ class _SpanTextState extends State<SpanText> {
                     final url? => _link(url, span.disguise),
                     null => null,
                   },
+                  said: apart && span.url == null,
                 ),
                 style: (span.code ? mono : const TextStyle()).copyWith(
                   // Off the scale: letters of one width look larger than the others.
@@ -1091,6 +1113,7 @@ class _SpanTextState extends State<SpanText> {
         ],
       ),
     );
+    return apart ? Semantics(label: words, child: text) : text;
   }
 }
 
