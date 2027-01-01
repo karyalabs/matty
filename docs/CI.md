@@ -40,6 +40,14 @@ jobs may go without a machine, because GitHub's Macs often are short: `build
 (iphone)` and the Mac of Nightly's `fork check`. Their run says so in a
 warning, and does not close an issue.
 
+## When a pull request is red
+
+The red `check` explains the failed jobs in a few lines each: the compiler's
+error with its file and line, the failed test with its panic, the advisory and its
+fix. They are annotations of `check` and the run's summary, written by
+[`explain-failure`](https://github.com/karyalabs/.github/tree/main/actions/explain-failure).
+It reads the logs after the fact and decides nothing.
+
 ## From pull request to master
 
 1. Open the pull request, and turn on auto-merge (`gh pr merge --auto

@@ -7,6 +7,16 @@ description: Find out why a Matty check is red and whether the change caused it.
 
 ## Find the failing line
 
+On a pull request, the red `check` holds what matters of every failed job: the
+compiler's error, the failed test and its panic, the advisory. No log needed:
+
+```sh
+id=$(gh api 'repos/karyalabs/matty/commits/<sha>/check-runs?check_name=check' --jq '.check_runs[0].id')
+gh api repos/karyalabs/matty/check-runs/$id/annotations --jq '.[] | "\(.title)\n\(.message)\n"'
+```
+
+Anywhere else, find the job and read its log:
+
 ```sh
 gh api 'repos/karyalabs/matty/actions/runs?branch=master&per_page=20' \
   --jq '.workflow_runs[] | "\(.id) \(.name) \(.conclusion) \(.head_sha[0:7])"'

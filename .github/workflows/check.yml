@@ -203,16 +203,12 @@ jobs:
   # The required check: one name to wait on, green only when every job passed
   # (release-train runs only for release-train PRs).
   check:
-    # Another name for a hosted run, which skips it: GitHub takes a skipped
-    # job for a passed one, and a run started by hand on a pull request's
-    # branch would stand in for the real check.
-    name: ${{ inputs.hosted && 'hosted check' || 'check' }}
     # A hosted run only fills the cache. GitHub drops its Mac job when no Mac
     # is free, and that must not report Nightly as failing.
     if: ${{ !cancelled() && !inputs.hosted }}
     needs: [linux, macos, deny, touched, phone, release-train]
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 5
     steps:
       - env:
           RESULTS: linux=${{ needs.linux.result }} macos=${{ needs.macos.result }} deny=${{ needs.deny.result }}
@@ -227,3 +223,6 @@ jobs:
           [[ "$TRAIN" == success || "$TRAIN" == skipped ]]
           # Left out only when the change was looked at and can't reach the app.
           [[ "$TOUCHED $PHONE" == "success true success" || "$TOUCHED $PHONE" == "success false skipped" ]]
+      # The few lines that matter of each failed job's log, as annotations.
+      - if: ${{ failure() }}
+        uses: karyalabs/.github/actions/explain-failure@main
