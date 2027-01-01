@@ -458,6 +458,7 @@ pub(crate) async fn run(
                     threads: vec![thread],
                     asked: usize::MAX,
                     total: None,
+                    counted: true,
                 })
             }
             Write::ReadAllThreads { team_id, .. } => {

@@ -380,6 +380,7 @@ impl Engine {
         threads: Vec<UserThread>,
         asked: usize,
         total: Option<i64>,
+        counted: bool,
         dirty: &mut Dirty,
     ) -> Result<(), StoreError> {
         self.fetching.remove(&format!("threads/{team_id}"));
@@ -413,7 +414,7 @@ impl Engine {
             .map(|t| t.last_reply_at.max(t.last_viewed_at))
             .max()
             .unwrap_or(0);
-        if newest > 0 {
+        if counted && newest > 0 {
             posts::advance_since(&tx, &posts::threads_since_key(&team_id), newest)?;
         }
         let reads = if total.is_some() {
