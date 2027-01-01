@@ -35,7 +35,7 @@ On macOS without Xcode's Metal toolchain, add `--features matty/runtime_shaders`
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
-scripts/check-no-gpui.sh && scripts/check-app-no-db.sh
+scripts/check-no-gpui.sh && scripts/check-app-no-db.sh && scripts/check-orphans.py
 python3 -B scripts/mobile-licenses.py --check
 ```
 
