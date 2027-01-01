@@ -36,8 +36,9 @@ commit from zed-industries/gpui, applies [the series](../patches/gpui/series.jso
 in a private Git index and checks the resulting Git tree before installing
 it in ignored `vendor/gpui`. Repeat runs work offline. Writing the same
 code again keeps its file times (`target/gpui.times`), so cargo doesn't
-build GPUI again. If the checkout has
-changed, move that directory aside to preserve any edits and run again.
+build GPUI again. When a pull moves the pin or the patches, it writes only the
+files that differ. It never touches a checkout with edits: it stops and names
+them.
 
 The first five patches preserve Apple video surface formats, scoped redraws
 (including Matty’s `App::set_nested_view_caching` call), Linux fallback
@@ -321,6 +322,11 @@ the C library that runs the regular expressions, counts only its steps back,
 and on a long line every one of those can be followed by thousands of steps
 forward. A search now stops after 20 million steps, about 0.2 seconds; the
 longest in those files takes 14 million, on a line of 400 KB.
+
+Cargo shows the warnings of a crate built from a folder, and hides those of one
+from crates.io. `02-no-warnings.patch`, in `patches/fontdb` and in
+`patches/onig_sys`, turns theirs off: 266 lines that hid Matty's own on every
+build.
 
 The script prepares `wgpu-hal`, the part of wgpu that talks to graphics drivers,
 from `patches/wgpu-hal`. Both patches are about OpenGL, which Matty uses on

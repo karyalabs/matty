@@ -12,7 +12,7 @@ import 'src/rust/api/choices.dart' show OwnLink;
 
 /// Opens the user's own links on a channel.
 void openOwnLinks(BuildContext context, String channelId) =>
-    Navigator.push(context, MaterialPageRoute<void>(builder: (_) => OwnLinksScreen(channelId)));
+    openScreen(context, OwnLinksScreen(channelId));
 
 /// Keeps a link of a message on its channel, for the account it was read with.
 /// Asks which when it has more.
@@ -62,19 +62,9 @@ class const OwnLinksScreen(final String channelId, {super.key}) extends Stateles
     final links = rust.channelLinks(channelId: channelId);
     final quiet = ColorScheme.of(context).onSurfaceVariant;
     return Screen(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: const Text('My links'),
-        bottom: const BarLine(),
-        actions: [
-          BarButton(
-            'Add',
-            onPressed: () => Navigator.push(
-              context,
-              MaterialPageRoute<void>(builder: (_) => OwnLinkScreen(channelId)),
-            ),
-          ),
-        ],
+      appBar: topBar(
+        'My links',
+        actions: [BarButton('Add', onPressed: () => openScreen(context, OwnLinkScreen(channelId)))],
       ),
       body: links.isEmpty
           ? const EmptyNote('Keep links you need in this channel here. Only you see them.')
@@ -129,17 +119,10 @@ class const OwnLinkScreen(final String channelId, {super.key}) extends StatefulW
   State<OwnLinkScreen> createState() => _OwnLinkScreenState();
 }
 
-class _OwnLinkScreenState extends State<OwnLinkScreen> with ForAccount {
-  final _link = TextEditingController();
-  final _name = TextEditingController();
+class _OwnLinkScreenState extends State<OwnLinkScreen> with Owns, ForAccount {
+  late final _link = field();
+  late final _name = field();
   bool _wrong = false;
-
-  @override
-  void dispose() {
-    _link.dispose();
-    _name.dispose();
-    super.dispose();
-  }
 
   void _add() {
     if (!mayGo('Add it again.')) return;
@@ -155,12 +138,7 @@ class _OwnLinkScreenState extends State<OwnLinkScreen> with ForAccount {
 
   @override
   Widget build(BuildContext context) => Screen(
-    appBar: AppBar(
-      titleSpacing: 0,
-      title: const Text('Add a link'),
-      bottom: const BarLine(),
-      actions: [BarButton('Add', onPressed: _add)],
-    ),
+    appBar: topBar('Add a link', actions: [BarButton('Add', onPressed: _add)]),
     body: ListView(
       keyboardDismissBehavior: .onDrag,
       padding: pagePadding(context),

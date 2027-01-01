@@ -26,7 +26,7 @@ Future<void> forwardMessage(BuildContext context, String postId) async {
     say(context, 'Open the message in its channel to forward it.');
     return;
   }
-  await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => screen));
+  await openScreen(context, screen);
 }
 
 /// Picks a channel or a person to forward a message to.
@@ -122,7 +122,7 @@ class const PlaceScreen({
   State<PlaceScreen> createState() => _PlaceScreenState();
 }
 
-class _PlaceScreenState extends State<PlaceScreen> with Waits {
+class _PlaceScreenState extends State<PlaceScreen> with Owns, Waits {
   /// As they were when the screen opened, so that no row moves.
   late final List<ChannelRow> _channels;
   String _filter = '';
@@ -150,9 +150,9 @@ class _PlaceScreenState extends State<PlaceScreen> with Waits {
         ? const <PersonRow>[]
         : everyone.where((person) => !known.contains(person.id)).named(_filter);
     return Screen(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: Text(widget.title),
+      appBar: topBar(
+        widget.title,
+        line: false,
         actions: [
           if (widget.busy)
             const Padding(
@@ -243,15 +243,9 @@ class const ForwardScreen(
   State<ForwardScreen> createState() => _ForwardScreenState();
 }
 
-class _ForwardScreenState extends State<ForwardScreen> with ForAccount {
-  final _comment = TextEditingController();
+class _ForwardScreenState extends State<ForwardScreen> with Owns, ForAccount {
+  late final _comment = field();
   bool _sending = false;
-
-  @override
-  void dispose() {
-    _comment.dispose();
-    super.dispose();
-  }
 
   Future<void> _send() async {
     if (!mayGo('Forward it again.')) return;
@@ -272,11 +266,7 @@ class _ForwardScreenState extends State<ForwardScreen> with ForAccount {
 
   @override
   Widget build(BuildContext context) => Screen(
-    appBar: AppBar(
-      titleSpacing: 0,
-      title: Text('Forward to ${isolated(widget.name)}', overflow: .ellipsis),
-      bottom: const BarLine(),
-    ),
+    appBar: topBar('Forward to ${isolated(widget.name)}'),
     body: ListView(
       keyboardDismissBehavior: .onDrag,
       padding: pagePadding(context),

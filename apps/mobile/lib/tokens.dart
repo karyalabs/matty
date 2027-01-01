@@ -26,7 +26,7 @@ class const TokensScreen({super.key}) extends StatefulWidget {
   State<TokensScreen> createState() => _TokensScreenState();
 }
 
-class _TokensScreenState extends State<TokensScreen> with Waits {
+class _TokensScreenState extends State<TokensScreen> with Owns, Waits {
   Future<void> _delete(AccessToken token) async {
     final sure = await confirm(
       context,
@@ -55,18 +55,10 @@ class _TokensScreenState extends State<TokensScreen> with Waits {
   Widget build(BuildContext context) {
     final tokens = Core.of(context).tokens;
     return Screen(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: const Text('Access tokens'),
-        bottom: const BarLine(),
+      appBar: topBar(
+        'Access tokens',
         actions: [
-          BarButton(
-            'Create',
-            onPressed: () => Navigator.push(
-              context,
-              MaterialPageRoute<void>(builder: (_) => const NewTokenScreen()),
-            ),
-          ),
+          BarButton('Create', onPressed: () => openScreen(context, const NewTokenScreen())),
         ],
       ),
       body: tokens == null
@@ -100,10 +92,8 @@ class const NewTokenScreen({super.key}) extends StatefulWidget {
   State<NewTokenScreen> createState() => _NewTokenScreenState();
 }
 
-class _NewTokenScreenState extends State<NewTokenScreen> {
-  final _purpose = TextEditingController();
-  late final StreamSubscription<String> _created;
-  late final StreamSubscription<String> _failures;
+class _NewTokenScreenState extends State<NewTokenScreen> with Owns {
+  late final _purpose = field();
   String? _token;
   bool _busy = false;
 
@@ -111,16 +101,8 @@ class _NewTokenScreenState extends State<NewTokenScreen> {
   void initState() {
     super.initState();
     final core = Core.read(context);
-    _created = core.tokenCreated.stream.listen((token) => setState(() => _token = token));
-    _failures = core.failures.stream.listen((_) => setState(() => _busy = false));
-  }
-
-  @override
-  void dispose() {
-    _created.cancel();
-    _failures.cancel();
-    _purpose.dispose();
-    super.dispose();
+    hear(core.tokenCreated.stream, (token) => setState(() => _token = token));
+    hear(core.failures.stream, (_) => setState(() => _busy = false));
   }
 
   void _create() {
@@ -132,7 +114,7 @@ class _NewTokenScreenState extends State<NewTokenScreen> {
 
   @override
   Widget build(BuildContext context) => Screen(
-    appBar: AppBar(titleSpacing: 0, title: const Text('Create token'), bottom: const BarLine()),
+    appBar: topBar('Create token'),
     body: ListView(
       keyboardDismissBehavior: .onDrag,
       padding: pagePadding(context),

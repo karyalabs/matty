@@ -1342,7 +1342,7 @@ pub(crate) trait WindowHost: Sized + 'static {
                 self.offer(
                     "waiting-put-away",
                     t!("notice-waiting-put-away"),
-                    t!("notice-undo"),
+                    t!("word-undo"),
                     6,
                     move |cx| crate::right_pane::set_waiting_shown(&root, true, cx),
                     cx,
@@ -1353,7 +1353,7 @@ pub(crate) trait WindowHost: Sized + 'static {
                 self.offer(
                     "mentions-handled",
                     t!("pane-mentions-handled-all", count = ids.len()),
-                    t!("pane-undo"),
+                    t!("word-undo"),
                     8,
                     move |cx| crate::saved_done::set_mentions(&ids, false, cx),
                     cx,

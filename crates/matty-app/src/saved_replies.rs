@@ -735,13 +735,9 @@ impl Render for ReplyEditor {
             })
             .child(
                 actions_row(&theme)
-                    .child(cancel(
-                        "saved-replies.editor.cancel",
-                        t!("saved-replies-edit-cancel"),
-                        &self.handle,
-                    ))
+                    .child(cancel("saved-replies.editor.cancel", &self.handle))
                     .child(
-                        primary("saved-replies.editor.save", t!("saved-replies-edit-save"))
+                        primary("saved-replies.editor.save", t!("word-save"))
                             .disabled(problem.is_some())
                             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                     ),

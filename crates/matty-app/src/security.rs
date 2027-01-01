@@ -353,7 +353,7 @@ impl SecurityView {
                 .flex()
                 .gap(theme.space(2.))
                 .child(
-                    ghost("security.deactivate.cancel", t!("security-mfa-cancel"))
+                    ghost("security.deactivate.cancel", t!("word-cancel"))
                         .disabled(busy)
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.deactivation = Deactivation::Idle;
@@ -595,21 +595,19 @@ impl SecurityView {
                     let element = |name: &str| id!("security.token.{name}.{id}");
                     let actions = if confirming {
                         style::row(&theme, 2.)
-                            .child(
-                                ghost_sm(element("keep"), t!("security-mfa-cancel")).on_click(
-                                    cx.listener(|this, _, _, cx| {
-                                        if let Some(tokens) = this.tokens.as_mut() {
-                                            tokens.confirm_delete = None;
-                                        }
-                                        cx.notify();
-                                    }),
-                                ),
-                            )
+                            .child(ghost_sm(element("keep"), t!("word-cancel")).on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    if let Some(tokens) = this.tokens.as_mut() {
+                                        tokens.confirm_delete = None;
+                                    }
+                                    cx.notify();
+                                }),
+                            ))
                             .child(
                                 Button::new(element("confirm"))
                                     .variant(ButtonVariant::Destructive)
                                     .size(ButtonSize::Sm)
-                                    .label(t!("security-token-delete"))
+                                    .label(t!("word-delete"))
                                     .disabled(tokens.busy)
                                     .on_click(cx.listener({
                                         let id = id.clone();
@@ -650,7 +648,7 @@ impl SecurityView {
                                 })),
                             )
                             .child(
-                                ghost_sm(element("delete"), t!("security-token-delete"))
+                                ghost_sm(element("delete"), t!("word-delete"))
                                     .disabled(tokens.busy)
                                     .on_click(cx.listener({
                                         let id = id.clone();
@@ -727,7 +725,7 @@ impl SecurityView {
                     ),
                 )
                 .child(
-                    ghost("security.token.cancel", t!("security-mfa-cancel"))
+                    ghost("security.token.cancel", t!("word-cancel"))
                         .on_click(cx.listener(|this, _, window, cx| this.cancel_token(window, cx))),
                 )
                 .child(
@@ -862,10 +860,11 @@ impl SecurityView {
                                     .justify_end()
                                     .gap(theme.space(2.))
                                     .child(
-                                        ghost("security.mfa.cancel", t!("security-mfa-cancel"))
-                                            .on_click(cx.listener(|this, _, window, cx| {
+                                        ghost("security.mfa.cancel", t!("word-cancel")).on_click(
+                                            cx.listener(|this, _, window, cx| {
                                                 this.cancel_mfa(window, cx)
-                                            })),
+                                            }),
+                                        ),
                                     )
                                     .child(
                                         primary("security.mfa.turn-on", t!("security-mfa-turn-on"))
@@ -1208,22 +1207,23 @@ impl Render for SecurityView {
         } else {
             (t!("mfa-setup-title"), t!("mfa-setup-hint"))
         };
-        let popup = dialog_popup("security.popup", title.clone(), cx)
-            .child(dialog_title("security.title", cx).child(title))
-            .child(dialog_description("security.description", cx).child(hint))
-            .child(
-                col(&theme, 5.)
-                    .pt(theme.space(2.))
-                    .children(password)
-                    .children(mfa)
-                    .children(tokens)
-                    .children(apps)
-                    .children(sessions)
-                    .children(deactivate),
-            )
-            .child(div().flex().justify_end().pt(theme.space(2.)).child(
-                outline("security.done", t!("security-done")).on_click(closes(&self.dialog)),
-            ));
+        let popup =
+            dialog_popup("security.popup", title.clone(), cx)
+                .child(dialog_title("security.title", cx).child(title))
+                .child(dialog_description("security.description", cx).child(hint))
+                .child(
+                    col(&theme, 5.)
+                        .pt(theme.space(2.))
+                        .children(password)
+                        .children(mfa)
+                        .children(tokens)
+                        .children(apps)
+                        .children(sessions)
+                        .children(deactivate),
+                )
+                .child(div().flex().justify_end().pt(theme.space(2.)).child(
+                    outline("security.done", t!("word-done")).on_click(closes(&self.dialog)),
+                ));
         let element = dialog("security", &self.dialog, popup, window, cx);
         if self.focus_first && self.dialog.is_open() {
             self.focus_first = false;

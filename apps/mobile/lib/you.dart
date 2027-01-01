@@ -29,8 +29,7 @@ class const YouTab({super.key}) extends StatelessWidget {
   Widget build(BuildContext context) {
     final core = Core.of(context);
     final text = TextTheme.of(context);
-    void open(Widget screen) =>
-        Navigator.push(context, MaterialPageRoute<void>(builder: (_) => screen));
+    void open(Widget screen) => openScreen(context, screen);
     return Screen(
       appBar: AppBar(title: Text('You', style: text.headlineMedium)),
       body: switch (core.me) {
@@ -297,9 +296,9 @@ class const StatusScreen(final StatusLine? now, {super.key}) extends StatefulWid
   State<StatusScreen> createState() => _StatusScreenState();
 }
 
-class _StatusScreenState extends State<StatusScreen> with ForAccount {
+class _StatusScreenState extends State<StatusScreen> with Owns, ForAccount {
   late final StatusLine? _now = notEnded(widget.now);
-  late final _text = TextEditingController(text: _now?.text);
+  late final _text = field(_now?.text);
 
   /// The emoji's name and character.
   late (String, String) _emoji = switch (_now) {
@@ -320,12 +319,6 @@ class _StatusScreenState extends State<StatusScreen> with ForAccount {
   /// The user chose the emoji, which can do without words.
   late bool _chose = _now != null;
   bool _saving = false;
-
-  @override
-  void dispose() {
-    _text.dispose();
-    super.dispose();
-  }
 
   Future<void> _pickEmoji() async {
     final choice = await pickEmoji(context);
@@ -390,10 +383,8 @@ class _StatusScreenState extends State<StatusScreen> with ForAccount {
         if (recent.every((other) => other.text != offer.text)) offer,
     ];
     return Screen(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: const Text('Set a status'),
-        bottom: const BarLine(),
+      appBar: topBar(
+        'Set a status',
         actions: [
           ValueListenableBuilder(
             valueListenable: _text,
@@ -503,17 +494,17 @@ class const ProfileScreen(final Me me, {super.key}) extends StatefulWidget {
   State<ProfileScreen> createState() => _ProfileScreenState();
 }
 
-class _ProfileScreenState extends State<ProfileScreen> with ForAccount {
+class _ProfileScreenState extends State<ProfileScreen> with Owns, ForAccount {
   late final Profile _before = widget.me.profile;
-  late final _firstName = TextEditingController(text: _before.firstName);
-  late final _lastName = TextEditingController(text: _before.lastName);
-  late final _nickname = TextEditingController(text: _before.nickname);
-  late final _position = TextEditingController(text: _before.position);
-  late final _username = TextEditingController(text: _before.username);
-  late final _email = TextEditingController(text: _before.email);
+  late final _firstName = field(_before.firstName);
+  late final _lastName = field(_before.lastName);
+  late final _nickname = field(_before.nickname);
+  late final _position = field(_before.position);
+  late final _username = field(_before.username);
+  late final _email = field(_before.email);
 
   /// The server wants it with a new email address.
-  final _password = TextEditingController();
+  late final _password = field();
   bool _showsPassword = false;
 
   /// What was wrong when the user last pressed Save.
@@ -535,17 +526,6 @@ class _ProfileScreenState extends State<ProfileScreen> with ForAccount {
 
   @override
   void dispose() {
-    for (final field in [
-      _firstName,
-      _lastName,
-      _nickname,
-      _position,
-      _username,
-      _email,
-      _password,
-    ]) {
-      field.dispose();
-    }
     for (final detail in _details) {
       detail.dispose();
     }
@@ -676,10 +656,8 @@ class _ProfileScreenState extends State<ProfileScreen> with ForAccount {
     final me = Core.of(context).me ?? widget.me;
     final locks = me.locks;
     return Screen(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: const Text('Edit profile'),
-        bottom: const BarLine(),
+      appBar: topBar(
+        'Edit profile',
         actions: [
           if (!(locks.name && locks.nickname && locks.position && locks.username && locks.email) ||
               _details.any((detail) => !detail.locked))

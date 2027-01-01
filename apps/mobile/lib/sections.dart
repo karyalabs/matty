@@ -193,12 +193,8 @@ Future<void> _delete(BuildContext context, ChannelSection section) async {
   if (sure) unawaited(rust.deleteSection(sectionId: section.id));
 }
 
-void _name(BuildContext context, {ChannelSection? section, ChannelRow? channel}) => Navigator.push(
-  context,
-  MaterialPageRoute<void>(
-    builder: (_) => SectionNameScreen(section: section, channel: channel),
-  ),
-);
+void _name(BuildContext context, {ChannelSection? section, ChannelRow? channel}) =>
+    openScreen(context, SectionNameScreen(section: section, channel: channel));
 
 /// Names a new section, which starts with [channel] in it, or renames
 /// [section].
@@ -208,20 +204,12 @@ class const SectionNameScreen({super.key, final ChannelSection? section, final C
   State<SectionNameScreen> createState() => _SectionNameScreenState();
 }
 
-class _SectionNameScreenState extends State<SectionNameScreen> {
+class _SectionNameScreenState extends State<SectionNameScreen> with Owns, Saves {
   static final _longest = rust.longestSectionName();
-  late final _name = TextEditingController(text: widget.section?.title);
-
-  @override
-  void dispose() {
-    _name.dispose();
-    super.dispose();
-  }
+  late final _name = field(widget.section?.title);
 
   bool get _tooLong => _name.text.trim().characters.length > _longest;
-  bool get _ready => _name.text.trim().isNotEmpty && !_tooLong && !_saving;
-
-  bool _saving = false;
+  bool get _ready => _name.text.trim().isNotEmpty && !_tooLong && !saving;
 
   /// The sections there were before this one was sent.
   Set<String>? _before;
@@ -229,8 +217,6 @@ class _SectionNameScreenState extends State<SectionNameScreen> {
   Future<void> _save() async {
     if (!_ready) return;
     final core = Core.read(context);
-    // What was wrong the last time.
-    ScaffoldMessenger.of(context).removeCurrentSnackBar();
     final name = _name.text.trim();
     final id = widget.section?.id;
     final before = _before ??= {for (final section in core.sections) section.id};
@@ -238,28 +224,20 @@ class _SectionNameScreenState extends State<SectionNameScreen> {
       (section) =>
           section.title == name && (id == null ? !before.contains(section.id) : section.id == id),
     );
-    if (!saved()) {
-      setState(() => _saving = true);
-      unawaited(
-        id == null
-            ? rust.createSection(name: name, channelId: widget.channel?.id)
-            : rust.renameSection(sectionId: id, name: name),
-      );
-      await core.answered(() => !mounted || saved(), const Duration(seconds: 30));
-      if (!mounted) return;
-      if (!saved()) return setState(() => _saving = false);
-    }
-    Navigator.pop(context);
+    await save(
+      saved,
+      () => id == null
+          ? rust.createSection(name: name, channelId: widget.channel?.id)
+          : rust.renameSection(sectionId: id, name: name),
+    );
   }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: _name,
     builder: (context, _) => Screen(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: Text(widget.section == null ? 'New section' : 'Rename section'),
-        bottom: const BarLine(),
+      appBar: topBar(
+        widget.section == null ? 'New section' : 'Rename section',
         actions: [
           BarButton(widget.section == null ? 'Create' : 'Save', onPressed: _ready ? _save : null),
         ],

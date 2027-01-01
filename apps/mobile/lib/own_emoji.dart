@@ -39,19 +39,10 @@ class _OwnEmojiScreenState extends State<OwnEmojiScreen> with ForAccount {
     final all = rust.ownEmoji();
     final found = all.where((emoji) => emoji.name.contains(_filter)).toList();
     return Screen(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: const Text('Custom emoji'),
-        bottom: all.isEmpty ? const BarLine() : null,
-        actions: [
-          BarButton(
-            'Add',
-            onPressed: () => Navigator.push(
-              context,
-              MaterialPageRoute<void>(builder: (_) => const NewEmojiScreen()),
-            ),
-          ),
-        ],
+      appBar: topBar(
+        'Custom emoji',
+        line: all.isEmpty,
+        actions: [BarButton('Add', onPressed: () => openScreen(context, const NewEmojiScreen()))],
       ),
       body: all.isEmpty
           ? const EmptyNote('Add a picture that everyone on this server can use as an emoji.')
@@ -103,17 +94,11 @@ class const NewEmojiScreen({super.key}) extends StatefulWidget {
   State<NewEmojiScreen> createState() => _NewEmojiScreenState();
 }
 
-class _NewEmojiScreenState extends State<NewEmojiScreen> with ForAccount {
-  final _name = TextEditingController();
+class _NewEmojiScreenState extends State<NewEmojiScreen> with Owns, ForAccount {
+  late final _name = field();
   ({Uint8List bytes, String name})? _picture;
   String? _pictureProblem;
   bool _busy = false;
-
-  @override
-  void dispose() {
-    _name.dispose();
-    super.dispose();
-  }
 
   Future<void> _choose() async {
     // Emoji are small, and the server takes no more than 512 KB.
@@ -150,10 +135,8 @@ class _NewEmojiScreenState extends State<NewEmojiScreen> with ForAccount {
         // Once it is there, its name is taken: by itself.
         final problem = _busy ? null : rust.emojiNameProblem(name: name);
         return Screen(
-          appBar: AppBar(
-            titleSpacing: 0,
-            title: const Text('Add emoji'),
-            bottom: const BarLine(),
+          appBar: topBar(
+            'Add emoji',
             actions: [
               BarButton(
                 'Add',

@@ -3447,7 +3447,7 @@ pub(crate) trait PostHost:
                 id: asks("guard"),
                 title: t!("chan-guard-title", channel = name.to_string()),
                 detail,
-                cancel: t!("chan-no-file-back"),
+                cancel: Some(t!("chan-no-file-back")),
                 action: t!("chan-guard-send"),
                 ..Default::default()
             }
@@ -3465,7 +3465,7 @@ pub(crate) trait PostHost:
                 id: asks("secret"),
                 title: t!("chan-secret-title"),
                 detail: t!("chan-secret-description"),
-                cancel: t!("chan-no-file-back"),
+                cancel: Some(t!("chan-no-file-back")),
                 action: t!("chan-no-file-send"),
                 ..Default::default()
             }
@@ -3483,7 +3483,7 @@ pub(crate) trait PostHost:
                 id: asks("no-file"),
                 title: t!("chan-no-file-title"),
                 detail: t!("chan-no-file-description"),
-                cancel: t!("chan-no-file-back"),
+                cancel: Some(t!("chan-no-file-back")),
                 action: t!("chan-no-file-send"),
                 ..Default::default()
             }
@@ -3493,7 +3493,7 @@ pub(crate) trait PostHost:
                 id: asks("duplicate"),
                 title: t!("chan-duplicate-title"),
                 detail: t!("chan-duplicate-description"),
-                cancel: t!("chan-no-file-back"),
+                cancel: Some(t!("chan-no-file-back")),
                 action: t!("chan-duplicate-send"),
                 ..Default::default()
             }
@@ -3506,7 +3506,7 @@ pub(crate) trait PostHost:
                     "chan-private-link-description",
                     place = self.private_link.clone().unwrap_or_default().to_string()
                 ),
-                cancel: t!("chan-no-file-back"),
+                cancel: Some(t!("chan-no-file-back")),
                 action: t!("chan-private-link-send"),
                 ..Default::default()
             }
@@ -3523,7 +3523,7 @@ pub(crate) trait PostHost:
                 id: asks("mistyped"),
                 title: t!("chan-mistyped-title", name = meant.clone()),
                 detail: t!("chan-mistyped-description", typed = typed),
-                cancel: t!("chan-no-file-back"),
+                cancel: Some(t!("chan-no-file-back")),
                 action: t!("chan-mistyped-fix", name = meant),
                 other: Some(as_written.into_any_element()),
                 ..Default::default()
@@ -3747,7 +3747,7 @@ pub(crate) trait PostHost:
             )
             .children(self.picking_actions(cx))
             .child(
-                ghost_sm(id!("{}.picking.cancel", Self::VIEW), t!("chan-cancel"))
+                ghost_sm(id!("{}.picking.cancel", Self::VIEW), t!("word-cancel"))
                     .on_click(cx.listener(|this, _, window, cx| this.stop_picking(window, cx))),
             );
         Some(bar)

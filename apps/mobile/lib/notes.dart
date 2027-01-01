@@ -7,122 +7,83 @@ import 'src/rust/api/choices.dart' as rust;
 import 'src/rust/api/choices.dart' show Noted;
 import 'src/rust/api/rows.dart';
 
-/// Opens the user's own name for a channel or a conversation.
-void openOwnName(BuildContext context, ChannelRow channel) =>
-    Navigator.push(context, MaterialPageRoute<void>(builder: (_) => OwnNameScreen(channel)));
+/// Opens the user's own name for a channel or a conversation. Saved empty, the
+/// real one is back.
+void openOwnName(BuildContext context, ChannelRow channel) => openScreen(
+  context,
+  _OnlyMineScreen(
+    title: 'Rename for me',
+    label: 'Your name for it',
+    about: 'Only you see it, on all your devices. Leave it empty to use the real name.',
+    hint: channel.realName,
+    now: channel.name == channel.realName ? null : channel.name,
+    longest: rust.longestOwnName(),
+    again: 'Name it again.',
+    send: (account, name) => rust.nameChannel(account: account, channelId: channel.id, name: name),
+  ),
+);
 
-/// The name only the user sees. Saved empty, the real one is back.
-class const OwnNameScreen(final ChannelRow channel, {super.key}) extends StatefulWidget {
+/// Opens the user's private note on something. Saved empty, it is gone.
+void openNote(BuildContext context, Noted what, String id, {required String hint}) => openScreen(
+  context,
+  _OnlyMineScreen(
+    title: 'Private note',
+    label: 'Note',
+    about: 'Only you can see it, on all your devices.',
+    hint: hint,
+    now: rust.noteOn(what: what, id: id),
+    longest: rust.longestNote(),
+    again: 'Write it again.',
+    send: (account, note) => rust.setNote(account: account, what: what, id: id, note: note),
+  ),
+);
+
+/// One text that only the user sees.
+class const _OnlyMineScreen({
+  required final String title,
+  required final String label,
+  required final String about,
+  required final String hint,
+  required final String? now,
+  required final int longest,
+  required final String again,
+  required final void Function(String account, String text) send,
+}) extends StatefulWidget {
   @override
-  State<OwnNameScreen> createState() => _OwnNameScreenState();
+  State<_OnlyMineScreen> createState() => _OnlyMineScreenState();
 }
 
-class _OwnNameScreenState extends State<OwnNameScreen> with ForAccount {
-  static final _longest = rust.longestOwnName();
-  late final _name = TextEditingController(
-    text: widget.channel.name == widget.channel.realName ? null : widget.channel.name,
-  );
+class _OnlyMineScreenState extends State<_OnlyMineScreen> with Owns, ForAccount {
+  late final _text = field(widget.now);
 
-  @override
-  void dispose() {
-    _name.dispose();
-    super.dispose();
-  }
-
-  bool get _tooLong => _name.text.trim().characters.length > _longest;
+  bool get _tooLong => _text.text.trim().characters.length > widget.longest;
 
   void _save() {
-    if (_tooLong || !mayGo('Name it again.')) return;
-    rust.nameChannel(account: account, channelId: widget.channel.id, name: _name.text);
+    if (_tooLong || !mayGo(widget.again)) return;
+    widget.send(account, _text.text);
     Navigator.pop(context);
   }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: _name,
+    listenable: _text,
     builder: (context, _) => Screen(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: const Text('Rename for me'),
-        bottom: const BarLine(),
+      appBar: topBar(
+        widget.title,
         actions: [BarButton('Save', onPressed: _tooLong ? null : _save)],
       ),
       body: ListView(
         padding: pagePadding(context),
         children: [
           LabeledField(
-            label: 'Your name for it',
-            controller: _name,
-            hint: widget.channel.realName,
-            autofocus: true,
-            sentences: true,
-            action: .done,
-            problem: _tooLong ? 'Use at most $_longest characters.' : null,
-            note: 'Only you see it, on all your devices. Leave it empty to use the real name.',
-            onSubmitted: _save,
-          ),
-        ],
-      ),
-    ),
-  );
-}
-
-/// Opens the user's private note on something.
-void openNote(BuildContext context, Noted what, String id, {required String hint}) =>
-    Navigator.push(
-      context,
-      MaterialPageRoute<void>(builder: (_) => NoteScreen(what, id, hint: hint)),
-    );
-
-/// The user's private note on something. Saved empty, it is gone.
-class const NoteScreen(final Noted what, final String id, {super.key, required final String hint})
-    extends StatefulWidget {
-  @override
-  State<NoteScreen> createState() => _NoteScreenState();
-}
-
-class _NoteScreenState extends State<NoteScreen> with ForAccount {
-  static final _longest = rust.longestNote();
-  late final _note = TextEditingController(
-    text: rust.noteOn(what: widget.what, id: widget.id),
-  );
-
-  @override
-  void dispose() {
-    _note.dispose();
-    super.dispose();
-  }
-
-  bool get _tooLong => _note.text.trim().characters.length > _longest;
-
-  void _save() {
-    if (_tooLong || !mayGo('Write it again.')) return;
-    rust.setNote(account: account, what: widget.what, id: widget.id, note: _note.text);
-    Navigator.pop(context);
-  }
-
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: _note,
-    builder: (context, _) => Screen(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: const Text('Private note'),
-        bottom: const BarLine(),
-        actions: [BarButton('Save', onPressed: _tooLong ? null : _save)],
-      ),
-      body: ListView(
-        padding: pagePadding(context),
-        children: [
-          LabeledField(
-            label: 'Note',
-            controller: _note,
+            label: widget.label,
+            controller: _text,
             hint: widget.hint,
             autofocus: true,
             sentences: true,
             action: .done,
-            problem: _tooLong ? 'Use at most $_longest characters.' : null,
-            note: 'Only you can see it, on all your devices.',
+            problem: _tooLong ? 'Use at most ${widget.longest} characters.' : null,
+            note: widget.about,
             onSubmitted: _save,
           ),
         ],

@@ -528,7 +528,7 @@ impl Render for ScheduleDialog {
         let (title, confirm) = if self.reminder {
             (t!("remind-title"), t!("remind-confirm"))
         } else if editing {
-            (t!("schedule-edit-title"), t!("schedule-save"))
+            (t!("schedule-edit-title"), t!("word-save"))
         } else {
             (t!("schedule-message"), t!("schedule-confirm"))
         };
@@ -566,11 +566,7 @@ impl Render for ScheduleDialog {
             }))
             .child(
                 actions_row(&theme)
-                    .child(cancel(
-                        "schedule.cancel",
-                        t!("schedule-cancel"),
-                        &self.handle,
-                    ))
+                    .child(cancel("schedule.cancel", &self.handle))
                     .child(
                         primary("schedule.save", confirm)
                             .disabled(picked.is_none())
@@ -746,7 +742,6 @@ impl ScheduledView {
             id: "scheduled.confirm".into(),
             title,
             detail,
-            cancel: t!("schedule-cancel"),
             action,
             action_id: Some("scheduled.confirm.ok"),
             destructive,
@@ -787,7 +782,7 @@ impl ScheduledView {
                     cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text.clone()))
                 }),
             MenuItem::separator(),
-            MenuItem::new("scheduled.delete", t!("scheduled-delete"))
+            MenuItem::new("scheduled.delete", t!("word-delete"))
                 .icon(LucideIcon::Trash2)
                 .destructive()
                 .on_click(cx.listener(move |this, _, window, cx| {

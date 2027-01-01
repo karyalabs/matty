@@ -11,7 +11,7 @@ use gpui_kit::{
 };
 
 use super::{ChannelCommand, ChannelEvent, ChannelView};
-use crate::style::{self, TypeStyleExt as _, actions_row, ghost, outline};
+use crate::style::{self, TypeStyleExt as _, actions_row, cancel, ghost};
 use crate::t;
 use crate::ui::{
     calendar::{Calendar, CalendarDate, CalendarState},
@@ -243,13 +243,7 @@ impl Render for JumpDateDialog {
                             ),
                         )
                     })
-                    .child(
-                        outline("jump-date.cancel", t!("chan-jump-date-cancel")).on_click(
-                            cx.listener(|this, _, window, cx| {
-                                this.handle.close(window, cx);
-                            }),
-                        ),
-                    ),
+                    .child(cancel("jump-date.cancel", &self.handle)),
             );
         dialog("jump-date", &self.handle, popup, window, cx)
     }

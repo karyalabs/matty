@@ -210,6 +210,9 @@ pub struct LoginModel {
     pub error: Option<SharedString>,
     /// Where `error` shows.
     pub error_at: ErrorAt,
+    /// The server's `http://` address, when `error` is that it has no
+    /// other: the card offers to connect there all the same.
+    pub plain: Option<String>,
     /// Why the card is up, over the form, when nothing is wrong with what
     /// is in it: the session ended.
     pub notice: Option<SharedString>,
@@ -320,15 +323,13 @@ pub fn normalize_server_url(input: &str) -> Result<String, SharedString> {
     }
     let host = rest.split('/').next().unwrap_or("");
     let host_only = host.rsplit_once(':').map_or(host, |(h, _)| h);
-    if host_only.is_empty()
-        || host_only.contains(char::is_whitespace)
-        // One word is more likely a mistake, unless it came with a scheme.
-        || (typed.is_none()
-            && !host_only.contains('.')
-            && !host_only.starts_with('[')
-            && host_only != "localhost")
-    {
+    if host_only.is_empty() || host_only.contains(char::is_whitespace) {
         return Err(t!("login-address-invalid"));
+    }
+    // One word is more likely a mistake, unless it came with a scheme or a
+    // port.
+    if typed.is_none() && !host.contains(['.', ':', '[']) && host != "localhost" {
+        return Err(t!("login-address-one-word", name = host));
     }
     let address = with_scheme.trim_end_matches('/');
     // Only strip a recognized /team/kind/value suffix. Everything before
@@ -630,6 +631,16 @@ impl LoginView {
         self.submit(Submit::Server, cx);
     }
 
+    /// The server checked was found at `url`, above the page typed or
+    /// without https: the field says so, unless it was edited since.
+    pub fn found_server(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = normalize_server_url(&self.server_url(cx)).ok();
+        if typed.is_some() && typed == self.checking && typed.as_deref() != Some(url) {
+            self.server.set_text(url.to_owned(), window, cx);
+            self.checking = Some(url.to_owned());
+        }
+    }
+
     /// The URL as typed, for the window to keep across steps.
     pub fn server_url(&self, cx: &App) -> String {
         self.server.read(cx).value().to_string()
@@ -646,6 +657,7 @@ impl LoginView {
         }
         self.model.error = None;
         self.model.error_at = ErrorAt::Form;
+        self.model.plain = None;
         match submit {
             Submit::Server => match normalize_server_url(&self.server_url(cx)) {
                 Ok(url) => {
@@ -805,6 +817,21 @@ impl LoginView {
                 )
             })
             .child(self.primary("login.continue", t!("login-continue"), Submit::Server, cx))
+            .children(
+                (self.model.plain.clone())
+                    .filter(|_| self.model.error.is_some() && !self.model.busy)
+                    .map(|url| {
+                        Button::new("login.plain")
+                            .variant(ButtonVariant::Outline)
+                            .size(ButtonSize::Lg)
+                            .w_full()
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.server.set_text(url.clone(), window, cx);
+                                this.submit(Submit::Server, cx);
+                            }))
+                            .label(t!("login-plain-connect"))
+                    }),
+            )
             // Matty asks by itself where the server says it wants one; this
             // is for the servers that refuse without saying why.
             .when(!self.show_secret && !cfg!(target_family = "wasm"), |step| {
@@ -1206,7 +1233,7 @@ impl LoginView {
                 this.model.error = None;
                 cx.emit(LoginEvent::CancelSso);
             }))
-            .child(t!("login-cancel"));
+            .child(t!("word-cancel"));
         let retry = Button::new("login.browser.retry")
             .variant(ButtonVariant::Default)
             .size(ButtonSize::Lg)
@@ -1222,7 +1249,7 @@ impl LoginView {
                 theme.colors.primary_foreground,
                 &theme,
             ))
-            .child(t!("login-retry"));
+            .child(t!("word-retry"));
         style::col(&theme, 4.)
             .children(self.scheme_notice(cx))
             .child(status_row)
@@ -1428,7 +1455,7 @@ impl Render for LoginView {
             .when(self.model.adding, |column| {
                 column.child(
                     div().flex().justify_center().child(
-                        ghost("login.cancel", t!("login-cancel"))
+                        ghost("login.cancel", t!("word-cancel"))
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(LoginEvent::Cancel))),
                     ),
                 )
@@ -1936,10 +1963,8 @@ mod tests {
         card.press("shift-tab");
         card.type_text("justaword");
         card.press("tab");
-        assert_eq!(
-            card.error(),
-            Some("That does not look like a server address.".into())
-        );
+        let error = card.error().unwrap_or_default();
+        assert!(error.contains("like justaword.example.com"), "{error}");
         assert!(card.sent().is_empty());
         card.press("shift-tab");
         card.type_text(".com");
@@ -2059,6 +2084,52 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_server_without_https_is_the_persons_choice(cx: &mut gpui_kit::TestAppContext) {
+        let mut card = Card::open(cx, LoginModel::default());
+        let refused = || LoginModel {
+            error: Some("No https".into()),
+            plain: Some("http://chat.example.com".into()),
+            ..LoginModel::default()
+        };
+        card.type_text("chat.example.com");
+        card.press("enter");
+        card.set_model(refused());
+        assert!(card.shows("Connect anyway"));
+        // Another address takes the offer back.
+        card.type_text("x");
+        assert!(!card.shows("Connect anyway"));
+        card.press("backspace enter");
+        card.set_model(refused());
+        // Tab passes Continue to the offer.
+        card.press("tab tab enter");
+        assert_eq!(
+            card.sent().last(),
+            Some(&LoginEvent::CheckServer("http://chat.example.com".into()))
+        );
+    }
+
+    #[gpui_kit::test]
+    fn the_server_above_a_pasted_page_is_the_one_remembered(cx: &mut gpui_kit::TestAppContext) {
+        let mut card = Card::open(cx, LoginModel::default());
+        card.type_text("chat.example.com/login");
+        card.press("enter");
+        let view = card.view.clone();
+        card.cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.found_server("https://chat.example.com", window, cx);
+            });
+        });
+        card.set_model(LoginModel {
+            busy: false,
+            ..at_methods()
+        });
+        let recent = card
+            .cx
+            .update(|_, cx| crate::settings::get(cx).recent_servers.clone());
+        assert_eq!(recent[0].url, "https://chat.example.com");
+    }
+
+    #[gpui_kit::test]
     fn changing_servers_clears_credentials(cx: &mut gpui_kit::TestAppContext) {
         let mut card = Card::open(
             cx,
@@ -2150,6 +2221,7 @@ mod tests {
             ("HTTPS://chat.example.com", "https://chat.example.com"),
             ("http://[::1]:8065/", "http://[::1]:8065"),
             ("[fd00::2]", "https://[fd00::2]"),
+            ("mattermost:8065", "https://mattermost:8065"),
         ] {
             assert_eq!(normalize_server_url(typed), Ok(url.into()), "{typed}");
         }
@@ -2182,7 +2254,8 @@ mod tests {
         assert!(normalize_server_url("").is_err());
         assert!(normalize_server_url("ftp://files.example.com").is_err());
         assert!(normalize_server_url("not an address").is_err());
-        assert!(normalize_server_url("justaword").is_err());
+        let word = normalize_server_url("mattermost").unwrap_err();
+        assert!(word.contains("enter http://mattermost."), "{word}");
         assert!(normalize_server_url("http://").is_err());
         assert!(normalize_server_url("http://:8065").is_err());
     }

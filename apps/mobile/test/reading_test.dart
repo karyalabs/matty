@@ -465,6 +465,67 @@ void main() {
     await stop(tester);
   });
 
+  testWidgets('an unread channel opens where the user wants it to', (tester) async {
+    await begin(tester);
+    for (var line = 1; line <= 40; line++) {
+      server.say(line.isEven ? 'bea' : 'cyd', 'design', 'Line $line');
+    }
+    await enter(tester);
+    await tester.tap(find.text('Design'));
+    await waitFor(tester, () => shows('New messages'));
+    expect(find.textContaining('Line 40', findRichText: true).hitTestable(), findsNothing);
+    await home(tester);
+
+    await openDisplay(tester);
+    await reveal(tester, 'Open unread channels at');
+    await tester.tap(find.text('Open unread channels at'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('The newest message'));
+    await waitFor(
+      tester,
+      () =>
+          server.preferences[('advanced_settings', 'unread_scroll_position')] ==
+          'start_from_newest',
+    );
+    await waitFor(tester, () => core.me!.display.openAtNewest);
+    await home(tester);
+    await tester.tap(find.text('Home'));
+    await tester.pumpAndSettle();
+    for (var line = 41; line <= 80; line++) {
+      server.say('cyd', 'design', 'Line $line');
+    }
+    await waitFor(
+      tester,
+      () => core.sections.expand((section) => section.channels).any((row) => row.unread),
+    );
+    await tester.tap(find.text('Design'));
+    await waitFor(
+      tester,
+      () => find.textContaining('Line 80', findRichText: true).hitTestable().evaluate().isNotEmpty,
+    );
+    await stop(tester);
+  });
+
+  testWidgets('a profile says when someone was last online', (tester) async {
+    await begin(tester);
+    server
+      ..lastOnline['cyd'] = DateTime.now()
+          .subtract(const Duration(hours: 3, minutes: 5))
+          .millisecondsSinceEpoch
+      ..lastOnline['bea'] = 1
+      ..say('cyd', 'design', 'Off now')
+      ..say('bea', 'design', 'Bye');
+    await enter(tester);
+    await tester.tap(find.text('Design'));
+    await waitFor(
+      tester,
+      () => core.channels['design']?.any((post) => post.source == 'Bye') ?? false,
+    );
+    await tester.tap(find.text('CM').last);
+    await waitFor(tester, () => shows('Last online 3 hr ago'));
+    await stop(tester);
+  });
+
   testWidgets('unread channels are grouped at the top of Home', (tester) async {
     await begin(tester);
     await enter(tester);

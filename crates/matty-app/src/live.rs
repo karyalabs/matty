@@ -6206,12 +6206,15 @@ fn connection_state(state: &matty_api::ws::ConnectionState) -> ConnectionState {
 pub async fn check_server(
     url: String,
     secret: Option<String>,
-) -> Result<(ServerCapabilities, Option<Arc<Image>>), CheckFailure> {
+) -> Result<CheckedServer, CheckFailure> {
     let address = url.clone();
     let sent = secret.is_some();
     let answer = matty_sync::io::run(async move {
-        let client = client_for(&url, secret).map_err(ProbeError::Ping)?;
-        let capabilities = client.probe().await?;
+        let matty_api::Found {
+            url,
+            client,
+            capabilities,
+        } = Client::find_server(&url, secret.as_deref()).await?;
         // The sign-in page shows the brand image; without one the server
         // answers 404 and the page keeps its welcome.
         let brand = match capabilities.custom_brand {
@@ -6229,12 +6232,17 @@ pub async fn check_server(
             },
             None => None,
         };
-        Ok((capabilities, brand))
+        Ok((url, capabilities, brand))
     });
     match answer.recv().await {
-        Ok(Ok((capabilities, brand))) => supported(capabilities)
-            .map(|caps| (caps, brand))
+        Ok(Ok((url, capabilities, brand_image))) => supported(capabilities)
+            .map(|capabilities| CheckedServer {
+                url,
+                capabilities,
+                brand_image,
+            })
             .map_err(CheckFailure::Message),
+        Ok(Err(ProbeError::Plain(url))) => Err(CheckFailure::Plain(url)),
         Ok(Err(ProbeError::Ping(error) | ProbeError::Config(error)))
             if error == ApiError::PreauthRequired =>
         {
@@ -6251,8 +6259,18 @@ pub async fn check_server(
     }
 }
 
+/// A server that answered [`check_server`].
+pub struct CheckedServer {
+    /// Its address, where the one typed was a page on it or had no https.
+    pub url: String,
+    pub capabilities: ServerCapabilities,
+    pub brand_image: Option<Arc<Image>>,
+}
+
 /// Why [`check_server`] failed, as one sentence for the card.
 pub enum CheckFailure {
+    /// Only plain http answers, at this address.
+    Plain(String),
     /// The authentication secret is missing or wrong.
     Secret(SharedString),
     Message(String),
@@ -6508,6 +6526,7 @@ fn probe_error(url: &str, error: &ProbeError) -> String {
             t!("login-no-config", server = url_host(url)).to_string()
         }
         ProbeError::Config(error) => server_error(url, error),
+        ProbeError::Plain(_) => t!("login-plain", server = url_host(url)).to_string(),
     }
 }
 
@@ -6537,7 +6556,7 @@ fn server_error(url: &str, error: &ApiError) -> String {
     match error {
         // Already one sentence for a person, naming what is wrong with the
         // certificate (`matty_api::error::describe_tls`).
-        ApiError::Tls(text) => text.clone(),
+        ApiError::Tls(_) | ApiError::NoTls => error.user_reason(),
         ApiError::Timeout => t!("login-timeout", server = url_host(url)).to_string(),
         ApiError::Redirected { location } if location.contains("://") => {
             t!("login-redirected", address = redirect_target(location)).to_string()

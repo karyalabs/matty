@@ -41,17 +41,11 @@ class const PdfScreen(
   State<PdfScreen> createState() => _PdfScreenState();
 }
 
-class _PdfScreenState extends State<PdfScreen> {
-  final _zoom = TransformationController();
+class _PdfScreenState extends State<PdfScreen> with Owns {
+  late final _zoom = owned(TransformationController());
 
   /// A finger then moves around the page, not to the next one.
   bool _zoomed = false;
-
-  @override
-  void dispose() {
-    _zoom.dispose();
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) => Screen(

@@ -21,4 +21,3 @@ about-build-date = Build date
 about-build-hash = Build hash
 about-copy = Copy details
 about-copied = Copied
-about-close = Close

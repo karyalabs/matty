@@ -71,7 +71,6 @@ impl LinkCheck {
             id: prefix.to_string().into(),
             title: t!("link-check-title"),
             detail: t!("link-check-description", shown = shown, real = real),
-            cancel: t!("link-check-back"),
             action: t!("link-check-open"),
             ..Default::default()
         }

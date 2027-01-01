@@ -28,7 +28,7 @@ class const VersionsScreen(final PostRow post, {super.key}) extends StatefulWidg
   State<VersionsScreen> createState() => _VersionsScreenState();
 }
 
-class _VersionsScreenState extends State<VersionsScreen> with Waits, ForAccount {
+class _VersionsScreenState extends State<VersionsScreen> with Owns, Waits, ForAccount {
   void _restore(Version earlier, Version current) {
     final id = widget.post.id;
     final core = Core.read(context);
@@ -61,7 +61,7 @@ class _VersionsScreenState extends State<VersionsScreen> with Waits, ForAccount 
 
   @override
   Widget build(BuildContext context) => Screen(
-    appBar: AppBar(titleSpacing: 0, title: const Text('Edit history'), bottom: const BarLine()),
+    appBar: topBar('Edit history'),
     body: switch (Core.of(context).versions[widget.post.id]) {
       null => waiting(),
       final rows => ListView.separated(

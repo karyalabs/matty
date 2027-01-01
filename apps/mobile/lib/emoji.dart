@@ -40,7 +40,7 @@ class const EmojiPicker({super.key}) extends StatefulWidget {
   State<EmojiPicker> createState() => _EmojiPickerState();
 }
 
-class _EmojiPickerState extends State<EmojiPicker> {
+class _EmojiPickerState extends State<EmojiPicker> with Owns {
   final _all = rust.emojiChoices();
   late final _groups = {
     for (final group in _Group.values)
@@ -49,7 +49,7 @@ class _EmojiPickerState extends State<EmojiPicker> {
         group: choices,
   };
   final _headings = {for (final group in _Group.values) group: GlobalKey()};
-  final _scroll = ScrollController();
+  late final _scroll = owned(ScrollController());
   final _list = GlobalKey();
   late _Group _shown = _groups.keys.first;
   String _filter = '';
@@ -65,12 +65,6 @@ class _EmojiPickerState extends State<EmojiPicker> {
   void initState() {
     super.initState();
     _scroll.addListener(_follow);
-  }
-
-  @override
-  void dispose() {
-    _scroll.dispose();
-    super.dispose();
   }
 
   /// Marks the group whose heading went past the top last.

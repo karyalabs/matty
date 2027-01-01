@@ -62,18 +62,12 @@ class _GroupsScreenState extends State<GroupsScreen> {
           group,
     ];
     return Screen(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: const Text('User groups'),
+      appBar: topBar(
+        'User groups',
+        line: false,
         actions: [
           if (core.rights.createGroups)
-            BarButton(
-              'Create',
-              onPressed: () => Navigator.push(
-                context,
-                MaterialPageRoute<void>(builder: (_) => const GroupEditScreen(null)),
-              ),
-            ),
+            BarButton('Create', onPressed: () => openScreen(context, const GroupEditScreen(null))),
         ],
       ),
       body: Column(
@@ -82,17 +76,14 @@ class _GroupsScreenState extends State<GroupsScreen> {
             'Search groups',
             onChanged: (text) => setState(() => _filter = text.toLowerCase()),
           ),
-          Padding(
-            padding: const .fromLTRB(16, 0, 16, 8),
-            child: ChoiceBar(
-              showing,
-              choices: {
-                _Showing.all: 'All',
-                _Showing.mine: 'Mine',
-                if (hasArchived) _Showing.archived: 'Archived',
-              },
-              onChanged: (showing) => setState(() => _showing = showing),
-            ),
+          ChoiceBar(
+            showing,
+            choices: {
+              _Showing.all: 'All',
+              _Showing.mine: 'Mine',
+              if (hasArchived) _Showing.archived: 'Archived',
+            },
+            onChanged: (showing) => setState(() => _showing = showing),
           ),
           const Divider(),
           Expanded(
@@ -152,7 +143,7 @@ class const GroupScreen(final rust.GroupRow group, {super.key}) extends Stateful
   State<GroupScreen> createState() => _GroupScreenState();
 }
 
-class _GroupScreenState extends State<GroupScreen> with Waits {
+class _GroupScreenState extends State<GroupScreen> with Owns, Waits {
   String _filter = '';
 
   Future<void> _archive(rust.GroupRow group) async {
@@ -178,14 +169,7 @@ class _GroupScreenState extends State<GroupScreen> with Waits {
       ),
       // What to change is not known before.
       if (Core.read(context).members.containsKey(group.id))
-        (
-          LucideIcons.pencil,
-          'Edit group',
-          () => Navigator.push(
-            context,
-            MaterialPageRoute<void>(builder: (_) => GroupEditScreen(group)),
-          ),
-        ),
+        (LucideIcons.pencil, 'Edit group', () => openScreen(context, GroupEditScreen(group))),
     ],
     last: ('Archive group', () => _archive(group)),
   );
@@ -238,9 +222,9 @@ class const GroupEditScreen(final rust.GroupRow? group, {super.key}) extends Sta
   State<GroupEditScreen> createState() => _GroupEditScreenState();
 }
 
-class _GroupEditScreenState extends State<GroupEditScreen> {
-  late final _name = TextEditingController(text: widget.group?.name);
-  late final _handle = TextEditingController(text: widget.group?.handle);
+class _GroupEditScreenState extends State<GroupEditScreen> with Owns, Saves {
+  late final _name = field(widget.group?.name);
+  late final _handle = field(widget.group?.handle);
 
   /// Who is in it already.
   late final List<PersonRow> _before = [...?Core.read(context).members[widget.group?.id]];
@@ -249,7 +233,6 @@ class _GroupEditScreenState extends State<GroupEditScreen> {
   /// The user wrote a mention, so the name no longer suggests one.
   late bool _handleWritten = widget.group != null;
   bool _tried = false;
-  bool _saving = false;
   bool _sent = false;
   String _filter = '';
 
@@ -257,13 +240,6 @@ class _GroupEditScreenState extends State<GroupEditScreen> {
   void initState() {
     super.initState();
     rust.loadPeople();
-  }
-
-  @override
-  void dispose() {
-    _name.dispose();
-    _handle.dispose();
-    super.dispose();
   }
 
   rust.GroupProblems get _problems =>
@@ -291,23 +267,16 @@ class _GroupEditScreenState extends State<GroupEditScreen> {
       return;
     }
     final core = Core.read(context);
-    // What was wrong the last time.
-    ScaffoldMessenger.of(context).removeCurrentSnackBar();
-    if (!_isSaved(core)) {
-      setState(() => _saving = _sent = true);
-      unawaited(
-        rust.saveGroup(
-          groupId: widget.group?.id,
-          name: _name.text,
-          handle: _handle.text,
-          userIds: _chosen.toList(),
-        ),
-      );
-      await core.answered(() => !mounted || _isSaved(core), const Duration(seconds: 30));
-      if (!mounted) return;
-      if (!_isSaved(core)) return setState(() => _saving = false);
-    }
-    Navigator.pop(context);
+    _sent = true;
+    await save(
+      () => _isSaved(core),
+      () => rust.saveGroup(
+        groupId: widget.group?.id,
+        name: _name.text,
+        handle: _handle.text,
+        userIds: _chosen.toList(),
+      ),
+    );
   }
 
   @override
@@ -329,18 +298,17 @@ class _GroupEditScreenState extends State<GroupEditScreen> {
           position: '',
           admin: false,
           guest: false,
+          lastOnline: 0,
           serverAdmin: false,
         ),
       for (final person in others ?? const <PersonRow>[])
         if (!known.contains(person.id)) person,
     ].named(_filter);
     return Screen(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: Text(widget.group == null ? 'Create group' : 'Edit group'),
-        bottom: const BarLine(),
+      appBar: topBar(
+        widget.group == null ? 'Create group' : 'Edit group',
         actions: [
-          BarButton(widget.group == null ? 'Create' : 'Save', onPressed: _saving ? null : _save),
+          BarButton(widget.group == null ? 'Create' : 'Save', onPressed: saving ? null : _save),
         ],
       ),
       body: CustomScrollView(

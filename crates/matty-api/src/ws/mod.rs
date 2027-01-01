@@ -671,7 +671,7 @@ fn from_tungstenite(error: tungstenite::Error) -> ApiError {
         Error::Url(e) => ApiError::InvalidUrl(e.to_string()),
         Error::Tls(e) => ApiError::Tls(e.to_string()),
         Error::Io(e) => match crate::error::tls_cause(&e) {
-            Some(tls) => ApiError::Tls(tls),
+            Some(tls) => tls,
             None => ApiError::Network(e.to_string()),
         },
         other => ApiError::Network(other.to_string()),

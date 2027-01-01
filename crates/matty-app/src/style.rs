@@ -578,10 +578,10 @@ pub(crate) fn closes(
     move |_, window, cx| dialog.close(window, cx)
 }
 
-/// An outline button that closes `dialog`: its Cancel or Close.
+/// The Cancel button of `dialog`.
 #[track_caller]
-pub(crate) fn cancel(id: &'static str, label: SharedString, dialog: &DialogHandle) -> Button {
-    outline(id, label).on_click(closes(dialog))
+pub(crate) fn cancel(id: &'static str, dialog: &DialogHandle) -> Button {
+    outline(id, crate::t!("word-cancel")).on_click(closes(dialog))
 }
 
 /// Text on one line that ends in an ellipsis where it doesn't fit.

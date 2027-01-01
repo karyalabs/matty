@@ -16,7 +16,7 @@ class const DetailsScreen(final PersonRow person, {super.key}) extends StatefulW
   State<DetailsScreen> createState() => _DetailsScreenState();
 }
 
-class _DetailsScreenState extends State<DetailsScreen> with Waits {
+class _DetailsScreenState extends State<DetailsScreen> with Owns, Waits {
   List<rust.Detail>? _rows;
 
   @override
@@ -40,11 +40,7 @@ class _DetailsScreenState extends State<DetailsScreen> with Waits {
     final text = TextTheme.of(context);
     final colors = ColorScheme.of(context);
     return Screen(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: Text(widget.person.name, overflow: .ellipsis),
-        bottom: const BarLine(),
-      ),
+      appBar: topBar(widget.person.name),
       body: switch (_rows) {
         null => waiting(),
         [] => const EmptyNote('Nothing more is known about them.'),

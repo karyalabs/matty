@@ -120,4 +120,3 @@ outbox-jump = Jump to message
 outbox-edit = Take back to edit
 outbox-discard = Discard
 outbox-discarded = Message discarded
-outbox-undo = Undo

@@ -350,7 +350,7 @@ impl Render for MemoDialog {
                                 })),
                         )
                         .child(
-                            ghost_sm(id!("memo.remove.{index}"), t!("memo-remove")).on_click(
+                            ghost_sm(id!("memo.remove.{index}"), t!("word-remove")).on_click(
                                 cx.listener(move |this, _, _, cx| this.remove(&memo, cx)),
                             ),
                         )
@@ -377,7 +377,7 @@ impl Render for MemoDialog {
                 style::row(&theme, 2.)
                     .justify_end()
                     .pt(theme.space(2.))
-                    .child(outline("memo.cancel", t!("memo-close")).on_click(closes(&self.handle)))
+                    .child(outline("memo.cancel", t!("word-close")).on_click(closes(&self.handle)))
                     .when(editing.is_some(), |row| {
                         row.child(
                             ghost("memo.stop-changing", t!("memo-change-cancel")).on_click(

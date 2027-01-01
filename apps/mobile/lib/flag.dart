@@ -16,8 +16,8 @@ class const FlagScreen(final PostRow post, final FlagForm form, {super.key})
   State<FlagScreen> createState() => _FlagScreenState();
 }
 
-class _FlagScreenState extends State<FlagScreen> with ForAccount {
-  final _comment = TextEditingController();
+class _FlagScreenState extends State<FlagScreen> with Owns, ForAccount {
+  late final _comment = field();
   String? _reason;
 
   /// What is missing shows once the user tried to send without it.
@@ -30,12 +30,6 @@ class _FlagScreenState extends State<FlagScreen> with ForAccount {
   void initState() {
     super.initState();
     _comment.addListener(() => setState(() {}));
-  }
-
-  @override
-  void dispose() {
-    _comment.dispose();
-    super.dispose();
   }
 
   Future<void> _choose() async {
@@ -77,11 +71,7 @@ class _FlagScreenState extends State<FlagScreen> with ForAccount {
     final text = TextTheme.of(context);
     final post = widget.post;
     return Screen(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: const Text('Quarantine for Review', overflow: .ellipsis),
-        bottom: const BarLine(),
-      ),
+      appBar: topBar('Quarantine for Review'),
       body: ListView(
         keyboardDismissBehavior: .onDrag,
         padding: pagePadding(context),

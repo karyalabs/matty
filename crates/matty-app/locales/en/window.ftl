@@ -1,7 +1,6 @@
 ## The main window: the connection banner, notices, split view and logs.
 
 # Buttons of a notice in the corner.
-notice-retry = Retry
 notice-dismiss = Dismiss
 
 banner-reconnecting = Connection lost. Reconnecting…
@@ -50,3 +49,7 @@ log-level-trace = Everything
 # The author of a post when the server hasn't said who, and of the server's own lines.
 author-unknown = Someone
 author-system = System
+
+# Linux: shown by the desktop and in the terminal when Matty's window can't open.
+window-not-opened = Matty couldn't open its window
+window-not-opened-detail = This usually means that the computer has no working Vulkan graphics driver. On Ubuntu, Debian and Fedora, install the package mesa-vulkan-drivers, then start Matty again.

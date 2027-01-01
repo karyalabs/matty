@@ -32,10 +32,8 @@ class const MfaScreen({super.key}) extends StatefulWidget {
   State<MfaScreen> createState() => _MfaScreenState();
 }
 
-class _MfaScreenState extends State<MfaScreen> with Waits {
-  final _code = TextEditingController();
-  late final StreamSubscription<bool> _changed;
-  late final StreamSubscription<String> _refused;
+class _MfaScreenState extends State<MfaScreen> with Owns, Waits {
+  late final _code = field();
   String? _problem;
   bool _busy = false;
 
@@ -43,20 +41,12 @@ class _MfaScreenState extends State<MfaScreen> with Waits {
   void initState() {
     super.initState();
     final core = Core.read(context);
-    _changed = core.mfaChanged.stream.listen((on) {
+    hear(core.mfaChanged.stream, (on) {
       if (!mounted || !on) return;
       say(context, 'Multi-factor authentication is on.');
       Navigator.pop(context);
     });
-    _refused = core.failures.stream.listen((_) => setState(() => _busy = false));
-  }
-
-  @override
-  void dispose() {
-    _changed.cancel();
-    _refused.cancel();
-    _code.dispose();
-    super.dispose();
+    hear(core.failures.stream, (_) => setState(() => _busy = false));
   }
 
   void _turnOn() {
@@ -88,11 +78,7 @@ class _MfaScreenState extends State<MfaScreen> with Waits {
   Widget build(BuildContext context) {
     final text = TextTheme.of(context);
     return Screen(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: const Text('Multi-factor authentication'),
-        bottom: const BarLine(),
-      ),
+      appBar: topBar('Multi-factor authentication'),
       body: switch (Core.of(context).mfaKey) {
         null => waiting(),
         final made => ListView(

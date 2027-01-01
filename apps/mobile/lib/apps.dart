@@ -26,7 +26,7 @@ class const AppsScreen({super.key}) extends StatefulWidget {
   State<AppsScreen> createState() => _AppsScreenState();
 }
 
-class _AppsScreenState extends State<AppsScreen> with Waits {
+class _AppsScreenState extends State<AppsScreen> with Owns, Waits {
   Future<void> _deauthorize(AuthorizedApp app) async {
     final sure = await confirm(
       context,
@@ -60,11 +60,7 @@ class _AppsScreenState extends State<AppsScreen> with Waits {
   Widget build(BuildContext context) {
     final apps = Core.of(context).apps;
     return Screen(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: const Text('Authorized apps'),
-        bottom: const BarLine(),
-      ),
+      appBar: topBar('Authorized apps'),
       body: apps == null
           ? waiting()
           : ListView(
