@@ -14,10 +14,11 @@ name: Check
 # - phone: the phone app's checks and tests, when the change can reach it.
 # - check: green when all of them passed. This is the required check.
 #
-# Pull requests from this repository run on Karya's own machines, which keep
-# their build output warm between jobs. Pull requests from forks run the same
-# jobs on GitHub's machines, so outside code never runs on ours. Nightly runs
-# them there too (`hosted`), which fills the build cache those jobs start from.
+# Pull requests from this repository run the macOS job on Karya's own Mac, which
+# keeps its build output warm between jobs, and the rest on GitHub's machines.
+# Pull requests from forks run every job on GitHub's machines, so outside code
+# never runs on ours. Nightly runs them there too (`hosted`), which fills the
+# build cache those jobs start from.
 #
 # Heavier work (Linux tests, web build, live Mattermost, packages, Windows) runs after
 # merge and nightly, and reports a failure as an issue without blocking
@@ -51,7 +52,9 @@ env:
 
 jobs:
   linux:
-    runs-on: ${{ fromJSON(!inputs.hosted && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.KARYA_LINUX_RUNNER || '"ubuntu-latest"') }}
+    # A pull request never waits for our two Linux machines: the web build and
+    # the Linux tests of a merge hold both for minutes.
+    runs-on: ${{ fromJSON(!inputs.hosted && github.event_name != 'pull_request' && vars.KARYA_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4

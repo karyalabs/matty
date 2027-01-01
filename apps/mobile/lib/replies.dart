@@ -35,10 +35,7 @@ class const RepliesScreen(
       rootId: rootId,
       date: MaterialLocalizations.of(context).formatShortDate(DateTime.now()),
     );
-    void open([Reply? reply]) => Navigator.push(
-      context,
-      MaterialPageRoute<void>(builder: (_) => ReplyScreen(reply, written: written)),
-    );
+    void open([Reply? reply]) => openScreen(context, ReplyScreen(reply, written: written));
     final pins = core.replyPins(channelId);
     final pinned = [for (final slot in pins) ...replies.where((reply) => reply.slot == slot)];
     final rest = [
@@ -73,12 +70,7 @@ class const RepliesScreen(
     }
 
     return Screen(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: const Text('Saved replies'),
-        bottom: const BarLine(),
-        actions: [BarButton('New', onPressed: open)],
-      ),
+      appBar: topBar('Saved replies', actions: [BarButton('New', onPressed: open)]),
       body: replies.isEmpty
           ? const EmptyNote('Keep what you write often, and add it to a message from here.')
           : ListView(
@@ -143,10 +135,8 @@ class _ReplyScreenState extends State<ReplyScreen> with ForAccount {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: _text,
     builder: (context, _) => Screen(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: Text(widget.reply == null ? 'New reply' : 'Edit reply'),
-        bottom: const BarLine(),
+      appBar: topBar(
+        widget.reply == null ? 'New reply' : 'Edit reply',
         actions: [BarButton('Save', onPressed: _text.text.trim().isEmpty ? null : _save)],
       ),
       body: ListView(

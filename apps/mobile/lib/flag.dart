@@ -77,11 +77,7 @@ class _FlagScreenState extends State<FlagScreen> with ForAccount {
     final text = TextTheme.of(context);
     final post = widget.post;
     return Screen(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: const Text('Quarantine for Review', overflow: .ellipsis),
-        bottom: const BarLine(),
-      ),
+      appBar: topBar('Quarantine for Review'),
       body: ListView(
         keyboardDismissBehavior: .onDrag,
         padding: pagePadding(context),
