@@ -101,6 +101,9 @@ pub enum ChangeSet {
         /// The newest reply in each, where cached. A newer one may only be
         /// on the server: compare with the thread's `last_reply_at`.
         newest: Arc<[Post]>,
+        /// The unread threads that `threads` leaves out, and the mentions in
+        /// each.
+        unlisted: Arc<[(String, usize)]>,
         /// The server follows more threads than `threads` lists;
         /// [`Command::LoadMoreThreads`](crate::Command::LoadMoreThreads)
         /// pages them in (#122).

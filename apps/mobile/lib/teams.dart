@@ -26,8 +26,8 @@ class const TeamBar({super.key}) extends StatefulWidget {
   State<TeamBar> createState() => _TeamBarState();
 }
 
-class _TeamBarState extends State<TeamBar> {
-  final _scroll = ScrollController();
+class _TeamBarState extends State<TeamBar> with Owns {
+  late final _scroll = owned(ScrollController());
   final _tabs = <String, GlobalKey>{};
 
   /// The open team, and how many there were when it was last brought in sight.
@@ -41,12 +41,6 @@ class _TeamBarState extends State<TeamBar> {
   void initState() {
     super.initState();
     _scroll.addListener(_look);
-  }
-
-  @override
-  void dispose() {
-    _scroll.dispose();
-    super.dispose();
   }
 
   void _look() {
@@ -403,24 +397,16 @@ class const NoTeams({super.key}) extends StatelessWidget {
 }
 
 /// Shows a team as soon as the user is in it.
-mixin _JoinsTeams<T extends StatefulWidget> on State<T> {
-  late final StreamSubscription<String> _joined;
-
+mixin _JoinsTeams<T extends StatefulWidget> on Owns<T> {
   @override
   void initState() {
     super.initState();
     final core = Core.read(context);
-    _joined = core.teamJoined.stream.listen((id) {
+    hear(core.teamJoined.stream, (id) {
       if (!mounted) return;
       core.showTeam(id);
       Navigator.popUntil(context, (route) => route.isFirst);
     });
-  }
-
-  @override
-  void dispose() {
-    _joined.cancel();
-    super.dispose();
   }
 }
 
@@ -430,7 +416,7 @@ class const JoinTeamScreen({super.key}) extends StatefulWidget {
   State<JoinTeamScreen> createState() => _JoinTeamScreenState();
 }
 
-class _JoinTeamScreenState extends State<JoinTeamScreen> with Waits, _JoinsTeams {
+class _JoinTeamScreenState extends State<JoinTeamScreen> with Owns, Waits, _JoinsTeams {
   String _filter = '';
 
   /// The team being joined.
@@ -529,16 +515,10 @@ class const JoinByLinkScreen({super.key, final String? link}) extends StatefulWi
   State<JoinByLinkScreen> createState() => _JoinByLinkScreenState();
 }
 
-class _JoinByLinkScreenState extends State<JoinByLinkScreen> with Waits, _JoinsTeams {
-  late final _link = TextEditingController(text: widget.link);
+class _JoinByLinkScreenState extends State<JoinByLinkScreen> with Owns, Waits, _JoinsTeams {
+  late final _link = field(widget.link);
   String? _problem;
   bool _joining = false;
-
-  @override
-  void dispose() {
-    _link.dispose();
-    super.dispose();
-  }
 
   void _join() {
     if (_joining && !failed || _link.text.trim().isEmpty) return;
@@ -582,16 +562,11 @@ class const CreateTeamScreen({super.key}) extends StatefulWidget {
   State<CreateTeamScreen> createState() => _CreateTeamScreenState();
 }
 
-class _CreateTeamScreenState extends State<CreateTeamScreen> with Waits, _JoinsTeams, ForAccount {
-  final _name = TextEditingController();
+class _CreateTeamScreenState extends State<CreateTeamScreen>
+    with Owns, Waits, _JoinsTeams, ForAccount {
+  late final _name = field();
   String? _problem;
   bool _creating = false;
-
-  @override
-  void dispose() {
-    _name.dispose();
-    super.dispose();
-  }
 
   void _create() {
     if (_creating && !failed) return;
@@ -638,11 +613,12 @@ class const TeamSettingsScreen(final TeamTab team, {super.key}) extends Stateful
   State<TeamSettingsScreen> createState() => _TeamSettingsScreenState();
 }
 
-class _TeamSettingsScreenState extends State<TeamSettingsScreen> with Waits, ForAccount, Saves {
+class _TeamSettingsScreenState extends State<TeamSettingsScreen>
+    with Owns, Waits, ForAccount, Saves {
   static final _longest = rust.longestTeamAbout();
-  final _name = TextEditingController();
-  final _about = TextEditingController();
-  final _domains = TextEditingController();
+  late final _name = field();
+  late final _about = field();
+  late final _domains = field();
 
   /// What the boxes were filled with.
   rust.TeamAbout? _shown;
@@ -659,14 +635,6 @@ class _TeamSettingsScreenState extends State<TeamSettingsScreen> with Waits, For
     if (before == null || _about.text == before.about) _about.text = latest.about;
     if (before == null || _domains.text == before.domains) _domains.text = latest.domains;
     _shown = latest;
-  }
-
-  @override
-  void dispose() {
-    _name.dispose();
-    _about.dispose();
-    _domains.dispose();
-    super.dispose();
   }
 
   String? get _nameProblem => rust.teamNameProblem(name: _name.text);
@@ -839,7 +807,7 @@ class const TeamPeopleScreen(final TeamTab team, {super.key}) extends StatefulWi
   State<TeamPeopleScreen> createState() => _TeamPeopleScreenState();
 }
 
-class _TeamPeopleScreenState extends State<TeamPeopleScreen> with Waits {
+class _TeamPeopleScreenState extends State<TeamPeopleScreen> with Owns, Waits {
   String _filter = '';
 
   Future<void> _remove(PersonRow person) async {
@@ -906,16 +874,15 @@ class const InviteScreen(final TeamTab team, {super.key}) extends StatefulWidget
   State<InviteScreen> createState() => _InviteScreenState();
 }
 
-class _InviteScreenState extends State<InviteScreen> with Waits {
+class _InviteScreenState extends State<InviteScreen> with Owns, Waits {
   final _chosen = <String>{};
-  late final StreamSubscription<CoreEvent_Invited> _invited;
   String _filter = '';
   bool _adding = false;
 
   @override
   void initState() {
     super.initState();
-    _invited = Core.read(context).invited.stream.listen((done) {
+    hear(Core.read(context).invited.stream, (done) {
       if (!mounted || !_adding) return;
       final added = done.sent == 1 ? '1 person added' : '${done.sent} people added';
       say(context, [if (done.sent > 0) added, ...done.refused].join('\n'));
@@ -924,12 +891,6 @@ class _InviteScreenState extends State<InviteScreen> with Waits {
         ..popUntil((route) => route == ModalRoute.of(context))
         ..pop();
     });
-  }
-
-  @override
-  void dispose() {
-    _invited.cancel();
-    super.dispose();
   }
 
   void _add() {
@@ -1012,19 +973,18 @@ class const InviteByEmailScreen(final TeamTab team, {super.key, final bool guest
   State<InviteByEmailScreen> createState() => _InviteByEmailScreenState();
 }
 
-class _InviteByEmailScreenState extends State<InviteByEmailScreen> with Waits, ForAccount {
-  final _addresses = TextEditingController();
-  final _message = TextEditingController();
+class _InviteByEmailScreenState extends State<InviteByEmailScreen> with Owns, Waits, ForAccount {
+  late final _addresses = field();
+  late final _message = field();
   var _channels = const <ChannelRow>[];
   String? _noChannel;
-  late final StreamSubscription<CoreEvent_Invited> _invited;
   String? _problem;
   bool _sending = false;
 
   @override
   void initState() {
     super.initState();
-    _invited = Core.read(context).invited.stream.listen((done) {
+    hear(Core.read(context).invited.stream, (done) {
       if (!mounted || !_sending) return;
       if (done.sent > 0) {
         say(context, done.sent == 1 ? 'Invite sent' : '${done.sent} invites sent');
@@ -1038,14 +998,6 @@ class _InviteByEmailScreenState extends State<InviteByEmailScreen> with Waits, F
         });
       }
     });
-  }
-
-  @override
-  void dispose() {
-    _invited.cancel();
-    _addresses.dispose();
-    _message.dispose();
-    super.dispose();
   }
 
   void _send() {

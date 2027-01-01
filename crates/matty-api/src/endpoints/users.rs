@@ -109,10 +109,22 @@ endpoints! {
     access_tokens(user_id: &str) -> Vec<AccessToken>
         = get("users/{user_id}/tokens?page=0&per_page=200");
 
-    /// `POST users/{user_id}/tokens`: a new personal access token. The
-    /// answer is the only time the server shows its secret.
-    create_access_token(user_id: &str, description: &str) -> AccessToken
-        = post("users/{user_id}/tokens", &json!({ "description": description }));
+    /// `POST users/{user_id}/tokens`: a new personal access token, which
+    /// expires at `expires_at` (0 for never; servers before 11.9 ignore it).
+    /// The answer is the only time the server shows its secret.
+    create_access_token(user_id: &str, description: &str, expires_at: i64) -> AccessToken
+        = post(
+            "users/{user_id}/tokens",
+            &json!({ "description": description, "expires_at": expires_at })
+        );
+
+    /// `POST users/tokens/rotate`: a new secret for a personal access
+    /// token, whose old one stops working (11.10).
+    rotate_access_token(token_id: &str, expires_at: i64) -> AccessToken
+        = post(
+            "users/tokens/rotate",
+            &json!({ "token_id": token_id, "expires_at": expires_at })
+        );
 
     /// `POST users/tokens/revoke`: deletes a personal access token.
     revoke_access_token(token_id: &str) -> ()
@@ -300,6 +312,9 @@ pub struct AccessToken {
     pub description: String,
     /// Off tokens stay listed but sign nothing in.
     pub is_active: bool,
+    /// When it stops working, in milliseconds; 0 for never, as on every
+    /// server before 11.9.
+    pub expires_at: i64,
 }
 
 impl std::fmt::Debug for AccessToken {

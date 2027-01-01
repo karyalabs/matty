@@ -1134,6 +1134,7 @@ fn lists_are_sent_when_they_change() {
         threads: Vec::new().into(),
         roots: Vec::new().into(),
         newest: Vec::new().into(),
+        unlisted: Vec::new().into(),
         more: true,
         failed,
         answered: true,

@@ -221,24 +221,8 @@ impl InteractiveDialogView {
             return false;
         };
         let shown = self.shown.insert(shown);
-        let dialog = &shown.request.dialog;
-        if dialog.refresh_on_return && !dialog.source_url.is_empty() && shown.waits.is_none() {
-            let mut submission = shown.carried.clone();
-            submission.extend(
-                (shown.fields.iter())
-                    .map(|field| (field.element.name.clone(), field.submitted(cx))),
-            );
-            let submit = DialogSubmit {
-                number: shown.number,
-                url: dialog.source_url.clone(),
-                callback_id: dialog.callback_id.clone(),
-                state: dialog.state.clone(),
-                submission,
-                cancelled: false,
-                refresh: true,
-            };
-            shown.waits = Some(Waits::Returned);
-            cx.emit(InteractiveDialogEvent::Submit(submit));
+        if shown.request.dialog.refresh_on_return {
+            shown.ask_again(Waits::Returned, None, cx);
         }
         self.focus_first = true;
         cx.notify();

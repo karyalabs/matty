@@ -107,14 +107,8 @@ class const ChannelWordsScreen(final ChannelRow channel, {super.key}) extends St
   State<ChannelWordsScreen> createState() => _ChannelWordsScreenState();
 }
 
-class _ChannelWordsScreenState extends State<ChannelWordsScreen> {
-  final _word = TextEditingController();
-
-  @override
-  void dispose() {
-    _word.dispose();
-    super.dispose();
-  }
+class _ChannelWordsScreenState extends State<ChannelWordsScreen> with Owns {
+  late final _word = field();
 
   @override
   Widget build(BuildContext context) {

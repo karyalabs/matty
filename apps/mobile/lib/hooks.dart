@@ -90,7 +90,7 @@ class const IntegrationsScreen(final String teamId, {super.key}) extends Statefu
   State<IntegrationsScreen> createState() => _IntegrationsScreenState();
 }
 
-class _IntegrationsScreenState extends State<IntegrationsScreen> with Waits {
+class _IntegrationsScreenState extends State<IntegrationsScreen> with Owns, Waits {
   @override
   Widget build(BuildContext context) {
     final all = Core.of(context).integrations;
