@@ -27,6 +27,7 @@ Fixed, Removed.
 
 ### Fixed
 
+- The cache size limit in **Settings > Advanced** holds for every server you are signed in to. A server you had not opened since Matty started kept everything it was sent.
 - On Linux, when Matty can't open its window, which usually means that the graphics driver is missing, it now says so and names the package to install. It ended without a word. Started without a desktop, as over `ssh`, it says that too and ends.
 - When the server has a problem, Matty says so where it used to look as if there was nothing: saved messages, recent mentions, pinned messages, a channel's files and its members, and the replies of a thread each say why they didn't load, with **Retry**. A file that didn't upload says why as well. Before, saved messages and mentions looked empty, and the files kept loading.
 - Web: Matty says that you're offline a few seconds after the connection to your server is lost, as the desktop app does. It could stay silent for half a minute, and asked the server for your channels again with every try to reconnect.
