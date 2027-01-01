@@ -269,7 +269,7 @@ class const LinkPreview(final Preview preview, {super.key}) extends StatelessWid
         : switch (Core.watch(context, #image, (core) => core.image(image))) {
             null => null,
             final bytes => Image(
-              image: inMessage(bytes),
+              image: inMessage(context, bytes),
               fit: .cover,
               excludeFromSemantics: true,
               errorBuilder: (_, _, _) => const SizedBox.shrink(),

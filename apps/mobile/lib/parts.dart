@@ -62,7 +62,7 @@ class const Avatar({
             null => without,
             _ when webhook == null => Image.memory(picture, fit: .cover, gaplessPlayback: true),
             _ => Image(
-              image: inMessage(picture),
+              image: inMessage(context, picture),
               fit: .cover,
               gaplessPlayback: true,
               errorBuilder: (_, _, _) => without,

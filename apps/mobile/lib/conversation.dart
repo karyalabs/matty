@@ -142,7 +142,8 @@ Future<void> openConversation(
         return;
       }
     }
-    // The pictures on its first screen, so none of them blinks.
+    // The pictures on its first screen, so none of them blinks, with the
+    // room each gets.
     final all = posts() ?? const <PostRow>[];
     final unread = isThread || showing.isNotEmpty || _opensAtNewest(core)
         ? -1
@@ -154,30 +155,30 @@ Future<void> openConversation(
                 : (at < 0 ? all : all.take(at + 8)).toList().reversed)
             .take(16)
             .toList();
-    final files = [
-      for (final post in first) ...[
-        ...post.images,
-        ...writtenImages(post.blocks),
-        ?switch (post.preview) {
-          Preview_Page(:final image) => image,
-          Preview_Picture(:final image) => image,
-          _ => null,
+    final files = <ImageTile, Size?>{
+      for (final post in first) ...{
+        for (final image in post.images) image: post.images.length == 1 ? onlyOne : amongOthers,
+        for (final image in writtenImages(post.blocks)) image: onlyOne,
+        ...switch (post.preview) {
+          Preview_Page(:final image?) => {image: null},
+          Preview_Picture(:final image) => {image: onlyOne},
+          _ => const {},
         },
-      ],
-    ];
+      },
+    };
     final icons = [
       for (final post in first)
         if (post.webhook case final webhook? when webhook.icon != null) webhook,
     ];
     // Asks for all of them, not only up to the first that is not here.
     icons.forEach(core.icon);
-    files.forEach(core.image);
+    files.keys.forEach(core.image);
     bool loaded() =>
         first.every((post) => post.webhook != null || core.avatars.containsKey(post.userId)) &&
         icons.every(
           (webhook) => core.icon(webhook) != null || core.noImage.contains(webhook.icon),
         ) &&
-        files.every((file) => core.image(file) != null || core.noImage.contains(file.fileId));
+        files.keys.every((file) => core.image(file) != null || core.noImage.contains(file.fileId));
     await core.until(loaded, const Duration(milliseconds: 100));
     if (context.mounted) {
       await Future.wait([
@@ -185,9 +186,9 @@ Future<void> openConversation(
           for (final bytes in {for (final post in first) core.avatars[post.userId]})
             if (bytes != null) MemoryImage(bytes),
           for (final webhook in icons)
-            if (core.icon(webhook) case final bytes?) inMessage(bytes),
-          for (final file in files)
-            if (core.image(file) case final bytes?) inMessage(bytes),
+            if (core.icon(webhook) case final bytes?) inMessage(context, bytes),
+          for (final MapEntry(key: file, value: room) in files.entries)
+            if (core.image(file) case final bytes?) inMessage(context, bytes, file, room),
         ])
           precacheImage(picture, context, onError: (_, _) {}),
       ]).timeout(const Duration(milliseconds: 100), onTimeout: () => const []);
