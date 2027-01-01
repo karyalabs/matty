@@ -1071,6 +1071,9 @@ pub(crate) struct Engine {
     read_asks: events::ReadAsks,
     /// Thumbnails on their way from the server.
     fetching: BTreeSet<String>,
+    /// Avatars asked of the server before it was known when their user last
+    /// changed them, by user id.
+    undated_avatars: HashMap<String, UndatedAvatar>,
     /// The pictures of pages of posts, which take turns.
     images: ImageQueue,
     /// Muted channels whose unread posts were fetched to explain their
@@ -1150,6 +1153,7 @@ impl Engine {
             touched_media: Vec::new(),
             read_asks: events::ReadAsks::default(),
             fetching: BTreeSet::new(),
+            undated_avatars: HashMap::new(),
             images: ImageQueue::default(),
             muted_tried: HashSet::new(),
             muted_posts: HashMap::new(),
@@ -3539,6 +3543,9 @@ impl Engine {
             dirty.direct.push(empty(id));
             return;
         };
+        if picture == Picture::Avatar && self.is_undated_avatar(&id, version, dirty) {
+            return;
+        }
         if !self.fetching.insert(key) {
             return;
         }
@@ -3560,6 +3567,51 @@ impl Engine {
                 image,
             });
         });
+    }
+
+    /// Whether `id`'s avatar at `version` is the one fetched, or still on
+    /// its way, from before the version was known: someone's messages can
+    /// come before their profile. It is then answered as that version.
+    fn is_undated_avatar(&mut self, id: &str, version: i64, dirty: &mut Dirty) -> bool {
+        /// More than the server's clock may be ahead of this one.
+        const MARGIN_MS: u64 = 60 * 60 * 1000;
+        let now = posts::now_ms();
+        if version == 0 {
+            self.undated_avatars
+                .entry(id.to_owned())
+                .or_insert(UndatedAvatar {
+                    asked_at: now,
+                    version: None,
+                });
+            return false;
+        }
+        let Some(undated) = self.undated_avatars.get_mut(id) else {
+            return false;
+        };
+        // Negative for a picture that was removed.
+        if version.unsigned_abs() + MARGIN_MS > undated.asked_at.unsigned_abs() {
+            return false;
+        }
+        let key = Picture::Avatar.key(id, 0);
+        if self.fetching.contains(&key) {
+            undated.version = Some(version);
+            return true;
+        }
+        let Some(cached) = self.cached_media(&key) else {
+            return false;
+        };
+        self.keep_media(
+            &Picture::Avatar.key(id, version),
+            &cached.bytes,
+            &cached.content_type,
+        );
+        dirty.direct.push(ChangeSet::Picture {
+            picture: Picture::Avatar,
+            id: id.to_owned(),
+            version,
+            image: Some((cached.bytes.into(), cached.content_type)),
+        });
+        true
     }
 
     /// The version of `id`'s picture the store knows, or 0.
@@ -4871,8 +4923,17 @@ impl Engine {
                 version,
                 image,
             } => {
-                let key = picture.key(&id, version);
+                let mut key = picture.key(&id, version);
                 self.fetching.remove(&key);
+                let mut version = version;
+                if picture == Picture::Avatar
+                    && version == 0
+                    && let Some(undated) = self.undated_avatars.get_mut(&id)
+                    && let Some(known) = undated.version.take()
+                {
+                    version = known;
+                    key = picture.key(&id, version);
+                }
                 if let Some((bytes, content_type)) = &image {
                     self.keep_media(&key, bytes, content_type);
                 }
@@ -7420,6 +7481,14 @@ struct History {
     /// snapshot's last up to this creation time, or to the newest post
     /// (`Some(None)`).
     stored_newer: Option<Option<i64>>,
+}
+
+/// An avatar fetched without knowing its version.
+struct UndatedAvatar {
+    /// When, in milliseconds since 1970.
+    asked_at: i64,
+    /// The version learned while it is on its way.
+    version: Option<i64>,
 }
 
 /// A file on its way to the server.
