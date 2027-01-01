@@ -59,6 +59,8 @@ pub struct SignInMethods {
     pub password: bool,
     /// LDAP/AD, which shares the password form and changes its wording.
     pub ldap: bool,
+    /// What the admin calls the name people sign in to LDAP with.
+    pub ldap_login_name: Option<SharedString>,
     pub sso: Vec<SsoProvider>,
     /// The names the server gives its sign-in buttons, where an admin
     /// renamed them (`SamlLoginButtonText` and the like).
@@ -121,7 +123,9 @@ impl SignInMethods {
     /// The login field's label for the method in use.
     pub fn login_label(&self, picked_ldap: bool) -> SharedString {
         if self.ldap_only(picked_ldap) {
-            t!("login-ldap-username")
+            self.ldap_login_name
+                .clone()
+                .unwrap_or_else(|| t!("login-ldap-username"))
         } else {
             t!("login-email-or-username")
         }
@@ -1545,6 +1549,12 @@ mod tests {
         assert_eq!(methods(false, true).login_label(false), "AD/LDAP username");
         assert_eq!(methods(true, true).login_label(false), "Email or username");
         assert_eq!(methods(true, true).login_label(true), "AD/LDAP username");
+        let named = SignInMethods {
+            ldap_login_name: Some("Employee number".into()),
+            ..methods(true, true)
+        };
+        assert_eq!(named.login_label(true), "Employee number");
+        assert_eq!(named.login_label(false), "Email or username");
     }
 
     #[test]

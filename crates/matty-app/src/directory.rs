@@ -1293,6 +1293,11 @@ pub struct CreateChannelView {
 impl EventEmitter<DirectoryEvent> for CreateChannelView {}
 
 impl CreateChannelView {
+    #[cfg(test)]
+    pub(crate) fn typed_name(&self, cx: &App) -> SharedString {
+        self.name.read(cx).value()
+    }
+
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let name = field_hinting(t!("create-channel-name-placeholder"), window, cx);
         let purpose = field_hinting(t!("create-channel-purpose-placeholder"), window, cx);

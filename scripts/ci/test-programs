@@ -3,8 +3,10 @@
 
 Cargo starts a workspace's test programs one after another, and most of them
 spend their time waiting on timers and small servers, with the processor idle.
-This builds the same programs with the same arguments and starts them all, the
-slowest first. It is for CI; on your own machine use `cargo test`.
+This builds the same programs with the same arguments and starts those all at
+once. The ones that keep the processor busy follow together, since a test that
+waits for an answer can miss it on a busy machine. It is for CI; on your own
+machine use `cargo test`.
 
     scripts/ci/test-programs --workspace --locked
 
@@ -22,8 +24,8 @@ import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-# The ones that take longest, so that none of them is left for the end.
-SLOWEST = ["matty-app", "matty-sync", "matty-store", "matty-mobile", "matty-api"]
+# The packages whose tests draw windows, which takes all the processor there is.
+BUSY = {"matty-app"}
 # Seconds for each program, so that one that hangs still shows what it said.
 LIMIT = int(os.environ.get("MATTY_TEST_LIMIT", "900"))
 STARTED = re.compile(r"^running (\d+) tests?$", re.M)
@@ -86,15 +88,17 @@ def count(output):
 def main():
     arguments = sys.argv[1:]
     programs = build(arguments)
-    order = {package: place for place, package in enumerate(SLOWEST)}
-    programs.sort(key=lambda program: (order.get(program[0], len(SLOWEST)), program[1]))
-    jobs = [(f"{package} {target}", [file], folder) for package, target, folder, file in programs]
+    waiting, busy = [], []
+    for package, target, folder, file in programs:
+        jobs = busy if package in BUSY else waiting
+        jobs.append((f"{package} {target}", [file], folder))
     documents = "doc tests"
-    jobs.append((documents, ["cargo", "test", "--doc", *arguments], None))
+    busy.append((documents, ["cargo", "test", "--doc", *arguments], None))
 
     started = time.monotonic()
     failures, passed, ignored = [], 0, 0
-    with ThreadPoolExecutor(len(jobs)) as pool:
+    for jobs in filter(None, (waiting, busy)):
+        pool = ThreadPoolExecutor(len(jobs))
         for job in as_completed([pool.submit(run, *job) for job in jobs]):
             name, code, output, seconds = job.result()
             why, counts = None, count(output)

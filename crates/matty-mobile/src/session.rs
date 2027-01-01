@@ -941,6 +941,17 @@ impl Session {
         self.send(Command::MarkUnread { post_id });
     }
 
+    pub fn mark_channel_unread(&self, channel_id: String) {
+        // It stays unread while it is open beside the list.
+        let mut state = lock(&self.state);
+        state.read_to.insert(channel_id.clone(), ALL_READ);
+        drop(state);
+        self.send(Command::MarkChannelUnread {
+            channel_id,
+            after_ms: 0,
+        });
+    }
+
     pub fn set_presence(&self, presence: Presence, busy_until: Option<i64>) {
         let request = Request::SetStatus {
             status: match presence {
@@ -2750,6 +2761,7 @@ impl State {
                     }
                     self.max_file_size = server.max_file_size;
                     self.synced_profile = server.synced_profile;
+                    matty_markdown::set_text_rules(matty_model::text_rules::of(&server));
                     self.tags_guests = !server.hide_guest_tags;
                     self.team_rules.know_server(&server);
                     self.groups.can_create = server.custom_groups;
@@ -4181,7 +4193,7 @@ impl State {
 
     fn locks(&self, me: Option<&User>) -> ProfileLocks {
         let service = me.map_or("", |me| me.auth_service.as_str());
-        let locks = self.synced_profile.locks(service);
+        let locks = self.synced_profile.locks(me.unwrap_or(&User::default()));
         ProfileLocks {
             name: locks.name,
             nickname: locks.nickname,

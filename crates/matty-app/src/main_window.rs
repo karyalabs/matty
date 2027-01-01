@@ -516,6 +516,8 @@ pub struct MainWindow {
     settings_host: settings_view::SettingsHost,
     /// Something covered the transcripts last frame (#2164).
     was_covered: bool,
+    /// A dialog was open in the last frame.
+    dialog_shown: bool,
     /// This window, for what Settings' pages do in it.
     window_handle: gpui_kit::AnyWindowHandle,
     /// The cache limit last sent to sync.
@@ -1567,6 +1569,7 @@ impl MainWindow {
             dialogs: None,
             settings_host: Default::default(),
             was_covered: false,
+            dialog_shown: false,
             window_handle: window.window_handle(),
             cache_limit_sent: None,
             keywords,
@@ -4211,6 +4214,12 @@ impl MainWindow {
             cx.set_global(about);
             self.account.update(cx, |view, cx| view.refresh_items(cx));
         }
+        if let Some(rules) = update.text_rules.take()
+            && *matty_markdown::text_rules() != rules
+        {
+            matty_markdown::set_text_rules(rules);
+            cx.refresh_windows();
+        }
         if let Some(links) = update.help_links.take() {
             cx.set_global(crate::account::ServerHelp(links));
             self.account.update(cx, |view, cx| view.refresh_items(cx));
@@ -6249,7 +6258,7 @@ impl MainWindow {
 
     fn show_mentions(&mut self, cx: &mut Context<Self>) {
         let posts = in_preview(preview::mentions);
-        self.show_listing(RightPaneContent::Mentions(posts), cx);
+        self.show_listing(RightPaneContent::Mentions { posts, more: None }, cx);
         self.ask_listing(|live| live.show_mentions(), cx);
     }
 
@@ -10187,6 +10196,17 @@ impl Render for MainWindow {
         let covered = self.transcript_covered(cx);
         if std::mem::replace(&mut self.was_covered, covered) && !covered {
             self.view_later(window, cx);
+        }
+        // A shortcut pressed in the palette or the quick switcher may open a
+        // dialog. Both are drawn over dialogs, so they give way to it.
+        let dialog = self.dialog_open(cx);
+        if !std::mem::replace(&mut self.dialog_shown, dialog) && dialog {
+            // Before they are drawn below: focus goes back first, and the
+            // dialog takes it from there.
+            self.palette
+                .update(cx, |palette, cx| palette.give_way(window, cx));
+            self.switcher
+                .update(cx, |switcher, cx| switcher.give_way(window, cx));
         }
         self.file_preview
             .update(cx, |preview, cx| preview.open_pending(window, cx));

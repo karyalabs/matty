@@ -1,0 +1,16 @@
+{
+  "_source": "hand-written from server/channels/app/post.go (Enterprise Advanced)",
+  "event": "post_burned",
+  "data": {
+    "post_id": "kxnbykb5ztgbjgidng6uzkcmgr"
+  },
+  "broadcast": {
+    "channel_id": "9n3ug7ba9tyojpnw5stfwuugko",
+    "connection_id": "",
+    "omit_connection_id": "",
+    "omit_users": null,
+    "team_id": "",
+    "user_id": "wexedtbgnj8fuycd6yhddno8ky"
+  },
+  "seq": 5
+}

@@ -128,3 +128,8 @@ pub fn move_channel(section_id: String, channel_id: String, up: bool) {
 pub fn mark_read(channel_ids: Vec<String>) {
     with_session(|session| session.mark_read(&channel_ids));
 }
+
+/// Marks a channel unread from its newest message on.
+pub fn mark_channel_unread(channel_id: String) {
+    with_session(|session| session.mark_channel_unread(channel_id));
+}

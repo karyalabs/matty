@@ -185,6 +185,7 @@ pub fn scheduled_rows() -> Vec<crate::scheduled::Row> {
 pub fn login() -> Option<LoginModel> {
     let value = value()?;
     let methods = SignInMethods {
+        ldap_login_name: None,
         sso_names: Vec::new(),
         brand: None,
         title: None,

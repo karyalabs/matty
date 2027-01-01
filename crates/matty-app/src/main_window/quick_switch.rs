@@ -16,6 +16,10 @@ const CLOSED_KEPT: usize = 8;
 impl MainWindow {
     /// Cmd/Ctrl+K: the switcher, with what it lists beyond the shown team.
     pub(super) fn open_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The welcome says to press this key. Left open, it would lie over the
+        // channel picked here.
+        let welcome = self.welcome.read(cx).handle.clone();
+        welcome.close(window, cx);
         let elsewhere = self.elsewhere(cx);
         self.switcher.update(cx, |switcher, cx| {
             switcher.set_elsewhere(elsewhere, cx);
@@ -288,6 +292,9 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) {
         match event {
+            SwitcherEvent::Prepare(id) => self.send(matty_sync::Command::Prefetch {
+                channel_id: id.to_string(),
+            }),
             // Another team's channel shows its team first (`show_channel`);
             // with split view it opens in the focused pane. Either way the
             // caret lands in its composer, as in the official clients: left

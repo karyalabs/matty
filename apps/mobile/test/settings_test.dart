@@ -410,8 +410,11 @@ void main() {
       ..prefer(display, 'use_military_time', 'false')
       ..prefer(display, 'name_format', 'nickname_full_name')
       ..prefer(display, 'render_emoticons_as_emoji', 'true');
-    await waitFor(tester, () => shows('4:10 PM') && shows('Bumble'));
-    expect(find.textContaining('That works 🙂', findRichText: true), findsOneWidget);
+    final smiles = find.textContaining('That works 🙂', findRichText: true);
+    await waitFor(
+      tester,
+      () => shows('4:10 PM') && shows('Bumble') && smiles.evaluate().length == 1,
+    );
     await tester.pageBack();
     await tester.pumpAndSettle();
 

@@ -1,0 +1,16 @@
+{
+  "_source": "hand-written from server/channels/app/post.go (Enterprise Advanced)",
+  "event": "post_revealed",
+  "data": {
+    "post": "{\"id\": \"kxnbykb5ztgbjgidng6uzkcmgr\", \"channel_id\": \"9n3ug7ba9tyojpnw5stfwuugko\", \"user_id\": \"rm9qb436airnmmjzxy7soiff9c\", \"create_at\": 1, \"update_at\": 1, \"type\": \"burn_on_read\", \"message\": \"The door code is 4711\", \"metadata\": {\"expire_at\": 1798769999000}}"
+  },
+  "broadcast": {
+    "channel_id": "",
+    "connection_id": "",
+    "omit_connection_id": "",
+    "omit_users": null,
+    "team_id": "",
+    "user_id": "wexedtbgnj8fuycd6yhddno8ky"
+  },
+  "seq": 4
+}

@@ -575,3 +575,34 @@ fn a_new_conversation_does_not_change_the_team(cx: &mut TestAppContext) {
     });
     assert_eq!(team.as_deref(), Some("t1"));
 }
+
+/// The channel that Enter would open is asked for while it is highlighted,
+/// once the highlight rests, and nothing is when the switcher closes first.
+#[gpui_kit::test]
+fn the_highlighted_channel_is_asked_for_ahead(cx: &mut TestAppContext) {
+    let (view, cx) = launch(&[("dm-ada", "Ada Lund")], cx);
+    let ahead = |cx: &mut VisualTestContext| -> Vec<String> {
+        let commands = sent(&view, cx).into_iter();
+        commands
+            .filter_map(|command| match command {
+                Command::Prefetch { channel_id } => Some(channel_id),
+                _ => None,
+            })
+            .collect()
+    };
+    cx.simulate_keystrokes("secondary-k");
+    types("zepp", cx);
+    cx.simulate_keystrokes("escape");
+    pause(cx);
+    assert!(!ahead(cx).contains(&"zeppelin".to_owned()), "closed first");
+    cx.simulate_keystrokes("secondary-k");
+    types("zepp", cx);
+    pause(cx);
+    let asked = ahead(cx);
+    assert_eq!(asked.iter().filter(|id| *id == "zeppelin").count(), 1);
+    assert_eq!(
+        selected(&view, cx),
+        Some("town".into()),
+        "nothing opens by itself"
+    );
+}
