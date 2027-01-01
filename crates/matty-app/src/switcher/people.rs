@@ -136,7 +136,8 @@ pub(super) fn insert(
     let at = match on.filter(|on| *on >= at) {
         Some(on) => {
             // Not under a heading further up.
-            for item in &mut found {
+            let again = Some(t!("switcher-group-matches"));
+            for item in found.iter_mut().filter(|item| item.group == again) {
                 item.group = Some(group());
             }
             let kept = &items[on].group;

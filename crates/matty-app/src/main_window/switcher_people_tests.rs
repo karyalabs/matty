@@ -209,6 +209,68 @@ fn someone_new_is_found_and_messaged(cx: &mut TestAppContext) {
     assert!(in_composer(cx));
 }
 
+/// A public channel the user is not in: typing finds it, Enter joins it, and
+/// the caret is in its box once it is there.
+#[gpui_kit::test]
+fn a_channel_not_joined_is_found_and_joined(cx: &mut TestAppContext) {
+    let (view, cx) = launch(&[], cx);
+    let asked = |cx: &mut VisualTestContext| {
+        let browses = |command: &Command| matches!(command, Command::Browse { .. });
+        sent(&view, cx).into_iter().filter(browses).count()
+    };
+    cx.simulate_keystrokes("secondary-k");
+    types("zep", cx);
+    assert_eq!(asked(cx), 0, "still typing");
+    pause(cx);
+    assert_eq!(asked(cx), 1);
+    let public = |id: &str, name: &str, delete_at: i64| matty_api::models::Channel {
+        id: id.into(),
+        kind: "O".into(),
+        name: name.to_lowercase().replace(' ', "-"),
+        display_name: name.into(),
+        delete_at,
+        ..Default::default()
+    };
+    let directory = ChangeSet::Directory {
+        team_id: "t1".into(),
+        channels: Arc::from(vec![
+            public("zeppelin", "zeppelin", 0),
+            public("zephyr", "Zephyr Team", 0),
+            public("old", "Zep Old", 1),
+            public("random", "Random", 0),
+        ]),
+        members: Arc::default(),
+    };
+    comes(&view, &directory, cx);
+    comes(&view, &found("zep", &[]), cx);
+    let listed = rows(cx);
+    assert_eq!(listed[..2], ["zeppelin", "Zephyr Team"], "{listed:?}");
+    assert!(!listed.contains(&"Zep Old".to_owned()));
+    assert_eq!(highlighted(&view, cx).as_deref(), Some("zeppelin"));
+
+    // The only match: nobody else is waited for, nor a channel of that name
+    // offered to make.
+    types("hyr team", cx);
+    assert_eq!(rows(cx)[0], "Zephyr Team");
+    assert!(!rows(cx).iter().any(|row| row.starts_with("Create")));
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let joined = sent(&view, cx).into_iter().any(|command| {
+        matches!(command, Command::Request(Request::JoinChannel { channel_id }) if channel_id == "zephyr")
+    });
+    assert!(joined);
+    let ready = ChangeSet::ChannelReady {
+        channel_id: "zephyr".into(),
+        people: Vec::new(),
+    };
+    comes(&view, &ready, cx);
+    let rows = vec![channel("town", "O", 0, 0), channel("zephyr", "O", 0, 0)];
+    comes(&view, &change::sidebar("t1", [section("c1", rows)]), cx);
+    assert_eq!(selected(&view, cx).as_deref(), Some("zephyr"));
+    assert!(in_composer(cx));
+    assert_eq!(asked(cx), 1, "once a team");
+}
+
 /// Someone the user talks to is listed once, by their conversation and
 /// before anyone new, whichever name found them.
 #[gpui_kit::test]
