@@ -1119,3 +1119,83 @@ fn unsent_messages_stay_in_their_channel_when_an_index_of_posts_is_damaged() {
     assert_eq!(rebuilt.unwrap().sends, 60);
     assert_eq!(count(store.conn(), "posts"), 60);
 }
+
+/// Every kind of damage inside the search index costs the index and nothing
+/// else, also where a check blames the posts for it.
+#[test]
+fn damage_in_the_search_index_alone_keeps_the_posts() {
+    let dir = tempfile::tempdir().unwrap();
+    let whole = dir.path().join("whole.sqlite");
+    large(&whole);
+    let store = Store::open(&whole).unwrap();
+    search_index::build(store.conn()).unwrap();
+    drop(store);
+    let bytes = std::fs::read(&whole).unwrap();
+    let data = root_page(&whole, "posts_search_data");
+    for part in [
+        "posts_search_mixed",
+        "posts_search_idx",
+        "posts_search_docsize",
+    ] {
+        let page = root_page(&whole, part);
+        for kind in 0..3 {
+            let mut odd = bytes.clone();
+            match kind {
+                0 => odd[page * 4096..(page + 1) * 4096].fill(0xA5),
+                1 => odd[page * 4096..(page + 1) * 4096].fill(0),
+                // One that shares the pages of another part of it.
+                _ => odd.copy_within(data * 4096..(data + 1) * 4096, page * 4096),
+            }
+            let path = dir.path().join(format!("{part}{kind}.sqlite"));
+            std::fs::write(&path, odd).unwrap();
+            suspect(&path);
+            let (store, rebuilt) = Store::open_or_rebuild(&path).unwrap();
+            assert_eq!(rebuilt, None, "{part} {kind}");
+            assert_eq!(count(store.conn(), "posts"), 300);
+            search_index::build(store.conn()).unwrap();
+        }
+    }
+}
+
+/// The list of tables can be read and still be damaged. To write to it then,
+/// as to take the search index off, could cost everything.
+#[test]
+fn a_flipped_bit_in_the_list_of_tables_costs_nothing_typed() {
+    let dir = tempfile::tempdir().unwrap();
+    let whole = dir.path().join("whole.sqlite");
+    large(&whole);
+    let store = Store::open(&whole).unwrap();
+    search_index::build(store.conn()).unwrap();
+    drop(store);
+    let bytes = std::fs::read(&whole).unwrap();
+    let pages: Vec<usize> = (1..bytes.len() / 4096)
+        .filter(|page| {
+            let page = &bytes[page * 4096..(page + 1) * 4096];
+            page[0] == 0x0D && holds(page, b"CREATE ")
+        })
+        .collect();
+    assert!(!pages.is_empty());
+    let mut readable = 0;
+    for page in pages {
+        // What the page says of itself: where its free room and its rows are.
+        for bit in 8..64 {
+            let mut odd = bytes.clone();
+            odd[page * 4096 + bit / 8] ^= 1 << (bit % 8);
+            let path = dir.path().join("account.sqlite");
+            std::fs::write(&path, odd).unwrap();
+            let left = || {
+                [("outbox", "pending_post_id"), ("drafts", "channel_id")]
+                    .map(|(table, key)| by_number(&path, table, key).len())
+            };
+            let before = left();
+            suspect(&path);
+            for _ in 0..2 {
+                let _ = Store::open_or_rebuild(&path);
+            }
+            assert!(left() >= before, "page {page}, bit {bit}");
+            readable += usize::from(before == [60, 60]);
+            matty_store::forget(&path, None).unwrap();
+        }
+    }
+    assert!(readable > 10, "{readable}");
+}

@@ -370,7 +370,7 @@ fn probe(conn: &Connection) -> Result<()> {
 }
 
 /// Reads every page of every table and index, which takes seconds for a large
-/// cache, and says what is wrong with the first that is damaged. The search
+/// cache, and says what is wrong with one that is damaged. The search
 /// index does not count, as in [`probe`]: it is taken off when nothing else is
 /// wrong, and the engine builds it again.
 fn read_whole(conn: &Connection) -> Result<Option<String>> {
@@ -390,39 +390,27 @@ fn read_whole(conn: &Connection) -> Result<Option<String>> {
                 .collect()),
         }
     };
-    let mut wrong = check("100000")?;
-    // Lost room, which harms nothing.
-    wrong.retain(|said| !said.ends_with(": never used"));
-    if wrong.is_empty() {
+    // Pages that belong to nothing are lost room, which harms nothing.
+    let harmful = |line: &String| !line.ends_with(": never used");
+    let wrong = check("100000")?;
+    if !wrong.iter().any(harmful) {
         return Ok(None);
     }
-    // Neither shows when a table is checked by itself: the list of free pages,
-    // and a page that two hold, of which one would give it away.
-    let shared = |said: &String| {
-        let said = said.to_ascii_lowercase();
-        said.contains("freelist") || said.contains("2nd reference")
-    };
-    if let Some(at) = wrong.iter().position(shared) {
-        return Ok(Some(wrong.swap_remove(at)));
-    }
-    let tables: Vec<String> = conn
-        .prepare(
-            "SELECT name FROM sqlite_schema
-             WHERE type = 'table' AND rootpage > 0
-                 AND name NOT LIKE 'posts~_search%' ESCAPE '~'",
-        )?
-        .query_map([], |row| row.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    for table in tables {
-        let name = table.replace('"', "\"\"");
-        if let Some(wrong) = check(&format!("\"{name}\""))?.into_iter().next() {
-            return Ok(Some(format!("{table}: {wrong}")));
-        }
+    // To take the index off is to write, which must not go by a damaged list of
+    // free pages or of tables: what can be read now could not be then.
+    let of_free_pages = |line: &String| line.to_ascii_lowercase().contains("freelist");
+    let of_tables = check("sqlite_schema")?;
+    let basic = wrong.into_iter().find(of_free_pages);
+    if let Some(wrong) = basic.or_else(|| of_tables.into_iter().next()) {
+        return Ok(Some(wrong));
     }
     // Not dropped: that frees its pages, and there is no telling now that they
     // are all its own.
-    crate::search_index::forget(conn)?;
-    Ok(None)
+    match crate::search_index::forget(conn) {
+        Err(error) if error.is_damaged() => return Ok(Some(error.to_string())),
+        forgotten => forgotten?,
+    }
+    Ok(check("100000")?.into_iter().find(harmful))
 }
 
 /// Whether no connection, here or in another process, has the database at
@@ -704,8 +692,14 @@ const ROWS_TRIED: i64 = 5_000;
 /// of reading is trusted to have found all: the table is read through from its
 /// first row and from its last, and then asked for each row by number.
 fn rescue(conn: &Connection, table: &str, key: &[&str], filter: &str) -> Result<usize> {
-    let names = columns(conn, table, "main")?;
-    if names.is_empty() || names != columns(conn, table, "damaged")? {
+    // A database from an older Matty, damaged before it could be migrated, may
+    // lack some columns. The new one has defaults for those.
+    let theirs = columns(conn, table, "damaged")?;
+    let (names, kinds): (Vec<_>, Vec<_>) = columns(conn, table, "main")?
+        .into_iter()
+        .filter(|(name, _)| theirs.iter().any(|(their, _)| their == name))
+        .unzip();
+    if !key.iter().all(|key| names.iter().any(|name| name == key)) {
         return Ok(0);
     }
     let key: Vec<usize> = names
@@ -728,6 +722,15 @@ fn rescue(conn: &Connection, table: &str, key: &[&str], filter: &str) -> Result<
                 })
             })
             .collect::<rusqlite::Result<Vec<_>>>()?;
+        // From another table's page in the place of one of this.
+        let foreign = row.iter().zip(&kinds).any(|(value, kind)| match value {
+            Value::Integer(_) | Value::Real(_) | Value::Blob(_) => kind == "TEXT",
+            Value::Text(_) => kind == "INTEGER",
+            Value::Null => false,
+        });
+        if foreign {
+            return Ok(());
+        }
         if seen.insert(
             key.iter()
                 .map(|at| format!("{:?}", row[*at]))
@@ -797,11 +800,12 @@ fn rescue(conn: &Connection, table: &str, key: &[&str], filter: &str) -> Result<
     Ok(copied.sum())
 }
 
-/// The names of the columns of `table` in the database attached as `schema`.
-fn columns(conn: &Connection, table: &str, schema: &str) -> Result<Vec<String>> {
+/// The names and types of the columns of `table` in the database attached as
+/// `schema`.
+fn columns(conn: &Connection, table: &str, schema: &str) -> Result<Vec<(String, String)>> {
     Ok(conn
-        .prepare("SELECT name FROM pragma_table_info(?1, ?2)")?
-        .query_map([table, schema], |row| row.get(0))?
+        .prepare("SELECT name, type FROM pragma_table_info(?1, ?2)")?
+        .query_map([table, schema], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?)
 }
 
