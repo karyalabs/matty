@@ -64,7 +64,7 @@ What the change touches decides what else to run:
 ```
 matty-app ──▶ matty-sync ──▶ matty-store ──▶ SQLite
    │              └────────▶ matty-api ───▶ Mattermost REST and WebSocket
-   ├──▶ matty-markdown, matty-notify, matty-spell, matty-update
+   ├──▶ matty-markdown, matty-notify, matty-shrink, matty-spell, matty-update
    └──▶ gpuicn ──▶ gpui-kit ──▶ gpui (patched, in vendor/)
 matty (the binary) and matty-web (the browser) start matty-app
 apps/mobile (Flutter) ──▶ matty-mobile ──▶ matty-sync and the rest, no GPUI

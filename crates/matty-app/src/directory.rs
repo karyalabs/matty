@@ -1306,6 +1306,11 @@ pub struct CreateChannelView {
 impl EventEmitter<DirectoryEvent> for CreateChannelView {}
 
 impl CreateChannelView {
+    #[cfg(test)]
+    pub(crate) fn typed_name(&self, cx: &App) -> SharedString {
+        self.name.read(cx).value()
+    }
+
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let name = cx.new(|cx| {
             InputState::new(window, cx).placeholder(t!("create-channel-name-placeholder"))

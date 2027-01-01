@@ -1463,7 +1463,9 @@ pub(crate) trait WindowHost: Sized + 'static {
             }
             RightPaneEvent::RetryThread(root) => self.with_live(|live| live.retry_thread(root)),
             RightPaneEvent::SearchMore => {
-                if let Some(model) = self.live_mut().and_then(Live::search_more) {
+                if let Some(mentions) = self.live_mut().and_then(Live::more_mentions) {
+                    pane.update(cx, |pane, cx| pane.set_content(Some(mentions), cx));
+                } else if let Some(model) = self.live_mut().and_then(Live::search_more) {
                     pane.update(cx, |pane, cx| pane.set_search(model, window, cx));
                 }
             }

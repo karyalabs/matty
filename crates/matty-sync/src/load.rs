@@ -123,6 +123,14 @@ pub(crate) enum Loaded {
         /// [`crate::catch_up::CatchUps::gap`] when it was asked.
         gap: u64,
     },
+    /// An open channel's page that was asked for as the cached user
+    /// `asked_by`, before the account had loaded.
+    EarlyPosts {
+        channel_id: String,
+        posts: PostList,
+        asked_by: String,
+        collapsed_threads: bool,
+    },
     /// A page of an opened thread from the server: its newest replies
     /// with the root, or with `older` the page before the oldest reply
     /// loaded; `None` when it failed.
@@ -1089,10 +1097,52 @@ pub(crate) async fn open_channel(
     gap: u64,
     results: UnboundedSender<Loaded>,
 ) {
+    let posts = first_page(&client, &user_id, &channel_id, collapsed_threads).await;
+    let _ = results.send(match posts {
+        Ok(posts) => Loaded::Posts {
+            channel_id,
+            posts,
+            gap,
+        },
+        Err(error) => Loaded::PostsFailed {
+            channel_id,
+            error: error.to_string(),
+        },
+    });
+}
+
+/// The same page before the account has loaded, for [`Loaded::EarlyPosts`].
+/// Nothing tells of one that fails: [`open_channel`] follows either way.
+pub(crate) async fn open_channel_early(
+    client: Client,
+    asked_by: String,
+    channel_id: String,
+    collapsed_threads: bool,
+    results: UnboundedSender<Loaded>,
+) {
+    match first_page(&client, &asked_by, &channel_id, collapsed_threads).await {
+        Ok(posts) => {
+            let _ = results.send(Loaded::EarlyPosts {
+                channel_id,
+                posts,
+                asked_by,
+                collapsed_threads,
+            });
+        }
+        Err(error) => tracing::debug!(%error, "no early page"),
+    }
+}
+
+async fn first_page(
+    client: &Client,
+    user_id: &str,
+    channel_id: &str,
+    collapsed_threads: bool,
+) -> Result<PostList, ApiError> {
     let mut posts = client
         .posts_around_unread(
-            &user_id,
-            &channel_id,
+            user_id,
+            channel_id,
             OPEN_LIMIT,
             OPEN_LIMIT,
             collapsed_threads,
@@ -1105,22 +1155,9 @@ pub(crate) async fn open_channel(
         && (error.is_not_found() || error.is_forbidden())
     {
         let query = PostsQuery::latest(OPEN_LIMIT * 2).collapsed_threads(collapsed_threads);
-        posts = client.channel_posts(&channel_id, &query).await;
+        posts = client.channel_posts(channel_id, &query).await;
     }
-    if let Ok(list) = posts {
-        posts = up_to_newest(&client, &channel_id, list, collapsed_threads).await;
-    }
-    let _ = results.send(match posts {
-        Ok(posts) => Loaded::Posts {
-            channel_id,
-            posts,
-            gap,
-        },
-        Err(error) => Loaded::PostsFailed {
-            channel_id,
-            error: error.to_string(),
-        },
-    });
+    up_to_newest(client, channel_id, posts?, collapsed_threads).await
 }
 
 /// `list` with every post after it. The latest posts of an open channel run on
