@@ -2612,33 +2612,6 @@ impl MainWindow {
             .map_or_else(|| t!("forward-the-channel"), |row| row.own_name().clone())
     }
 
-    /// Closes the palette and the quick switcher before a shortcut opens
-    /// something else. They are drawn over every dialog, so it would open
-    /// behind them.
-    fn leave_lists(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.leave_palette(window, cx);
-        self.leave_switcher(window, cx);
-    }
-
-    fn leave_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let palette = &self.palette;
-        if palette.update(cx, |palette, cx| palette.leave(window, cx)) {
-            // Back where focus was, if that is still drawn, so that what
-            // opens next gives it back there.
-            let origin = self.palette.read(cx).origin().filter(|origin| {
-                window.is_action_available_in(&actions::CommandPalette, origin, cx)
-            });
-            window.focus(origin.as_ref().unwrap_or(&self.focus), cx);
-        }
-    }
-
-    fn leave_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let switcher = &self.switcher;
-        if switcher.update(cx, |switcher, cx| switcher.leave(window, cx)) {
-            window.focus(&self.focus, cx);
-        }
-    }
-
     /// Runs the keymap row labelled `label` that the palette picked, where
     /// focus was when it opened, so a command for the composer or the
     /// message list acts there.
@@ -10395,10 +10368,9 @@ impl Render for MainWindow {
                     this.step_unread(Step::Next, window, cx);
                 }
             }))
-            .on_action(cx.listener(|this, _: &MarkAllRead, window, cx| {
-                this.leave_lists(window, cx);
-                this.ask_mark_all_read(window, cx)
-            }))
+            .on_action(
+                cx.listener(|this, _: &MarkAllRead, window, cx| this.ask_mark_all_read(window, cx)),
+            )
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
                 this.open_settings(settings_pages::Section::General, window, cx)
             }))
@@ -10411,12 +10383,10 @@ impl Render for MainWindow {
                         .update(cx, |updater, cx| updater.check_now(window, cx))
                 }),
             )
-            .on_action(cx.listener(|this, _: &QuickSwitcher, window, cx| {
-                this.leave_palette(window, cx);
-                this.open_switcher(window, cx);
-            }))
+            .on_action(
+                cx.listener(|this, _: &QuickSwitcher, window, cx| this.open_switcher(window, cx)),
+            )
             .on_action(cx.listener(|this, _: &CommandPalette, window, cx| {
-                this.leave_switcher(window, cx);
                 let (first, mut groups) = this.palette_groups(window, cx);
                 groups.extend(this.app_commands(cx));
                 this.palette
@@ -10472,7 +10442,6 @@ impl Render for MainWindow {
             .on_action(cx.listener(|this, _: &actions::GoToUnreads, _, cx| this.show_unreads(cx)))
             .on_action(
                 cx.listener(|this, _: &crate::actions::NoteToSelf, window, cx| {
-                    this.leave_lists(window, cx);
                     if let Some(live) = &this.live {
                         let max = live.max_post_size();
                         this.self_note
@@ -10480,16 +10449,17 @@ impl Render for MainWindow {
                     }
                 }),
             )
-            .on_action(cx.listener(|this, _: &DirectMessagesMenu, window, cx| {
-                this.leave_lists(window, cx);
-                this.new_message(window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &BrowseChannels, window, cx| {
-                this.leave_lists(window, cx);
-                this.browse_channels(window, cx)
-            }))
+            .on_action(
+                cx.listener(|this, _: &DirectMessagesMenu, window, cx| {
+                    this.new_message(window, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &BrowseChannels, window, cx| {
+                    this.browse_channels(window, cx)
+                }),
+            )
             .on_action(cx.listener(|this, _: &CreateChannel, window, cx| {
-                this.leave_lists(window, cx);
                 this.open_create_channel(window, cx)
             }))
             .on_action(

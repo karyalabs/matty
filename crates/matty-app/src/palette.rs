@@ -402,15 +402,6 @@ impl Palette {
             .collect()
     }
 
-    /// Closes for what a shortcut opens instead. Whether it was open.
-    pub fn leave(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let open = self.list.handle.is_open();
-        if open {
-            self.list.close(window, cx);
-        }
-        open
-    }
-
     /// Where the palette opened from, to run its pick there.
     pub fn origin(&self) -> Option<FocusHandle> {
         self.origin.clone()

@@ -917,17 +917,6 @@ impl Switcher {
         self.open(window, cx);
     }
 
-    /// Closes for what a shortcut opens instead. Whether it was open.
-    pub fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let open = self.list.handle.is_open();
-        if open {
-            self.list.handle.close(window, cx);
-            self.forwarding = None;
-            self.reset(window, cx);
-        }
-        open
-    }
-
     fn reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.all_servers = false;
         // Setting the field's text sends no query event, so the rows are
