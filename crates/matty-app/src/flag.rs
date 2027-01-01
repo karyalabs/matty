@@ -179,7 +179,13 @@ impl Render for FlagView {
                                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                 .child(target.author.clone()),
                         )
-                        .child(div().text_sm().line_clamp(4).child(target.body.clone())),
+                        .child(
+                            div()
+                                .text_sm()
+                                .line_clamp(4)
+                                .text_ellipsis()
+                                .child(target.body.clone()),
+                        ),
                 )
         });
         let mut reason = Field::from_control(

@@ -62,6 +62,7 @@ pub fn card(
             .muted(&theme)
             .whitespace_normal()
             .line_clamp(4)
+            .text_ellipsis()
             .child(t!("webhook-made-by", username = creator.to_string())),
     )
 }

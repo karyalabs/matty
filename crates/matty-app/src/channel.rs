@@ -5617,9 +5617,15 @@ impl ChannelView {
                 row(&theme, 2.)
                     .text(style::TITLE, theme.colors.foreground, &theme)
                     .when(person.is_none(), |title| {
-                        title.child(style::muted_icon(glyph, metrics::ICON, &theme))
+                        title.child(style::muted_icon(glyph, metrics::ICON, &theme).flex_shrink_0())
                     })
-                    .child(channel.name.clone())
+                    // Shrinks, so a group's many names wrap in the pane.
+                    .child(
+                        div()
+                            .debug_selector(|| "channel.intro.name".into())
+                            .min_w_0()
+                            .child(channel.name.clone()),
+                    )
                     .children(
                         person
                             .and_then(|person| person.tag)
@@ -11564,6 +11570,24 @@ mod tests {
         draw(cx);
         let next = cx.debug_bounds("channel.next-unread").expect("Next unread");
         assert!(next.left() > px(0.) && next.right() < px(420.), "{next:?}");
+    }
+
+    /// A group message is called by everyone in it, and wraps.
+    #[gpui_kit::test]
+    fn a_long_name_in_the_intro_stays_in_the_pane(cx: &mut TestAppContext) {
+        let mut general = crate::preview::channel("general").unwrap();
+        general.name = "ada.lovelace, grace.hopper, ".repeat(5).into();
+        general.posts.truncate(1);
+        general.first_unread = None;
+        let (view, cx) = open(None, cx);
+        cx.simulate_resize(gpui_kit::size(px(420.), px(800.)));
+        view.update_in(cx, |view, window, cx| {
+            view.set_model(Some(general), window, cx);
+            view.history.at_start = true;
+        });
+        draw(cx);
+        let name = cx.debug_bounds("channel.intro.name").expect("the name");
+        assert!(name.right() < px(420.), "{name:?}");
     }
 
     /// At the newest message with an unread mention further up, the pill
