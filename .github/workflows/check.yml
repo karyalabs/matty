@@ -1,8 +1,9 @@
 name: Check
 
 # The one check a pull request needs (docs/CI.md). Every pull request runs
-# the same jobs, without tiers or labels. Only the phone app's are left out
-# when nothing it is built from changed.
+# the same jobs, without tiers or labels. The phone app's are left out
+# when nothing it is built from changed, and macos when nothing the desktop
+# app is.
 #
 # - linux: fmt, clippy and the plain-Rust checks; the workspace tests only
 #   after merge (macos already runs them on every pull request, and the
@@ -16,7 +17,8 @@ name: Check
 # - check: green when all of them passed. This is the required check.
 #
 # Pull requests from this repository run the macOS job on Karya's own Mac, which
-# keeps its build output warm between jobs, and the rest on GitHub's machines.
+# keeps its build output warm between jobs, or on one of GitHub's when three
+# others wait for ours. The rest runs on GitHub's machines.
 # Pull requests from forks run every job on GitHub's machines, so outside code
 # never runs on ours. Nightly runs them there too (`hosted`), which fills the
 # build cache those jobs start from.
@@ -89,9 +91,9 @@ jobs:
         env:
           # Our machines keep target/, so they rebuild only what changed.
           CARGO_INCREMENTAL: ${{ runner.environment == 'self-hosted' && '1' || '0' }}
-      - name: cargo test --workspace (after merge only)
+      - name: Workspace tests (after merge only)
         if: github.event_name != 'pull_request' && !inputs.hosted
-        run: cargo test --workspace --locked
+        run: scripts/ci/test-programs --workspace --locked
         env:
           CARGO_INCREMENTAL: ${{ runner.environment == 'self-hosted' && '1' || '0' }}
       - name: Plain-Rust crates do not depend on GPUI
@@ -102,7 +104,11 @@ jobs:
         run: python3 -B scripts/mobile-licenses.py --check
 
   macos:
-    runs-on: ${{ fromJSON(!inputs.hosted && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && '["karya-ci-macos"]' || '"macos-15"') }}
+    needs: touched
+    if: needs.touched.outputs.desktop == 'true'
+    # Our own Mac, unless others wait for it. Running the job again goes back to
+    # ours, for when GitHub has no Mac free.
+    runs-on: ${{ fromJSON(!inputs.hosted && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (needs.touched.outputs.mac != 'github' || github.run_attempt > 1) && '["karya-ci-macos"]' || '"macos-15"') }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -124,7 +130,8 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked --features matty/runtime_shaders -- -D warnings
         env:
           CARGO_INCREMENTAL: ${{ runner.environment == 'self-hosted' && '1' || '0' }}
-      - run: cargo test --workspace --locked --features matty/runtime_shaders
+      # cargo test, with its test programs running at the same time.
+      - run: scripts/ci/test-programs --workspace --locked --features matty/runtime_shaders
         env:
           CARGO_INCREMENTAL: ${{ runner.environment == 'self-hosted' && '1' || '0' }}
 
@@ -140,7 +147,9 @@ jobs:
       - run: python3 -B scripts/ci/test_train.py
       - run: python3 -B scripts/ci/test_release_plan.py
       - run: python3 -B scripts/ci/test_security_notices.py
+      - run: python3 -B scripts/ci/test_test_programs.py
       - run: python3 -B scripts/ci/test_touches_phone.py
+      - run: python3 -B scripts/ci/test_touches_desktop.py
       - run: python3 -B scripts/ci/test_budgets.py
 
   # What only the browser compiles. It links nothing: after-merge.yml builds the
@@ -161,13 +170,15 @@ jobs:
           target: target/web
       - run: scripts/web check
 
-  # Whether the change can reach the phone app. After a merge mobile.yml runs
-  # the same checks by itself.
+  # Which of the two apps the change can reach. After a merge mobile.yml runs
+  # the phone's checks by itself, and macos always runs.
   touched:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       phone: ${{ steps.files.outputs.phone }}
+      desktop: ${{ steps.files.outputs.desktop }}
+      mac: ${{ steps.queue.outputs.mac }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -177,11 +188,28 @@ jobs:
       - id: files
         run: |
           set -eo pipefail
-          phone=false
+          phone=false desktop=true
           if [[ "$GITHUB_EVENT_NAME" == pull_request || "$GITHUB_EVENT_NAME" == merge_group ]]; then
-            phone=$(git -c core.quotePath=false diff --name-only --no-renames HEAD^1 HEAD | scripts/ci/touches-phone.py)
+            git -c core.quotePath=false diff --name-only --no-renames HEAD^1 HEAD | tee "$RUNNER_TEMP/files"
+            phone=$(scripts/ci/touches-phone.py < "$RUNNER_TEMP/files")
           fi
-          echo "phone=$phone" | tee -a "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            desktop=$(scripts/ci/touches-desktop.py < "$RUNNER_TEMP/files")
+          fi
+          printf '%s\n' "phone=$phone" "desktop=$desktop" | tee -a "$GITHUB_OUTPUT"
+
+      # Our Mac takes 3 minutes and GitHub's 10, so a queue of three is where
+      # waiting for ours stops being quicker. No answer means our own.
+      - id: queue
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          waiting=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/check.yml/runs?status=queued&per_page=1" --jq .total_count) ||
+            { echo "::warning::Could not ask how many checks wait for a machine"; waiting=0; }
+          echo "$waiting pull request checks wait for a machine"
+          if ((waiting >= 3)); then mac=github; else mac=ours; fi
+          echo "mac=$mac" | tee -a "$GITHUB_OUTPUT"
 
   phone:
     needs: touched
@@ -237,18 +265,21 @@ jobs:
     timeout-minutes: 5
     steps:
       - env:
-          RESULTS: linux=${{ needs.linux.result }} macos=${{ needs.macos.result }} deny=${{ needs.deny.result }} web=${{ needs.web.result }}
+          RESULTS: linux=${{ needs.linux.result }} deny=${{ needs.deny.result }} web=${{ needs.web.result }}
           TRAIN: ${{ needs.release-train.result }}
-          TOUCHED: ${{ needs.touched.result }} ${{ needs.touched.outputs.phone }}
-          PHONE: ${{ needs.phone.result }}
+          TOUCHED: ${{ needs.touched.result }}
+          PHONE: ${{ needs.touched.outputs.phone }} ${{ needs.phone.result }}
+          MACOS: ${{ needs.touched.outputs.desktop }} ${{ needs.macos.result }}
         run: |
           echo "$RESULTS release-train=$TRAIN" | tr ' ' '\n'
-          echo "phone=$PHONE (touched: $TOUCHED)"
+          echo "touched=$TOUCHED; touched and result: phone $PHONE, macos $MACOS"
           # Only success passes: a job no machine picked up ends as "abandoned".
-          [[ "$RESULTS" == "linux=success macos=success deny=success web=success" ]]
+          [[ "$RESULTS" == "linux=success deny=success web=success" ]]
           [[ "$TRAIN" == success || "$TRAIN" == skipped ]]
           # Left out only when the change was looked at and can't reach the app.
-          [[ "$TOUCHED $PHONE" == "success true success" || "$TOUCHED $PHONE" == "success false skipped" ]]
+          [[ "$TOUCHED" == success ]]
+          [[ "$PHONE" == "true success" || "$PHONE" == "false skipped" ]]
+          [[ "$MACOS" == "true success" || "$MACOS" == "false skipped" ]]
       # The few lines that matter of each failed job's log, as annotations.
       - if: ${{ failure() }}
         uses: karyalabs/.github/actions/explain-failure@main

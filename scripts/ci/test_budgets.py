@@ -8,7 +8,7 @@ import budgets
 
 def runs(*seconds):
     return [
-        {"id": n, "started_at": "2027-01-01T00:00:00Z", "completed_at": f"2027-01-01T00:{s // 60:02}:{s % 60:02}Z"}
+        [{"id": n, "started_at": "2027-01-01T00:00:00Z", "completed_at": f"2027-01-01T00:{s // 60:02}:{s % 60:02}Z"}]
         for n, s in enumerate(seconds)
     ]
 
@@ -40,6 +40,28 @@ class Budgets(unittest.TestCase):
     def test_a_job_that_is_gone(self):
         self.assertEqual(len(self.over({"seconds": 9}, [])), 1)
         self.assertEqual(self.over({"seconds": 9, "sometimes": True}, []), [])
+
+    def test_parts(self):
+        def job(name, *labels, conclusion="success"):
+            return {"name": name, "labels": list(labels), "conclusion": conclusion}
+
+        jobs = [job("macos", "macos-15"), job("macos-universal"), job("test (0)"), job("test (1)")]
+        self.assertEqual(budgets.parts("macos", jobs), jobs[:1])
+        self.assertEqual(budgets.parts("macos on macos-15", jobs), jobs[:1])
+        self.assertEqual(budgets.parts("macos on ours", jobs), [])
+        self.assertEqual(budgets.parts("test", jobs), jobs[2:])
+        # Half of the tests would look like too few.
+        self.assertEqual(budgets.parts("test", [jobs[2], job("test (1)", conclusion="skipped")]), [])
+
+    def test_a_matrix_is_one_job(self):
+        both = [runs(50)[0] + runs(90)[0]]
+        self.assertEqual(self.over({"tests": 100}, both, log(50)), [])
+        self.assertEqual(len(self.over({"tests": 101}, both, log(50))), 1)
+        self.assertEqual(len(self.over({"seconds": 80}, both * 5)), 1)
+
+    def test_programs_at_once_are_not_counted_twice(self):
+        end = "24 test programs: 50 tests passed, 1 ignored. 0 failures, doc tests included, in 91.2 s\n"
+        self.assertEqual(budgets.count(log(50, ignored=1)(0) + end), (50, 1))
 
     def test_flutter(self):
         self.assertEqual(budgets.count("##[notice]🎉 145 tests passed.\n"), (145, 0))
