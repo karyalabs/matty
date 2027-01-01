@@ -10,28 +10,42 @@ import re
 import sys
 
 ROOT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else pathlib.Path(__file__).parent.parent)
-# Cargo finds these by itself.
-ROOTS = ("lib.rs", "main.rs", "build.rs")
-ROOT_FOLDERS = ("bin", "examples", "benches", "tests")
-MOD = re.compile(r'^\s*(?:#\[path\s*=\s*"([^"]+)"\]\s*)?(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;', re.M)
+# The files Cargo starts from, in a package's folder.
+STARTS = re.compile(
+    r"build\.rs|src/(lib|main)\.rs|(src/bin|tests|examples|benches)/([^/]+|[^/]+/main)\.rs"
+)
+# Only at the start of a line: "image/*" in a string begins none.
+COMMENT = re.compile(r"^\s*(//[^\n]*|/\*.*?\*/)", re.S | re.M)
+MOD = re.compile(r"\bmod\s+(?:r#)?(\w+)\s*([;{])")
+PATH = re.compile(r'\bpath\s*=\s*"([^"]+\.rs)"')
 INCLUDE = re.compile(r'include!\(\s*"([^"]+\.rs)"')
+
+manifests = [p for p in (ROOT / "crates").glob("**/Cargo.toml") if "target" not in p.parts]
+packages = {p.resolve().parent for p in manifests}
+starts = {(p.parent / at).resolve() for p in manifests for at in PATH.findall(p.read_text())}
 
 
 def cargo_finds(path):
-    return path.name in ROOTS or path.parent.name in ROOT_FOLDERS
+    if path in starts:
+        return True
+    package = next((folder for folder in path.parents if folder in packages), None)
+    return package and STARTS.fullmatch(path.relative_to(package).as_posix())
 
 
-files = sorted(p.resolve() for p in (ROOT / "crates").glob("**/*.rs") if "target" not in p.parts)
 named = set()
+files = sorted(p.resolve() for p in (ROOT / "crates").glob("**/*.rs") if "target" not in p.parts)
 for path in files:
-    text = path.read_text()
+    text = COMMENT.sub("", path.read_text())
     owns_folder = path.name == "mod.rs" or cargo_finds(path)
     folder = path.parent if owns_folder else path.with_suffix("")
-    for at, name in MOD.findall(text):
-        # A #[path] starts from the file's own folder.
-        found = [path.parent / at] if at else [folder / f"{name}.rs", folder / name / "mod.rs"]
-        named.update(f.resolve() for f in found)
-    named.update((path.parent / at).resolve() for at in INCLUDE.findall(text))
+    mods = MOD.findall(text)
+    # A module can be written inside another: `mod outer { mod inner; }`.
+    folders = [folder, *(folder / name for name, end in mods if end == "{")]
+    for name, end in mods:
+        if end == ";":
+            named.update((at / file).resolve() for at in folders for file in (f"{name}.rs", f"{name}/mod.rs"))
+    # Both start from the file's own folder.
+    named.update((path.parent / at).resolve() for at in PATH.findall(text) + INCLUDE.findall(text))
 
 orphans = [p for p in files if p not in named and not cargo_finds(p)]
 for path in orphans:
