@@ -342,7 +342,7 @@ class _ChoiceScreenState extends State<ChoiceScreen> {
           SearchBox('Search', onChanged: _type),
           Expanded(
             child: switch (choices) {
-              null => const Center(child: CircularProgressIndicator.adaptive()),
+              null => const Waiting(),
               [] => const EmptyNote('Nothing found.'),
               final choices => ListView.builder(
                 keyboardDismissBehavior: .onDrag,

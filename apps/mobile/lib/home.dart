@@ -224,7 +224,7 @@ class _ChannelsTabState extends State<ChannelsTab> {
     return Screen(
       appBar: AppBar(title: const TeamTitle(), actions: const [_AddButton()]),
       body: !_ready
-          ? const Center(child: CircularProgressIndicator.adaptive())
+          ? const Waiting()
           : Column(
               children: [
                 if (core.teams.length > 1) const SizedBox(width: .infinity, child: TeamBar()),
@@ -270,10 +270,7 @@ class _ChannelsTabState extends State<ChannelsTab> {
                         if (core.teams.isEmpty && !core.needsMfa)
                           const SliverFillRemaining(hasScrollBody: false, child: NoTeams())
                         else if (core.sections.isEmpty && !core.needsMfa)
-                          const SliverFillRemaining(
-                            hasScrollBody: false,
-                            child: Center(child: CircularProgressIndicator.adaptive()),
-                          ),
+                          const SliverFillRemaining(hasScrollBody: false, child: Waiting()),
                         for (final section in core.sections)
                           SliverMainAxisGroup(
                             key: ValueKey(section.id),
@@ -614,7 +611,7 @@ class _MessagesTabState extends State<MessagesTab> {
           ),
           Expanded(
             child: core.messages.isEmpty && core.loading
-                ? const Center(child: CircularProgressIndicator.adaptive())
+                ? const Waiting()
                 : rows.isEmpty && others.isEmpty
                 ? _filter.isEmpty
                       ? const EmptyPull('No messages yet.')

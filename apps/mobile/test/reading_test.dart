@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:matty/activity.dart';
 import 'package:matty/banner.dart';
 import 'package:matty/conversation.dart';
+import 'package:matty/dates.dart';
 import 'package:matty/home.dart';
 import 'package:matty/lists.dart';
 import 'package:matty/parts.dart';
@@ -789,6 +790,62 @@ void main() {
     people.complete();
     await waitFor(tester, () => shows('Bea Ortiz'));
     await stop(tester);
+  });
+
+  testWidgets('messages wait a moment for the names of who wrote them', (tester) async {
+    await begin(tester);
+    await enter(tester, 'Town Square');
+    await stop(tester);
+    for (final kept in Directory('${folder.path}/accounts').listSync()) {
+      kept.deleteSync(recursive: true);
+    }
+    await start(tester);
+    await waitFor(tester, () => core.loaded && shows('Town Square'));
+    // The server is slow to say who wrote them.
+    final held = server.holds['POST users/ids'] = Completer();
+    const text = 'Lunch is at one today.';
+    await tester.tap(find.text('Town Square'));
+    Future<void> come() async {
+      for (var tries = 0; core.channels['town'] == null && tries < 200; tries++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await tester.pump();
+      }
+    }
+
+    await come();
+    for (var tries = 0; find.byType(Conversation).evaluate().isEmpty && tries < 20; tries++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byType(Conversation), findsOneWidget);
+    expect(find.textContaining(text, findRichText: true), findsNothing);
+
+    // Names that take too long hold up nothing.
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pump();
+    expect(find.textContaining(text, findRichText: true), findsOneWidget);
+    held.complete();
+    await waitFor(tester, () => shows('Cyd Moreau'));
+    await stop(tester);
+  });
+
+  testWidgets('a date has its year once that is not clear', (tester) async {
+    late BuildContext context;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(builder: (at) => SizedBox(key: ValueKey(context = at))),
+      ),
+    );
+    final now = DateTime.now();
+    Moment before(int days) =>
+        .new(DateTime(now.year, now.month, now.day - days, 12).millisecondsSinceEpoch);
+    final year = RegExp(r', \d{4}$');
+    for (final days in [2, 40, 170]) {
+      expect(before(days).short(context), isNot(matches(year)), reason: '$days days ago');
+      expect(before(days).day(context), isNot(matches(year)), reason: '$days days ago');
+    }
+    expect(before(400).short(context), matches(year));
+    expect(before(400).day(context), matches(year));
   });
 
   testWidgets('links lead to pages, people, channels and messages', (tester) async {

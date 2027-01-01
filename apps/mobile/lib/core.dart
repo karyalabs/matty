@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show File, FileSystemException;
 import 'dart:ui' show ImageDescriptor, ImmutableBuffer;
 
 import 'package:flutter/foundation.dart';
@@ -1266,7 +1267,9 @@ class MattyCore extends ChangeNotifier {
         _keepImage(fileId, bytes);
       case CoreEvent_Upload():
         for (final file in _attached.values.expand((files) => files)) {
-          if (file.id == event.id) file.state = event.state;
+          if (file.id != event.id) continue;
+          file.state = event.state;
+          if (event.state case Transfer_Done(:final result)) unawaited(_keepSent(file, result));
         }
         if (event.state is Transfer_Done) _keepUploaded(event.id);
       case CoreEvent_Download():
@@ -1300,6 +1303,22 @@ class MattyCore extends ChangeNotifier {
 
   /// Those that go to make room are loaded again when they are looked at.
   void _keepImage(String id, Uint8List bytes) => _imagesAsked.removeAll(_images.add(id, bytes));
+
+  /// Shows a picture that was uploaded from here at once in its message, and not
+  /// only once the phone has loaded it back.
+  Future<void> _keepSent(Attachment file, String fileId) async {
+    if (!file.isPicture || file.path.isEmpty) return;
+    final Uint8List bytes;
+    try {
+      if (await File(file.path).length() > 8 * 1024 * 1024) return;
+      bytes = await File(file.path).readAsBytes();
+    } on FileSystemException {
+      return;
+    }
+    if (!await fitsInMemory(bytes) || _disposed || !_imagesAsked.add(fileId)) return;
+    _keepImage(fileId, bytes);
+    notifyListeners();
+  }
 
   /// Keeps a picture from the web, unless opening it would take too much of the
   /// phone's memory. The server checks the pictures people upload.

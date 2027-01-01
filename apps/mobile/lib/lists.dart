@@ -66,7 +66,7 @@ class _ThreadsScreenState extends State<ThreadsScreen> {
           Expanded(
             child: rows.isEmpty && more == null
                 ? core.loading
-                      ? const Center(child: CircularProgressIndicator.adaptive())
+                      ? const Waiting()
                       : EmptyPull(
                           _unread
                               ? 'You have read all your threads.'
@@ -528,7 +528,7 @@ class _SearchScreenState extends State<SearchScreen> with Owns {
     return _only.contains(_Only.oldest) ? (left..sort((a, b) => a.at.compareTo(b.at))) : left;
   }
 
-  static const _waiting = Center(child: CircularProgressIndicator.adaptive());
+  static const _waiting = Waiting();
 
   Widget _messages(CoreEvent_Found found) {
     final CoreEvent_Found(:rows, :pages, :more, :moreFailed) = found;
