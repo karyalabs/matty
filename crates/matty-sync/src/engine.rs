@@ -2927,6 +2927,7 @@ impl Engine {
                 &post,
                 self.me.as_deref(),
                 dirty,
+                &mut self.read_asks.totals,
             )?;
         }
         Ok(())
@@ -5454,7 +5455,14 @@ impl Engine {
                 self.sent(&pending_post_id);
                 self.server_faults.remove(&pending_post_id);
                 let tx = self.store.write()?;
-                outbox::confirm(&tx, &pending_post_id, &post, self.me.as_deref(), dirty)?;
+                outbox::confirm(
+                    &tx,
+                    &pending_post_id,
+                    &post,
+                    self.me.as_deref(),
+                    dirty,
+                    &mut self.read_asks.totals,
+                )?;
                 tx.commit()?;
                 self.drain(&post.channel_id, dirty)?;
             }

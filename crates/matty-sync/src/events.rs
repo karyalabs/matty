@@ -199,10 +199,17 @@ pub(crate) fn apply(
             if stored {
                 // A duplicate, or `post_edited` got here first. But not when
                 // the channel has no post this new: then only a page of its
-                // posts brought this one, which no count has yet.
+                // posts brought this one, which no count has yet, unless
+                // it was read or deleted since.
                 let only_loaded = sidebar::channel(conn, &post.channel_id)?
                     .is_some_and(|channel| channel.last_post_at < post.create_at);
-                if !only_loaded {
+                let deleted = posts::post(conn, &post.id)?.is_some_and(|post| post.delete_at > 0);
+                let read = match me {
+                    Some(me) => sidebar::channel_member(conn, &post.channel_id, me)?
+                        .is_some_and(|member| member.last_viewed_at >= post.create_at),
+                    None => false,
+                };
+                if !only_loaded || deleted || read {
                     return Ok(());
                 }
             }

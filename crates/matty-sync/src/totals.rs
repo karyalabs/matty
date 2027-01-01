@@ -12,8 +12,11 @@ use matty_store::{StoreError, sidebar};
 use rusqlite::Connection;
 use web_time::Instant;
 
-/// How long an answer or an event may be on its way.
+/// How long an answer may be on its way.
 const CROSSING: Duration = Duration::from_secs(60);
+
+/// How much later than an answer that holds its post an event may come.
+const LATE: Duration = Duration::from_secs(10);
 
 /// A post that an event brought.
 struct Arrived {
@@ -39,7 +42,7 @@ impl Totals {
         if self
             .answered
             .get(channel_id)
-            .is_some_and(|(last, at)| create_at <= *last && at.elapsed() < CROSSING)
+            .is_some_and(|(last, at)| create_at <= *last && at.elapsed() < LATE)
         {
             return true;
         }
@@ -61,9 +64,14 @@ impl Totals {
         channel: &mut Channel,
     ) -> Result<(), StoreError> {
         let held = channel.last_post_at;
+        let cached = sidebar::channel(conn, &channel.id)?;
+        // The store keeps a newer channel, and its counts with it.
+        let taken = cached
+            .as_ref()
+            .is_none_or(|cached| channel.update_at >= cached.update_at);
         let newest = self.answered.get(&channel.id).map_or(0, |(last, _)| *last);
         // An answer without a time says nothing about a post.
-        if held > 0 && held >= newest {
+        if taken && held > 0 && held >= newest {
             self.answered
                 .insert(channel.id.clone(), (held, Instant::now()));
         }
@@ -75,7 +83,7 @@ impl Totals {
             }
         }
         // Posts from longer ago, which the server's own cache can miss.
-        if let Some(cached) = sidebar::channel(conn, &channel.id)?
+        if let Some(cached) = cached
             && cached.last_post_at > held
         {
             channel.total_msg_count = channel.total_msg_count.max(cached.total_msg_count);
