@@ -35,7 +35,7 @@ pub use endpoints::browse::{ChannelPatch, NewChannel, ProfilePatch, SearchQuery,
 pub use endpoints::files::{Contents, Progress, Upload, Uploaded};
 pub use endpoints::posts::{Direction, NewPost, PostPatch, PostsQuery, ThreadQuery, ThreadsQuery};
 pub use endpoints::push::PushDevice;
-pub use endpoints::system::ProbeError;
+pub use endpoints::system::{Found, ProbeError};
 pub use endpoints::teams::{InviteError, InviteOutcome, TeamPatch};
 pub use endpoints::users::NO_SESSION_TOKEN;
 pub use endpoints::users::{

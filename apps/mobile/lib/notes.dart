@@ -9,7 +9,7 @@ import 'src/rust/api/rows.dart';
 
 /// Opens the user's own name for a channel or a conversation.
 void openOwnName(BuildContext context, ChannelRow channel) =>
-    Navigator.push(context, MaterialPageRoute<void>(builder: (_) => OwnNameScreen(channel)));
+    openScreen(context, OwnNameScreen(channel));
 
 /// The name only the user sees. Saved empty, the real one is back.
 class const OwnNameScreen(final ChannelRow channel, {super.key}) extends StatefulWidget {
@@ -41,10 +41,8 @@ class _OwnNameScreenState extends State<OwnNameScreen> with ForAccount {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: _name,
     builder: (context, _) => Screen(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: const Text('Rename for me'),
-        bottom: const BarLine(),
+      appBar: topBar(
+        'Rename for me',
         actions: [BarButton('Save', onPressed: _tooLong ? null : _save)],
       ),
       body: ListView(
@@ -69,10 +67,7 @@ class _OwnNameScreenState extends State<OwnNameScreen> with ForAccount {
 
 /// Opens the user's private note on something.
 void openNote(BuildContext context, Noted what, String id, {required String hint}) =>
-    Navigator.push(
-      context,
-      MaterialPageRoute<void>(builder: (_) => NoteScreen(what, id, hint: hint)),
-    );
+    openScreen(context, NoteScreen(what, id, hint: hint));
 
 /// The user's private note on something. Saved empty, it is gone.
 class const NoteScreen(final Noted what, final String id, {super.key, required final String hint})
@@ -105,10 +100,8 @@ class _NoteScreenState extends State<NoteScreen> with ForAccount {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: _note,
     builder: (context, _) => Screen(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: const Text('Private note'),
-        bottom: const BarLine(),
+      appBar: topBar(
+        'Private note',
         actions: [BarButton('Save', onPressed: _tooLong ? null : _save)],
       ),
       body: ListView(

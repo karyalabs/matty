@@ -250,8 +250,8 @@ pub async fn run<T: Send + 'static>(
 /// `Ok(None)` when it wants a secret, or a different one.
 pub async fn check_server(address: &str, secret: String) -> Result<Option<ServerInfo>, String> {
     let url = server_url(address)?;
-    let client = ask(&url, &secret);
-    let answer = run(async move { client.map_err(ProbeError::Ping)?.probe().await })
+    let (asked, sent) = (url.clone(), secret.clone());
+    let answer = run(async move { Client::find_server(&asked, Some(&sent)).await })
         .await
         .ok_or(STOPPED)?;
     let found = match answer {
@@ -261,8 +261,11 @@ pub async fn check_server(address: &str, secret: String) -> Result<Option<Server
         ) => return Ok(None),
         answer => answer.map_err(|error| probe_error(&url, &error))?,
     };
-    found.minimum_supported().map_err(|old| old.to_string())?;
-    Ok(Some(server_info(url, secret, &found)))
+    let capabilities = found.capabilities;
+    capabilities
+        .minimum_supported()
+        .map_err(|old| old.to_string())?;
+    Ok(Some(server_info(found.url, secret, &capabilities)))
 }
 
 fn server_info(url: String, secret: String, found: &ServerCapabilities) -> ServerInfo {
@@ -554,6 +557,9 @@ fn probe_error(url: &str, error: &ProbeError) -> String {
         ProbeError::Config(ApiError::Server { .. } | ApiError::Decode(_)) => format!(
             "The Mattermost server at {host} did not share its sign-in settings. Try again or ask its administrator."
         ),
+        ProbeError::Plain(plain) => format!(
+            "{host} has no secure connection (https). Others on the network could read your password and messages. To connect anyway, enter {plain}."
+        ),
         ProbeError::Ping(error) | ProbeError::Config(error) => server_error(url, error),
     }
 }
@@ -563,7 +569,7 @@ fn server_error(url: &str, error: &ApiError) -> String {
     let host = host(url);
     match error {
         // Already a sentence that names what is wrong with the certificate.
-        ApiError::Tls(text) => text.clone(),
+        ApiError::Tls(_) | ApiError::NoTls => error.user_reason(),
         ApiError::Timeout => {
             format!("{host} did not answer in time. Check the address and try again.")
         }

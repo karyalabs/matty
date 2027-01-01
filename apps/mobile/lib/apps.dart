@@ -60,11 +60,7 @@ class _AppsScreenState extends State<AppsScreen> with Waits {
   Widget build(BuildContext context) {
     final apps = Core.of(context).apps;
     return Screen(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: const Text('Authorized apps'),
-        bottom: const BarLine(),
-      ),
+      appBar: topBar('Authorized apps'),
       body: apps == null
           ? waiting()
           : ListView(
