@@ -7,11 +7,12 @@ cd "$(dirname "$0")/../.."
 
 # Without the variable a live test returns at once and counts as passed. So one
 # in another file would never run, and neither would all of them under another name.
+# record_ws.rs is no check: by hand it records what a server sends.
 known="crates/matty-api/tests/live.rs
 crates/matty-api/tests/record_ws.rs
 crates/matty-mobile/src/tests/signing_in.rs
 crates/matty-sync/tests/integration/world.rs"
-found="$(git grep -lF '::var("MATTY_TEST_SERVER")' -- crates)"
+found="$(git grep -lF '"MATTY_TEST_SERVER"' -- crates)"
 if [[ "$found" != "$known" ]]; then
 	echo "::error::Other files read MATTY_TEST_SERVER than scripts/ci/live-tests knows of. Have it run them too:"
 	diff <(echo "$known") <(echo "$found") || true
