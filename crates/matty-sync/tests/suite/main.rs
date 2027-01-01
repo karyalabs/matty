@@ -35,6 +35,7 @@ mod resync;
 mod search;
 mod sidebar_menu;
 mod slash_commands;
+mod storm;
 mod teams;
 mod thread;
 mod thread_list;

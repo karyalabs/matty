@@ -211,8 +211,15 @@ pub(crate) fn apply(
                         .is_some_and(|member| member.last_viewed_at >= post.create_at),
                     None => false,
                 };
-                if !(only_loaded || asks.totals.missed(&post)) || deleted || read {
+                if !(only_loaded || asks.totals.missed(&post)) || deleted {
                     return Ok(());
+                }
+                if read {
+                    // In the channel's count all the same. Left out, the count
+                    // of what the user read is ahead of it once the server
+                    // tells it, and the next post looks read.
+                    count_read(conn, &post, me, asks)?;
+                    return touch_channel(conn, &post.channel_id, dirty);
                 }
             }
             let mentions_me = me.is_some_and(|me| posted.mentions.iter().any(|id| id == me));
@@ -325,6 +332,8 @@ pub(crate) fn apply(
                 dirty.unreads = true;
             } else if stored.delete_at == 0 {
                 posts::add_replies(conn, &stored.root_id, -1)?;
+                posts::last_reply_deleted(conn, &stored)?;
+                touch_thread_list(conn, &stored.root_id, "", dirty)?;
             }
             touch_posts(&stored, dirty);
             touch_thread_lists(conn, &stored, dirty)?;
@@ -767,6 +776,30 @@ fn new_post(
     count_new(conn, post, me, mentions_me, fetches, asks)?;
     touch_channel(conn, &post.channel_id, dirty)?;
     touch_posts(post, dirty);
+    Ok(())
+}
+
+/// Counts a post that the user has read already.
+fn count_read(
+    conn: &Connection,
+    post: &Post,
+    me: Option<&str>,
+    asks: &mut ReadAsks,
+) -> Result<(), StoreError> {
+    let Some(me) = me else { return Ok(()) };
+    let is_root = post.root_id.is_empty();
+    asks.totals.counted(post);
+    let arrived = asks
+        .totals
+        .arrived(&post.channel_id, post.create_at, is_root);
+    let post_read = NewPost {
+        create_at: post.create_at,
+        is_root,
+        by_me: true,
+        uncounted: arrived || !matty_model::joins::counts_as_message(post),
+        ..NewPost::default()
+    };
+    sidebar::count_post(conn, &post.channel_id, me, &post_read)?;
     Ok(())
 }
 

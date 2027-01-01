@@ -1258,7 +1258,9 @@ pub(crate) async fn threads_since(
     since: Option<i64>,
 ) -> Result<UserThreads, ApiError> {
     let query = ThreadsQuery {
-        since,
+        // The server follows a thread for the user a little after the reply
+        // that mentions them, so one from before the newest can be new.
+        since: since.map(|since| since.saturating_sub(SINCE_OVERLAP_MS).max(1)),
         deleted: since.is_some(),
         ..ThreadsQuery::default()
     };
