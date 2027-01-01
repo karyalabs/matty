@@ -1390,6 +1390,36 @@ pub fn add_replies(conn: &Connection, root_id: &str, delta: i64) -> Result<bool>
     Ok(changed > 0)
 }
 
+/// The reply `reply` was deleted. A followed thread that had no other is no
+/// longer unread: the server tells of a thread that it leaves replies in, and
+/// of none that it takes the last from.
+pub fn last_reply_deleted(conn: &Connection, reply: &Post) -> Result<()> {
+    conn.prepare_cached(
+        "UPDATE threads SET reply_count = 0, unread_replies = 0, unread_mentions = 0
+         WHERE id = ?1 AND reply_count = 1 AND last_reply_at = ?2",
+    )?
+    .execute(params![reply.root_id, reply.create_at])?;
+    Ok(())
+}
+
+/// The reply `reply` was deleted while nothing told of it, and its root has
+/// the server's count since. A followed thread loses it too, unless its own
+/// count is already without it, or is from after a reply that the root does not
+/// know of yet.
+pub fn missed_reply_deleted(conn: &Connection, reply: &Post) -> Result<()> {
+    conn.prepare_cached(
+        "UPDATE threads SET reply_count = reply_count - 1,
+             unread_replies = MAX(unread_replies - (last_viewed_at < ?2), 0),
+             unread_mentions = MIN(unread_mentions, MAX(unread_replies - (last_viewed_at < ?2), 0))
+         WHERE id = ?1
+           AND EXISTS (SELECT 1 FROM posts WHERE id = ?1
+                       AND reply_count < threads.reply_count
+                       AND update_at >= threads.last_reply_at)",
+    )?
+    .execute(params![reply.root_id, reply.create_at])?;
+    Ok(())
+}
+
 /// A reply by `user_id` at `at` arrived under `root_id`: the root's reply
 /// footer moves its last reply time and puts the author last among who
 /// replied, as the server orders them. Ignored when the root is not cached.

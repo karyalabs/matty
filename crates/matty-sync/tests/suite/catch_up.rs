@@ -55,6 +55,8 @@ struct Town {
     sockets: Arc<AtomicUsize>,
     /// Whether requests wait until a socket is up.
     socket_first: Arc<AtomicBool>,
+    /// Whether a socket waits until this is false again.
+    socket_late: Arc<AtomicBool>,
     /// What the connected sockets send.
     events: broadcast::Sender<Value>,
     dir: tempfile::TempDir,
@@ -270,11 +272,13 @@ impl Town {
         let sockets = Arc::<AtomicUsize>::default();
         let events = broadcast::channel(256).0;
         let socket_first = Arc::<AtomicBool>::default();
+        let socket_late = Arc::<AtomicBool>::default();
         let url = socket_before(
             &api,
             resumes.clone(),
             sockets.clone(),
             socket_first.clone(),
+            socket_late.clone(),
             events.clone(),
         )
         .await;
@@ -292,6 +296,7 @@ impl Town {
             resumes,
             sockets,
             socket_first,
+            socket_late,
             events,
             dir,
         }
@@ -395,6 +400,7 @@ async fn socket_before(
     resumes: Arc<AtomicBool>,
     sockets: Arc<AtomicUsize>,
     socket_first: Arc<AtomicBool>,
+    socket_late: Arc<AtomicBool>,
     events: broadcast::Sender<Value>,
 ) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -403,7 +409,7 @@ async fn socket_before(
     tokio::spawn(async move {
         while let Ok((mut stream, _)) = listener.accept().await {
             let (resumes, sockets) = (resumes.clone(), sockets.clone());
-            let socket_first = socket_first.clone();
+            let (socket_first, socket_late) = (socket_first.clone(), socket_late.clone());
             let mut events = events.subscribe();
             tokio::spawn(async move {
                 let mut head = [0; 256];
@@ -418,6 +424,9 @@ async fn socket_before(
                     let mut api = TcpStream::connect(api).await.unwrap();
                     let _ = tokio::io::copy_bidirectional(&mut stream, &mut api).await;
                     return;
+                }
+                while socket_late.load(Ordering::Relaxed) {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
                 }
                 let mut seq = 1;
                 let resumed = head.contains("connection_id=") && resumes.load(Ordering::Relaxed);
@@ -670,6 +679,27 @@ async fn a_missed_reply_that_the_server_counted_is_not_counted_again() {
     assert_eq!(root().reply_count, 1);
 }
 
+/// A network can hold the socket back long after the lists loaded. No event
+/// tells of a message from in between, in any channel.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_from_before_the_first_socket_counts() {
+    let town = Town::new(2).await;
+    town.socket_late.store(true, Ordering::Relaxed);
+    let (sync, changes) = town.start(&["c001"]);
+    wait_for!(changes, ChangeSet::Connection(Connection::Resynced));
+    town.add(post("missed", "c000", 100_000));
+    town.socket_late.store(false, Ordering::Relaxed);
+
+    let store = Store::open(&town.cache()).unwrap();
+    let count = || {
+        let channel = matty_store::sidebar::channel(store.conn(), "c000").unwrap();
+        channel.unwrap().total_msg_count
+    };
+    assert_eq!(count(), 1);
+    assert!(until(async || count() == 2).await, "it is not unread");
+    town.quit(sync, changes).await;
+}
+
 /// A reply whose delete was missed no longer counts, and its event, when it
 /// comes after all, does not take away another.
 #[tokio::test(flavor = "multi_thread")]
@@ -707,6 +737,56 @@ async fn a_reply_deleted_before_the_last_post_seen_counts_no_more() {
     town.live(post("after", "c000", 103_000)).await;
     town.quit(sync, changes).await;
     assert_eq!(count(), 1);
+}
+
+/// Nor is its thread unread for it. The cache may never have had the reply.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_is_not_unread_for_a_reply_deleted_meanwhile() {
+    for held in [true, false] {
+        let town = Town::new(1).await;
+        let (sync, changes) = town.launch(&["c000"]).await;
+        let root = post("root", "c000", 100_000);
+        let reply = Post {
+            root_id: "root".into(),
+            ..post("reply", "c000", 101_000)
+        };
+        town.live(root.clone()).await;
+        if held {
+            town.live(reply.clone()).await;
+        }
+        let thread = json!({"id": "root", "reply_count": 1, "last_reply_at": 101_000,
+            "unread_replies": 1, "unread_mentions": 1, "post": json!(root)});
+        let data = json!({"thread": thread.to_string()});
+        let event = json!({"event": "thread_updated", "data": data,
+            "broadcast": {"team_id": "t1"}});
+        town.events.send(event).unwrap();
+        let store = Store::open(&town.cache()).unwrap();
+        let unread = || {
+            let threads = posts::threads(store.conn(), "t1", false, 9).unwrap();
+            threads
+                .first()
+                .map(|t| (t.unread_replies, t.unread_mentions))
+        };
+        assert!(until(async || unread() == Some((1, 1))).await);
+
+        town.change("c000", |posts| {
+            posts.insert(
+                "reply".into(),
+                Post {
+                    delete_at: 103_000,
+                    update_at: 103_000,
+                    ..reply
+                },
+            );
+            posts.get_mut("root").unwrap().update_at = 103_000;
+        });
+        reconnect(&sync, &changes).await;
+        assert!(
+            until(async || unread() == Some((0, 0))).await,
+            "held: {held}"
+        );
+        town.quit(sync, changes).await;
+    }
 }
 
 /// An answer from before a reply was deleted does not count it again.
@@ -1274,4 +1354,141 @@ async fn an_open_channels_news_does_not_wait_for_a_page_after_the_account() {
     town.add(post("later", "c001", 3000));
     shows(&changes, "c001", &["c001-old", "news", "later"]).await;
     assert_eq!(asked().await, 2, "and once more after it");
+}
+
+/// A delete missed in a channel that is not on screen: nothing catches it up
+/// until it opens. A reply comes while that answer is on its way.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_missed_delete_leaves_a_new_reply_unread() {
+    let town = Town::new(2).await;
+    let (sync, changes) = town.launch(&["c001"]).await;
+    let store = Store::open(&town.cache()).unwrap();
+    let root = post("root", "c000", 100_000);
+    let reply = |id: &str, at| Post {
+        root_id: "root".into(),
+        ..post(id, "c000", at)
+    };
+    let thread = |count: i64, last: i64| {
+        let t = json!({"id": "root", "reply_count": count, "last_reply_at": last, "last_viewed_at": 0,
+            "unread_replies": count, "unread_mentions": count, "post": json!(root)});
+        town.events
+            .send(
+                json!({"event": "thread_updated", "data": {"thread": t.to_string()},
+            "broadcast": {"team_id": "t1"}}),
+            )
+            .unwrap();
+    };
+    let unread = || {
+        posts::threads(store.conn(), "t1", false, 9)
+            .unwrap()
+            .first()
+            .map(|t| (t.reply_count, t.unread_replies, t.unread_mentions))
+    };
+    town.live(root.clone()).await;
+    town.live(reply("a", 101_000)).await;
+    thread(1, 101_000);
+    assert!(until(async || unread() == Some((1, 1, 1))).await);
+    reconnect(&sync, &changes).await;
+    thread(1, 101_000);
+    town.asked();
+    // Deleted, missed.
+    town.change("c000", |p| {
+        let a = p.get_mut("a").unwrap();
+        (a.delete_at, a.update_at) = (102_000, 102_000);
+        let r = p.get_mut("root").unwrap();
+        (r.update_at, r.reply_count) = (102_000, 0);
+    });
+    reconnect(&sync, &changes).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    town.slow.store(true, Ordering::Relaxed);
+    open(&sync, "c000");
+    assert!(until(async || town.asked().contains(&"c000".to_owned())).await);
+    let mut new = reply("d", 103_000);
+    new.reply_count = 1;
+    town.events
+        .send(
+            json!({"event": "posted", "data": {"post": json!(new).to_string(), "channel_type": "O",
+        "mentions": json!([ME]).to_string()}}),
+        )
+        .unwrap();
+    thread(1, 103_000);
+    assert!(until(async || posts::exists(store.conn(), "d").unwrap()).await);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let now = unread();
+    town.quit(sync, changes).await;
+    assert_eq!(now, Some((1, 1, 1)));
+}
+
+/// A channel and its membership are asked for (here: it was converted). While
+/// the membership is on its way, a mention arrives. The user had viewed here,
+/// just before an older post's event came.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mention_outlives_a_membership_from_before_it() {
+    let town = Town::new(2).await;
+    let (sync, changes) = town.launch(&["c001"]).await;
+    let store = Store::open(&town.cache()).unwrap();
+    let state = || {
+        let c = matty_store::sidebar::channel(store.conn(), "c000")
+            .unwrap()
+            .unwrap();
+        let m = matty_store::sidebar::channel_member(store.conn(), "c000", ME)
+            .unwrap()
+            .unwrap();
+        (
+            c.total_msg_count,
+            m.msg_count,
+            m.mention_count,
+            m.last_viewed_at,
+            m.last_update_at,
+        )
+    };
+    // Viewed here: this computer's time, later than the post's, whose event comes next.
+    sync.send(Command::ViewChannel {
+        channel_id: "c000".into(),
+        prev_channel_id: String::new(),
+    });
+    assert!(until(async || state().3 > 0).await);
+    town.live(post("p", "c000", 100_000)).await;
+    // The server's view has read p too.
+    *town.seen.lock().unwrap().get_mut("c000").unwrap() = Seen {
+        messages: 2,
+        mentions: 0,
+        at: 100_000,
+    };
+    let stale = member("c000", &town.seen.lock().unwrap()["c000"]);
+    let asked = Arc::new(AtomicUsize::new(0));
+    let count = asked.clone();
+    Mock::given(method("GET"))
+        .and(path_regex("/channels/c000/members/me$"))
+        .respond_with(move |_: &Request| {
+            count.fetch_add(1, Ordering::Relaxed);
+            ok(stale.clone()).set_delay(SLOW)
+        })
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&town._api)
+        .await;
+    town.events
+        .send(json!({"event": "channel_converted", "data": {"channel_id": "c000"}}))
+        .unwrap();
+    assert!(until(async || asked.load(Ordering::Relaxed) == 1).await);
+    let q = post("q", "c000", 101_000);
+    *town.seen.lock().unwrap().get_mut("c000").unwrap() = Seen {
+        messages: 2,
+        mentions: 1,
+        at: 100_000,
+    };
+    town.add(q.clone());
+    town.events
+        .send(
+            json!({"event": "posted", "data": {"post": json!(q).to_string(), "channel_type": "O",
+        "mentions": json!([ME]).to_string()}}),
+        )
+        .unwrap();
+    assert!(until(async || state().2 == 1).await);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let now = state();
+    town.quit(sync, changes).await;
+    assert_eq!(now.2, 1, "{now:?}");
 }

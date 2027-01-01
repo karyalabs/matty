@@ -1257,15 +1257,44 @@ pub(crate) async fn threads_since(
     team_id: &str,
     since: Option<i64>,
 ) -> Result<UserThreads, ApiError> {
-    let query = ThreadsQuery {
-        since,
-        deleted: since.is_some(),
+    let Some(since) = since else {
+        let query = ThreadsQuery::default();
+        return client.user_threads(user_id, team_id, &query).await;
+    };
+    let query = |deleted| ThreadsQuery {
+        // The server follows a thread for the user a little after the reply
+        // that mentions them, so one from before the newest can be new.
+        since: Some(since.saturating_sub(SINCE_OVERLAP_MS).max(1)),
+        deleted,
         ..ThreadsQuery::default()
     };
-    if since.is_some() {
-        return all_threads(client, user_id, team_id, query).await;
+    let mut changed = all_threads(client, user_id, team_id, query(true)).await?;
+    // Asked for deleted threads, the server counts deleted replies as unread
+    // in the others too.
+    if changed
+        .threads
+        .iter()
+        .any(|thread| thread.unread_replies > 0)
+    {
+        let counted = match all_threads(client, user_id, team_id, query(false)).await {
+            Ok(counted) => counted,
+            Err(error) => {
+                // Better a count too high than no thread at all.
+                tracing::warn!(%team_id, %error, "could not count the unread replies");
+                return Ok(changed);
+            }
+        };
+        let mut counted: HashMap<_, _> = (counted.threads.into_iter())
+            .map(|thread| (thread.id.clone(), thread))
+            .collect();
+        for thread in &mut changed.threads {
+            if let Some(counted) = counted.remove(&thread.id) {
+                *thread = counted;
+            }
+        }
+        changed.threads.extend(counted.into_values());
     }
-    client.user_threads(user_id, team_id, &query).await
+    Ok(changed)
 }
 
 /// The threads of `query`, page after page.
