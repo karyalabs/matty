@@ -1543,6 +1543,38 @@ pub fn remove_post(conn: &Connection, post_id: &str) -> Result<bool> {
     Ok(removed > 0)
 }
 
+/// Where a catch-up has to start to learn of the delete of any post cached in
+/// the channel, leaving out those in `known`: the time of the oldest from
+/// `from` on, or else of the newest before it. `None` when the cache has no
+/// other. The user's own unsent messages don't count.
+pub fn unfollowed_from(
+    conn: &Connection,
+    channel_id: &str,
+    from: i64,
+    known: &[&str],
+) -> Result<Option<i64>> {
+    let mut statement = conn.prepare_cached(
+        "SELECT id, create_at FROM posts
+         WHERE channel_id = ?1 AND delete_at = 0 AND id != pending_post_id
+         ORDER BY create_at DESC",
+    )?;
+    let mut rows = statement.query([channel_id])?;
+    let mut oldest = None;
+    while let Some(row) = rows.next()? {
+        let (id, at): (String, i64) = (row.get(0)?, row.get(1)?);
+        if at < from && oldest.is_some() {
+            break;
+        }
+        if !known.contains(&id.as_str()) {
+            oldest = Some(at);
+            if at < from {
+                break;
+            }
+        }
+    }
+    Ok(oldest)
+}
+
 /// The newest `create_at` among a channel's cached posts, or 0.
 pub fn newest_create_at(conn: &Connection, channel_id: &str) -> Result<i64> {
     Ok(conn

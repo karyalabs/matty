@@ -255,7 +255,12 @@ impl Town {
                 } else {
                     counted.fetch_add(1, Ordering::Relaxed);
                     if fails.load(Ordering::Relaxed) {
-                        return ResponseTemplate::new(500);
+                        let wait = if delays.load(Ordering::Relaxed) {
+                            SLOW
+                        } else {
+                            Duration::ZERO
+                        };
+                        return ResponseTemplate::new(500).set_delay(wait);
                     }
                     list(held.filter(|post| post.delete_at == 0))
                 };
@@ -378,6 +383,15 @@ impl Town {
         let store = Store::open(&self.cache()).unwrap();
         let landed = async || posts::exists(store.conn(), &id).unwrap();
         assert!(until(landed).await, "{id} did not arrive");
+    }
+
+    /// The cache never held a post.
+    fn forget_posts(&self) {
+        let store = Store::open(&self.cache()).unwrap();
+        for table in ["posts", "sync_cursors WHERE key LIKE 'posts_since:%'"] {
+            let forget = format!("DELETE FROM {table}");
+            store.conn().execute(&forget, []).unwrap();
+        }
     }
 
     fn delete(&self, post_id: &str, channel_id: &str, at: i64) {
@@ -980,6 +994,54 @@ async fn a_post_that_arrives_while_a_channel_starts_over_is_kept() {
     assert!(until(live).await);
 }
 
+/// A message can come before its channel's first page, which then never does.
+/// Its delete is found all the same, also after a newer message.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delete_is_not_missed_when_the_first_page_never_came() {
+    missed_delete(true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_first_page_tells_of_a_delete_before_it() {
+    missed_delete(false).await;
+}
+
+async fn missed_delete(live: bool) {
+    let town = Town::new(1).await;
+    town.forget_posts();
+    town.failing.store(true, Ordering::Relaxed);
+    let (sync, changes) = town.start(&["c000"]);
+    wait_for!(
+        changes,
+        ChangeSet::Connection(Connection::ChannelFailed { .. })
+    );
+    assert!(until(async || town.sockets.load(Ordering::Relaxed) > 0).await);
+    town.failing.store(false, Ordering::Relaxed);
+    town.slow.store(true, Ordering::Relaxed);
+    town.pages.store(0, Ordering::Relaxed);
+    sync.send(Command::Reconnect);
+    assert!(until(async || town.pages.load(Ordering::Relaxed) > 0).await);
+    town.live(post("doomed", "c000", 1500)).await;
+    town.quit(sync, changes).await;
+    let store = Store::open(&town.cache()).unwrap();
+    assert!(!posts::exists(store.conn(), "c000-old").unwrap());
+    drop(store);
+
+    town.slow.store(false, Ordering::Relaxed);
+    town.delete("doomed", "c000", 1600);
+    // Long after, past what a catch-up asks for again.
+    let news = post("news", "c000", 200_000);
+    if !live {
+        town.add(news.clone());
+    }
+    let (sync, changes) = town.launch(&[]).await;
+    if live {
+        town.live(news).await;
+    }
+    open(&sync, "c000");
+    shows(&changes, "c000", &["c000-old", "news"]).await;
+}
+
 /// An event the cache could not store does not come again. The channel's
 /// catch-up brings it, also after a later event that was stored.
 #[tokio::test(flavor = "multi_thread")]
@@ -1019,12 +1081,7 @@ async fn a_socket_the_server_cannot_resume_misses_nothing_before_its_hello() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_post_that_comes_before_a_channels_first_page_does_not_replace_it() {
     let town = Town::new(1).await;
-    let store = Store::open(&town.cache()).unwrap();
-    for table in ["posts", "sync_cursors WHERE key LIKE 'posts_since:%'"] {
-        let forget = format!("DELETE FROM {table}");
-        store.conn().execute(&forget, []).unwrap();
-    }
-    drop(store);
+    town.forget_posts();
     town.failing.store(true, Ordering::Relaxed);
     let (sync, changes) = town.start(&["c000"]);
     wait_for!(
@@ -1491,4 +1548,137 @@ async fn a_mention_outlives_a_membership_from_before_it() {
     let now = state();
     town.quit(sync, changes).await;
     assert_eq!(now.2, 1, "{now:?}");
+}
+
+/// Starts with an empty cache, which ends in no catch-up.
+async fn start_read(town: &Town) -> (SyncHandle, Changes) {
+    // Read, so that its page is not fetched ahead.
+    town.seen.lock().unwrap().get_mut("c000").unwrap().messages =
+        town.channels.lock().unwrap()["c000"].len();
+    let (sync, changes) = town.start(&[]);
+    wait_for!(
+        changes,
+        ChangeSet::Connection(Connection::Socket(ConnectionState::Connected { .. }))
+    );
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    (sync, changes)
+}
+
+/// Opens a channel the cache never held; its first page takes SLOW and fails.
+async fn first_page_fails_slowly(town: &Town) -> (SyncHandle, Changes) {
+    town.forget_posts();
+    let (sync, changes) = start_read(town).await;
+    town.failing.store(true, Ordering::Relaxed);
+    town.slow.store(true, Ordering::Relaxed);
+    town.pages.store(0, Ordering::Relaxed);
+    open(&sync, "c000");
+    assert!(until(async || town.pages.load(Ordering::Relaxed) > 0).await);
+    (sync, changes)
+}
+
+/// A message that came while the first page failed does not stand for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_first_page_that_failed_comes_after_a_reconnect() {
+    let town = Town::new(1).await;
+    let (sync, changes) = first_page_fails_slowly(&town).await;
+    town.live(post("live", "c000", DAY)).await;
+    wait_for!(
+        changes,
+        ChangeSet::Connection(Connection::ChannelFailed { .. })
+    );
+    town.failing.store(false, Ordering::Relaxed);
+    town.slow.store(false, Ordering::Relaxed);
+    sync.send(Command::Reconnect);
+    shows(&changes, "c000", &["c000-old", "live"]).await;
+}
+
+/// As above, when the connection starts over with the page on its way.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_first_page_comes_after_two_reconnects() {
+    let town = Town::new(1).await;
+    town.forget_posts();
+    town.failing.store(true, Ordering::Relaxed);
+    let (sync, changes) = town.start(&["c000"]);
+    wait_for!(
+        changes,
+        ChangeSet::Connection(Connection::ChannelFailed { .. })
+    );
+    assert!(until(async || town.sockets.load(Ordering::Relaxed) > 0).await);
+    town.failing.store(false, Ordering::Relaxed);
+    town.slow.store(true, Ordering::Relaxed);
+    town.pages.store(0, Ordering::Relaxed);
+    sync.send(Command::Reconnect);
+    assert!(until(async || town.pages.load(Ordering::Relaxed) > 0).await);
+    town.live(post("live", "c000", DAY)).await;
+    sync.send(Command::Reconnect);
+    shows(&changes, "c000", &["c000-old", "live"]).await;
+}
+
+/// Nor does the delete of a message the cache never had.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delete_does_not_stand_for_the_first_page() {
+    let town = Town::new(1).await;
+    town.add(post("gone", "c000", DAY));
+    let (sync, changes) = first_page_fails_slowly(&town).await;
+    town.delete("gone", "c000", DAY + 1);
+    let gone = Post {
+        delete_at: DAY + 1,
+        update_at: DAY + 1,
+        ..post("gone", "c000", DAY)
+    };
+    town.events
+        .send(json!({"event": "post_deleted", "data": {"post": json!(gone).to_string()}}))
+        .unwrap();
+    wait_for!(
+        changes,
+        ChangeSet::Connection(Connection::ChannelFailed { .. })
+    );
+    town.failing.store(false, Ordering::Relaxed);
+    town.slow.store(false, Ordering::Relaxed);
+    sync.send(Command::Reconnect);
+    shows(&changes, "c000", &["c000-old"]).await;
+}
+
+/// The page does not say if a message it lacks is newer or deleted.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_during_the_first_page_costs_one_catch_up() {
+    let town = Town::new(1).await;
+    let (sync, changes) = first_page_fails_slowly(&town).await;
+    wait_for!(
+        changes,
+        ChangeSet::Connection(Connection::ChannelFailed { .. })
+    );
+    town.failing.store(false, Ordering::Relaxed);
+    town.pages.store(0, Ordering::Relaxed);
+    open(&sync, "c000");
+    assert!(until(async || town.pages.load(Ordering::Relaxed) > 0).await);
+    town.live(post("live", "c000", DAY)).await;
+    shows(&changes, "c000", &["c000-old", "live"]).await;
+    assert!(until(async || town.asked() == ["c000"]).await);
+    for _ in 0..3 {
+        open(&sync, "c000");
+    }
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(town.asked().is_empty());
+    assert_eq!(town.pages.load(Ordering::Relaxed), 1);
+}
+
+/// A lone message would look like all of the channel.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lone_message_waits_for_the_page_that_is_asked_again() {
+    let town = Town::new(1).await;
+    let (sync, changes) = first_page_fails_slowly(&town).await;
+    town.live(post("live", "c000", DAY)).await;
+    wait_for!(
+        changes,
+        ChangeSet::Connection(Connection::ChannelFailed { .. })
+    );
+    close(&sync, "c000");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    while changes.try_recv().is_ok() {}
+    town.failing.store(false, Ordering::Relaxed);
+    open(&sync, "c000");
+    let first = wait_for!(changes, ChangeSet::Posts { posts, .. } => posts);
+    let first: Vec<_> = first.iter().map(|p| p.id.clone()).collect();
+    assert_eq!(first, ["c000-old", "live"]);
 }

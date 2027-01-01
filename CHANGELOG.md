@@ -17,6 +17,7 @@ Fixed, Removed.
 - On a connection that drops often, unread numbers stay right. A message you had read could hide the next one's unread mark, and a mention that came while Matty reconnected could go uncounted.
 - A thread is no longer unread for a reply that was deleted. After a lost connection, Matty counted deleted replies too, and the last one's mark stayed until you opened the thread.
 - When two Mattys start with the same damaged cache on a slow disk, the second waits until the first has repaired it. It used to give up after 5 seconds and run without a cache.
+- A message that was deleted while you were offline goes away when you are back. It could stay if it came just before the connection dropped, in a channel that was opening for the first time.
 - The quick switcher no longer lists a channel you have just read as unread.
 - Older messages that could not load because the connection dropped load by themselves once it is back. They waited for a press on "Retry".
 - When the server kept failing while a channel's older and newer messages were both missing, Matty asked for them again without end. Now it stops and offers "Retry".

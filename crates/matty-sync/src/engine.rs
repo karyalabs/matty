@@ -4651,12 +4651,27 @@ impl Engine {
                 // The first page of a channel the cache never held is where
                 // its catch-ups start.
                 let conn = self.store.conn();
-                if since(conn, &posts::channel_since_key(&channel_id))?.is_none() {
-                    for post in &fetched {
-                        posts::note_seen(conn, post)?;
-                    }
-                    if let Some(session) = &mut self.session {
-                        session.catch_ups.answered(&channel_id, gap);
+                let key = posts::channel_since_key(&channel_id);
+                if since(conn, &key)?.is_none() {
+                    // A message that came before an earlier page, which never
+                    // did, may be deleted since. This one doesn't say so.
+                    let known: Vec<_> = fetched.iter().map(|post| post.id.as_str()).collect();
+                    let from = fetched.iter().map(|post| post.create_at).min().unwrap_or(0);
+                    let left = posts::unfollowed_from(conn, &channel_id, from, &known)?
+                        .filter(|at| *at >= from);
+                    if let Some(at) = left {
+                        posts::advance_since(conn, &key, at)?;
+                        if let Some(session) = &mut self.session {
+                            session.catch_ups.failed(&channel_id);
+                        }
+                        dirty.catch_up.insert(channel_id.clone());
+                    } else {
+                        for post in &fetched {
+                            posts::note_seen(conn, post)?;
+                        }
+                        if let Some(session) = &mut self.session {
+                            session.catch_ups.answered(&channel_id, gap);
+                        }
                     }
                 }
                 // A prefetched channel (Command::Prefetch) is not open yet:
@@ -6686,6 +6701,14 @@ fn note_event(
             if session.catch_ups.event(&post.channel_id, spread) {
                 dirty.catch_up.insert(post.channel_id.clone());
             }
+            return Ok(());
+        }
+        // A message that came before a page that never did may be deleted
+        // since. The catch-up starts there, and not past the delete.
+        let from = post.create_at - load::MAX_GAP_MS;
+        let before = posts::unfollowed_from(conn, &post.channel_id, from, &[&post.id])?;
+        if let Some(at) = before.filter(|at| *at < post.create_at) {
+            posts::advance_since(conn, &posts::channel_since_key(&post.channel_id), at)?;
             return Ok(());
         }
         // The first the cache has of it.
