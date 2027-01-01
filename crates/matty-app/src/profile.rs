@@ -57,6 +57,8 @@ pub struct UserProfile {
     /// First and last name, when set: the card's title whatever the
     /// name display setting, as in Mattermost.
     pub full_name: Option<SharedString>,
+    /// Finds them after `@` whatever the name display setting.
+    pub nickname: SharedString,
     /// System Admin, Team Admin or Channel Admin beside the username, as Mattermost's
     /// card shows it.
     pub role: Option<AdminRole>,

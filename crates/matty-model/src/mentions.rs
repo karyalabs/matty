@@ -25,8 +25,40 @@ pub struct Word<'a> {
 
 impl<'a> Word<'a> {
     /// The word at the end of `before`, the text up to the cursor. It starts
-    /// a line or follows a space, and is not in code.
+    /// a line or follows a space, and is not in code. `@` and `~` also count
+    /// after a mark such as `(`, and what follows may be several words, as in
+    /// Mattermost: `(@ada` and `@ada love` find Ada Lovelace.
     pub fn at_end(before: &'a str) -> Option<Self> {
+        Self::after_space(before).or_else(|| Self::after_mark(before))
+    }
+
+    fn after_mark(before: &'a str) -> Option<Self> {
+        /// The most words of a name.
+        const WORDS: usize = 4;
+        let line = before.rfind('\n').map_or(0, |at| at + 1);
+        let start = line + before[line..].rfind(['@', '~'])?;
+        let trigger = before[start..].chars().next()?;
+        let query = &before[start + trigger.len_utf8()..];
+        // A word or an address runs into it: mail@host, medium.com/@name.
+        // Two `~` strike text through.
+        let joins = |c: char| c.is_alphanumeric() || c == '_' || c == '/' || c == trigger;
+        let named =
+            |c: char| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.') || trigger == '~';
+        // After a space it may be over: the next letter shows whether the name
+        // goes on. Enter sends the message until then.
+        if before[..start].chars().next_back().is_some_and(joins)
+            || query.starts_with(' ')
+            || query.ends_with(' ')
+            || query.split(' ').count() > WORDS
+            || !query.chars().all(named)
+            || in_code(&before[..start])
+        {
+            return None;
+        }
+        Some(Self { trigger, query })
+    }
+
+    fn after_space(before: &'a str) -> Option<Self> {
         let start = before
             .char_indices()
             .rev()
@@ -101,6 +133,14 @@ impl<P> PeopleAsk<P> {
             return None;
         }
         self.asking = Some(query.clone());
+        // Nobody fits more of the same words when nobody fits fewer.
+        let nobody = |(term, people): &(String, Vec<P>)| {
+            people.is_empty() && term.contains(' ') && query.starts_with(term.as_str())
+        };
+        if self.answer.as_ref().is_some_and(nobody) {
+            self.answer = Some((query, Vec::new()));
+            return None;
+        }
         self.answer
             .as_ref()
             .is_none_or(|(term, _)| *term != query)
@@ -139,6 +179,29 @@ impl<P> PeopleAsk<P> {
     }
 }
 
+/// `text` in lowercase and without accents, so that "jose" finds José.
+fn plain(text: &str) -> String {
+    let text = text.to_lowercase();
+    if text.is_ascii() {
+        return text;
+    }
+    icu_normalizer::DecomposingNormalizerBorrowed::new_nfd()
+        .normalize(&text)
+        .chars()
+        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
+        .collect()
+}
+
+/// Whether `text` goes on with `query` from the start of one of its words,
+/// which `gap`s part.
+fn word_starts(text: &str, query: &str, gap: impl Fn(char) -> bool) -> bool {
+    let mut after_gap = true;
+    text.char_indices().any(|(at, c)| {
+        let starts = std::mem::replace(&mut after_gap, gap(c));
+        starts && text[at..].starts_with(query)
+    }) || query.is_empty()
+}
+
 /// How well a person fits what was typed after `@`, in lowercase: 0 by
 /// username, 1 by a word of one of their `names`, 2 by one of their job title
 /// (#1745), and nothing when they do not. As in Mattermost, "a" finds ada and
@@ -149,12 +212,13 @@ pub fn person_match<'a>(
     names: impl IntoIterator<Item = &'a str>,
     position: &str,
 ) -> Option<u8> {
+    let query = plain(query);
     let starts_a_word = |text: &str| {
-        text.to_lowercase()
-            .split(|c: char| c.is_whitespace() || matches!(c, '.' | '-' | '_'))
-            .any(|word| word.starts_with(query))
+        word_starts(&plain(text), &query, |c| {
+            c.is_whitespace() || matches!(c, '.' | '-' | '_')
+        })
     };
-    if username.to_lowercase().starts_with(query) {
+    if plain(username).starts_with(&query) {
         Some(0)
     } else if names.into_iter().any(starts_a_word) {
         Some(1)
@@ -167,14 +231,10 @@ pub fn person_match<'a>(
 /// Mattermost matches: the start of a word of its name or of its `handle` in
 /// web addresses, so "r" finds Random, not Engineering.
 pub fn channel_matches(query: &str, name: &str, handle: Option<&str>) -> bool {
-    let starts_a_word = |text: &str| {
-        text.to_lowercase()
-            .split(|c: char| !c.is_alphanumeric())
-            .any(|word| word.starts_with(query))
-    };
+    let query = plain(query);
+    let starts_a_word = |text: &str| word_starts(&plain(text), &query, |c| !c.is_alphanumeric());
     starts_a_word(name)
-        || handle
-            .is_some_and(|handle| handle.to_lowercase().starts_with(query) || starts_a_word(handle))
+        || handle.is_some_and(|handle| plain(handle).starts_with(&query) || starts_a_word(handle))
 }
 
 /// The groups that fit what was typed after `@`, in lowercase: by the name
@@ -384,6 +444,47 @@ mod tests {
         assert_eq!(word("run `x` @ad"), Some(('@', "ad")));
         assert_eq!(word("```\n@ad"), None);
         assert_eq!(word("```\nx\n```\n@ad"), Some(('@', "ad")));
+    }
+
+    #[test]
+    fn a_name_may_follow_a_mark_and_have_several_words() {
+        assert_eq!(word("thanks (@ad"), Some(('@', "ad")));
+        assert_eq!(word("cc:@ad"), Some(('@', "ad")));
+        assert_eq!(word("(~des"), Some(('~', "des")));
+        assert_eq!(word("hi @ada lo"), Some(('@', "ada lo")));
+        assert_eq!(word("in ~release no"), Some(('~', "release no")));
+        // A sentence goes on, and the name was over.
+        assert_eq!(word("hi @ada, lo"), None);
+        assert_eq!(word("hi @ada can you look at"), None);
+        assert_eq!(word("hi @ada lo "), None);
+        assert_eq!(word("lunch @ noon"), None);
+        assert_eq!(word("hi @ada\nlo"), None);
+        // Addresses, struck text and code.
+        assert_eq!(word("https://medium.com/@ad"), None);
+        assert_eq!(word("no (~~des"), None);
+        assert_eq!(word("run `x (@ad"), None);
+    }
+
+    #[test]
+    fn names_match_over_several_words_and_without_accents() {
+        let person = |query| person_match(query, "jsmith", ["José María Smith"], "");
+        assert_eq!(person("jose"), Some(1));
+        assert_eq!(person("josé mar"), Some(1));
+        assert_eq!(person("maria sm"), Some(1));
+        assert_eq!(person("jose sm"), None);
+        assert!(channel_matches("release no", "Release notes", None));
+        assert!(channel_matches("cafe", "Le Café", None));
+        assert!(!channel_matches("notes re", "Release notes", None));
+    }
+
+    #[test]
+    fn the_server_is_not_asked_for_the_rest_of_a_sentence() {
+        let mut people = PeopleAsk::<()>::default();
+        assert_eq!(people.ask('@', "ada t").as_deref(), Some("ada t"));
+        people.answer("ada t", Vec::new());
+        assert_eq!(people.ask('@', "ada th"), None);
+        assert!(!people.waits());
+        assert_eq!(people.ask('@', "ada").as_deref(), Some("ada"));
     }
 
     #[test]
