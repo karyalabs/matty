@@ -30,7 +30,7 @@ Future<void> openMyNotify(BuildContext context) async {
     }
   }
   if (!context.mounted) return;
-  await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const MyNotifyScreen()));
+  await openScreen(context, const MyNotifyScreen());
 }
 
 /// What keeps notifications from this phone, and what to do about it.
@@ -128,17 +128,11 @@ class const MyNotifyScreen({super.key}) extends StatefulWidget {
   State<MyNotifyScreen> createState() => _MyNotifyScreenState();
 }
 
-class _MyNotifyScreenState extends State<MyNotifyScreen> {
-  final _word = TextEditingController();
+class _MyNotifyScreenState extends State<MyNotifyScreen> with Owns {
+  late final _word = field();
 
   /// As last known: when the session ends, this is still there to slide away.
   late Me _me;
-
-  @override
-  void dispose() {
-    _word.dispose();
-    super.dispose();
-  }
 
   Future<void> _add() => _addWords(
     context,
@@ -152,7 +146,7 @@ class _MyNotifyScreenState extends State<MyNotifyScreen> {
     final me = _me = Core.of(context).me ?? _me;
     final notify = me.notify;
     return Screen(
-      appBar: AppBar(titleSpacing: 0, title: const Text('Notifications'), bottom: const BarLine()),
+      appBar: topBar('Notifications'),
       body: ListView(
         keyboardDismissBehavior: .onDrag,
         padding: rowsPadding(context),
@@ -276,10 +270,7 @@ class _MyNotifyScreenState extends State<MyNotifyScreen> {
               LucideIcons.replyDir,
               'Automatic reply',
               value: reply.on_ ? 'On' : 'Off',
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute<void>(builder: (_) => AutoReplyScreen(reply)),
-              ),
+              onTap: () => openScreen(context, AutoReplyScreen(reply)),
             ),
           ],
           const Divider(),
@@ -326,10 +317,7 @@ class _MyNotifyScreenState extends State<MyNotifyScreen> {
               LucideIcons.highlighter,
               'Words to highlight',
               value: _count(words.length),
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute<void>(builder: (_) => const MyHighlightsScreen()),
-              ),
+              onTap: () => openScreen(context, const MyHighlightsScreen()),
             ),
           const Divider(),
           const ListHeading('Hidden'),
@@ -337,19 +325,13 @@ class _MyNotifyScreenState extends State<MyNotifyScreen> {
             LucideIcons.messageSquareOff,
             'Muted words',
             value: _count(choices.mutedWords().length),
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute<void>(builder: (_) => const MutedWordsScreen()),
-            ),
+            onTap: () => openScreen(context, const MutedWordsScreen()),
           ),
           SettingRow(
             LucideIcons.eyeOff,
             'Hidden people',
             value: _count(choices.hiddenPeople().length),
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute<void>(builder: (_) => const HiddenPeopleScreen()),
-            ),
+            onTap: () => openScreen(context, const HiddenPeopleScreen()),
           ),
           if (notify.toPhones) ...[
             const Divider(),
@@ -382,20 +364,14 @@ class const AutoReplyScreen(final AutoReply now, {super.key}) extends StatefulWi
   State<AutoReplyScreen> createState() => _AutoReplyScreenState();
 }
 
-class _AutoReplyScreenState extends State<AutoReplyScreen> with ForAccount {
+class _AutoReplyScreenState extends State<AutoReplyScreen> with Owns, ForAccount {
   late bool _on = widget.now.on_;
-  late final _message = TextEditingController(
-    text: widget.now.message.isEmpty
+  late final _message = field(
+    widget.now.message.isEmpty
         ? 'Hello, I am out of office and unable to respond to messages.'
         : widget.now.message,
   );
   bool _saving = false;
-
-  @override
-  void dispose() {
-    _message.dispose();
-    super.dispose();
-  }
 
   Future<void> _save() async {
     final core = Core.read(context);
@@ -418,10 +394,8 @@ class _AutoReplyScreenState extends State<AutoReplyScreen> with ForAccount {
 
   @override
   Widget build(BuildContext context) => Screen(
-    appBar: AppBar(
-      titleSpacing: 0,
-      title: const Text('Automatic reply'),
-      bottom: const BarLine(),
+    appBar: topBar(
+      'Automatic reply',
       actions: [
         ValueListenableBuilder(
           valueListenable: _message,
@@ -463,25 +437,15 @@ class const MyHighlightsScreen({super.key}) extends StatefulWidget {
   State<MyHighlightsScreen> createState() => _MyHighlightsScreenState();
 }
 
-class _MyHighlightsScreenState extends State<MyHighlightsScreen> {
-  final _word = TextEditingController();
-
-  @override
-  void dispose() {
-    _word.dispose();
-    super.dispose();
-  }
+class _MyHighlightsScreenState extends State<MyHighlightsScreen> with Owns {
+  late final _word = field();
 
   @override
   Widget build(BuildContext context) {
     List<String>? words() => Core.read(context).me?.notify.highlights;
     Core.of(context);
     return Screen(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: const Text('Words to highlight'),
-        bottom: const BarLine(),
-      ),
+      appBar: topBar('Words to highlight'),
       body: ListView(
         keyboardDismissBehavior: .onDrag,
         padding: rowsPadding(context),
@@ -510,15 +474,9 @@ class const MutedWordsScreen({super.key}) extends StatefulWidget {
   State<MutedWordsScreen> createState() => _MutedWordsScreenState();
 }
 
-class _MutedWordsScreenState extends State<MutedWordsScreen> with ForAccount {
-  final _word = TextEditingController();
+class _MutedWordsScreenState extends State<MutedWordsScreen> with Owns, ForAccount {
+  late final _word = field();
   String? _problem;
-
-  @override
-  void dispose() {
-    _word.dispose();
-    super.dispose();
-  }
 
   void _add() {
     if (_word.text.trim().isEmpty || !mayGo('Add it again.')) return;
@@ -531,7 +489,7 @@ class _MutedWordsScreenState extends State<MutedWordsScreen> with ForAccount {
   Widget build(BuildContext context) {
     Core.of(context);
     return Screen(
-      appBar: AppBar(titleSpacing: 0, title: const Text('Muted words'), bottom: const BarLine()),
+      appBar: topBar('Muted words'),
       body: ListView(
         keyboardDismissBehavior: .onDrag,
         padding: rowsPadding(context),
@@ -562,7 +520,7 @@ class const HiddenPeopleScreen({super.key}) extends StatelessWidget {
     Core.of(context);
     final people = choices.hiddenPeople();
     return Screen(
-      appBar: AppBar(titleSpacing: 0, title: const Text('Hidden people'), bottom: const BarLine()),
+      appBar: topBar('Hidden people'),
       body: people.isEmpty
           ? const EmptyNote('Nobody is hidden. You can hide someone in their profile.')
           : ListView(

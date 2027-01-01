@@ -53,7 +53,8 @@ use crate::interactive_dialog::InteractiveDialogView;
 use crate::later::Later as _;
 use crate::links::{JoinOffer, LinkedPost};
 use crate::live::{
-    AccessTokens, Arrival, ChannelUpdate, CheckFailure, Live, RefusedIn, ResetStatus, Update,
+    AccessTokens, Arrival, ChannelUpdate, CheckFailure, CheckedServer, Live, RefusedIn,
+    ResetStatus, Update,
 };
 use crate::login::{
     Answered, ErrorAt, LoginEvent, LoginModel, LoginStep, LoginView, SignInFailure, SignInMethods,
@@ -4457,13 +4458,21 @@ impl MainWindow {
                     let _ = this.update(cx, |this, _| {
                         if this.login_server.as_ref() == Some(&url) {
                             this.login_secret = secret.filter(|_| checked.is_ok());
+                            if let Ok(found) = &checked {
+                                this.login_server = Some(found.url.clone());
+                            }
                         }
                     });
                     let _ = view.update_in(cx, |view, window, cx| {
                         let mut model = view.model().clone();
                         model.busy = false;
                         match checked {
-                            Ok((capabilities, brand_image)) => {
+                            Ok(CheckedServer {
+                                url,
+                                capabilities,
+                                brand_image,
+                            }) => {
+                                view.found_server(&url, window, cx);
                                 model.step = LoginStep::Methods(Answered {
                                     name: capabilities
                                         .site_name
@@ -4473,6 +4482,11 @@ impl MainWindow {
                                     methods: live::methods(&capabilities, &url, brand_image),
                                 });
                                 model.error = None;
+                            }
+                            Err(CheckFailure::Plain(url)) => {
+                                let server = live::url_host(&url);
+                                model.error = Some(t!("login-plain", server = server));
+                                model.plain = Some(url);
                             }
                             Err(CheckFailure::Secret(error)) => {
                                 model.error = Some(error);
@@ -10044,7 +10058,30 @@ impl ViewDialog {
             cx,
         )
         .max_w(UiTheme::read(cx).space(self.width));
-        dialog(self.id, &self.handle, popup.child(self.view), window, cx)
+        // Enter closes the welcome, which has nothing to lose, as its Done
+        // does. The button or choice that has the focus claims its own Enter,
+        // and in another dialog Enter is for the field in it.
+        let on_enter = (self.id == "welcome").then(|| self.handle.clone());
+        div()
+            .when_some(on_enter, |this, handle| {
+                this.on_key_down(move |event, window, cx| {
+                    let key = &event.keystroke;
+                    if key.key == "enter"
+                        && !key.modifiers.modified()
+                        && !window.default_prevented()
+                    {
+                        cx.stop_propagation();
+                        handle.close(window, cx);
+                    }
+                })
+            })
+            .child(dialog(
+                self.id,
+                &self.handle,
+                popup.child(self.view),
+                window,
+                cx,
+            ))
     }
 }
 

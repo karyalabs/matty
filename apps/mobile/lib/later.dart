@@ -135,10 +135,7 @@ class const ScheduledLine(final List<ScheduledRow> rows, {super.key, required fi
     return Semantics(
       button: true,
       child: InkWell(
-        onTap: () => Navigator.push(
-          context,
-          MaterialPageRoute<void>(builder: (_) => const DraftsScreen(scheduled: true)),
-        ),
+        onTap: () => openScreen(context, const DraftsScreen(scheduled: true)),
         child: Container(
           constraints: const BoxConstraints(minHeight: 44),
           padding: const .symmetric(horizontal: 16, vertical: 8),
@@ -241,14 +238,7 @@ Future<void> _showActions(BuildContext context, ScheduledRow row) {
     'Scheduled message',
     [
       if (row.channel case final channel?) ...[
-        (
-          LucideIcons.pencil,
-          'Edit',
-          () => Navigator.push(
-            screen,
-            MaterialPageRoute<void>(builder: (_) => EditScheduledScreen(row)),
-          ),
-        ),
+        (LucideIcons.pencil, 'Edit', () => openScreen(screen, EditScheduledScreen(row))),
         (
           LucideIcons.calendarClock,
           'Change time',
@@ -310,20 +300,13 @@ class const EditScheduledScreen(final ScheduledRow row, {super.key}) extends Sta
   State<EditScheduledScreen> createState() => _EditScheduledScreenState();
 }
 
-class _EditScheduledScreenState extends State<EditScheduledScreen> with ForAccount {
-  late final _text = TextEditingController(text: widget.row.text);
+class _EditScheduledScreenState extends State<EditScheduledScreen> with Owns, ForAccount, Saves {
+  late final _text = field(widget.row.text);
   late int _at = widget.row.at;
-  bool _saving = false;
 
   bool _isSaved(MattyCore core) => core.scheduled.any(
     (row) => row.id == widget.row.id && row.text == _text.text && row.at == _at,
   );
-
-  @override
-  void dispose() {
-    _text.dispose();
-    super.dispose();
-  }
 
   Future<void> _pickTime() async {
     final at = await pickSendTime(context, start: .fromMillisecondsSinceEpoch(_at));
@@ -332,17 +315,11 @@ class _EditScheduledScreenState extends State<EditScheduledScreen> with ForAccou
 
   Future<void> _save() async {
     final core = Core.read(context);
-    // What was wrong the last time.
-    ScaffoldMessenger.of(context).removeCurrentSnackBar();
-    if (!_isSaved(core)) {
-      if (!mayGo('Change it again.')) return;
-      rust.changeScheduled(account: account, id: widget.row.id, message: _text.text, at: _at);
-      setState(() => _saving = true);
-      await core.answered(() => !mounted || _isSaved(core), const Duration(seconds: 30));
-      if (!mounted) return;
-      if (!_isSaved(core)) return setState(() => _saving = false);
-    }
-    Navigator.pop(context);
+    if (!_isSaved(core) && !mayGo('Change it again.')) return;
+    await save(
+      () => _isSaved(core),
+      () => rust.changeScheduled(account: account, id: widget.row.id, message: _text.text, at: _at),
+    );
   }
 
   @override
@@ -355,11 +332,9 @@ class _EditScheduledScreenState extends State<EditScheduledScreen> with ForAccou
         final length = messageLength(value.text);
         final fits = length <= longest && (length > 0 || widget.row.files.isNotEmpty);
         return Screen(
-          appBar: AppBar(
-            titleSpacing: 0,
-            title: const Text('Edit message'),
-            bottom: const BarLine(),
-            actions: [BarButton('Save', onPressed: _saving || passed || !fits ? null : _save)],
+          appBar: topBar(
+            'Edit message',
+            actions: [BarButton('Save', onPressed: saving || passed || !fits ? null : _save)],
           ),
           body: ListView(
             keyboardDismissBehavior: .onDrag,
@@ -373,7 +348,7 @@ class _EditScheduledScreenState extends State<EditScheduledScreen> with ForAccou
                   builder: (direction) => TextField(
                     controller: _text,
                     textDirection: direction,
-                    readOnly: _saving,
+                    readOnly: saving,
                     minLines: 4,
                     maxLines: null,
                     textCapitalization: .sentences,
@@ -390,7 +365,7 @@ class _EditScheduledScreenState extends State<EditScheduledScreen> with ForAccou
                 LucideIcons.calendarClock,
                 'Send',
                 value: Moment(_at).coming(context),
-                onTap: _saving ? null : _pickTime,
+                onTap: saving ? null : _pickTime,
               ),
               if (passed)
                 const Padding(

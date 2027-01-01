@@ -9,7 +9,7 @@ import 'src/rust/api/rows.dart';
 
 /// Opens what a channel notifies the user's phones about.
 void openChannelNotify(BuildContext context, ChannelRow channel) =>
-    Navigator.push(context, MaterialPageRoute<void>(builder: (_) => ChannelNotifyScreen(channel)));
+    openScreen(context, ChannelNotifyScreen(channel));
 
 /// Which messages notify, in words.
 String notifyName(NotifyLevel level) => switch (level) {
@@ -34,7 +34,7 @@ class const ChannelNotifyScreen(final ChannelRow channel, {super.key}) extends S
         : (value) => rust.changeChannelNotify(channelId: row.id, change: to(value));
 
     return Screen(
-      appBar: AppBar(titleSpacing: 0, title: const Text('Notifications'), bottom: const BarLine()),
+      appBar: topBar('Notifications'),
       body: ListView(
         padding: rowsPadding(context),
         children: [
@@ -84,10 +84,7 @@ class const ChannelNotifyScreen(final ChannelRow channel, {super.key}) extends S
               null || [] => 'None',
               final words => words.join(', '),
             },
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute<void>(builder: (_) => ChannelWordsScreen(row)),
-            ),
+            onTap: () => openScreen(context, ChannelWordsScreen(row)),
           ),
           // Last, so that nothing moves when it comes or goes.
           if (threads && (notify?.level ?? notify?.usual) == .mentions)
@@ -110,14 +107,8 @@ class const ChannelWordsScreen(final ChannelRow channel, {super.key}) extends St
   State<ChannelWordsScreen> createState() => _ChannelWordsScreenState();
 }
 
-class _ChannelWordsScreenState extends State<ChannelWordsScreen> {
-  final _word = TextEditingController();
-
-  @override
-  void dispose() {
-    _word.dispose();
-    super.dispose();
-  }
+class _ChannelWordsScreenState extends State<ChannelWordsScreen> with Owns {
+  late final _word = field();
 
   @override
   Widget build(BuildContext context) {
@@ -131,11 +122,7 @@ class _ChannelWordsScreenState extends State<ChannelWordsScreen> {
     }
 
     return Screen(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: const Text('Words to highlight'),
-        bottom: const BarLine(),
-      ),
+      appBar: topBar('Words to highlight'),
       body: ListView(
         keyboardDismissBehavior: .onDrag,
         padding: rowsPadding(context),

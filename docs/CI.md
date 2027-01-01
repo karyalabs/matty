@@ -4,19 +4,25 @@ Three workflows, one required check, no merge queue and no CI labels.
 
 | Workflow | When | What | Blocks |
 | --- | --- | --- | --- |
-| `check.yml` | every pull request | Linux fmt, clippy and the plain-Rust checks; macOS clippy, the app icon and the workspace tests; cargo-deny; a release-train PR's plan | yes: `check` is the required check |
+| `check.yml` | every pull request | Linux fmt, clippy and the plain-Rust checks; macOS clippy, the app icon and the workspace tests; cargo-deny; no Rust file that nothing compiles; the phone app's checks and tests when the change can reach it; a release-train PR's plan | yes: `check` is the required check |
 | `after-merge.yml` | every push to master that touches more than `site/`, `docs/` and Markdown | `check` again on the merged commit, now with the Linux workspace tests; the web build; the live tests against Mattermost 12.0 | no: a failure opens or comments on "Master is failing" |
 | `nightly.yml` | 02:23 UTC and by hand | Linux and macOS workspace tests, the macOS release build and dev bundle, the universal bundle, the Linux packages, Windows (clippy, tests, installer and its smoke test), live tests on every supported Mattermost, cargo-deny, and `check` as a fork's pull request runs it | no: a failure opens or comments on "Nightly is failing" |
 | `security.yml` | 04:41 UTC and by hand | known security flaws in everything Matty, gpuicn and gpui-icons depend on, also Go, Dart and npm packages, the Android app's libraries and GitHub actions ([below](#known-security-flaws)) | no: it keeps the issue "Known security flaws in dependencies" and comments there when a flaw is new or its fix came out |
 
-`mobile.yml` runs beside them on GitHub's machines when a pull request
-touches the phone app or its bridge ([mobile.md](mobile.md)), and
-`server-plugin.yml` when it touches the server's plugin
-([notifications.md](notifications.md)). `flatpak.yml` does the same when it
+The phone app's checks (`phone-check.yml`, on GitHub's machines) are part of
+`check`, so they block a merge. They take about 5 minutes and are left out only
+when a pull request changes nothing the app is built from
+([mobile.md](mobile.md)). `scripts/ci/touches-phone.py` decides that from the
+crates' own manifests. They used to run for `apps/mobile` and `matty-mobile`
+alone, and most changes to the sync engine and the models under them reached
+master without one phone test.
+
+`server-plugin.yml` runs beside `check` when a pull request touches the
+server's plugin ([notifications.md](notifications.md)). `flatpak.yml` does the same when it
 touches the Linux packaging ([flatpak.md](flatpak.md)). They are not
 required, so they do not block a merge.
 
-After a merge `mobile.yml` builds the Android app on Linux and the iPhone app for the
+After a merge `mobile.yml` runs the phone app's checks again and builds the Android app on Linux and the iPhone app for the
 simulator on one of GitHub's Macs. Those are often short: when none is free in
 about 15 minutes, GitHub cancels `build (iphone)`. That says nothing about the
 change; run the job again. It does not move to our own Mac, which the required
@@ -33,8 +39,9 @@ check needs.
    alone but break together, it says so within minutes; fix it forward
    before merging more.
 
-Every pull request runs the same jobs: there are no tiers, labels or path
-filters, so a docs-only change takes the same few minutes. A new push to a
+Every pull request runs the same jobs, apart from the phone app's: there are no
+tiers, labels or other path filters, so a docs-only change takes the same few
+minutes. A new push to a
 pull request cancels its older run.
 
 A push that only changes `site/`, `docs/` or Markdown files skips After

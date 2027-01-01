@@ -38,4 +38,5 @@ mod team_switch;
 mod team_switcher;
 mod text_drag;
 mod transcript_jumps;
+mod welcome_keys;
 mod window_chrome;

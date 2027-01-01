@@ -1,0 +1,67 @@
+name: Phone check
+
+# The phone app's Dart side (docs/mobile.md): the generated bridge code is up
+# to date, formatting, lints and the tests, which run the real Rust library.
+# check.yml runs it for a pull request that can reach the app, and mobile.yml
+# after a merge. The Rust side is a workspace crate, so check.yml always
+# covers the rest of it.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  mobile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/flutter
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: mobile-lint
+          # Where apps/mobile/hook/build.dart has Cargo build.
+          workspaces: . -> apps/mobile/.dart_tool/rust
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      # The bridge generator and cargo-expand take over two minutes to build.
+      # rust-cache clears everything in target/ that is not the workspace's.
+      # Saved before the checks, so a failing check does not lose them.
+      - uses: actions/cache/restore@v4
+        id: tools
+        with:
+          path: target/mobile-tools/bin
+          key: mobile-tools-${{ runner.os }}-${{ hashFiles('scripts/mobile') }}
+      - run: scripts/mobile setup
+      - uses: actions/cache/save@v4
+        if: steps.tools.outputs.cache-hit != 'true'
+        with:
+          path: target/mobile-tools/bin
+          key: ${{ steps.tools.outputs.cache-primary-key }}
+      - run: scripts/mobile check
+      - name: The list of the Android app's libraries is up to date
+        run: |
+          scripts/mobile libraries
+          if [[ -n "$(git status --porcelain -- apps/mobile/android/app/gradle.lockfile)" ]]; then
+            git diff -- apps/mobile/android/app/gradle.lockfile
+            echo "::error::Run scripts/mobile libraries and commit gradle.lockfile"
+            exit 1
+          fi
+
+  # A machine of its own, since the tests build the Rust library another way.
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/flutter
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: mobile-test
+          workspaces: . -> apps/mobile/.dart_tool/rust
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - run: scripts/mobile test

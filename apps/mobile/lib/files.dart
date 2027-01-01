@@ -324,24 +324,14 @@ Future<void> openFile(BuildContext context, String id, String name) async {
   final text = await readTextFile(path: path, name: name);
   if (!context.mounted) return;
   if (text != null) {
-    await Navigator.push(
-      context,
-      MaterialPageRoute<void>(
-        builder: (_) => TextFileScreen(text, name: name, buttons: FileButtons(id, name)),
-      ),
-    );
+    await openScreen(context, TextFileScreen(text, name: name, buttons: FileButtons(id, name)));
     return;
   }
   if (inside) {
     final pages = isPdf ? await pdfPages(path) : null;
     if (pages == null) return refuse();
     if (!context.mounted) return;
-    await Navigator.push(
-      context,
-      MaterialPageRoute<void>(
-        builder: (_) => PdfScreen(path, name: name, pages: pages),
-      ),
-    );
+    await openScreen(context, PdfScreen(path, name: name, pages: pages));
     return;
   }
   if (!await openElsewhere(path)) core.failures.add('Your phone has no app that opens this file.');
@@ -613,9 +603,9 @@ class const _RenameScreen(final String name) extends StatefulWidget {
   State<_RenameScreen> createState() => _RenameScreenState();
 }
 
-class _RenameScreenState extends State<_RenameScreen> {
+class _RenameScreenState extends State<_RenameScreen> with Owns {
   // Its ending stays, so it is not there to type over.
-  late final _name = TextEditingController(text: _withoutEnding(widget.name));
+  late final _name = field(_withoutEnding(widget.name));
 
   static String _withoutEnding(String name) => switch (name.lastIndexOf('.')) {
     <= 0 => name,
@@ -628,12 +618,6 @@ class _RenameScreenState extends State<_RenameScreen> {
     _name.selection = TextSelection(baseOffset: 0, extentOffset: _name.text.length);
   }
 
-  @override
-  void dispose() {
-    _name.dispose();
-    super.dispose();
-  }
-
   void _save() => Navigator.pop(context, renamedFile(old: widget.name, typed: _name.text));
 
   @override
@@ -642,12 +626,7 @@ class _RenameScreenState extends State<_RenameScreen> {
     builder: (context, value, _) {
       final fits = renamedFile(old: widget.name, typed: value.text) != null;
       return Screen(
-        appBar: AppBar(
-          titleSpacing: 0,
-          title: const Text('Rename file'),
-          bottom: const BarLine(),
-          actions: [BarButton('Save', onPressed: fits ? _save : null)],
-        ),
+        appBar: topBar('Rename file', actions: [BarButton('Save', onPressed: fits ? _save : null)]),
         body: ListView(
           padding: pagePadding(context),
           children: [
