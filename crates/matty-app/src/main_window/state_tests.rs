@@ -363,7 +363,7 @@ fn undo_puts_back_a_saved_messages_date_and_note(cx: &mut TestAppContext) {
     view.update(cx, |_, cx| {
         assert_eq!(user_notes::due("town-1", cx), None, "unsaving clears it");
     });
-    let undo = crate::t!("pane-undo").to_string();
+    let undo = crate::t!("word-undo").to_string();
     press(&undo, cx);
     comes(
         &view,

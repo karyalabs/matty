@@ -217,7 +217,7 @@ impl Render for FlagView {
             .child(
                 actions_row(&theme)
                     .pt(theme.space(1.))
-                    .child(cancel("flag.cancel", t!("forward-cancel"), &self.handle))
+                    .child(cancel("flag.cancel", &self.handle))
                     .child(
                         primary("flag.send", t!("flag-send"))
                             .on_click(cx.listener(|this, _, window, cx| this.send(window, cx))),

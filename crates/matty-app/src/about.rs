@@ -342,9 +342,7 @@ impl Render for AboutView {
                             cx.notify();
                         })),
                     )
-                    .child(
-                        primary("about.close", t!("about-close")).on_click(closes(&self.handle)),
-                    ),
+                    .child(primary("about.close", t!("word-close")).on_click(closes(&self.handle))),
             )
     }
 }

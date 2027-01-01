@@ -285,7 +285,7 @@ impl MainWindow {
             Notice::new(t!("drafts-deleted", count = count))
                 // Its own copy: a hovered toast outlives the batch's
                 // timer.
-                .action(t!("drafts-deleted-undo"), undo)
+                .action(t!("word-undo"), undo)
                 .timeout(UNDO_DRAFTS),
             cx,
         );

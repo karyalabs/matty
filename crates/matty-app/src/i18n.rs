@@ -401,7 +401,7 @@ pub fn pseudo(text: &str) -> String {
 }
 
 /// The UI text for a Fluent id, in the current locale:
-/// `t!("emoji-manager-done")`, or with named values,
+/// `t!("word-done")`, or with named values,
 /// `t!("emoji-manager-listed", count = 3)`.
 #[macro_export]
 macro_rules! t {
@@ -423,7 +423,7 @@ mod tests {
 
     #[test]
     fn english_formats_values_and_pseudo_marks_everything() {
-        assert_eq!(t!("emoji-manager-done"), "Done");
+        assert_eq!(t!("word-done"), "Done");
         assert_eq!(t!("emoji-manager-listed", count = 3), "On this server (3)");
         assert_eq!(
             t!("emoji-manager-name-taken", name = "shipit"),

@@ -19,8 +19,8 @@ use crate::fields::{TextEntity as _, focus_once};
 use crate::profile::UserProfile;
 use crate::right_pane::list_for;
 use crate::style::{
-    self, TypeStyleExt as _, cancel, col, id, metrics, muted_icon, one_line, outline, outline_sm,
-    primary, scaled,
+    self, TypeStyleExt as _, cancel, closes, col, id, metrics, muted_icon, one_line, outline,
+    outline_sm, primary, scaled,
 };
 use crate::t;
 use crate::ui::{
@@ -379,11 +379,10 @@ impl Render for UserGroupsView {
                             )
                         }),
                     )
-                    .child(cancel(
-                        "user-groups.close",
-                        t!("team-members-close"),
-                        &self.handle,
-                    )),
+                    .child(
+                        outline("user-groups.close", t!("word-close"))
+                            .on_click(closes(&self.handle)),
+                    ),
             )
     }
 }
@@ -817,16 +816,12 @@ impl Render for GroupEditorView {
                         )
                     })
                     .child(div().flex_1())
-                    .child(cancel(
-                        "group-editor.cancel",
-                        t!("group-editor-cancel"),
-                        &self.handle,
-                    ))
+                    .child(cancel("group-editor.cancel", &self.handle))
                     .child(
                         primary(
                             "group-editor.save",
                             if editing {
-                                t!("group-editor-save")
+                                t!("word-save")
                             } else {
                                 t!("group-editor-create")
                             },

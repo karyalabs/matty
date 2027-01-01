@@ -582,7 +582,7 @@ impl BrowseView {
                     .fill_w()
                     .text(style::UI, theme.colors.foreground, &theme)
                     .child(t!("browse-leave-confirm", count = count, private = private)),
-                outline_sm("browse.stale.cancel", t!("browse-cancel")).on_click(ask(false)),
+                outline_sm("browse.stale.cancel", t!("word-cancel")).on_click(ask(false)),
                 leave("browse.stale.leave-confirm")
                     .on_click(cx.listener(|this, _, _, cx| this.leave_ticked(cx))),
             )
@@ -1246,11 +1246,7 @@ impl Render for NewMessageView {
                 style::row(&theme, 2.)
                     .flex_wrap()
                     .justify_end()
-                    .child(cancel(
-                        "new-message.cancel",
-                        t!("directory-cancel"),
-                        &self.handle,
-                    ))
+                    .child(cancel("new-message.cancel", &self.handle))
                     .when(count > 0, |row| {
                         row.child(
                             primary("new-message.go", t!("new-message-go", count = count))
@@ -1534,11 +1530,7 @@ impl Render for CreateChannelView {
             )
             .child(
                 actions_row(&theme)
-                    .child(cancel(
-                        "create-channel.cancel",
-                        t!("directory-cancel"),
-                        &self.handle,
-                    ))
+                    .child(cancel("create-channel.cancel", &self.handle))
                     .child(
                         primary("create-channel.create", t!("create-channel-create"))
                             .disabled(!can_create)
@@ -2433,11 +2425,7 @@ impl Render for AddMembersView {
                             )
                         },
                     )
-                    .child(cancel(
-                        "add-members.cancel",
-                        t!("directory-cancel"),
-                        &self.handle,
-                    ))
+                    .child(cancel("add-members.cancel", &self.handle))
                     .child(
                         primary("add-members.add", add_label)
                             .disabled(!can_send)

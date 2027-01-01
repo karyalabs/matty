@@ -143,11 +143,7 @@ impl Render for FileRename {
             })
             .child(
                 actions_row(&theme)
-                    .child(cancel(
-                        "file-rename.cancel",
-                        t!("file-rename-cancel"),
-                        &self.handle,
-                    ))
+                    .child(cancel("file-rename.cancel", &self.handle))
                     .child(
                         primary("file-rename.save", t!("file-rename-save"))
                             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),

@@ -17,7 +17,5 @@ emoji-manager-name-characters = Use lowercase letters, numbers, -, + and _.
 emoji-manager-name-taken = There's already an emoji called :{ $name }:.
 emoji-manager-add = Add emoji
 emoji-manager-listed = On this server ({ $count })
-emoji-manager-delete = Delete
 emoji-manager-delete-confirm = Delete for everyone
 emoji-manager-delete-label = Delete :{ $name }:
-emoji-manager-done = Done

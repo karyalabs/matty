@@ -398,7 +398,7 @@ impl Render for ChannelEditView {
                 t!("channel-convert-group-save"),
             )
         } else {
-            (t!("channel-edit-enter-hint"), t!("channel-settings-save"))
+            (t!("channel-edit-enter-hint"), t!("word-save"))
         };
         let len = self.value(cx).chars().count();
         let over = len > field.max_len();
@@ -430,11 +430,7 @@ impl Render for ChannelEditView {
                         div()
                             .flex()
                             .gap(theme.space(2.))
-                            .child(cancel(
-                                "channel.edit.cancel",
-                                t!("channel-settings-cancel"),
-                                &self.handle,
-                            ))
+                            .child(cancel("channel.edit.cancel", &self.handle))
                             .child(
                                 primary("channel.edit.save", save)
                                     .disabled(!self.can_save(cx))
@@ -711,13 +707,9 @@ impl Render for BannerView {
             .children(self.preview(&theme, cx))
             .child(
                 actions_row(&theme)
-                    .child(cancel(
-                        "channel.banner-edit.cancel",
-                        t!("channel-settings-cancel"),
-                        &self.handle,
-                    ))
+                    .child(cancel("channel.banner-edit.cancel", &self.handle))
                     .child(
-                        primary("channel.banner-edit.save", t!("channel-settings-save"))
+                        primary("channel.banner-edit.save", t!("word-save"))
                             .disabled(!self.can_save(cx))
                             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                     ),
@@ -1378,13 +1370,9 @@ impl Render for NotificationsView {
                         )
                         .child(div().flex_1())
                     })
-                    .child(cancel(
-                        "channel.notifications.cancel",
-                        t!("channel-settings-cancel"),
-                        &self.handle,
-                    ))
+                    .child(cancel("channel.notifications.cancel", &self.handle))
                     .child(
-                        primary("channel.notifications.save", t!("channel-settings-save"))
+                        primary("channel.notifications.save", t!("word-save"))
                             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                     ),
             )

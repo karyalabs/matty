@@ -6,5 +6,4 @@ welcome-hello = Your channels and messages are the ones you have in Mattermost. 
 welcome-usage = Matty counts itself anonymously once a day, with no ID, so we know how many copies are in use. You can turn this off in Settings › General.
 welcome-notifications = Notifications
 welcome-notifications-detail = Allow them so mentions and messages notify you while Matty is in another tab.
-welcome-done = Done
 welcome-guide = Open the guide

@@ -121,7 +121,7 @@ pub fn menus() -> Vec<Menu> {
             dialog(&actions::BrowseChannels),
         ]),
         Menu::new(t!("menu-edit")).items([
-            MenuItem::os_action(t!("menu-undo"), Undo, OsAction::Undo),
+            MenuItem::os_action(t!("word-undo"), Undo, OsAction::Undo),
             MenuItem::os_action(t!("menu-redo"), Redo, OsAction::Redo),
             MenuItem::separator(),
             MenuItem::os_action(t!("menu-cut"), Cut, OsAction::Cut),
