@@ -176,6 +176,7 @@ fn step(conn: &Connection, random: &mut Random) -> Result<&'static str> {
                 create_at: random.below(9000) as i64,
                 is_root: !random.one_in(3),
                 by_me: random.one_in(4),
+                sent_here: random.one_in(2),
                 mentions_me: random.one_in(3),
                 urgent: random.one_in(9),
                 uncounted: random.one_in(7),

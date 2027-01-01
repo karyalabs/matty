@@ -3,6 +3,9 @@
 
     git diff --name-only --no-renames HEAD^1 HEAD | scripts/ci/touches-phone.py
 
+With --libraries, whether it can change which Java libraries the Android app
+has (gradle.lockfile): those come from its plugins, its Gradle files and Flutter.
+
 The phone app is Dart over crates/matty-mobile, which is built from most of the
 plain-Rust crates. Which ones is read from their Cargo.toml files, so a new
 dependency needs no change here."""
@@ -30,6 +33,18 @@ ALSO = (
     "rust-toolchain.toml",
 )
 
+LIBRARIES = (
+    "apps/mobile/android/",
+    "apps/mobile/pubspec",
+    "scripts/ci/touches-phone.py",
+    "scripts/mobile",
+    ".github/actions/flutter/",
+    ".github/workflows/check.yml",
+    ".github/workflows/phone-check.yml",
+    # build.gradle.kts reads the version of a library from it.
+    "Cargo.lock",
+)
+
 
 def crates(root=ROOT, first="matty-mobile"):
     """`first` and every workspace crate it is built from, tests included."""
@@ -49,6 +64,10 @@ def crates(root=ROOT, first="matty-mobile"):
     return found
 
 
+def touches_libraries(files):
+    return any(file.startswith(LIBRARIES) for file in files)
+
+
 def touches(files, root=ROOT):
     starts = (*ALSO, *(f"crates/{name}/" for name in crates(root)))
     return any(file.startswith(starts) for file in files)
@@ -56,4 +75,5 @@ def touches(files, root=ROOT):
 
 if __name__ == "__main__":
     files = sys.stdin.read().split("\n")
-    print("true" if touches(files) else "false")
+    found = touches_libraries(files) if "--libraries" in sys.argv[1:] else touches(files)
+    print("true" if found else "false")

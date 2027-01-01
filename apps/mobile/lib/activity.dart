@@ -298,7 +298,7 @@ class _ActivityTabState extends State<ActivityTab> {
           Expanded(
             child: rows.isEmpty && more == null
                 ? (filter == .threads ? core.loading : core.mentionsLoading)
-                      ? const Center(child: CircularProgressIndicator.adaptive())
+                      ? const Waiting()
                       : EmptyPull(
                           filter != .threads && core.mentionsMissing
                               ? 'Your mentions could not be loaded.'

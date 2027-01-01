@@ -12,8 +12,8 @@
 use std::collections::HashMap;
 
 use gpui_kit::{
-    App, Entity, EntityId, Global, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, Point, SharedString, Styled as _, Window, div, px,
+    App, AppContext as _, Entity, EntityId, Global, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, Point, SharedString, Styled as _, Window, div, px,
 };
 
 use crate::ui::menu::{Menu, MenuItem, MenuState};
@@ -28,6 +28,18 @@ struct Target {
     name: SharedString,
     /// Where the press now being handled began, if it found the menu open.
     pressed: Option<Point<Pixels>>,
+}
+
+/// A menu of `items` as Matty's are, whose press outside only closes it.
+pub(crate) fn popup_menu(
+    items: impl IntoIterator<Item = MenuItem>,
+    cx: &mut App,
+) -> Entity<MenuState> {
+    cx.new(|cx| {
+        MenuState::new(items, cx)
+            .compact()
+            .consume_dismissing_press()
+    })
 }
 
 /// The zero-size host of a menu that only opens at the pointer, through
@@ -151,10 +163,11 @@ fn near(pressed: Point<Pixels>, at: Point<Pixels>) -> bool {
 #[cfg(test)]
 mod tests {
     use gpui_kit::{
-        AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
-        ParentElement as _, Render, Styled as _, VisualTestContext, Window, div, point, px,
+        Context, Entity, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+        Render, Styled as _, VisualTestContext, Window, div, point, px,
     };
 
+    use super::popup_menu;
     use crate::ui::menu::{MenuItem, MenuState};
 
     /// Two rows that open one menu at the pointer on a right-click.
@@ -185,7 +198,7 @@ mod tests {
     fn a_second_right_click_on_the_same_row_closes_its_menu(cx: &mut gpui_kit::TestAppContext) {
         cx.update(crate::ui::theme::init);
         let (view, cx) = cx.add_window_view(|_, cx| Rows {
-            menu: cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press()),
+            menu: popup_menu([], cx),
         });
         let right_click = |y: f32, cx: &mut VisualTestContext| {
             let at = point(px(20.), px(y));
@@ -211,7 +224,7 @@ mod tests {
         cx.update(crate::ui::theme::init);
         for _ in 0..3 {
             let (_, cx) = cx.add_window_view(|_, cx| Rows {
-                menu: cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press()),
+                menu: popup_menu([], cx),
             });
             cx.update(|window, cx| window.draw(cx).clear(cx));
             let at = point(px(20.), px(20.));

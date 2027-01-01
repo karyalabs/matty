@@ -141,13 +141,11 @@ impl Asker {
 
 /// [`Asker::ask`] of the app's one thread.
 #[cfg(not(target_family = "wasm"))]
-fn ask<R: Clone + Send + 'static>(
-    job: impl FnOnce() -> R + Send + 'static,
-) -> Result<R, async_channel::Receiver<R>> {
+fn ask<R: Clone + Send + 'static>(job: impl FnOnce() -> Option<R> + Send + 'static) -> Saved<R> {
     static ASKER: OnceLock<Option<Asker>> = OnceLock::new();
     match ASKER.get_or_init(Asker::start) {
-        Some(asker) => asker.ask(QUICK, job),
-        None => Ok(job()),
+        Some(asker) => asker.ask(QUICK, job).map_or_else(Saved::Later, Saved::Now),
+        None => Saved::Now(job()),
     }
 }
 
@@ -157,25 +155,19 @@ fn ask<R: Clone + Send + 'static>(
 pub fn save(account: &SavedAccount, session: Session) -> Saved<bool> {
     save_preauth(account, session.preauth.as_deref().unwrap_or_default());
     let key = account.keychain_key();
-    match ask(move || Some(save_now(&key, &session.token))) {
-        Ok(kept) => Saved::Now(kept),
-        Err(answer) => Saved::Later(answer),
-    }
+    ask(move || Some(save_now(&key, &session.token)))
 }
 
 /// The session saved for `account`, if there is one.
 #[cfg(not(target_family = "wasm"))]
 pub fn load(account: &SavedAccount) -> Saved {
     let (key, preauth) = (account.keychain_key(), preauth_key(account));
-    match ask(move || {
+    ask(move || {
         load_now(&key).map(|token| Session {
             token,
             preauth: load_now(&preauth),
         })
-    }) {
-        Ok(session) => Saved::Now(session),
-        Err(answer) => Saved::Later(answer),
-    }
+    })
 }
 
 /// Forgets `account`'s token when it expired. The authentication secret
@@ -183,7 +175,10 @@ pub fn load(account: &SavedAccount) -> Saved {
 #[cfg(not(target_family = "wasm"))]
 pub fn delete(account: &SavedAccount) {
     let key = account.keychain_key();
-    let _ = ask(move || delete_now(&key));
+    ask(move || {
+        delete_now(&key);
+        Some(())
+    });
 }
 
 /// Forgets everything kept for `account`, on sign-out.
@@ -198,12 +193,13 @@ pub fn forget(account: &SavedAccount) {
 #[cfg(not(target_family = "wasm"))]
 pub fn save_preauth(account: &SavedAccount, secret: &str) {
     let (key, secret) = (preauth_key(account), secret.to_owned());
-    let _ = ask(move || {
+    ask(move || {
         if secret.is_empty() {
             delete_now(&key);
         } else {
             save_now(&key, &secret);
         }
+        Some(())
     });
 }
 
@@ -211,10 +207,7 @@ pub fn save_preauth(account: &SavedAccount, secret: &str) {
 #[cfg(not(target_family = "wasm"))]
 pub fn load_preauth(account: &SavedAccount) -> Saved<String> {
     let key = preauth_key(account);
-    match ask(move || load_now(&key)) {
-        Ok(secret) => Saved::Now(secret),
-        Err(answer) => Saved::Later(answer),
-    }
+    ask(move || load_now(&key))
 }
 
 /// The name of the secret's item, next to the token's.

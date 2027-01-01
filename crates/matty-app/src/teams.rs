@@ -16,6 +16,7 @@ use gpui_kit::{
 };
 
 use crate::menu_commands::{self, Recording};
+use crate::pointer_menu::popup_menu;
 use crate::style::{self, TypeStyleExt as _, glyph, id, metrics, one_line, row, scaled};
 use crate::t;
 use crate::ui::{
@@ -322,7 +323,7 @@ impl TeamsModel {
                 .consume_dismissing_press()
                 .width(px(MORE_WIDTH))
         });
-        let team_menu = cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press());
+        let team_menu = popup_menu([], cx);
         let mut this = Self {
             teams,
             current,

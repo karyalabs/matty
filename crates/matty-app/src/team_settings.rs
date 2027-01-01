@@ -3,12 +3,11 @@
 //! its invite link.
 
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Window, div,
-    prelude::FluentBuilder as _,
+    App, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, SharedString, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 
-use crate::fields::{TextEntity as _, focus_once, save_on_enter};
+use crate::fields::{TextEntity as _, field_hinting, focus_once, save_on_enter};
 use crate::style::{
     self, TypeStyleExt as _, actions_row, cancel, col, ghost, ghost_sm, outline, outline_sm,
     primary, row,
@@ -62,15 +61,9 @@ impl EventEmitter<Request> for TeamSettingsView {}
 
 impl TeamSettingsView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let name = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(t!("team-settings-name-placeholder"))
-        });
-        let description = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(t!("team-settings-description-placeholder"))
-        });
-        let domains = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(t!("team-settings-domains-placeholder"))
-        });
+        let name = field_hinting(t!("team-settings-name-placeholder"), window, cx);
+        let description = field_hinting(t!("team-settings-description-placeholder"), window, cx);
+        let domains = field_hinting(t!("team-settings-domains-placeholder"), window, cx);
         let subscriptions = vec![
             save_on_enter(&name, Self::save, window, cx),
             save_on_enter(&description, Self::save, window, cx),

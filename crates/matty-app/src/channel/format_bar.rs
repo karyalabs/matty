@@ -10,13 +10,14 @@ use std::rc::Rc;
 use gpui_icons::LucideIcon;
 use gpui_kit::base::h_flex;
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, InteractiveElement, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    App, Context, Entity, InteractiveElement, IntoElement, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 
 use super::ChannelCommand;
 use super::composer_box::{Section, Tool};
 use crate::menu_commands;
+use crate::pointer_menu::popup_menu;
 use crate::style::{self, ghost_icon, metrics, scaled};
 use crate::t;
 use crate::ui::button::{Button, ButtonSize, ButtonVariant, style_button};
@@ -1026,11 +1027,7 @@ pub(crate) fn change_case(text: &str, case: Case) -> String {
 /// which do nothing without a selection (the menu is built once).
 pub(crate) fn heading_menu(composer: &Entity<ComposerState>, cx: &mut App) -> Entity<MenuState> {
     let items = heading_items(composer);
-    cx.new(|cx| {
-        MenuState::new(items, cx)
-            .compact()
-            .consume_dismissing_press()
-    })
+    popup_menu(items, cx)
 }
 
 fn heading_items(composer: &Entity<ComposerState>) -> Vec<MenuItem> {

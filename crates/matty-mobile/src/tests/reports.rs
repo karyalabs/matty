@@ -86,12 +86,7 @@ fn mentions_from_while_the_phone_was_away_are_looked_for() {
             connection_id: "again".into(),
         },
     )));
-    let asked = quiet(&app);
-    assert!(
-        asked
-            .iter()
-            .any(|event| matches!(event, CoreEvent::Activity { .. }))
-    );
+    app.until(|event| matches!(event, CoreEvent::Activity { .. }).then_some(()));
 }
 
 #[test]
@@ -343,7 +338,7 @@ fn the_count_of_pinned_messages_follows() {
     })));
     for (pinned, count) in [(true, 6), (false, 5)] {
         actions::set_pinned(post.clone(), pinned);
-        assert_eq!(about(quiet(&app)), Some(count));
+        assert_eq!(app.until(|event| about(vec![event])), count);
     }
 }
 

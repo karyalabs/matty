@@ -60,25 +60,27 @@ extension type const Moment(int ms) {
     };
   }
 
-  /// Today, Yesterday, or Mon, Dec 21.
+  /// Today, Yesterday, Mon, Dec 21, or Dec 21, 2024 long ago.
   String day(BuildContext context) => switch (_daysAgo) {
     0 => 'Today',
     1 => 'Yesterday',
+    _ when _needsYear => date(context),
     _ => MaterialLocalizations.of(context).formatMediumDate(_local),
   };
 
   /// Dec 21, 2026.
   String date(BuildContext context) => MaterialLocalizations.of(context).formatShortDate(_local);
 
-  /// The time today, otherwise the day.
+  /// The time today, otherwise the day, with its year when that is not clear.
   String short(BuildContext context) => switch (_daysAgo) {
     0 => time(context),
     1 => 'Yesterday',
-    _ when _local.year == DateTime.now().year => MaterialLocalizations.of(
-      context,
-    ).formatShortMonthDay(_local),
-    _ => MaterialLocalizations.of(context).formatShortDate(_local),
+    _ when _needsYear => date(context),
+    _ => MaterialLocalizations.of(context).formatShortMonthDay(_local),
   };
+
+  /// In January, December is the last one.
+  bool get _needsYear => _local.year != DateTime.now().year && _daysAgo.abs() > 180;
 
   /// For something that ends then: the time today, otherwise the day.
   String end(BuildContext context) =>

@@ -6,12 +6,12 @@
 use std::sync::Arc;
 
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, EventEmitter, Image, ImageSource,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    Subscription, UniformListScrollHandle, Window, div,
+    App, Context, Entity, EventEmitter, Image, ImageSource, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Subscription, UniformListScrollHandle,
+    Window, div,
 };
 
-use crate::fields::{FocusSoon as _, TextEntity as _, save_on_enter};
+use crate::fields::{FocusSoon as _, TextEntity as _, field_hinting, save_on_enter};
 use crate::style::{
     self, TypeStyleExt as _, actions_row, closes, col, outline, outline_sm, primary, row, scaled,
 };
@@ -84,7 +84,7 @@ impl EventEmitter<Request> for EmojiManager {}
 
 impl EmojiManager {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("party-parrot"));
+        let name = field_hinting("party-parrot", window, cx);
         let subscriptions = vec![save_on_enter(&name, Self::add, window, cx)];
         Self {
             dialog: DialogHandle::new(false),

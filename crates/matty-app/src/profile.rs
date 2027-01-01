@@ -68,6 +68,19 @@ pub struct UserProfile {
     pub attributes: Option<std::sync::Arc<[matty_api::models::ProfileAttribute]>>,
 }
 
+impl UserProfile {
+    /// Their picture and presence, for a row of a dialog.
+    pub(crate) fn small_avatar(&self, id: gpui_kit::ElementId, cx: &App) -> Div {
+        style::with_presence(
+            crate::avatars::small(id, &self.display_name, &self.user_id, cx),
+            24.,
+            style::shown_presence(self.presence, self.tag),
+            UiTheme::read(cx).colors.popover,
+            cx,
+        )
+    }
+}
+
 /// An admin role the profile card names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AdminRole {

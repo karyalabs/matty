@@ -718,15 +718,24 @@ mod tests {
         let mut english = FluentBundle::new(vec![LanguageIdentifier::default()]);
         english.add_resource(resource).expect("no repeated ids");
         let id = regex::Regex::new(r#"(?:^|[^\w])t!\(\s*"([a-z0-9-]+)""#).unwrap();
+        // A setting's words are named after it (`Row::named`).
+        let setting =
+            regex::Regex::new(r#"(?:Row::named|local_row|synced_row)\(\s*"([a-z0-9-]+)""#).unwrap();
+        let mut settings = 0;
         for (file, source) in sources() {
-            for found in id.captures_iter(&source) {
+            let ids = id.captures_iter(&source).map(|found| found[1].to_owned());
+            let named = setting.captures_iter(&source).flat_map(|found| {
+                settings += 1;
+                [String::new(), "-detail".into()].map(|end| format!("prefs-{}{end}", &found[1]))
+            });
+            for id in ids.chain(named) {
                 assert!(
-                    english.has_message(&found[1]),
-                    "{file}: no English string for {}",
-                    &found[1]
+                    english.has_message(&id),
+                    "{file}: no English string for {id}"
                 );
             }
         }
+        assert!(settings > 50, "the settings are still found: {settings}");
     }
 
     /// Files that put no words of their own on screen, each with what its
