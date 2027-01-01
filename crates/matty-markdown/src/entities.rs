@@ -18,9 +18,6 @@ use crate::{Block, Document, Inline};
 /// The words Mattermost treats as mentions of a group of people.
 pub const SPECIAL_MENTIONS: [&str; 3] = ["here", "channel", "all"];
 
-/// Hashtags shorter than this stay text, as in Mattermost.
-const MIN_HASHTAG: usize = 3;
-
 /// Rewrites the entities in `document`'s text. `is_emoji` says whether a
 /// shortcode names a system or custom emoji, so `:)`-like text and unknown
 /// names stay text.
@@ -236,7 +233,9 @@ fn hashtag(text: &str, at: usize) -> Option<Entity> {
     });
     let end = trim_end(text, tag_start, end, &['.', '-', '_']);
     let tag = &text[tag_start..end];
-    if tag.chars().count() < MIN_HASHTAG || !tag.starts_with(char::is_alphabetic) {
+    if tag.chars().count() < crate::text_rules().min_hashtag
+        || !tag.starts_with(char::is_alphabetic)
+    {
         return None;
     }
     Some(Entity {

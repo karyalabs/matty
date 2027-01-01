@@ -17,5 +17,8 @@ single-preference form older servers send). Their shapes follow the server
 source and the recorded neighbours; replace them with recordings when a
 licensed or older server is available.
 
+`role_updated` and `memberrole_updated` come from 12.2; `post_revealed` and
+`post_burned` are hand-written (license).
+
 The four `channel_bookmark_*` events are hand-written too, from the
 server's `app/channel_bookmark.go`, until the recorder drives bookmarks.

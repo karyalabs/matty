@@ -10,7 +10,7 @@ use std::ops::Range;
 
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 
-use crate::autolink::link_spans;
+use crate::autolink::{is_gfm, link_spans, shown};
 use crate::entities::find;
 use crate::parse::options;
 
@@ -187,6 +187,16 @@ fn collect_entity_and_glyph_spans(
             spans.push((entity.start..entity.end, replacement));
         }
     }
+    for url in urls {
+        let address = &run_text[url.clone()];
+        if !is_gfm(address) {
+            // In `<…>`, so that a parenthesis in it ends nothing.
+            let target = address.replace('\\', "%5C").replace('>', "%3E");
+            let link = format!("[{}](<{target}>)", escaped(shown(address)));
+            spans.push((url.clone(), link));
+        }
+    }
+    spans.sort_by_key(|(span, _)| span.start);
     if !run_text.is_ascii() {
         // Both are in order and apart, so the one around an offset is
         // found by halving.
@@ -1013,6 +1023,16 @@ mod tests {
     #[test]
     fn escaped_text_is_kept() {
         assert_eq!(rewrite(r"\@ana \#tag"), r"\@ana \#tag");
+    }
+
+    /// The view links only what GFM does; the rest is written out for it.
+    #[test]
+    fn addresses_outside_gfm_become_written_links() {
+        assert_eq!(
+            rewrite("tel:+15550100 ftp://a.b/c_d(1) https://a.b www.a.b ada@a.b mailto:ada@a.b"),
+            "[+15550100](<tel:+15550100>) [ftp://a.b/c\\_d(1)](<ftp://a.b/c_d(1)>) https://a.b www.a.b \
+             ada@a.b mailto:ada@a.b"
+        );
     }
 
     #[test]
