@@ -271,6 +271,37 @@ fn a_channel_not_joined_is_found_and_joined(cx: &mut TestAppContext) {
     assert_eq!(asked(cx), 1, "once a team");
 }
 
+/// A channel just opened is no longer listed as unread, though the server's
+/// word of it changes nothing in the sidebar, which had cleared it already.
+#[gpui_kit::test]
+fn a_channel_just_read_is_not_listed_as_unread(cx: &mut TestAppContext) {
+    let (view, cx) = launch(&[], cx);
+    let sidebar = |unread, mentions| {
+        let rows = vec![
+            channel("town", "O", 0, 0),
+            channel("zeppelin", "O", unread, mentions),
+        ];
+        change::sidebar("t1", [section("c1", rows)])
+    };
+    comes(&view, &sidebar(2, 1), cx);
+    let listed = |cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes("secondary-k");
+        cx.run_until_parked();
+        let listed = rows(cx);
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        listed
+    };
+    assert_eq!(listed(cx)[0], "zeppelin");
+
+    view.update_in(cx, |this, window, cx| {
+        this.open_channel("zeppelin".into(), window, cx)
+    });
+    comes(&view, &sidebar(0, 0), cx);
+    // First the one opened before, as Enter goes back to it.
+    assert_eq!(listed(cx), ["town", "zeppelin"]);
+}
+
 /// Someone the user talks to is listed once, by their conversation and
 /// before anyone new, whichever name found them.
 #[gpui_kit::test]

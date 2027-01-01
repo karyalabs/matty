@@ -914,6 +914,10 @@ impl Switcher {
         above
     }
 
+    pub fn model(&self) -> &SidebarModel {
+        &self.model
+    }
+
     /// Takes a new sidebar snapshot. The rows are rebuilt now only while
     /// the switcher is open; closed, the next opening builds them (#787).
     pub fn set_model(&mut self, model: &SidebarModel, cx: &mut Context<Self>) {

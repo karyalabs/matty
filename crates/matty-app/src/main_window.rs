@@ -1306,7 +1306,7 @@ impl MainWindow {
                     DraftsEvent::Delete(draft) => this.drop_draft(draft, window, cx),
                     DraftsEvent::Send(draft) => this.send_draft(draft, window, cx),
                     DraftsEvent::Move(draft) => {
-                        this.pick_in_switcher(Pick::MoveDraft(draft.channel_id.clone()), window)
+                        this.pick_in_switcher(Pick::MoveDraft(draft.channel_id.clone()), window, cx)
                     }
                     DraftsEvent::Schedule { draft, at } => {
                         this.schedule_draft(draft, *at, window, cx)
@@ -2672,6 +2672,7 @@ impl MainWindow {
         // switcher's field keeps it.
         // It lists the other saved servers' channels too (#1679).
         let elsewhere = self.elsewhere(cx);
+        self.switcher_follows_sidebar(cx);
         let switcher = self.switcher.clone();
         window.on_next_frame(move |window, cx| {
             switcher.update(cx, |switcher, cx| {
@@ -2808,12 +2809,12 @@ impl MainWindow {
         &mut self,
         post: SharedString,
         window: &mut Window,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) {
         let Some(from) = self.channel_of_post(&post) else {
             return;
         };
-        self.pick_in_switcher(Pick::MoveMine { post, from }, window);
+        self.pick_in_switcher(Pick::MoveMine { post, from }, window, cx);
     }
 
     /// The channel `post` is in, if sync has it.
@@ -2912,12 +2913,12 @@ impl MainWindow {
         &mut self,
         post: SharedString,
         window: &mut Window,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) {
         let Some(from) = self.channel_of_post(&post) else {
             return;
         };
-        self.pick_in_switcher(Pick::MoveThread { post, from }, window);
+        self.pick_in_switcher(Pick::MoveThread { post, from }, window, cx);
     }
 
     /// Asks "Move thread to …?" once the switcher picked `to`.
@@ -6197,7 +6198,8 @@ impl MainWindow {
 
     /// Opens the switcher for `pick`, once the menu or card that asked has
     /// closed and handed focus back, so that the switcher's field keeps it.
-    fn pick_in_switcher(&self, pick: Pick, window: &mut Window) {
+    fn pick_in_switcher(&self, pick: Pick, window: &mut Window, cx: &mut Context<Self>) {
+        self.switcher_follows_sidebar(cx);
         let switcher = self.switcher.clone();
         window.on_next_frame(move |window, cx| {
             switcher.update(cx, |switcher, cx| switcher.open_to(pick, window, cx));

@@ -421,7 +421,7 @@ impl WindowHost for MainWindow {
             ChannelEvent::CreateLike => self.create_like(view, window, cx),
             ChannelEvent::PickAlsoSend => {
                 self.also_from = Some(view.downgrade());
-                self.pick_in_switcher(crate::switcher::Pick::AlsoSend(here), window);
+                self.pick_in_switcher(crate::switcher::Pick::AlsoSend(here), window, cx);
             }
             ChannelEvent::AlsoSend {
                 channel,
@@ -738,6 +738,7 @@ impl MainWindow {
             PostEvent::AddToChannel(profile) => self.pick_in_switcher(
                 crate::switcher::Pick::AddTo(Box::new(profile.clone())),
                 window,
+                cx,
             ),
             PostEvent::Slash(request) => self.slash(request, window, cx),
             PostEvent::Forward(post) => self.start_forward(post.clone(), window, cx),
