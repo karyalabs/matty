@@ -519,6 +519,93 @@ async fn a_post_and_an_edit_timed_before_the_last_one_seen_are_not_missed() {
     shows(&changes, "c000", &["c000-old", "late edit", "late", "seen"]).await;
 }
 
+/// What the cache holds comes again with the catch-up. An answer from before a
+/// reaction and a reply that came live meanwhile does not take them away.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_post_that_comes_again_keeps_what_came_after_the_answer() {
+    let town = Town::new(1).await;
+    let (sync, changes) = town.launch(&["c000"]).await;
+    let reply = |id: &str, at| Post {
+        root_id: "root".into(),
+        ..post(id, "c000", at)
+    };
+    let replied = |count, at| {
+        town.change("c000", |posts| {
+            let root = posts.get_mut("root").unwrap();
+            (root.reply_count, root.update_at) = (count, at);
+        });
+    };
+    town.live(post("root", "c000", 100_000)).await;
+    town.live(reply("first", 101_000)).await;
+    replied(1, 101_000);
+    town.asked();
+    town.slow.store(true, Ordering::Relaxed);
+    sync.send(Command::Reconnect);
+    assert!(until(async || town.asked() == ["c000"]).await);
+    assert!(until(async || town.sockets.load(Ordering::Relaxed) > 1).await);
+
+    let reaction = json!({"user_id": "bob", "post_id": "root", "emoji_name": "tada",
+                          "create_at": 101_500});
+    let data = json!({"reaction": reaction.to_string()});
+    town.events
+        .send(json!({"event": "reaction_added", "data": data}))
+        .unwrap();
+    town.live(reply("second", 102_000)).await;
+    replied(2, 102_000);
+    let store = Store::open(&town.cache()).unwrap();
+    let root = || posts::post(store.conn(), "root").unwrap().unwrap();
+    assert!(until(async || root().metadata.reactions.len() == 1).await);
+    wait_for!(changes, ChangeSet::Connection(Connection::Resynced));
+    town.quit(sync, changes).await;
+    assert_eq!(root().metadata.reactions.len(), 1);
+    assert_eq!(root().reply_count, 2);
+}
+
+/// A missed reply counts in its thread, also when a later post came first.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reply_timed_before_the_last_post_seen_counts() {
+    let town = Town::new(1).await;
+    let (sync, changes) = town.launch(&["c000"]).await;
+    town.live(post("root", "c000", 100_000)).await;
+    town.live(post("seen", "c000", 200_000)).await;
+    town.add(Post {
+        root_id: "root".into(),
+        ..post("late", "c000", 199_900)
+    });
+    town.change("c000", |posts| {
+        let root = posts.get_mut("root").unwrap();
+        (root.reply_count, root.update_at) = (1, 199_900);
+    });
+    reconnect(&sync, &changes).await;
+    town.quit(sync, changes).await;
+    let store = Store::open(&town.cache()).unwrap();
+    assert!(posts::exists(store.conn(), "late").unwrap());
+    let root = posts::post(store.conn(), "root").unwrap().unwrap();
+    assert_eq!(root.reply_count, 1);
+}
+
+/// The same words sent twice are two messages. The first comes again without
+/// the id it was sent with, and the second is still waiting.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_sent_twice_is_not_taken_for_the_first_after_a_reconnect() {
+    let town = Town::new(1).await;
+    let (sync, changes) = town.launch(&["c000"]).await;
+    let sent = Post {
+        user_id: ME.into(),
+        pending_post_id: format!("{ME}:1"),
+        ..post("first", "c000", posts::now_ms())
+    };
+    town.live(sent).await;
+    town.change("c000", |posts| {
+        posts.get_mut("first").unwrap().pending_post_id.clear();
+    });
+    reconnect(&sync, &changes).await;
+    town.quit(sync, changes).await;
+    let store = Store::open(&town.cache()).unwrap();
+    let first = posts::post(store.conn(), "first").unwrap().unwrap();
+    assert_eq!(first.pending_post_id, format!("{ME}:1"));
+}
+
 /// A delete does not move a channel's time, so nothing tells Matty of one it
 /// missed. A restart, a reconnect and a post that arrives before the channel
 /// opens all leave that to find.

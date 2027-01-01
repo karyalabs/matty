@@ -5212,6 +5212,7 @@ impl Engine {
             Loaded::Since {
                 channel_id,
                 posts: list,
+                since,
                 newest,
                 gap,
             } => {
@@ -5219,6 +5220,8 @@ impl Engine {
                 let tx = self.store.write()?;
                 for change in list.changes() {
                     match change {
+                        PostChange::Upsert(post) if post.update_at <= since && kept(&tx, post)? => {
+                        }
                         PostChange::Upsert(post) => {
                             events::touch_thread_list(&tx, &post.id, &post.root_id, dirty)?;
                             posts::insert_posts(&tx, std::slice::from_ref(post))?;
@@ -7012,6 +7015,23 @@ fn first_page(conn: &Db, catch_ups: &mut CatchUps, channel_id: &str) {
     if matches!(since(conn, &posts::channel_since_key(channel_id)), Ok(None)) {
         catch_ups.ask(channel_id);
     }
+}
+
+/// Whether the cache has `post` with its last edit and pin, and keeps its own.
+/// The other copy may be from before a reaction that is in the cache, and does
+/// not say which unsent message it was. Of the replies it may know of one more.
+fn kept(conn: &Db, post: &Post) -> Result<bool, StoreError> {
+    let Some(held) = posts::post(conn, &post.id)? else {
+        return Ok(false);
+    };
+    let pinned = post.is_pinned != held.is_pinned && post.update_at > held.update_at;
+    if post.edit_at > held.edit_at || pinned {
+        return Ok(false);
+    }
+    if post.reply_count > held.reply_count {
+        posts::add_replies(conn, &post.id, post.reply_count - held.reply_count)?;
+    }
+    Ok(true)
 }
 
 /// Moves a channel's cursor to a live event about `post`, if the channel has
@@ -9122,6 +9142,7 @@ mod tests {
             Loaded::Since {
                 channel_id: "c1".into(),
                 posts: page(&[("between", "", 950), ("before", "", 900)], &[], ""),
+                since: 1,
                 newest: 0,
                 gap: 0,
             },
@@ -9146,6 +9167,7 @@ mod tests {
         let since = |posts| Loaded::Since {
             channel_id: "c1".into(),
             posts,
+            since: 1,
             newest: 0,
             gap: 0,
         };

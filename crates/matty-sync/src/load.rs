@@ -258,6 +258,9 @@ pub(crate) enum Loaded {
     Since {
         channel_id: String,
         posts: PostList,
+        /// The cursor it starts from. What is not newer comes again, in case
+        /// the cache missed it.
+        since: i64,
         /// The channel's newest post time when it was asked, if known.
         newest: i64,
         /// [`crate::catch_up::CatchUps::gap`] when it was asked.
@@ -1204,8 +1207,8 @@ pub(crate) async fn threads_since(
 pub(crate) const MAX_GAP_MS: i64 = 6 * 60 * 60 * 1000;
 /// How far before the last change it has seen a catch-up starts. The server
 /// times a post before it sends it, so one with an earlier time can come later,
-/// and is missed when the socket drops between the two. What comes again
-/// changes nothing in the cache.
+/// and is missed when the socket drops between the two. Of what comes from
+/// before the last change, the cache takes only what it lacks.
 const SINCE_OVERLAP_MS: i64 = 10 * 1000;
 /// Posts in the page that replaces a channel's cache after a long gap.
 pub(crate) const RESET_PAGE: u32 = 60;
@@ -1324,6 +1327,38 @@ fn posts_sent(bytes: &[u8]) -> usize {
         .map_or(0, |posts| posts.len())
 }
 
+/// The posts changed in a channel since `since`, or `None` when they are too
+/// much to merge or do not all decode.
+async fn changes_since(
+    client: &Client,
+    channel_id: &str,
+    since: i64,
+) -> Result<Option<PostList>, ApiError> {
+    let path = format!("channels/{channel_id}/posts?since={since}&skipFetchThreads=true");
+    let posts: PostList = match client.get_bytes(&path, None).await? {
+        Fetched::Fresh { bytes, .. } if bytes.len() > MAX_SINCE_BYTES => return Ok(None),
+        Fetched::Fresh { bytes, .. } => {
+            let read = matty_api::lenient::read_slice::<PostList>(&bytes)
+                .map_err(|error| ApiError::Decode(matty_api::lenient::reason(&error)))?;
+            let posts = read.noted(&format!("channels/{channel_id}/posts?since"));
+            // A post that did not decode, or does not say which it is,
+            // may be a delete: merged, it would stay as it was in the
+            // cache, and the cursor would move past it for good. And the
+            // server sent it, so it counts toward the limit. The latest
+            // page replaces the cache instead. When the odd one is the
+            // channel's newest, each catch-up does so until another
+            // post comes, once each time.
+            let known = |post: &&matty_api::models::Post| !post.id.is_empty();
+            if posts_sent(&bytes) > posts.posts.values().filter(known).count() {
+                return Ok(None);
+            }
+            posts
+        }
+        Fetched::NotModified => PostList::default(),
+    };
+    Ok((posts.posts.len() < SINCE_LIMIT).then_some(posts))
+}
+
 /// Every post changed in a channel since `since`; without it, when it is long
 /// before `newest`, or when that is too much to merge, the latest page. Both
 /// ask for reply counts, which replace those of the stored posts.
@@ -1339,36 +1374,21 @@ pub(crate) async fn catch_up(
             return Ok(None);
         };
         // Without a time above 0 the server sends the latest page instead.
-        let from = since.saturating_sub(SINCE_OVERLAP_MS).max(1);
-        let path = format!("channels/{channel_id}/posts?since={from}&skipFetchThreads=true");
-        let posts: PostList = match client.get_bytes(&path, None).await? {
-            Fetched::Fresh { bytes, .. } if bytes.len() > MAX_SINCE_BYTES => return Ok(None),
-            Fetched::Fresh { bytes, .. } => {
-                let read = matty_api::lenient::read_slice::<PostList>(&bytes)
-                    .map_err(|error| ApiError::Decode(matty_api::lenient::reason(&error)))?;
-                let posts = read.noted(&format!("channels/{channel_id}/posts?since"));
-                // A post that did not decode, or does not say which it is,
-                // may be a delete: merged, it would stay as it was in the
-                // cache, and the cursor would move past it for good. And the
-                // server sent it, so it counts toward the limit. The latest
-                // page replaces the cache instead. When the odd one is the
-                // channel's newest, each catch-up does so until another
-                // post comes, once each time.
-                let known = |post: &&matty_api::models::Post| !post.id.is_empty();
-                if posts_sent(&bytes) > posts.posts.values().filter(known).count() {
-                    return Ok(None);
-                }
-                posts
-            }
-            Fetched::NotModified => PostList::default(),
-        };
-        Ok::<_, ApiError>((posts.posts.len() < SINCE_LIMIT).then_some(posts))
+        let before = since.saturating_sub(SINCE_OVERLAP_MS).max(1);
+        // A burst just before the last change may be too much, and the
+        // changes after it not.
+        match changes_since(&client, &channel_id, before).await? {
+            None if before < since => changes_since(&client, &channel_id, since).await,
+            posts => Ok(posts),
+        }
+        .map(|posts| posts.map(|posts| (posts, since)))
     };
     let latest = PostsQuery::latest(RESET_PAGE).reply_counts();
     let caught_up = match changes.await {
-        Ok(Some(posts)) => Ok(Loaded::Since {
+        Ok(Some((posts, since))) => Ok(Loaded::Since {
             channel_id: channel_id.clone(),
             posts,
+            since,
             newest,
             gap,
         }),
